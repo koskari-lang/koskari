@@ -1713,3 +1713,68 @@ tags:
   - module-global
   - destructure
 notes: the special that (global var [lo hi] ...) lowers to; binds each name at the module and unpacks
+---
+id: variable-parameterize-generator-yield-004
+feature: special/compile/parameterize
+source: |-
+  (def reporter []
+    (parameterize [[g "gen"]]
+      (yield (parameterq g "unset"))
+      (yield (parameterq g "unset")))
+    (yield (parameterq g "unset")))
+  
+  (def looped []
+    (var out #[])
+    (for-each [x (reporter)]
+      (out.append (+ x ":" (parameterq g "unset"))))
+    (out.append (+ "done:" (parameterq g "unset")))
+    out)
+  
+  (looped)
+verify:
+  eval: list:["gen:unset", "gen:unset", "unset:unset", "done:unset"]
+references:
+  - reference/specials/compile-parameterize.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - variable
+  - parameterize
+  - yield
+  - generator
+  - suspend
+  - local-binding
+  - pragma:reader/dot-attrs
+notes: a yield takes the generator's parameterize binding out while it is suspended, so the consumer's loop body reads the default; the next step puts it back for the generator's next read; after the generator's block exits, its own read sees the default too. requires reader/dot-attrs (baseline on) for out.append
+---
+id: variable-parameterize-generator-unbound-005
+feature: special/compile/parameterize
+source: |-
+  (define-parameter p 0)
+  
+  (define [read_p] (yield p) (yield p))
+  
+  (define [make_under v] (parameterize [[p v]] (read_p)))
+  
+  (define [fold g]
+    (define total 0)
+    (for-each [x g] (incr! total x))
+    total)
+  
+  (define [fold_under g v] (parameterize [[p v]] (fold g)))
+  
+  (fold_under (make_under 7) 3)
+verify:
+  eval: "6"
+references:
+  - reference/specials/compile-parameterize.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - variable
+  - parameterize
+  - yield
+  - generator
+  - name-resolution
+notes: "the generator binds no p of its own, so each read of p in its body sees the binding of the Koskari code making the step: fold_under's 3, twice. The parameterize around the generator's creation in make_under is not in effect for its steps"
