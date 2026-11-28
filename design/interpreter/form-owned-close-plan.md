@@ -1,6 +1,7 @@
 # Form-owned close: implementation plan
 
-The work order for [form-owned-close.md](form-owned-close.md). That
+The work order for
+[form-owned-close.md](../archive/form-owned-close.md). That
 note holds the rule, the rulings and the test lists; this one holds
 what each piece changes in the code, and where the code differs from
 what that note assumed.

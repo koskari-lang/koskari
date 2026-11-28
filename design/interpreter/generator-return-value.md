@@ -9,7 +9,7 @@ goes today, and is the starting point for a design in which the value
 is carried through every path that could hand it on, `yield-from` first
 among them.
 
-**See also:** [yield-from-close.md](yield-from-close.md) (the close
+**See also:** [yield-from-close.md](../archive/yield-from-close.md) (the close
 side of the same relay),
 [generator-extent-freeze.md](../archive/generator-extent-freeze.md),
 [demand-flattening.md](../archive/demand-flattening.md),

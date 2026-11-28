@@ -359,16 +359,6 @@ Gaps per [documentation-goals.md](documentation-goals.md):
 
 ## To design (broader)
 
-### Closing a delegate through `yield-from` (investigate)
-
-A throw into a generator suspended in `yield-from` reaches the
-delegate; GeneratorExit does not. It raises at the frame and the raise
-walk closes a sync generator but only marks a KosIter finished and
-drops a Python async generator, so their cleanup runs at collection,
-not at the relay's aclose. Decide whether GeneratorExit should route
-through the resume so the drive can await the delegate's close.
-Ref: [interpreter/yield-from-close.md](interpreter/yield-from-close.md).
-
 ### A generator's return value through `yield-from` (design)
 
 A Koskari generator's `(return v)` reaches `(next g)` and every Python

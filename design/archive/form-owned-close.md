@@ -7,13 +7,20 @@ runs in the running evaluator, flattened, as part of the form's own
 exit: an `await` in the iterator's cleanup is an ordinary await, and an
 error from the cleanup raises to the code around the form.
 
+Status: implemented and archived (2026-11-28), in commit `dbc1c3c7`.
+All four pieces are in. The text was not revised to match what was
+built: where the two differ, the code governs, and
+[form-owned-close-plan.md](../interpreter/form-owned-close-plan.md)
+lists the differences and what is still open.
+
 Line numbers are as of commit `e43dc7f6`.
 
 **See also:** [yield-from-close.md](yield-from-close.md) (the earlier
-note on the `yield-from` half; this note supersedes its "What the rule
-should be" and answers its open questions),
-[extent-wind-unwind.md](extent-wind-unwind.md),
-[generator-method-flattening.md](generator-method-flattening.md).
+note on the `yield-from` half, archived with this one; this note
+supersedes its "What the rule should be" and answers its open
+questions),
+[extent-wind-unwind.md](../interpreter/extent-wind-unwind.md),
+[generator-method-flattening.md](../interpreter/generator-method-flattening.md).
 
 ## The problem
 
@@ -606,5 +613,4 @@ Settled by the user on 2026-11-28. They are not open questions.
 
 ## Status
 
-Designed, not started. Nothing in `koskari/`, `tests/` or `docs/` has
-been changed for it.
+Implemented; see the status line at the top.

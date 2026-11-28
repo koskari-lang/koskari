@@ -27,7 +27,7 @@ alone are listed under "Not run".
 
 **See also:** [../FLATTENING.md](../FLATTENING.md) (the rollup this
 changes), [dynchain-unification.md](../archive/dynchain-unification.md) (sections
-2, 4.4 and 4.9, and rule D16), [yield-from-close.md](yield-from-close.md)
+2, 4.4 and 4.9, and rule D16), [yield-from-close.md](../archive/yield-from-close.md)
 (the close of a delegate, which needs the same close request),
 [generator-return-value.md](generator-return-value.md),
 [resumable-reads.md](resumable-reads.md) (section 7, the UNPACK and
@@ -238,7 +238,7 @@ always flattens covers them. Section 3.9 says what each takes.
 | --- | --- | --- |
 | `coroutine_send`, `coroutine_throw`, `coroutine_iternext`, the send slot, `coroutine_demand` (`coro.c`, through `coroutine_step`) | a method call on a `Coroutine` held as a value. A Koskari call of a Koskari function makes no `Coroutine`; one exists when Python made the call | none known against the coroutine protocol; item 4 applies |
 | `demand_call`, `demand_apply` (`demand.c`, through `demand_run_koskari`), bound as `demand-call` and `demand-apply` in `koskari/bootstrap/__init__.py` | an ordinary call | none known for the value: demand refuses suspension on either route. Item 4 applies. A `shift` in the callee to a `reset` in the caller crosses a context boundary here and does not through `(demand f)`; not traced |
-| `kos_close_drive` from `ki_close` (`KosPyAsyncGen_Teardown`) | the `yield-from` failure path closing a Koskari delegate (`opcode/YIELD_FROM.c`); a transform's close of its sources | a delegate's cleanup that awaits is cut and reported as unraisable; recorded in [yield-from-close.md](yield-from-close.md) |
+| `kos_close_drive` from `ki_close` (`KosPyAsyncGen_Teardown`) | the `yield-from` failure path closing a Koskari delegate (`opcode/YIELD_FROM.c`); a transform's close of its sources | a delegate's cleanup that awaits is cut and reported as unraisable; recorded in [yield-from-close.md](../archive/yield-from-close.md) |
 | the same teardown from a finalizer or a dealloc | no Koskari frame is calling | none: no caller exists to flatten onto |
 | UNPACK and star-call over a generator | `PySequence_Fast` / `PySequence_Tuple` through `tp_iter` and `tp_iternext` | item 1; recorded in [../FLATTENING.md](../FLATTENING.md) and [resumable-reads.md](resumable-reads.md) section 7 |
 
@@ -472,7 +472,7 @@ awaitable, each as its own change.
   call still runs under demand: here the caller asked for it, and no
   second evaluator is needed to honour it.
 - **A delegate's close from `yield-from`.** The close request of
-  section 3.3 is the piece [yield-from-close.md](yield-from-close.md)
+  section 3.3 is the piece [yield-from-close.md](../archive/yield-from-close.md)
   asks for in its KosIter kind. That document owns the routing of
   GeneratorExit through the throw kind.
 - **A finalizer's or a dealloc's teardown.** Stays. No Koskari frame is
