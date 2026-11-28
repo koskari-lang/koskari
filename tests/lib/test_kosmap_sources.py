@@ -61,12 +61,14 @@ class Recording:
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -76,6 +78,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 def add(a, b):
@@ -382,17 +386,28 @@ class TestKosMapSourcesDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosMapSourcesClose(unittest.IsolatedAsyncioTestCase):
     """
-    Closing the map closes every source
+    Closing the map closes every source it holds alone, and leaves one
+    held elsewhere open
     """
 
-    async def test_aclose_reaches_every_source(self):
+    async def test_aclose_closes_every_source_held_alone(self):
+        log = []
+        m = KosMap(add, ClosingSource([1, 2, 3], log),
+                   ClosingSource([10, 20, 30], log))
+        self.assertEqual(await m.__anext__(), 11)
+        await m.aclose()
+        self.assertEqual(log, ["closed", "closed"])
+
+    async def test_aclose_leaves_sources_held_elsewhere(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([10, 20, 30])
         m = KosMap(add, first, second)
         self.assertEqual(await m.__anext__(), 11)
         await m.aclose()
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 2)
+        self.assertEqual(next(second), 20)
 
     async def test_closed_map_is_exhausted(self):
         m = KosMap(add, [1, 2], [10, 20])

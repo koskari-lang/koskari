@@ -32,11 +32,17 @@
 */
 
 
+#define CHAIN_SOURCE 0
+#define CHAIN_SERIES 1
+
+
 typedef struct KosChain {
   KosTransform base;
-  KosIterRequest series;   /* the acquired iterator over the iterables
-                              not yet reached, bound with its kind;
-                              iter NULL once it runs out */
+  /* the base's view: the live source, iter NULL between sources, and
+     the series, the acquired iterator over the iterables not yet
+     reached, iter NULL once it runs out. Each is bound with its kind. A
+     close reaches the source and then the series */
+  KosIterRequest srcs[2];
 } KosChain;
 
 
@@ -49,13 +55,12 @@ typedef struct KosChain {
 */
 static int chain_take_source(KosChain *c, PyObject *iterable) {
 
-  KosTransform *t = &c->base;
   PyObject *source = kos_iter_acquire(iterable);
 
   if (! source)
     return -1;
 
-  kos_iter_request_bind_next(&t->src, source);
+  kos_iter_request_bind_next(&c->srcs[CHAIN_SOURCE], source);
 
   return 0;
 }
@@ -108,23 +113,23 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   for (;;) {
-    if (! t->src.iter) {
-      if (! c->series.iter) {
+    if (! c->srcs[CHAIN_SOURCE].iter) {
+      if (! c->srcs[CHAIN_SERIES].iter) {
         PyErr_SetNone(PyExc_StopIteration);
         return EVAL_RAISE();
       }
       /* the next iterable is requested from the series; its
          delivery goes to chain_resume_series */
-      KosOpResult r = KosContext_NextResumeBound(ctx, &c->series,
-                                              &chain_resume_series_kind, c);
+      KosOpResult r = KosContext_NextResumeBound(
+          ctx, &c->srcs[CHAIN_SERIES], &chain_resume_series_kind, c);
       RESULT_ENTRY(ctx, r, &chain_resume_series_kind, c);
     }
 
     /* the element goes to chain_resume_deliver; a spent source is
        released there and the walk re-enters here */
     {
-      KosOpResult r = KosContext_NextResumeBound(ctx, &t->src,
-                                              &chain_resume_deliver_kind, c);
+      KosOpResult r = KosContext_NextResumeBound(
+          ctx, &c->srcs[CHAIN_SOURCE], &chain_resume_deliver_kind, c);
       RESULT_ENTRY(ctx, r, &chain_resume_deliver_kind, c);
     }
   }
@@ -143,14 +148,14 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_deliver(
   KosChain *c = (KosChain *) state;
   KosTransform *t = &c->base;
 
-  kos_transform_fetched(&t->src, element);
+  kos_transform_fetched(&c->srcs[CHAIN_SOURCE], element);
 
   if (! element) {
     if (! kos_transform_source_spent())
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();
-    Py_CLEAR(t->src.iter);
+    Py_CLEAR(c->srcs[CHAIN_SOURCE].iter);
 
     RESUME_HOP(&chain_resume_fetch_kind, ctx, c, NULL);
   }
@@ -170,7 +175,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_series(
   KosChain *c = (KosChain *) state;
   int r;
 
-  kos_transform_fetched(&c->series, iterable);
+  kos_transform_fetched(&c->srcs[CHAIN_SERIES], iterable);
 
   if (! iterable) {
     if (! kos_transform_source_spent())
@@ -178,7 +183,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_series(
 
     /* the series is spent, and with it the chain: the StopIteration
        stands as the step's outcome */
-    Py_CLEAR(c->series.iter);
+    Py_CLEAR(c->srcs[CHAIN_SERIES].iter);
     return kos_transform_decline(ctx, &c->base);
   }
 
@@ -210,21 +215,22 @@ static KosIterStepResult chain_step_body(
   for (;;) {
     PyObject *element;
 
-    if (! t->src.iter) {
+    if (! c->srcs[CHAIN_SOURCE].iter) {
       PyObject *iterable;
       int r;
 
-      if (! c->series.iter) {
+      if (! c->srcs[CHAIN_SERIES].iter) {
         t->closed = 1;
         *out = NULL;
         return KOS_ITER_EXHAUSTED;
       }
       switch (kos_transform_next_or_defer(
-          ctx, t, &c->series, &chain_resume_fetch_kind, &iterable)) {
+          ctx, t, &c->srcs[CHAIN_SERIES], &chain_resume_fetch_kind,
+          &iterable)) {
         case KOS_IREQ_DELIVERED:
           break;
         case KOS_IREQ_EXHAUSTED:
-          Py_CLEAR(c->series.iter);
+          Py_CLEAR(c->srcs[CHAIN_SERIES].iter);
           t->closed = 1;
           *out = NULL;
           return KOS_ITER_EXHAUSTED;
@@ -241,13 +247,13 @@ static KosIterStepResult chain_step_body(
     }
 
     switch (kos_transform_next_or_defer(
-        ctx, t, &t->src, &chain_resume_fetch_kind, &element)) {
+        ctx, t, &c->srcs[CHAIN_SOURCE], &chain_resume_fetch_kind, &element)) {
       case KOS_IREQ_DELIVERED:
         *out = element;
         return KOS_ITER_VALUE;
       case KOS_IREQ_EXHAUSTED:
         /* this source is spent; the chain is not until the series is */
-        Py_CLEAR(t->src.iter);
+        Py_CLEAR(c->srcs[CHAIN_SOURCE].iter);
         continue;
       case KOS_IREQ_CONTINUES:
         return KOS_ITER_INSTALLED_VALUE;
@@ -292,13 +298,13 @@ static PyObject *chain_build(PyTypeObject *type, PyObject *series) {
       Py_DECREF(c);
       return NULL;
     }
-    kos_iter_request_bind_next(&c->series, acquired);
+    kos_iter_request_bind_next(&c->srcs[CHAIN_SERIES], acquired);
   }
 
-  /* One source is live at a time, so the arity-one view serves: the
-     step fills the slot as it advances and close reaches whichever
-     source is current. A NULL slot is nothing to close. */
-  kos_transform_init_view(&c->base, &c->base.src, 1);
+  /* One source is live at a time: the step fills its slot as it
+     advances, and close reaches whichever source is current and then
+     the series. A NULL slot is nothing to close. */
+  kos_transform_init_view(&c->base, c->srcs, 2);
 
   return (PyObject *) c;
 }
@@ -339,30 +345,12 @@ static PyMethodDef koschain_from_iterable_def = {
 };
 
 
-/**
-   Close reaches the live source through the base, and the series
-   after it: an iterable the series has not produced is never touched,
-   but the series itself may hold state to release.
-*/
-static int koschain_close(PyObject *self) {
-
-  KosChain *c = (KosChain *) self;
-  int r = kos_transform_close(self);
-
-  if (c->base.closed && ! c->base.busy && c->series.iter) {
-    kos_iter_close(c->series.iter);
-    Py_CLEAR(c->series.iter);
-  }
-
-  return r;
-}
-
-
 static int koschain_traverse(PyObject *self, visitproc visit, void *arg) {
 
   KosChain *c = (KosChain *) self;
 
-  Py_VISIT(c->series.iter);
+  Py_VISIT(c->srcs[CHAIN_SOURCE].iter);
+  Py_VISIT(c->srcs[CHAIN_SERIES].iter);
   return kos_transform_traverse(self, visit, arg);
 }
 
@@ -371,7 +359,8 @@ static int koschain_clear(PyObject *self) {
 
   KosChain *c = (KosChain *) self;
 
-  Py_CLEAR(c->series.iter);
+  Py_CLEAR(c->srcs[CHAIN_SOURCE].iter);
+  Py_CLEAR(c->srcs[CHAIN_SERIES].iter);
   return kos_transform_clear(self);
 }
 
@@ -401,7 +390,7 @@ KosEvaluatedTypeObject KosChainType = {
   .kos_iter = {
     .ki_step = chain_iter_step,
     .ki_throw = kos_transform_throw,
-    .ki_close = koschain_close,
+    .ki_close = kos_transform_close,
     .ki_finish = kos_transform_finish,
     .ki_pyctx = kos_transform_pyctx,
     .ki_busy = kos_transform_busy,

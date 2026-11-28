@@ -44,12 +44,14 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -59,6 +61,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 class CountingSource:
@@ -300,10 +304,21 @@ class TestKosZipDriven(unittest.IsolatedAsyncioTestCase):
 class TestKosZipTeardown(unittest.IsolatedAsyncioTestCase):
     """
     The provider owns the source storage and publishes it to the base,
-    which closes every source it names
+    which closes every source the zip holds alone and leaves one held
+    elsewhere open
     """
 
-    async def test_close_reaches_every_source(self):
+    async def test_close_closes_every_source_held_alone(self):
+        log = []
+        z = KosZip(ClosingSource([1, 2, 3], log),
+                   ClosingSource([4, 5, 6], log))
+
+        self.assertEqual(next(iter(z)), (1, 4))
+        await z.aclose()
+
+        self.assertEqual(log, ["closed", "closed"])
+
+    async def test_close_leaves_sources_held_elsewhere(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([4, 5, 6])
         z = KosZip(first, second)
@@ -311,17 +326,31 @@ class TestKosZipTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(iter(z)), (1, 4))
         await z.aclose()
 
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 2)
+        self.assertEqual(next(second), 5)
 
-    async def test_close_before_any_step_reaches_every_source(self):
+    async def test_close_before_any_step_closes_every_source_held_alone(
+            self):
+        log = []
+
+        await KosZip(ClosingSource([1], log),
+                     ClosingSource([2], log)).aclose()
+
+        self.assertEqual(log, ["closed", "closed"])
+
+    async def test_close_before_any_step_leaves_sources_held_elsewhere(
+            self):
         first = ClosingSource([1])
         second = ClosingSource([2])
 
         await KosZip(first, second).aclose()
 
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 1)
+        self.assertEqual(next(second), 2)
 
     async def test_abandoned_mid_row_collects(self):
         z = KosZip(agen([1, 2, 3]), agen("abc"))

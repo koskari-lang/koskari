@@ -45,12 +45,14 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -60,6 +62,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 class TestKosPairwiseSync(unittest.TestCase):
@@ -149,18 +153,28 @@ class TestKosPairwiseDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosPairwiseTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source, and an exhausted pairwise keeps
-    nothing alive
+    Teardown closes a source the pairwise holds alone and leaves one
+    held elsewhere open, and an exhausted pairwise keeps nothing alive
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_closes_a_source_held_alone(self):
+        log = []
+        p = KosPairwise(ClosingSource([1, 2, 3], log))
+
+        self.assertEqual(next(iter(p)), (1, 2))
+        await p.aclose()
+
+        self.assertEqual(log, ["closed"])
+
+    async def test_close_leaves_a_source_held_elsewhere(self):
         src = ClosingSource([1, 2, 3])
         p = KosPairwise(src)
 
         self.assertEqual(next(iter(p)), (1, 2))
         await p.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 3)
 
     async def test_abandoned_mid_stream_collects(self):
         p = KosPairwise(agen("ABCD"))

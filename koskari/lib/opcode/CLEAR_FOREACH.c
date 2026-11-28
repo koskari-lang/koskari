@@ -15,7 +15,8 @@
 
 /**
    CLEAR_FOREACH: arg unused. Disable the top FOREACH region (used when
-   exiting normally before POP_FOREACH).
+   exiting normally before POP_FOREACH), and mark its iterator's close
+   left: an exhausted iterator is not closed.
 */
 
 KOS_OP_HANDLER(CLEAR_FOREACH) {
@@ -28,6 +29,8 @@ KOS_OP_HANDLER(CLEAR_FOREACH) {
   }
 
   KosDynNode_CAPS(region) &= ~KOS_DYN_CAP_LOOP_REGION;
+  /* the iterator is exhausted: the else clause has nothing to close */
+  KosDynForeach_PHASE(region) = KOS_EXTENT_LEFT;
   if (KosContext_StackClear(ctx) < 0)
     RESULT_RAISE();
 

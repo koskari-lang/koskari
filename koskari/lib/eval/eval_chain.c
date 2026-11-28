@@ -44,9 +44,9 @@ int KosContext_ThrowAtYield(KosContext *ctx, PyObject *exc) {
 
   /* A delegation in flight: the throw is the delivery, and the throw
      kind takes the exception object as its value, over the same state,
-     into the delegate as it is. */
-  if (kind && kind->throw_kind
-      && ! PyErr_GivenExceptionMatches(exc, PyExc_GeneratorExit)) {
+     into the delegate as it is. A GeneratorExit goes the same way, and
+     the throw kind closes the delegate with it. */
+  if (kind && kind->throw_kind) {
     KosDynFrame_RESUME_KIND(frame) = kind->throw_kind;
     KosContext_StageDelivery(ctx, exc);
     return 1;

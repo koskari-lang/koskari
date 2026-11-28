@@ -89,7 +89,11 @@ Both are lazy single-pass iterators, usable from either surface:
 
 Exhaustion is permanent: a drained map or filter yields nothing on
 later iteration. Closing one (python `aclose`, or generator close
-semantics) closes its source.
+semantics) closes each source it holds the only reference to; a source
+held elsewhere, in a variable for instance, is left open and can still
+be stepped. A map over several sources that ends because one ran out
+closes the others the same way before it reports its end. A source's
+cleanup may `await`, and an error it raises is raised from the close.
 
 ## Type predicates
 

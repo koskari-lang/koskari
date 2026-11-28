@@ -245,11 +245,20 @@ KosIterStepResult kos_transform_stage(
 /* === the rest of the iter suite === */
 
 
+/* Whether the transform holds the only reference to the source req
+   binds: the sources it closes. A source something else holds is left
+   as it is, on every path. A NULL slot -- one a lazy provider has not
+   reached, or one released as it ended -- is not held. */
+static inline int transform_holds_alone(const KosIterRequest *req) {
+
+  return req->iter && kos_object_unique(req->iter);
+}
+
+
 /**
-   Close every acquired iterator the view names. A NULL slot -- one a
-   lazy provider has not reached, or one it cleared as it finished --
-   is a no-op in kos_iter_close, so a partly populated view needs no
-   special case. A retracted view (reqs NULL) closes nothing.
+   Close, synchronously, every source the view names that the transform
+   holds alone: the close of a caller with no Koskari frame. A
+   retracted view (reqs NULL) closes nothing.
 */
 static void close_sources(KosTransform *t) {
 
@@ -258,8 +267,202 @@ static void close_sources(KosTransform *t) {
   if (! t->reqs)
     return;
 
-  for (i = 0; i < t->nsrc; i++)
-    kos_iter_close(t->reqs[i].iter);
+  for (i = 0; i < t->nsrc; i++) {
+    if (transform_holds_alone(&t->reqs[i]))
+      kos_iter_close(t->reqs[i].iter);
+  }
+}
+
+
+/* Whether a flattened close has a source to close: one held alone
+   that has a close to run. */
+static int transform_owes_close(const KosTransform *t) {
+
+  uint16_t i;
+
+  if (! t->reqs)
+    return 0;
+
+  for (i = 0; i < t->nsrc; i++) {
+    if (transform_holds_alone(&t->reqs[i])
+        && kos_iter_closable(&t->reqs[i]))
+      return 1;
+  }
+  return 0;
+}
+
+
+/* === the flattened close ===
+
+   A transform closing from a Koskari frame closes each source it
+   holds alone on a staged frame, one source per pass of the close
+   resume, base.idx counting the sources examined: an await in a
+   source's cleanup suspends that frame. Every source is closed. A
+   cleanup error does not stop the rest; it is kept in base.pending,
+   and a later one takes it as its __context__. With no source left
+   the frame ends by raising: the kept error, else the close's own
+   end, GeneratorExit for a close thrown in and StopIteration for a
+   transform ending on its own. The two ends are two resume functions
+   over one body, each under an as-is kind for a provider's delivery
+   and a settled one for a python close's result. */
+
+
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult transform_resume_close(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult transform_resume_end(
+    KosContext *ctx, void *state, PyObject *value);
+
+KOS_TRANSFORM_STEP_KIND_AS_IS(transform_close_kind, "transform-close",
+    transform_resume_close);
+KOS_TRANSFORM_STEP_KIND(transform_close_settled_kind, "transform-close",
+    transform_resume_close);
+KOS_TRANSFORM_STEP_KIND_AS_IS(transform_end_kind, "transform-close",
+    transform_resume_end);
+KOS_TRANSFORM_STEP_KIND(transform_end_settled_kind, "transform-close",
+    transform_resume_end);
+
+
+/* Keep the pending cleanup error on the transform, over the one kept
+   before it, which becomes its __context__. */
+static void transform_close_keep_error(KosTransform *t) {
+
+  PyObject *exc = PyErr_GetRaisedException();
+
+  if (t->pending)
+    PyException_SetContext(exc, t->pending);  /* steals */
+  t->pending = exc;
+}
+
+
+/* One pass of the close resume: judge the delivery of the source in
+   flight, close the next source held alone, and with none left raise
+   the close's outcome from the frame. A thread function's body. */
+#define KOS_TRANSFORM_CLOSE_PASS(ctx, state, value, as_is, settled, end) \
+  do {                                                                  \
+    KosTransform *kos_tc_t_ = (KosTransform *) (state);                 \
+                                                                        \
+    if (kos_tc_t_->idx && kos_tc_t_->reqs                               \
+        && kos_tc_t_->idx <= kos_tc_t_->nsrc) {                         \
+      if (kos_iter_close_outcome(                                       \
+              &kos_tc_t_->reqs[kos_tc_t_->idx - 1], (value)) < 0)       \
+        transform_close_keep_error(kos_tc_t_);                          \
+    } else {                                                            \
+      Py_XDECREF(value);                                                \
+      if (PyErr_Occurred())                                             \
+        transform_close_keep_error(kos_tc_t_);                          \
+    }                                                                   \
+                                                                        \
+    while (kos_tc_t_->reqs && kos_tc_t_->idx < kos_tc_t_->nsrc) {       \
+      const KosIterRequest *kos_tc_req_ =                               \
+          &kos_tc_t_->reqs[kos_tc_t_->idx++];                           \
+      KosOpResult kos_tc_r_;                                            \
+                                                                        \
+      if (! transform_holds_alone(kos_tc_req_)                          \
+          || ! kos_iter_closable(kos_tc_req_))                          \
+        continue;                                                       \
+                                                                        \
+      kos_tc_r_ = KosContext_CloseResume(                               \
+          (ctx), kos_tc_req_, (as_is), (settled), kos_tc_t_);           \
+      if (kos_tc_r_.kind == KOS_RES_RAISE) {                            \
+        transform_close_keep_error(kos_tc_t_);                          \
+        continue;                                                       \
+      }                                                                 \
+      RESULT_ENTRY((ctx), kos_tc_r_, (as_is), kos_tc_t_);               \
+    }                                                                   \
+                                                                        \
+    if (kos_tc_t_->pending) {                                           \
+      PyObject *kos_tc_exc_ = kos_tc_t_->pending;                       \
+                                                                        \
+      kos_tc_t_->pending = NULL;                                        \
+      PyErr_SetRaisedException(kos_tc_exc_);                            \
+    } else {                                                            \
+      PyErr_SetNone(end);                                               \
+    }                                                                   \
+    return kos_transform_decline((ctx), kos_tc_t_);                     \
+  } while (0)
+
+
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult transform_resume_close(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  KOS_TRANSFORM_CLOSE_PASS(ctx, state, value, &transform_close_kind,
+                           &transform_close_settled_kind,
+                           PyExc_GeneratorExit);
+}
+
+
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult transform_resume_end(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  KOS_TRANSFORM_CLOSE_PASS(ctx, state, value, &transform_end_kind,
+                           &transform_end_settled_kind,
+                           PyExc_StopIteration);
+}
+
+
+/**
+   Source i of the view has ended: the transform lets it go, so that
+   an end of the transform's own does not close it again.
+*/
+static void kos_transform_spent(KosTransform *t, uint16_t i) {
+
+  KosIterRequest *req = &t->reqs[i];
+
+  Py_CLEAR(req->iter);
+  req->islots = NULL;
+  req->kind = KOS_IREQ_KIND_NONE;
+}
+
+
+/**
+   A step body's end while a source may be unfinished: the transform
+   is closed, and each source it still holds alone is closed,
+   flattened, before the end is reported. With such a source the close
+   is staged and the step reports its work installed, the end reaching
+   the consumer as the staged frame's StopIteration; with none the
+   step is exhausted in hand.
+*/
+static KosIterStepResult kos_transform_end(
+    KosContext *ctx,
+    KosTransform *t,
+    KosDynNode *pre_top,
+    PyObject **out) {
+
+  t->closed = 1;
+  Py_CLEAR(t->pending);
+
+  if (! transform_owes_close(t)) {
+    *out = NULL;
+    return KOS_ITER_EXHAUSTED;
+  }
+
+  t->idx = 0;
+  return kos_transform_stage(ctx, t, NULL, &transform_end_kind, pre_top);
+}
+
+
+/**
+   kos_transform_end from a step's resume, which tail-calls it with a
+   NULL value and no error pending: the close runs on the step's own
+   frame, which then raises StopIteration as the step's end.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_transform_end_resume(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  KosTransform *t = (KosTransform *) state;
+
+  (void) value;
+
+  t->closed = 1;
+  Py_CLEAR(t->pending);
+
+  if (transform_owes_close(t)) {
+    t->idx = 0;
+    RESUME_HOP(&transform_end_kind, ctx, t, NULL);
+  }
+
+  PyErr_SetNone(PyExc_StopIteration);
+  return kos_transform_decline(ctx, t);
 }
 
 
@@ -272,9 +475,6 @@ KosIterStepResult kos_transform_throw(
 
   KosTransform *t = (KosTransform *) self;
 
-  (void) ctx;
-  (void) out;
-
   /* A step is in flight and its driver owns the transform's state:
      every second caller is refused, GeneratorExit included -- the
      same rule CPython applies to a running async generator. */
@@ -282,11 +482,21 @@ KosIterStepResult kos_transform_throw(
     return KOS_ITER_ERROR;
 
   if (PyErr_GivenExceptionMatches(throw_typ, PyExc_GeneratorExit)) {
-    /* Generator close semantics: run the source's cleanup, mark
-       closed, and let GeneratorExit propagate as the success shape. */
+    /* Generator close semantics: the transform is closed, and each
+       source it holds alone is closed on a staged frame, which ends
+       by raising GeneratorExit, the success shape. With nothing to
+       close the close is finished in hand. */
     t->closed = 1;
-    t->busy = KOS_TF_IDLE;
-    close_sources(t);
+    Py_CLEAR(t->pending);
+
+    if (! transform_owes_close(t)) {
+      *out = NULL;
+      return KOS_ITER_EXHAUSTED;
+    }
+
+    t->idx = 0;
+    return kos_transform_stage(ctx, t, NULL, &transform_close_kind,
+                               KosContext_DYN_TOP(ctx));
   }
 
   PyErr_SetObject(throw_typ, throw_exc);

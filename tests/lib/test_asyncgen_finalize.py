@@ -337,14 +337,16 @@ class TestAsyncGenFinalize(unittest.IsolatedAsyncioTestCase):
 
     async def test_break_from_generator_whose_finally_awaits_completes(self):
         """
-        A for-each that breaks lets go of its generator, which the loop
-        closes as it closes any dropped one
+        A for-each that breaks closes the generator it holds alone as
+        it leaves the loop: the finally has completed when the function
+        returns, before the event loop next runs
         """
 
         mod = await self.load()
         log = []
         with Unraisables() as reports:
             self.assertEqual(await mod["break_waits"](log.append), "ok")
+            self.assertEqual(log, ["finally"])
             await self.settle()
         self.assertEqual(log, ["finally"])
         self.assertEqual(reports.seen, [])

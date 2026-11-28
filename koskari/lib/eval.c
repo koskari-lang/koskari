@@ -76,8 +76,10 @@
 
 /* Module-level string constants for await/send/throw/close.  Initialized
    in koskari_eval_init, cleared in koskari_eval_clear. */
+static PyObject *str_aclose = NULL;
 static PyObject *str_asend = NULL;
 static PyObject *str_athrow = NULL;
+static PyObject *str_close = NULL;
 static PyObject *str_enter = NULL;
 static PyObject *str_exit = NULL;
 static PyObject *str_aenter = NULL;
@@ -4088,12 +4090,14 @@ int koskari_eval_init(PyObject *mod) {
   }
 
   /* Initialize string constants (cleared in koskari_eval_clear). */
+  STR_CONST(str_aclose, "aclose");
   STR_CONST(str_aenter, "__aenter__");
   STR_CONST(str_aexit, "__aexit__");
   STR_CONST(str_args, "args");
   STR_CONST(str_asend, "asend");
   STR_CONST(str_asyncio_future_blocking, "_asyncio_future_blocking");
   STR_CONST(str_athrow, "athrow");
+  STR_CONST(str_close, "close");
   STR_CONST(str_continuation, "continuation");
   STR_CONST(str_enter, "__enter__");
   STR_CONST(str_exit, "__exit__");
@@ -4162,12 +4166,14 @@ int koskari_eval_clear(PyObject *mod) {
   /* Clear import sentinel and string constants initialized in koskari_eval_init. */
   Py_CLEAR(_import_fromlist);
 
+  Py_CLEAR(str_aclose);
   Py_CLEAR(str_aenter);
   Py_CLEAR(str_aexit);
   Py_CLEAR(str_args);
   Py_CLEAR(str_asend);
   Py_CLEAR(str_asyncio_future_blocking);
   Py_CLEAR(str_athrow);
+  Py_CLEAR(str_close);
   Py_CLEAR(str_continuation);
   Py_CLEAR(str_enter);
   Py_CLEAR(str_exit);

@@ -1230,13 +1230,17 @@ static void kos_dyn_region_leave_exc(KosDynNode *node) {
 /* === Obligations === */
 
 
-/* The extent of a WIND or a WITH, or NULL for any other kind */
+/* The extent of a WIND, a WITH or a FOREACH, or NULL for any other
+   kind. A FOREACH that does not own its iterator has one too, never
+   entered. */
 static inline KosExtent *kos_dyn_node_extent(const KosDynNode *node) {
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_WIND:
       return KosDynWind_EXTENT(node);
     case KOS_DYN_WITH:
       return KosDynWith_EXTENT(node);
+    case KOS_DYN_FOREACH:
+      return KosDynForeach_EXTENT(node);
     default:
       return NULL;
   }
@@ -1482,9 +1486,14 @@ KosOpResult kos_dyn_extent_leave(
     return EVAL_NORMAL();
   }
 
-  return KosDynNode_IS_WIND(node)
-      ? kos_dyn_wind_call_leave(ctx, (KosDynWind *) node)
-      : kos_dyn_with_call_leave(ctx, (KosDynWith *) node);
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      return kos_dyn_wind_call_leave(ctx, (KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_call_leave(ctx, (KosDynWith *) node);
+    default:
+      return kos_dyn_foreach_call_leave(ctx, (KosDynForeach *) node);
+  }
 }
 
 
@@ -1613,9 +1622,11 @@ int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node) {
 
     case KOS_EXTENT_LEAVING:
       /* a WITH whose result could not be classified stays in flight
-         for the raise walk to abort */
-      if ((wind ? kos_dyn_wind_call_done(ctx)
-                : kos_dyn_with_leave_done(ctx, (KosDynWith *) node)) < 0)
+         for the raise walk to abort. A FOREACH's close left a result
+         nothing reads, as a WIND's segment does */
+      if ((KosDynNode_IS_WITH(node)
+               ? kos_dyn_with_leave_done(ctx, (KosDynWith *) node)
+               : kos_dyn_wind_call_done(ctx)) < 0)
         return -1;
       KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
       return 0;
@@ -2587,8 +2598,11 @@ static KosOpResult kos_dyn_unlink_top_take(
     if (ev == KOS_XFER_EVENT_TRANSFER
         && ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
       /* a transfer does not run a local extent: a call in flight is
-         discharged, and nothing else of it runs */
+         discharged, and nothing else of it runs. A for-each's step in
+         flight is finished, as for a loop that owns nothing */
       kos_dyn_extent_abort(node);
+      if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
+        kos_dyn_foreach_unwind(ctx, (KosDynForeach *) node);
     } else {
       KosOpResult r = kos_dyn_extent_leave(ctx, node, ev);
       if (r.kind != KOS_RES_NORMAL)
@@ -2824,6 +2838,8 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
         return r;
     } else {
       kos_dyn_extent_abort(node);
+      if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
+        kos_dyn_foreach_keep(ctx, (KosDynForeach *) node);
     }
     {
       KosObligation *slot = kos_dyn_node_ob(node);
@@ -2853,6 +2869,8 @@ int kos_dyn_node_capturable(KosDynNode *node) {
       return kos_dynwind_capturable((KosDynWind *) node);
     case KOS_DYN_WITH:
       return kos_dyn_with_capturable((KosDynWith *) node);
+    case KOS_DYN_FOREACH:
+      return kos_dynforeach_capturable((KosDynForeach *) node);
     case KOS_DYN_GEN:
       kos_raise_prompt_unreachable(
           NULL, "generator",
@@ -2912,6 +2930,12 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
       return KosDynWith_ENTERED(live)
           && KosDynWith_PHASE(live) == KOS_EXTENT_IDLE
           && KosDynWith_OB(live)->kind == KOS_OB_NONE;
+
+    case KOS_DYN_FOREACH:
+      /* a template's close is never in flight; the live loop matches
+         while its is not either, and both are exhausted or neither */
+      return KosDynForeach_PHASE(live) == KosDynForeach_PHASE(tmpl)
+          && KosDynForeach_OB(live)->kind == KOS_OB_NONE;
 
     default:
       /* a loop region's enabled state is a capability, compared above */

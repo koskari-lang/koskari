@@ -54,19 +54,6 @@ KOS_TRANSFORM_STEP_KIND(takewhile_resume_verdict_kind, "takewhile-step",
 
 
 /**
-   The predicate rejected: the run is over. Raising StopIteration is
-   how a step reports being finished, and leaves the source untouched.
-*/
-static KosOpResult takewhile_stop(KosTransform *t) {
-
-  Py_CLEAR(t->pending);
-  t->closed = 1;
-  PyErr_SetNone(PyExc_StopIteration);
-  return EVAL_RAISE();
-}
-
-
-/**
    FETCH: request the next source element. Always entered with a NULL
    value, either cold from the driven-source install or from the
    trampoline.
@@ -131,8 +118,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult takewhile_resume_verdict(
   if (ok < 0)
     return EVAL_RAISE();
 
+  /* The predicate rejected: the run is over, and the source is closed
+     when the takewhile holds it alone. */
   if (! ok)
-    return takewhile_stop(t);
+    TAILCALL(kos_transform_end_resume, ctx, t, NULL);
 
   {
     PyObject *element = t->pending;
@@ -188,10 +177,10 @@ static KosIterStepResult takewhile_step_body(
             return KOS_ITER_ERROR;
           }
           if (! ok) {
+            /* the run is over: the source is closed when the
+               takewhile holds it alone */
             Py_DECREF(element);
-            t->closed = 1;
-            *out = NULL;
-            return KOS_ITER_EXHAUSTED;
+            return kos_transform_end(ctx, t, pre_top, out);
           }
           *out = element;
           return KOS_ITER_VALUE;

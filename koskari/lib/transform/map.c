@@ -229,8 +229,17 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
 
   kos_transform_fetched(&t->reqs[t->idx], element);
 
-  if (! element)
-    return kos_transform_decline(ctx, t);
+  if (! element) {
+    if (! kos_transform_source_spent())
+      return kos_transform_decline(ctx, t);
+
+    /* a source ran out: the map ends, and closes the ones it holds
+       alone that have not */
+    PyErr_Clear();
+    map_row_clear(z);
+    kos_transform_spent(t, t->idx);
+    TAILCALL(kos_transform_end_resume, ctx, z, NULL);
+  }
 
   kos_transform_row_set(z->row, (Py_ssize_t) t->idx, element);
   t->idx++;
@@ -269,10 +278,11 @@ static KosIterStepResult map_step_row(
         kos_transform_row_set(row, (Py_ssize_t) i, element);
         continue;
       case KOS_IREQ_EXHAUSTED:
-        t->closed = 1;
+        /* a source ran out: the map ends, and closes the ones it
+           holds alone that have not */
         map_row_clear(z);
-        *out = NULL;
-        return KOS_ITER_EXHAUSTED;
+        kos_transform_spent(t, i);
+        return kos_transform_end(ctx, t, pre_top, out);
       case KOS_IREQ_CONTINUES:
         t->idx = i;
         return KOS_ITER_INSTALLED_VALUE;

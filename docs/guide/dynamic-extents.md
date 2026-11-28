@@ -11,6 +11,7 @@ leaving and entering the body they respond to.
 |------|----------|---------|--------|
 | [`try`](../reference/specials/compile-try.md) with `finally:` | nothing | runs the `finally:` body | local |
 | [`with`](../reference/specials/with.md) | calls `__enter__` | calls `__exit__` | local |
+| [`for-each`](../reference/specials/compile-for-each.md) over an iterator it holds alone | nothing | closes the iterator, unless it is exhausted | local |
 | [`dyn-wind`](../reference/specials/compile-dyn-wind.md) | runs the before segment | runs the after segment | dynamic |
 | [`dyn-with`](../reference/specials/dyn-with.md) | calls `__enter__` | calls `__exit__` | dynamic |
 | [`parameterize`](../reference/specials/compile-parameterize.md) | binds the parameters | restores them | dynamic |
@@ -456,7 +457,9 @@ def closed []:
 A throw enters the extents and then raises at the `yield`. A generator
 dropped at such a `yield` is closed the same way, when Python finalizes
 it: at once where no event loop is running, and by the loop's
-asynchronous-generator hook where one is. An exception from an action
+asynchronous-generator hook where one is. A generator that a `for-each`
+holds alone is not left to that: the loop closes it at the loop's own
+early exit, in both cases. An exception from an action
 run during finalization has nowhere to go and is reported as Python
 reports any exception in a finalizer.
 

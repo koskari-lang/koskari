@@ -45,12 +45,14 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -60,6 +62,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 class TestKosAccumulateSync(unittest.TestCase):
@@ -221,17 +225,28 @@ class TestKosAccumulateDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosAccumulateTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source through the base's view
+    Teardown closes a source the accumulate holds alone, and leaves
+    one held elsewhere open
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_closes_a_source_held_alone(self):
+        log = []
+        a = KosAccumulate(ClosingSource([1, 2, 3], log))
+
+        self.assertEqual(next(iter(a)), 1)
+        await a.aclose()
+
+        self.assertEqual(log, ["closed"])
+
+    async def test_close_leaves_a_source_held_elsewhere(self):
         src = ClosingSource([1, 2, 3])
         a = KosAccumulate(src)
 
         self.assertEqual(next(iter(a)), 1)
         await a.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 2)
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

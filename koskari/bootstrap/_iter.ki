@@ -19,7 +19,11 @@ Portion of koskari.builtins
 
 syntax each:
   """
-  Generator comprehension over a sequence
+  Generator comprehension over a sequence.
+
+  The loop takes the sequence from the binding that carried it in, so
+  an iterator nothing else holds is the loop's alone, and is closed
+  when the comprehension is left early.
   """
 
   syntax-rules [when: unless: when unless]:
@@ -30,21 +34,21 @@ syntax each:
       (each [binding seq] unless: condition body ...)
 
     case (each [binding seq] when: condition body):
-      ((lambda each [source] (for-each [binding source]
+      ((lambda each [source] (for-each [binding (take! source)]
          (when condition (yield body)))) seq)
 
     case (each [binding seq] when: condition body ...):
       (each [binding seq] when: condition (begin body ...))
 
     case (each [binding seq] unless: condition body):
-      ((lambda each [source] (for-each [binding source]
+      ((lambda each [source] (for-each [binding (take! source)]
          (unless condition (yield body)))) seq)
 
     case (each [binding seq] unless: condition body ...):
       (each [binding seq] unless: condition (begin body ...))
 
     case (each [binding seq] body):
-      ((lambda each [source] (for-each [binding source]
+      ((lambda each [source] (for-each [binding (take! source)]
          (yield body))) seq)
 
     case (each [binding seq] body ...):
@@ -76,7 +80,7 @@ syntax list-each:
 
     case (list-each [binding seq] when: condition body):
       let [[src seq] [col (#list)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           when condition:
             #list-append col body
         col
@@ -86,7 +90,7 @@ syntax list-each:
 
     case (list-each [binding seq] unless: condition body):
       let [[src seq] [col (#list)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           unless condition:
             #list-append col body
         col
@@ -96,7 +100,7 @@ syntax list-each:
 
     case (list-each [binding seq] body):
       let [[src seq] [col (#list)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           #list-append col body
         col
 
@@ -119,20 +123,20 @@ syntax dict-each:
   syntax-rules [when: unless: key: value: when unless]:
     case (dict-each [binding seq] key: key value: value):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           set! col[key] value
         col
 
     case (dict-each [binding seq] when: condition key: key value: value):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           when condition:
             set! col[key] value
         col
 
     case (dict-each [binding seq] unless: condition key: key value: value):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           unless condition:
             set! col[key] value
         col
@@ -145,7 +149,7 @@ syntax dict-each:
 
     case (dict-each [binding seq] when: condition body):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           when condition:
             (let-values [[k v] body] (set! col[k] v))
         col
@@ -155,7 +159,7 @@ syntax dict-each:
 
     case (dict-each [binding seq] unless: condition body):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           unless condition:
             (let-values [[k v] body] (set! col[k] v))
         col
@@ -165,7 +169,7 @@ syntax dict-each:
 
     case (dict-each [binding seq] body):
       let [[src seq] [col (#dict)]]:
-        for-each [binding src]:
+        for-each [binding (take! src)]:
           (let-values [[k v] body] (set! col[k] v))
         col
 

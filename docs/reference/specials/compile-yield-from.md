@@ -14,7 +14,14 @@ only forward an entire sequence (for example `(items data)` for
 delegate may be a sync iterator or generator, a Python async iterator or async
 generator, or a Koskari generator; a bare coroutine is refused. Each value the
 delegate produces is yielded through the current generator until the delegate
-is exhausted, and send, throw and close reach the delegate. Like
+is exhausted, and send, throw and close reach the delegate. Closing the
+delegating generator closes the delegate first, before the delegating
+generator's own `finally` runs: a Koskari generator by a `GeneratorExit`
+raised at its suspension point, a Python object through its `aclose`,
+awaited, or its `close` when it has no `aclose`. A delegate cleanup that
+awaits completes within the close, and one that raises is raised from the
+`yield-from` in place of the `GeneratorExit`. A delegating generator that is
+dropped, with nothing closing it, closes its delegate without awaiting. Like
 `compile/yield`, a `yield-from` makes the enclosing function a generator.
 Opcode behaviour is documented in
 [YIELD_FROM](../vm/opcodes/kos-op-yield-from.md).

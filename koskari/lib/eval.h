@@ -1514,6 +1514,85 @@ void kos_iter_close(PyObject *iter);
 
 
 /**
+   Whether the bound iterator req describes has a close to run: a
+   provider always, a python iterator when its type has aclose or
+   close. An unbound request has none.
+*/
+int kos_iter_closable(const KosIterRequest *req);
+
+
+/**
+   kos_iter_closable for an iterator not yet bound: a provider, or a
+   python iterator whose type has aclose or close.
+*/
+int kos_iter_closable_object(PyObject *iter);
+
+
+/**
+   Close the bound iterator req describes from a chain node's leave,
+   the node at dyn_top: the close of KosContext_CloseResume, with the
+   outcome returned into the node in place of delivered to a resume. A
+   provider takes GeneratorExit under a code-less frame installed above
+   the node, whose resume (kos_aclose_resume_kind) returns None from
+   the frame at the close's end and raises what the cleanup raised; a
+   python iterator's aclose, or its close, is called and settled.
+
+   :param handling: the exception in flight the close is made under,
+     borrowed, or NULL: the GeneratorExit a provider takes carries it
+     as its __context__, so that what the provider's cleanup raises
+     has it in its chain
+   :return: EVAL_NORMAL when the close finished in hand, nothing left
+     on the block; EVAL_REPROLOGUE or EVAL_AWAIT when it is in flight,
+     its result to land on the live block as a callee's return or an
+     awaited value does; EVAL_RAISE with the cleanup's error set when
+     it failed in hand
+*/
+KosOpResult KosContext_CloseInto(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    PyObject *handling);
+
+
+/**
+   Close the bound iterator req describes from a resume on the live
+   frame, flattened, its outcome delivered to that resume: the close a
+   form makes of an iterator it controls. A provider takes
+   GeneratorExit through its suite's throw onto the running chain,
+   under the as_is kind; a python iterator has its aclose called, or
+   its close when it has no aclose, and the result settled, under the
+   settled kind. The two kinds share one resume function and one
+   state, and differ only in whether a delivery is settled first. An
+   iterator with neither method reports RETURN with None.
+
+   The entry reports what happened as KosContext_Call does, and the
+   calling resume ends in RESULT_ENTRY. A RAISE is a close that failed
+   before anything was in flight, with no resume set: a provider busy
+   under another step, a method that could not be had. Every delivery
+   the resume takes for this close is judged by
+   kos_iter_close_outcome, which a RAISE here is not passed to.
+*/
+KosOpResult KosContext_CloseResume(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *as_is,
+    const KosResumeKind *settled,
+    void *state);
+
+
+/**
+   Judge a delivery to the resume of KosContext_CloseResume. value is
+   consumed. A provider is finished as exhausted. The close is done
+   when the delivery is a python close's result, or a NULL with
+   GeneratorExit, StopIteration or StopAsyncIteration pending, which
+   is cleared. An element from a provider is a yield under
+   GeneratorExit, a RuntimeError; any other failure stands.
+
+   :return: 0 with no error set, or -1 with the cleanup's error set
+*/
+int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value);
+
+
+/**
    Close the chain on ctx with GeneratorExit when there is no caller to
    raise into: the awaitable a mid-await chain holds is closed first,
    then the throw runs at the suspension point to an outcome. No error
@@ -1594,11 +1673,13 @@ KosOpResult koskari_eval(
    delegation in flight) takes it as its delivery: the frame's kind
    becomes the throw kind and exc is staged, unchained, so it is thrown
    into the delegate as it is and a delegate that catches it answers
-   with its next value, as CPython's yield from does. Any other frame,
-   and GeneratorExit always, gets exc raised at the yield by
-   KosContext_RaiseThrownAtYield; a GeneratorExit at a delegation is
-   offered by the raise to the same resume as a NULL, and the
-   yf_drive_* kind closes the delegate.
+   with its next value, as CPython's yield from does. A GeneratorExit
+   reaches the throw kind the same way, which closes the delegate with
+   it and then raises GeneratorExit at the yield. Any other frame gets
+   exc raised at the yield by KosContext_RaiseThrownAtYield; a
+   GeneratorExit at a delegation whose delegate is mid-step is offered
+   by that raise to the frame's resume as a NULL, and the kind closes
+   the delegate without awaiting.
 
    Callers: revive_yield, the flattened throw (agen_iter_drive), and
    the winding in of a generator's dyn-wind and dyn-with extents
@@ -1710,8 +1791,8 @@ extern PyObject *KoskariContinuationError;
 /**
    Tear the chain down to frame before tail-call frame reuse. A tail
    call from the function body's top level finds the frame already on
-   top and pays only this compare; one from inside a let, loop or
-   foreach drops those extents out of line.
+   top and pays only this compare; one from inside a let or a loop
+   drops those extents out of line.
 
    :return: 0 on success (DYN_TOP == frame), -1 with an exception set
 */

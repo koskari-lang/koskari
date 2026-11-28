@@ -145,11 +145,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_skip(
     RESULT_ENTRY(ctx, r, &islice_resume_discard_kind, s);
   }
 
-  /* The slice is spent: stop here rather than consuming the rest. */
-  if (s->stop != -1 && s->cnt >= s->stop) {
-    PyErr_SetNone(PyExc_StopIteration);
-    return EVAL_RAISE();
-  }
+  /* The slice is spent: stop here rather than consuming the rest, and
+     close the source when the slice holds it alone. */
+  if (s->stop != -1 && s->cnt >= s->stop)
+    TAILCALL(kos_transform_end_resume, ctx, s, NULL);
 
   {
     KosOpResult r = KosContext_NextResumeBound(ctx, &t->src,
@@ -228,11 +227,10 @@ static KosIterStepResult islice_step_body(
       s->cnt++;
     }
 
-    if (s->stop != -1 && s->cnt >= s->stop) {
-      t->closed = 1;
-      *out = NULL;
-      return KOS_ITER_EXHAUSTED;
-    }
+    /* the slice is spent: the source is closed when the slice holds
+       it alone */
+    if (s->stop != -1 && s->cnt >= s->stop)
+      return kos_transform_end(ctx, t, pre_top, out);
 
     {
       PyObject *element;

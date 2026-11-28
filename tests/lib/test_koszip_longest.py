@@ -45,12 +45,14 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -60,6 +62,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 class TestKosZipLongestSync(unittest.TestCase):
@@ -209,11 +213,22 @@ class TestKosZipLongestDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosZipLongestTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches every source the view still names, and a spent
-    source is released as it retires
+    Teardown closes every source the view still names that the
+    zip-longest holds alone and leaves one held elsewhere open, and a
+    spent source is released as it retires
     """
 
-    async def test_close_reaches_every_live_source(self):
+    async def test_close_closes_every_live_source_held_alone(self):
+        log = []
+        z = KosZipLongest(ClosingSource([1, 2, 3], log),
+                          ClosingSource([4, 5, 6], log))
+
+        self.assertEqual(next(iter(z)), (1, 4))
+        await z.aclose()
+
+        self.assertEqual(log, ["closed", "closed"])
+
+    async def test_close_leaves_live_sources_held_elsewhere(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([4, 5, 6])
         z = KosZipLongest(first, second)
@@ -221,10 +236,26 @@ class TestKosZipLongestTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(iter(z)), (1, 4))
         await z.aclose()
 
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 2)
+        self.assertEqual(next(second), 5)
 
-    async def test_close_after_a_source_retired(self):
+    async def test_close_after_a_source_retired_closes_one_held_alone(self):
+        log = []
+        z = KosZipLongest(ClosingSource([1]),
+                          ClosingSource([4, 5, 6], log))
+        step = iter(z)
+
+        self.assertEqual(next(step), (1, 4))
+        # the second row retires the short source
+        self.assertEqual(next(step), (None, 5))
+        await z.aclose()
+
+        self.assertEqual(log, ["closed"])
+
+    async def test_close_after_a_source_retired_leaves_one_held_elsewhere(
+            self):
         short = ClosingSource([1])
         long = ClosingSource([4, 5, 6])
         z = KosZipLongest(short, long)
@@ -235,7 +266,8 @@ class TestKosZipLongestTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(step), (None, 5))
         await z.aclose()
 
-        self.assertTrue(long.closed)
+        self.assertFalse(long.closed)
+        self.assertEqual(next(long), 6)
 
     async def test_abandoned_mid_row_collects(self):
         z = KosZipLongest(agen([1, 2, 3]), agen("ab"))

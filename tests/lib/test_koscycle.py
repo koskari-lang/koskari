@@ -44,12 +44,14 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached
+    A sync iterator recording whether its close was reached, on itself
+    and in the log it was given
     """
 
-    def __init__(self, items):
+    def __init__(self, items, log=None):
         self.it = iter(items)
         self.closed = False
+        self.log = log
 
     def __iter__(self):
         return self
@@ -59,6 +61,8 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
+        if self.log is not None:
+            self.log.append("closed")
 
 
 def take(iterable, n):
@@ -181,17 +185,29 @@ class TestKosCycleDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosCycleTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source while it is still the source
+    Teardown closes the source while it is still the source and the
+    cycle holds it alone, and leaves one held elsewhere open
     """
 
-    async def test_close_before_the_switch_reaches_the_source(self):
+    async def test_close_before_the_switch_closes_a_source_held_alone(self):
+        log = []
+        c = KosCycle(ClosingSource("ABCD", log))
+
+        self.assertEqual(next(iter(c)), 'A')
+        await c.aclose()
+
+        self.assertEqual(log, ["closed"])
+
+    async def test_close_before_the_switch_leaves_a_source_held_elsewhere(
+            self):
         src = ClosingSource("ABCD")
         c = KosCycle(src)
 
         self.assertEqual(next(iter(c)), 'A')
         await c.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 'B')
 
     async def test_close_after_the_switch(self):
         src = ClosingSource("AB")

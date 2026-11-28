@@ -230,6 +230,222 @@ void kos_close_report(
 }
 
 
+/* === The close a form makes: flattened, its outcome through a resume === */
+
+
+/* The method a python iterator is closed through: aclose when its type
+   has one, else close, else NULL. Borrowed; never an error. */
+static PyObject *iter_close_name(PyObject *iter) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+
+  if (PyType_Lookup(tp, str_aclose))
+    return str_aclose;
+  if (PyType_Lookup(tp, str_close))
+    return str_close;
+  return NULL;
+}
+
+
+int kos_iter_closable(const KosIterRequest *req) {
+
+  if (! req->iter)
+    return 0;
+  if (req->kind == KOS_IREQ_KIND_PROVIDER)
+    return 1;
+  return iter_close_name(req->iter) != NULL;
+}
+
+
+KosOpResult KosContext_CloseResume(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *as_is,
+    const KosResumeKind *settled,
+    void *state) {
+
+  PyObject *name;
+  PyObject *bound;
+  KosOpResult r;
+
+  if (req->kind == KOS_IREQ_KIND_PROVIDER) {
+    PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+
+    if (! exc)
+      return EVAL_RAISE();
+    r = KosContext_ThrowResumeBound(ctx, req, PyExc_GeneratorExit, exc,
+                                    as_is, state);
+    Py_DECREF(exc);
+    return r;
+  }
+
+  name = iter_close_name(req->iter);
+  if (! name)
+    return EVAL_RETURN(Py_NewRef(Py_None));
+
+  bound = PyObject_GetAttr(req->iter, name);
+  if (! bound)
+    return EVAL_RAISE();
+  r = KosContext_Call(ctx, bound, NULL, 0, NULL, 0, settled, state);
+  Py_DECREF(bound);
+  return r;
+}
+
+
+int kos_iter_closable_object(PyObject *iter) {
+
+  return KosIter_Check(iter) || iter_close_name(iter) != NULL;
+}
+
+
+/* The provider half of KosContext_CloseInto. */
+static KosOpResult close_into_provider(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    PyObject *handling) {
+
+  PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+  KosDynFrame *frame;
+  KosIterStepResult sr;
+  PyObject *out = NULL;
+
+  if (! exc)
+    return EVAL_RAISE();
+
+  /* the close is made while handling is in flight, as a close in a
+     finally clause is: what the cleanup raises has it in its chain */
+  if (handling)
+    PyException_SetContext(exc, Py_NewRef(handling));
+
+  /* the frame the close's outcome returns from, under the provider's
+     own frames; its resume owns a reference to the provider */
+  frame = KosResumeFrame_Install(ctx, &kos_aclose_resume_kind,
+                                 Py_NewRef(req->iter), NULL);
+  if (! frame) {
+    Py_DECREF(req->iter);
+    Py_DECREF(exc);
+    return EVAL_RAISE();
+  }
+
+  sr = req->islots->ki_throw(ctx, req->iter, PyExc_GeneratorExit, exc, &out);
+  Py_DECREF(exc);
+
+  if (sr == KOS_ITER_INSTALLED || sr == KOS_ITER_INSTALLED_VALUE)
+    return EVAL_REPROLOGUE();
+
+  /* Answered in hand: nothing is above the frame, which goes with its
+     resume taken off, so its clear does not finish a provider that had
+     no step. */
+  {
+    PyObject *typ, *val, *tb;
+
+    PyErr_Fetch(&typ, &val, &tb);
+    KosDynFrame_RESUME_KIND(frame) = NULL;
+    KosDynFrame_RESUME_STATE(frame) = NULL;
+    Py_DECREF(req->iter);
+    if (kos_dyn_pop_frame(ctx) < 0) {
+      Py_XDECREF(typ);
+      Py_XDECREF(val);
+      Py_XDECREF(tb);
+      Py_XDECREF(out);
+      return EVAL_FATAL();
+    }
+    PyErr_Restore(typ, val, tb);
+  }
+
+  switch (sr) {
+    case KOS_ITER_VALUE:
+      Py_XDECREF(out);
+      kos_iter_finish(req->iter, req->islots, 1);
+      PyErr_SetString(PyExc_RuntimeError,
+                      "async generator ignored GeneratorExit");
+      return EVAL_RAISE();
+
+    case KOS_ITER_EXHAUSTED:
+      Py_XDECREF(out);
+      return EVAL_NORMAL();
+
+    default:
+      if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
+          || PyErr_ExceptionMatches(PyExc_StopIteration)
+          || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+        PyErr_Clear();
+        return EVAL_NORMAL();
+      }
+      return EVAL_RAISE();
+  }
+}
+
+
+KosOpResult KosContext_CloseInto(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    PyObject *handling) {
+
+  PyObject *name;
+  PyObject *bound;
+  KosOpResult r;
+
+  if (! req->iter)
+    return EVAL_NORMAL();
+  if (req->kind == KOS_IREQ_KIND_PROVIDER)
+    return close_into_provider(ctx, req, handling);
+
+  name = iter_close_name(req->iter);
+  if (! name)
+    return EVAL_NORMAL();
+
+  bound = PyObject_GetAttr(req->iter, name);
+  if (! bound)
+    return EVAL_RAISE();
+  r = KosContext_Call(ctx, bound, NULL, 0, NULL, 0, NULL, NULL);
+  Py_DECREF(bound);
+
+  /* A value in hand is settled, or awaited onto the block; settled,
+     the close is done and its result is nothing's value. */
+  if (r.kind == KOS_RES_RETURN) {
+    PyObject *result;
+
+    r = KosContext_Settle(ctx, r.val, &result);
+    if (r.kind == KOS_RES_NORMAL) {
+      Py_DECREF(result);
+      return EVAL_NORMAL();
+    }
+  }
+
+  if (r.kind == KOS_RES_RAISE)
+    return EVAL_RAISE();
+
+  /* The close has not returned: suspended, or its frame is installed
+     and current. */
+  return (r.kind == KOS_RES_NORMAL) ? EVAL_REPROLOGUE() : r;
+}
+
+
+int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value) {
+
+  if (req->islots)
+    kos_iter_finish(req->iter, req->islots, 1);
+
+  if (value) {
+    Py_DECREF(value);
+    if (req->kind != KOS_IREQ_KIND_PROVIDER)
+      return 0;
+    PyErr_SetString(PyExc_RuntimeError,
+                    "async generator ignored GeneratorExit");
+    return -1;
+  }
+
+  if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
+      || PyErr_ExceptionMatches(PyExc_StopIteration)
+      || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+    PyErr_Clear();
+    return 0;
+  }
+  return -1;
+}
+
+
 /**
    Classify a produced result under ambient async: a non-awaitable, a
    type whose await suite marks it plain at an implicit site (a

@@ -31,6 +31,37 @@ finished. When there is no else body, POP_FOREACH pushes the region's result
 (None unless a `compile/continue` set one). User `compile/break` from the
 body jumps to after_pop with its value already on the parent stack.
 
+**Closing the iterator:** A loop that holds the only reference to its
+iterator closes it when the loop is left early: by `compile/break`, by
+`compile/return`, or by an exception leaving the body. The iterator is held
+alone when EXPR produced it and nothing else kept it, as a call returning a
+new generator does; one bound to a name, received as a parameter, or kept by
+the object whose `__iter__` returned it is held elsewhere, and is left open.
+A Koskari generator, `map`, `filter`, `zip` or a `koskari.itertools`
+provider is closed by a `GeneratorExit` raised at its suspension point; a
+Python object is closed through its `aclose`, awaited, or its `close` when
+it has no `aclose`; an iterator with neither has nothing to close.
+
+The close is part of the exit and runs before the code after the loop. A
+cleanup that awaits completes there. A cleanup that raises is raised from
+the exit: the break or return value is dropped, and an exception already
+leaving the body is in the new one's `__context__` chain. A cleanup that
+yields raises `RuntimeError`. A loop that runs to exhaustion closes nothing,
+and neither does a continuation transfer out of the loop.
+
+A call in return position inside the loop body is an ordinary call: the
+loop is left by the return that follows it, which closes the iterator.
+
+```koskari
+;; closed at the break: the loop holds the generator alone
+(for-each [x (make-gen)] (break))
+
+;; left open: g holds it too, and can be stepped again
+(var g (make-gen))
+(for-each [x g] (break))
+(next g)
+```
+
 **Examples:**
 
 ```koskari
