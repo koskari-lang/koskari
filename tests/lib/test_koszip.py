@@ -23,6 +23,7 @@ provider owns
 import asyncio
 import gc
 import unittest
+import weakref
 
 import pytest
 
@@ -327,6 +328,33 @@ class TestKosZipTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(second.closed)
         self.assertEqual(next(first), 1)
         self.assertEqual(next(second), 2)
+
+    async def test_iterator_close_after_exhaustion_releases_sources(self):
+        longer = ClosingSource([4, 5, 6])
+        held = weakref.ref(longer)
+        z = KosZip(ClosingSource([1]), longer)
+        step = iter(z)
+
+        self.assertEqual(list(step), [(1, 4)])
+        step.close()
+        self.assertFalse(longer.closed)
+
+        del longer
+        gc.collect()
+        self.assertIsNone(held())
+
+    async def test_aclose_after_exhaustion_releases_sources(self):
+        longer = ClosingSource([4, 5, 6])
+        held = weakref.ref(longer)
+        z = KosZip(ClosingSource([1]), longer)
+
+        self.assertEqual(list(iter(z)), [(1, 4)])
+        await z.aclose()
+        self.assertFalse(longer.closed)
+
+        del longer
+        gc.collect()
+        self.assertIsNone(held())
 
     async def test_abandoned_mid_row_collects(self):
         z = KosZip(agen([1, 2, 3]), agen("abc"))

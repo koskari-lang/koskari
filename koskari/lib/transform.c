@@ -311,16 +311,14 @@ int kos_transform_close(PyObject *self) {
 
   KosTransform *t = (KosTransform *) self;
 
-  if (t->closed)
-    return 0;
-
   /* Declined while a step is in flight; that drive's completion owns
      the state. Reached from teardown paths, so no error is raised. */
   if (t->busy)
     return 0;
 
+  /* an exhausted transform is closed already and still names its
+     sources: the release runs either way */
   t->closed = 1;
-  t->busy = KOS_TF_IDLE;
   release_sources(t);
 
   return 0;
