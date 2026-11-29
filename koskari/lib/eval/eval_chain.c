@@ -127,7 +127,8 @@ KosEvaluatorToken *KosContext_Token(const KosContext *ctx) {
            EVAL_REPROLOGUE when a leave or enter installed a frame;
            the yield's own answer, EVAL_RESUME or the terminal
            EVAL_YIELD, when the goal was a generator's yield leaving
-           its winders and the last is left;
+           its winders and the last is left, a yield with no generator
+           or no consumer raising through the ingress instead;
            EVAL_AWAIT / EVAL_RAISE / EVAL_FATAL otherwise
 */
 static KosOpResult kos_eval_drain_goal(KosContext *ctx) {

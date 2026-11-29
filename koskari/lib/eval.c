@@ -1868,15 +1868,6 @@ KOS_PRESERVE_NONE KosOpResult kos_yield_deliver(
   KOS_TRACE_POST_OP_WRAP(event_yield, r = eval_event_yield(ctx, gen, val));
   if (likely(r.kind == KOS_RES_RESUME))
     TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
-  if (unlikely(r.kind == KOS_RES_YIELD && flattened)) {
-    /* The freeze found no consumer for a generator that had one:
-       never leave the evaluator with a terminal YIELD for it. */
-    Py_DECREF(r.val);
-    ctx->terminal = 0;
-    PyErr_SetString(PyExc_SystemError,
-                    "flattened generator yield found no consumer");
-    RESULT_RAISE();
-  }
   if (r.kind == KOS_RES_REPROLOGUE)
     TAILCALL(kos_eval_prologue, ctx, NULL, NULL);
   /* a winder's leave installed a frame that can be threaded into */
@@ -2605,12 +2596,28 @@ static KosOpResult eval_phase_transfer(KosContext *ctx) {
    for-each step, a next request, a yield-from over a provider), else
    nobody, and the yield leaves the evaluator. Never a search outward:
    a frame waiting on its own step sits between the producer and any
-   enclosing region. val is consumed.
+   enclosing region. flattened is whether the generator ran on a
+   consumer's chain, read from its GEN before the freeze took the GEN
+   off that chain: such a generator's yield never leaves the evaluator,
+   and one that finds no resume answers a raw RAISE with a SystemError
+   set. val is consumed.
 */
-KOS_OP_INLINE KosOpResult eval_yield_present(KosContext *ctx, PyObject *val) {
+KOS_OP_INLINE KosOpResult eval_yield_present(
+    KosContext *ctx,
+    PyObject *val,
+    const int flattened) {
 
   if (iter_frame_has_resume(ctx))
     return iter_deliver_to_resume(ctx, val, 0);
+
+  if (unlikely(flattened)) {
+    /* The freeze found no consumer for a generator that had one:
+       never leave the evaluator with a terminal YIELD for it. */
+    Py_DECREF(val);
+    PyErr_SetString(PyExc_SystemError,
+                    "flattened generator yield found no consumer");
+    return EVAL_RAISE();
+  }
 
   /* Only a yield that stops the evaluator leaves the context not
      running; a delivered yield keeps threading, and the context stays
@@ -2627,19 +2634,22 @@ KOS_OP_INLINE KosOpResult eval_yield_present(KosContext *ctx, PyObject *val) {
    span, which lists and takes out nothing more, and present the value.
    Reached from the yield itself when no leave ran a frame, and through
    eval_goal_yielded when the goal's last leave is done. Answers
-   RESUME, the terminal YIELD, or FATAL when the span could not rest;
-   never RAISE, AWAIT or REPROLOGUE. val is consumed.
+   RESUME, the terminal YIELD, FATAL when the span could not rest, or
+   a raw RAISE when a flattened generator's yield found no consumer;
+   never AWAIT or REPROLOGUE. val is consumed.
 */
 static KOS_NOINLINE KosOpResult eval_yield_wound(
     KosContext *ctx,
     KosDynGen *gen,
     PyObject *val) {
 
+  const int flattened = KosDynGen_IS_FLATTENED(gen);
+
   if (kos_dyn_gen_freeze_wound(ctx, gen) < 0) {
     Py_DECREF(val);
     return EVAL_FATAL();
   }
-  return eval_yield_present(ctx, val);
+  return eval_yield_present(ctx, val, flattened);
 }
 
 
@@ -2648,8 +2658,9 @@ static KOS_NOINLINE KosOpResult eval_yield_wound(
    last winder after the yield's own pass (kos_eval_drain_goal,
    kos_eval_goal_thread): the running frame's GEN rests the span and
    the value is presented (eval_yield_wound). With no GEN the answer is
-   a raw RAISE with the lookup's error set, which the caller routes as
-   it routes its other raises. val is consumed.
+   a raw RAISE with the lookup's error set, and so is a flattened
+   generator's yield that found no consumer; the caller routes either
+   as it routes its other raises. val is consumed.
 */
 static KosOpResult eval_goal_yielded(KosContext *ctx, PyObject *val) {
 
@@ -2691,7 +2702,7 @@ static KOS_NOINLINE KosOpResult eval_yield_unfrozen(
 
     r = kos_xfer_goal_run_kept(ctx, goal);
     if (r.kind == KOS_RES_YIELD)
-      return eval_yield_wound(ctx, gen, r.val);
+      r = eval_yield_wound(ctx, gen, r.val);
     return kos_eval_walk_outcome(ctx, r);
   }
 
@@ -2726,12 +2737,22 @@ static KosOpResult eval_event_yield(
   SAYF("[eval] post_opcode KOS_RES_YIELD -> freeze gen=%p dyn_top=%p\n",
        (void *) gen, (void *) KosContext_DYN_TOP(ctx));
   {
+    /* read before the freeze, which takes the GEN off its consumer */
+    const int flattened = KosDynGen_IS_FLATTENED(gen);
     int frozen = kos_dyn_gen_freeze(ctx, gen);
+    KosOpResult r;
 
     if (unlikely(frozen != 0))
       return eval_yield_unfrozen(ctx, val, frozen);
+
+    /* a flattened yield that found no consumer raises at the frame
+       the freeze surfaced, through the ingress as every answer from
+       here is */
+    r = eval_yield_present(ctx, val, flattened);
+    if (unlikely(r.kind == KOS_RES_RAISE))
+      return kos_eval_walk_outcome(ctx, r);
+    return r;
   }
-  return eval_yield_present(ctx, val);
 }
 
 
