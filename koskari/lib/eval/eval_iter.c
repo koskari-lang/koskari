@@ -74,66 +74,30 @@ static void iter_close_report(PyObject *iter) {
 
 
 /**
-   Close an acquired iterator, best-effort and exception-fenced: a
-   provider through its suite's ki_close, a sync iterator through
-   close(), an async iterator through aclose() with its awaitable
-   demand-driven -- an immediate completion honors the cleanup, a
-   genuine suspension takes the cannot-honor fallback of closing the
-   in-flight iterator. A missing close method is ignored; an error the
-   close raises is reported as unraisable. Any pending exception is
-   preserved.
+   Close what cannot be awaited, best-effort and exception-fenced: a
+   provider through its suite's ki_close, anything else through its
+   close() when it has one -- a sync iterator or generator, and a
+   pending await, a native coroutine included. A missing close method
+   is ignored; an error the close raises is reported as unraisable.
+   Any pending exception is preserved. An async iterator's aclose is
+   not this function's: a close that can be awaited is made by the
+   delegation that holds the iterator.
 */
 void kos_iter_close(PyObject *iter) {
 
   PyObject *ftyp, *fval, *ftb;
+  KosIterSlots *islots;
 
   if (! iter)
     return;
 
   PyErr_Fetch(&ftyp, &fval, &ftb);
 
-  {
-    KosIterSlots *islots;
-
-    if (KosIter_CheckSlots(iter, &islots)) {
-      (void) islots->ki_close(iter);
-      iter_close_report(iter);
-
-    } else if (Py_TYPE(iter)->tp_iternext) {
-      (void) kos_iter_close_or_raise(iter);
-      iter_close_report(iter);
-
-    } else {
-      /* Look the method up apart from calling it, so only a missing
-         aclose is ignored and an AttributeError its body raises is
-         reported like any other error. */
-      PyObject *meth = PyObject_GetAttrString(iter, "aclose");
-      PyObject *aw = NULL;
-
-      if (meth) {
-        aw = PyObject_CallNoArgs(meth);
-        Py_DECREF(meth);
-      } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-        PyErr_Clear();
-      }
-
-      if (aw) {
-        PyObject *it = kos_get_awaitable(aw);
-        Py_DECREF(aw);
-        if (it) {
-          PyObject *step = NULL;
-          if (kos_iter_send(it, Py_None, &step) == PYGEN_NEXT) {
-            /* Suspend attempt during close; cannot honor further --
-               close the iterator so its GeneratorExit cleanup runs. */
-            (void) kos_iter_close_or_raise(it);
-          }
-          Py_XDECREF(step);
-          Py_DECREF(it);
-        }
-      }
-      iter_close_report(iter);
-    }
-  }
+  if (KosIter_CheckSlots(iter, &islots))
+    (void) islots->ki_close(iter);
+  else
+    (void) kos_iter_close_or_raise(iter);
+  iter_close_report(iter);
 
   PyErr_Restore(ftyp, fval, ftb);
 }
