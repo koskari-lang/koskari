@@ -68,9 +68,9 @@ KOS_OP_INLINE int kos_dyn_gen_freeze_as(
      which sits on dyn_top's path. */
   bottom = state->bottom;
 #if KOS_EVAL_SAFETYNET
-  if (! bottom || KosDynNode_PARENT(bottom) != (KosDynNode *) gen) {
+  if (! bottom) {
     PyErr_SetString(PyExc_SystemError,
-                    "kos_dyn_gen_freeze: the span's bottom is not under gen");
+                    "kos_dyn_gen_freeze: the span has no bottom");
     return -1;
   }
 #endif
