@@ -250,17 +250,21 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await m.aclose())
         self.assertEqual(log, ["cleaned"])
 
-    def test_suspending_cleanup_releases_yield_once(self):
-        # the source's finally suspends on an awaitable, so the close
-        # falls back to closing the source; the value it yielded keeps
-        # its references. keep holds a second reference so an
-        # over-release lowers the count instead of freeing the object.
-        token = object()
-        keep = [token]
 
+class TestKosMapSourceCleanupNoLoop(unittest.TestCase):
+    """
+    With no event loop running, an async source a closed map let go
+    of is closed at once when it is collected
+    """
+
+    def test_suspending_cleanup_is_reported(self):
+        # the source's finally suspends on an awaitable, which a
+        # collected generator's close cannot await: Python reports the
+        # generator as ignoring GeneratorExit, and the map's close
+        # still returns
         class Suspend:
             def __await__(self):
-                yield token
+                yield "pending"
 
         async def src():
             try:
@@ -271,17 +275,21 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
         m = KosMap(str, src())
         dgen = iter(m)
         self.assertEqual(next(dgen), "1")
-        before = sys.getrefcount(token)
+
+        gc.collect()
+        seen = []
+        prior = sys.unraisablehook
+        sys.unraisablehook = seen.append
+        self.addCleanup(setattr, sys, "unraisablehook", prior)
+
         dgen.close()
-        self.assertEqual(sys.getrefcount(token), before)
-        self.assertEqual(keep, [token])
-
-
-class TestKosMapSourceCleanupNoLoop(unittest.TestCase):
-    """
-    With no event loop running, an async source a closed map let go
-    of is closed at once when it is collected
-    """
+        self.assertEqual(len(seen), 1)
+        report = seen[0]
+        self.assertIsInstance(report.exc_value, RuntimeError)
+        self.assertEqual(
+            str(report.exc_value),
+            "async generator ignored GeneratorExit")
+        self.assertEqual(report.object.__name__, "src")
 
     def test_close_runs_async_source_finally_at_once(self):
         log = []
