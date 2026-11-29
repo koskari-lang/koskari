@@ -109,16 +109,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult compress_resume_deliver(
 
   kos_transform_fetched(&t->reqs[t->idx], element);
 
-  if (! element) {
-    if (! kos_transform_source_spent())
-      return kos_transform_decline(ctx, t);
-
-    /* a source ran out: the compress ends, and closes the other when
-       it holds it alone */
-    PyErr_Clear();
-    kos_transform_spent(t, t->idx);
-    TAILCALL(kos_transform_end_resume, ctx, c, NULL);
-  }
+  if (! element)
+    return kos_transform_decline(ctx, t);
 
   if (t->idx == COMPRESS_DATA) {
     t->pending = element;  /* steals */
@@ -171,21 +163,8 @@ static KosIterStepResult compress_step_body(
       PyObject *selector;
       int ok;
 
-      switch (kos_transform_next_or_defer(
-          ctx, t, &t->reqs[COMPRESS_DATA], &compress_resume_fetch_kind,
-          &data)) {
-        case KOS_IREQ_DELIVERED:
-          break;
-        case KOS_IREQ_EXHAUSTED:
-          /* the data ran out: the compress ends, and closes the
-             selectors when it holds them alone */
-          kos_transform_spent(t, COMPRESS_DATA);
-          return kos_transform_end(ctx, t, pre_top, out);
-        case KOS_IREQ_CONTINUES:
-          return KOS_ITER_INSTALLED_VALUE;
-        default:
-          return kos_transform_step_abort(ctx, t, pre_top);
-      }
+      KOS_TRANSFORM_FETCH(ctx, t, &t->reqs[COMPRESS_DATA],
+                          &compress_resume_fetch_kind, pre_top, out, data);
 
       switch (kos_transform_next_or_defer(
           ctx, t, &t->reqs[COMPRESS_SELECTOR], &compress_resume_fetch_kind,
@@ -193,11 +172,10 @@ static KosIterStepResult compress_step_body(
         case KOS_IREQ_DELIVERED:
           break;
         case KOS_IREQ_EXHAUSTED:
-          /* the selectors ran out: the compress ends, and closes the
-             data source when it holds it alone */
           Py_DECREF(data);
-          kos_transform_spent(t, COMPRESS_SELECTOR);
-          return kos_transform_end(ctx, t, pre_top, out);
+          t->closed = 1;
+          *out = NULL;
+          return KOS_ITER_EXHAUSTED;
         case KOS_IREQ_CONTINUES:
           t->pending = data;  /* steals; held for the selector */
           t->idx = COMPRESS_SELECTOR;

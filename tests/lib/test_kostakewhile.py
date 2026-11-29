@@ -44,14 +44,12 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached, on itself
-    and in the log it was given
+    A sync iterator recording whether its close was reached
     """
 
-    def __init__(self, items, log=None):
+    def __init__(self, items):
         self.it = iter(items)
         self.closed = False
-        self.log = log
 
     def __iter__(self):
         return self
@@ -61,8 +59,6 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
-        if self.log is not None:
-            self.log.append("closed")
 
 
 class TestKosTakeWhileSync(unittest.TestCase):
@@ -186,21 +182,11 @@ class TestKosTakeWhileDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosTakeWhileTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    A close, and a run ended by a rejection, close a source the
-    takewhile holds alone and leave one held elsewhere open
+    A close, and a run ended by a rejection, leave the source open, as
+    Python's takewhile does
     """
 
-    async def test_close_before_the_run_ends_closes_a_source_held_alone(self):
-        log = []
-        t = KosTakeWhile(lambda x: x < 3, ClosingSource([1, 2, 3, 4], log))
-
-        self.assertEqual(next(iter(t)), 1)
-        await t.aclose()
-
-        self.assertEqual(log, ["closed"])
-
-    async def test_close_before_the_run_ends_leaves_a_source_held_elsewhere(
-            self):
+    async def test_close_before_the_run_ends_leaves_the_source_open(self):
         src = ClosingSource([1, 2, 3, 4])
         t = KosTakeWhile(lambda x: x < 3, src)
 

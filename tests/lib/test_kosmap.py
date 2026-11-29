@@ -168,8 +168,11 @@ class TestKosMapSourceErrors(unittest.IsolatedAsyncioTestCase):
 
 class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
     """
-    Closing a map runs its source's cleanup: aclose for async sources,
-    close for sync generators, in both the async and demand surfaces
+    Closing a map closes no source, as Python's map closes none: it
+    lets go of its source. A source nothing else holds is collected,
+    and its cleanup runs as a dropped iterator's does: a sync
+    generator's at once, an async generator's on a later turn of the
+    running loop
     """
 
     def make_async_source(self, log):
@@ -181,11 +184,21 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
                 log.append("cleaned")
         return src()
 
-    async def test_aclose_runs_async_source_finally(self):
+    async def turn_until(self, log, turns=10):
+        # the loop schedules the collected source's aclose as a task,
+        # whose first step runs the finally
+        for _ in range(turns):
+            if log:
+                return
+            await asyncio.sleep(0)
+
+    async def test_aclose_releases_async_source_to_the_loop(self):
         log = []
         m = KosMap(str, self.make_async_source(log))
         self.assertEqual(await m.__anext__(), "1")
         self.assertIsNone(await m.aclose())
+        self.assertEqual(log, [])
+        await self.turn_until(log)
         self.assertEqual(log, ["cleaned"])
 
     async def test_aclose_idempotent(self):
@@ -194,16 +207,32 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await m.__anext__(), "1")
         self.assertIsNone(await m.aclose())
         self.assertIsNone(await m.aclose())
+        self.assertEqual(log, [])
+        await self.turn_until(log)
         self.assertEqual(log, ["cleaned"])
         with self.assertRaises(StopAsyncIteration):
             await m.__anext__()
 
-    async def test_sync_close_runs_async_source_finally(self):
+    async def test_sync_close_releases_async_source_to_the_loop(self):
         log = []
         m = KosMap(str, self.make_async_source(log))
         self.assertEqual(await m.__anext__(), "1")
         dgen = iter(m)
         dgen.close()
+        self.assertEqual(log, [])
+        await self.turn_until(log)
+        self.assertEqual(log, ["cleaned"])
+
+    async def test_aclose_leaves_held_async_source_open(self):
+        log = []
+        src = self.make_async_source(log)
+        m = KosMap(str, src)
+        self.assertEqual(await m.__anext__(), "1")
+        self.assertIsNone(await m.aclose())
+        await self.turn_until(log)
+        self.assertEqual(log, [])
+        self.assertEqual(await src.__anext__(), 2)
+        await src.aclose()
         self.assertEqual(log, ["cleaned"])
 
     async def test_close_runs_sync_generator_close(self):
@@ -246,6 +275,29 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
         dgen.close()
         self.assertEqual(sys.getrefcount(token), before)
         self.assertEqual(keep, [token])
+
+
+class TestKosMapSourceCleanupNoLoop(unittest.TestCase):
+    """
+    With no event loop running, an async source a closed map let go
+    of is closed at once when it is collected
+    """
+
+    def test_close_runs_async_source_finally_at_once(self):
+        log = []
+
+        async def src():
+            try:
+                yield 1
+                yield 2
+            finally:
+                log.append("cleaned")
+
+        m = KosMap(str, src())
+        dgen = iter(m)
+        self.assertEqual(next(dgen), "1")
+        dgen.close()
+        self.assertEqual(log, ["cleaned"])
 
 
 class TestKosMapAbandonedMidAwait(unittest.IsolatedAsyncioTestCase):

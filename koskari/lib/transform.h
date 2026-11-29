@@ -494,14 +494,11 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
 
 /* The suite functions other than ki_step, shared by every provider.
 
-   A transform closes only a source it holds alone, tested as it
-   closes; a source something else holds is left as it is and released
-   with the transform. kos_transform_throw given GeneratorExit closes
-   those sources flattened, on a staged frame that ends by raising
-   GeneratorExit, and reports the close installed; with none to close
-   it answers KOS_ITER_EXHAUSTED, a finished close. Any other throw is
-   raised back. kos_transform_close closes the same sources
-   synchronously, for a caller with no Koskari frame. */
+   A closed transform closes no source itself, as Python's map and zip
+   close none: kos_transform_close, and kos_transform_throw given
+   GeneratorExit, mark it closed and let go of its sources. A source
+   nothing else holds is then collected as any dropped iterator is; one
+   held elsewhere stays open. */
 KosIterStepResult kos_transform_throw(
     KosContext *ctx,
     PyObject *self,

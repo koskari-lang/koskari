@@ -79,7 +79,6 @@
 static PyObject *str_aclose = NULL;
 static PyObject *str_asend = NULL;
 static PyObject *str_athrow = NULL;
-static PyObject *str_close = NULL;
 static PyObject *str_enter = NULL;
 static PyObject *str_exit = NULL;
 static PyObject *str_aenter = NULL;
@@ -4097,7 +4096,6 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_asend, "asend");
   STR_CONST(str_asyncio_future_blocking, "_asyncio_future_blocking");
   STR_CONST(str_athrow, "athrow");
-  STR_CONST(str_close, "close");
   STR_CONST(str_continuation, "continuation");
   STR_CONST(str_enter, "__enter__");
   STR_CONST(str_exit, "__exit__");
@@ -4173,7 +4171,6 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_asend);
   Py_CLEAR(str_asyncio_future_blocking);
   Py_CLEAR(str_athrow);
-  Py_CLEAR(str_close);
   Py_CLEAR(str_continuation);
   Py_CLEAR(str_enter);
   Py_CLEAR(str_exit);

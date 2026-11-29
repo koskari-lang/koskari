@@ -10,44 +10,42 @@ Line numbers are as of commit `e43dc7f6`.
 
 ## Status
 
-All four pieces implemented on 2026-11-28, uncommitted. The user
-documentation pages are updated. Not done: corpus records, the
-`design/TODO.md` stub, `make test-pyversions`.
+Withdrawn except for piece 2, on 2026-11-28. All four pieces were
+built in commit `dbc1c3c7`. Pieces 1, 3 and 4 were then taken out by
+forward edits, because CPython does none of them: its `for` and `async
+for` never close their iterator, and its `map`, `zip`, `islice` and
+`takewhile` never close a source. The sections below for those pieces
+are a record of what was built and removed, not a work order.
 
-Three existing tests are red and await a ruling, since none is in the
-design's "Existing tests" table:
+What the tree holds after the removal:
 
-- `tests/lib/test_kosmap.py::TestKosMapSourceCleanup::test_suspending_cleanup_releases_yield_once`:
-  the sync view's `close()` throws `GeneratorExit` under demand
-  (`pyiter_close`, `iterate.c:1543-1590`), so the flattened close of a
-  source whose cleanup awaits raises `KoskariSyncViolation` where it
-  returned quietly.
+- Piece 2, `yield-from`: `GeneratorExit` at a waiting delegation
+  routes through the throw kinds (`eval/eval_chain.c`), one closing
+  resume function under three kinds closes the delegate
+  (`opcode/YIELD_FROM.c`), and `kos_iter_close_outcome`
+  (`eval/eval_iter.c`) judges the delivery.
+- `for-each`, the comprehensions, FOREACH's tail-call discardability
+  and the ABI minor (29) are as they were before this work.
+- A closed transform closes no source. `kos_transform_close` and
+  `kos_transform_throw` given `GeneratorExit` release the sources
+  (`release_sources`, `transform.c`); before this work they closed
+  every source. `KosChain` keeps a two-slot view of its source and
+  series so the base's release covers both.
+
+Red tests awaiting a ruling:
+
 - `tests/reproducers/test_yield_from_delegate_close_error.py`, both
   tests: a delegate's close error is raised from the delegating
-  generator's `aclose` where the tests expect one unraisable report.
+  generator's `aclose`, or lands in the `aclose` task the loop
+  schedules, where the tests expect one unraisable report.
+- `tests/lib/test_kosmap.py::TestKosMapSourceCleanup`, three tests,
+  and `tests/lib/test_kosfilter.py::TestKosFilterSourceCleanup`, two:
+  each closes a map or filter over an async source nothing else holds
+  and asserts the source's `finally` has run at once. The source is
+  now released and closed by the loop's scheduled `aclose`, a turn of
+  the loop later.
 
-Where the implementation differs from the steps below:
-
-- yield-from has one closing resume function under three kinds (one
-  per delegate clear), not a separate emit and await function.
-- `KosChain` keeps `kos_transform_throw`: its source and series are a
-  two-slot view (`srcs[2]`), which the base's close walks.
-- A transform releases the source whose end ended it
-  (`kos_transform_spent`), so its own end does not close that source
-  again.
-- A for-each closing a provider under an exception in flight throws a
-  `GeneratorExit` whose `__context__` is that exception. A cleanup
-  error then chains as error, `GeneratorExit`, body exception;
-  `kos_exc_supersede_chain` keeps an existing `__context__`, so the
-  body exception would otherwise be lost.
-- The return-site in-flight test (finding 2 and 3's remedy) is not
-  made. The counters showed no regression on async_generators,
-  list_each, yieldfrom, starmap and call_kw; none of those kernels is
-  known to run an owning loop, so the paths in findings 2 and 3 are
-  unmeasured.
-- `tests/lib/test_asyncgen_context.py:155-156` is unchanged: its
-  generator is held by a local and a parameter, so the comment is
-  still true.
+Not run: `make test` as the phased target, `make test-pyversions`.
 
 ## Where the code differs from the design
 

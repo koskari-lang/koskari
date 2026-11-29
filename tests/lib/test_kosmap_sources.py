@@ -61,14 +61,12 @@ class Recording:
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached, on itself
-    and in the log it was given
+    A sync iterator recording whether its close was reached
     """
 
-    def __init__(self, items, log=None):
+    def __init__(self, items):
         self.it = iter(items)
         self.closed = False
-        self.log = log
 
     def __iter__(self):
         return self
@@ -78,8 +76,6 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
-        if self.log is not None:
-            self.log.append("closed")
 
 
 def add(a, b):
@@ -386,19 +382,11 @@ class TestKosMapSourcesDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosMapSourcesClose(unittest.IsolatedAsyncioTestCase):
     """
-    Closing the map closes every source it holds alone, and leaves one
-    held elsewhere open
+    A closed map lets go of every source without closing one, as
+    Python's map does
     """
 
-    async def test_aclose_closes_every_source_held_alone(self):
-        log = []
-        m = KosMap(add, ClosingSource([1, 2, 3], log),
-                   ClosingSource([10, 20, 30], log))
-        self.assertEqual(await m.__anext__(), 11)
-        await m.aclose()
-        self.assertEqual(log, ["closed", "closed"])
-
-    async def test_aclose_leaves_sources_held_elsewhere(self):
+    async def test_aclose_leaves_every_source_open(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([10, 20, 30])
         m = KosMap(add, first, second)

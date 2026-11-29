@@ -53,14 +53,12 @@ def expected(total, n):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached, on itself
-    and in the log it was given
+    A sync iterator recording whether its close was reached
     """
 
-    def __init__(self, items, log=None):
+    def __init__(self, items):
         self.it = iter(items)
         self.closed = False
-        self.log = log
 
     def __iter__(self):
         return self
@@ -70,8 +68,6 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
-        if self.log is not None:
-            self.log.append("closed")
 
 
 class TestKosBatchedSync(unittest.TestCase):
@@ -196,20 +192,11 @@ class TestKosBatchedDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosBatchedTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown closes a source the batched holds alone, and leaves one
-    held elsewhere open
+    A closed batched lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_closes_a_source_held_alone(self):
-        log = []
-        b = KosBatched(ClosingSource(range(10), log), 3)
-
-        self.assertEqual(next(iter(b)), (0, 1, 2))
-        await b.aclose()
-
-        self.assertEqual(log, ["closed"])
-
-    async def test_close_leaves_a_source_held_elsewhere(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource(range(10))
         b = KosBatched(src, 3)
 

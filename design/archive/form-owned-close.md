@@ -7,11 +7,29 @@ runs in the running evaluator, flattened, as part of the form's own
 exit: an `await` in the iterator's cleanup is an ordinary await, and an
 error from the cleanup raises to the code around the form.
 
-Status: implemented and archived (2026-11-28), in commit `dbc1c3c7`.
-All four pieces are in. The text was not revised to match what was
-built: where the two differ, the code governs, and
+Status: archived (2026-11-28), withdrawn except for `yield-from`. All
+four pieces were built in commit `dbc1c3c7`, and three were then taken
+out, because CPython does none of them: its `for` and `async for`
+never close their iterator, and its `map`, `zip`, `islice` and
+`takewhile` never close a source. The rulings below for `for-each`,
+the transforms and the comprehensions are reversed.
+
+What stands:
+
+- `yield-from` closes its delegate as part of the delegating
+  generator's close, awaiting the close where the delegate has one
+  that awaits. A sync delegate was already closed at once; the async
+  delegate now is too.
+- A `for-each` and a comprehension leave a dropped iterator to
+  garbage collection, as before this note.
+- A closed transform closes no source. It lets go of its sources, and
+  one nothing else holds is collected by the ordinary route, which
+  under a running loop is the scheduled `aclose`.
+
+The text was not revised: where it and the code differ, the code
+governs.
 [form-owned-close-plan.md](../interpreter/form-owned-close-plan.md)
-lists the differences and what is still open.
+records what was built and what remains.
 
 Line numbers are as of commit `e43dc7f6`.
 
@@ -613,4 +631,4 @@ Settled by the user on 2026-11-28. They are not open questions.
 
 ## Status
 
-Implemented; see the status line at the top.
+Withdrawn except for `yield-from`; see the status line at the top.

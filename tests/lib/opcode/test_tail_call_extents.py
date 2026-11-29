@@ -15,9 +15,9 @@
 tests.lib.opcode.test_tail_call_extents
 
 Tail-call frame reuse against open extent nodes: discardable extents
-(NS, LOOP) uninstall at the handoff, and any other open node kind
-refuses the tail call loudly instead of discarding an extent whose
-uninstall behavior must run
+(NS, LOOP, FOREACH) uninstall at the handoff, and any other open node
+kind refuses the tail call loudly instead of discarding an extent
+whose uninstall behavior must run
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -26,6 +26,7 @@ uninstall behavior must run
 
 import pytest
 
+from tests import make_callable
 from tests.lib.opcode import CevalTest, build_expr
 
 
@@ -37,24 +38,28 @@ class TestTailCallExtents(CevalTest):
     Tail calls interacting with dynamic extent nodes
     """
 
-    async def test_tail_call_through_foreach_extent_refuses(self):
+    async def test_tail_call_through_foreach_extent_drops_and_calls(self):
         """
-        A tail call under an open FOREACH extent would discard a node
-        that closes an iterator its loop holds alone; the stream is
-        refused when the Code is built, before it can execute
+        A tail call under an open FOREACH extent drops the node at the
+        handoff and completes with the callee's value
         """
 
-        with self.assertRaises(ValueError) as ctx:
-            build_expr([
-                ["CONST", (1, 2)],
-                ["PUSH_FOREACH", 0],
-                ["VAR", "fn"],
-                ["TAIL_CALL", 0],
-                ["POP_FOREACH", 0],
-                ["RETURN", 1],
-            ], values={"fn": None})
-        self.assertIn("non-discardable", str(ctx.exception))
-        self.assertIn("PUSH_FOREACH", str(ctx.exception))
+        inner_code, inner_ns = build_expr([
+            ["CONST", 42],
+            ["RETURN", 1],
+        ], name="inner")
+        inner = make_callable(inner_code, inner_ns)
+
+        code, ns = build_expr([
+            ["CONST", (1, 2)],
+            ["PUSH_FOREACH", 0],
+            ["VAR", "fn"],
+            ["TAIL_CALL", 0],
+            ["POP_FOREACH", 0],
+            ["RETURN", 1],
+        ], values={"fn": inner})
+        result = await make_callable(code, ns)()
+        self.assertEqual(result, 42)
 
 
     async def test_tail_call_through_cc_extent_refuses(self):

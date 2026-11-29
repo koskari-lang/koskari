@@ -44,14 +44,12 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached, on itself
-    and in the log it was given
+    A sync iterator recording whether its close was reached
     """
 
-    def __init__(self, items, log=None):
+    def __init__(self, items):
         self.it = iter(items)
         self.closed = False
-        self.log = log
 
     def __iter__(self):
         return self
@@ -61,8 +59,6 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
-        if self.log is not None:
-            self.log.append("closed")
 
 
 class TestKosCompressSync(unittest.TestCase):
@@ -186,21 +182,11 @@ class TestKosCompressDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosCompressTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown closes the sources the compress holds alone, and leaves
-    one held elsewhere open
+    A closed compress lets go of both sources without closing them, as
+    Python's does
     """
 
-    async def test_close_closes_both_sources_held_alone(self):
-        log = []
-        c = KosCompress(ClosingSource("ABCD", log),
-                        ClosingSource([1, 1, 1, 1], log))
-
-        self.assertEqual(next(iter(c)), 'A')
-        await c.aclose()
-
-        self.assertEqual(log, ["closed", "closed"])
-
-    async def test_close_leaves_sources_held_elsewhere(self):
+    async def test_close_leaves_both_sources_open(self):
         data = ClosingSource("ABCD")
         selectors = ClosingSource([1, 1, 1, 1])
         c = KosCompress(data, selectors)

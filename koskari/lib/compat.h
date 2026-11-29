@@ -382,22 +382,6 @@ PyObject *koskari_StopAsyncIteration_FromValue(PyObject *payload);
 #define PyType_Lookup _PyType_Lookup
 
 
-/**
-   Whether the reference the caller holds is the only one to o. On the
-   free-threaded build that is one local reference owned by this thread
-   and no shared ones.
-*/
-static inline int kos_object_unique(PyObject *o) {
-#ifdef Py_GIL_DISABLED
-  return _Py_IsOwnedByCurrentThread(o)
-      && o->ob_ref_local == 1
-      && _Py_atomic_load_ssize_relaxed(&o->ob_ref_shared) == 0;
-#else
-  return Py_REFCNT(o) == 1;
-#endif
-}
-
-
 /* === compat unit lifecycle === */
 
 int koskari_compat_init(const PyObject *mod);

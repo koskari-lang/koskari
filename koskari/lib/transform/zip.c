@@ -164,17 +164,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_deliver(
   kos_transform_fetched(&t->reqs[t->idx], element);
 
   if (! element) {
-    if (! kos_transform_source_spent())
+    if (! ((KosZip *) z)->strict || ! kos_transform_source_spent())
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();
-    if (! ((KosZip *) z)->strict) {
-      /* a source ran out: the zip ends, and closes the ones it
-         holds alone that have not */
-      kos_transform_spent(t, t->idx);
-      TAILCALL(kos_transform_end_resume, ctx, z, NULL);
-    }
-
     if (t->idx) {
       zip_strict_short(t->idx);
       return kos_transform_decline(ctx, t);
@@ -353,10 +346,9 @@ static KosIterStepResult zip_step_body(
             }
             return zip_strict_tail(ctx, t, out, pre_top);
           }
-          /* a source ran out: the zip ends, and closes the ones it
-             holds alone that have not */
-          kos_transform_spent(t, i);
-          return kos_transform_end(ctx, t, pre_top, out);
+          t->closed = 1;
+          *out = NULL;
+          return KOS_ITER_EXHAUSTED;
         case KOS_IREQ_CONTINUES:
           t->idx = i;
           t->pending = row;  /* steals */

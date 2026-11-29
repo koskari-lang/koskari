@@ -25,10 +25,8 @@
 
 
 /**
-   FOREACH region: break and continue PCs, the loop result, the
-   iteration request (iterator, its slots, its kind), and the extent
-   of the iterator's close, idle and not entered: a loop that holds
-   its iterator alone is given the close by kos_dyn_push_foreach.
+   FOREACH region: break and continue PCs, the loop result, and the
+   iteration request (iterator, its slots, its kind).
 */
 KosDynForeach *kos_dynforeach_new(
     KosDynNode *parent,
@@ -48,53 +46,18 @@ KosDynForeach *kos_dynforeach_new(
   KosDynForeach_REQ(node)->islots = NULL;
   KosDynForeach_REQ(node)->send = NULL;
   KosDynForeach_REQ(node)->kind = KOS_IREQ_KIND_NONE;
-  KosDynForeach_PHASE(node) = KOS_EXTENT_IDLE;
-  KosDynForeach_ENTERED(node) = 0;
-  KosDynForeach_OB(node)->kind = KOS_OB_NONE;
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
 
 
 /**
-   Whether a for-each can be part of a continuation's template. A node
-   whose close is in flight cannot, nor can what was stored for its
-   completion. Returns 0, or -1 with the refusal set.
-*/
-static int kos_dynforeach_capturable(KosDynForeach *node) {
-
-  if (KosDynForeach_PHASE(node) == KOS_EXTENT_LEAVING
-      || KosDynForeach_OB(node)->kind != KOS_OB_NONE) {
-    kos_raise_prompt_unreachable(
-        NULL, "close",
-        "cannot capture a continuation from inside a for-each whose"
-        " iterator's %s is in flight");
-    return -1;
-  }
-  return 0;
-}
-
-
-/**
-   Clone iterator and result refs for continuation capture. The copy
-   is the loop its body already entered: one that owns its iterator
-   closes it when that copy exits locally, and a second close of a
-   closed iterator does nothing. An exhausted loop's copy stays left.
+   Clone iterator and result refs for continuation capture.
 */
 KosDynForeach *kos_dynforeach_clone(KosDynForeach *node) {
-  KosDynForeach *clone;
-
-  if (kos_dynforeach_capturable(node) < 0)
-    return NULL;
-
-  clone = kos_dynnode_clone_base(node);
+  KosDynForeach *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;
-  KosDynForeach_PHASE(clone) =
-      (KosDynForeach_PHASE(node) == KOS_EXTENT_LEFT)
-          ? KOS_EXTENT_LEFT : KOS_EXTENT_IDLE;
-  KosDynForeach_ENTERED(clone) = KosDynForeach_ENTERED(node);
-  KosDynForeach_OB(clone)->kind = KOS_OB_NONE;
   KosDynForeach_BREAK_PC(clone) = KosDynForeach_BREAK_PC(node);
   KosDynForeach_CONTINUE_PC(clone) = KosDynForeach_CONTINUE_PC(node);
   KosDynForeach_RESULT(clone) = KosDynForeach_RESULT(node);
@@ -106,13 +69,11 @@ KosDynForeach *kos_dynforeach_clone(KosDynForeach *node) {
 
 
 /**
-   DECREF result, iterator and what the close was holding; return node
-   to freelist.
+   DECREF result and iterator; return node to freelist.
 */
 void kos_dynforeach_free(KosDynForeach *node) {
   Py_CLEAR(KosDynForeach_RESULT(node));
   Py_CLEAR(KosDynForeach_REQ(node)->iter);
-  kos_dyn_ob_clear(KosDynForeach_OB(node));
   kos_dynnode_return_to_freelist((KosDynNode *) node);
 }
 
@@ -136,39 +97,22 @@ static int dynnode_to_dict_foreach(KosDynNode *node, PyObject *data) {
   if (snapshot_set_obj(data, "iter",
       KosDynForeach_ITER((KosDynForeach *) node)) < 0)
     return -1;
-  if (snapshot_set_int(data, "owns",
-      KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES) != 0) < 0)
-    return -1;
-  if (snapshot_set_int(data, "phase",
-      (int) KosDynForeach_PHASE((KosDynForeach *) node)) < 0)
-    return -1;
-  if (snapshot_set_int(data, "obligation",
-      (int) KosDynForeach_OB((KosDynForeach *) node)->kind) < 0)
-    return -1;
   return 0;
 }
 
 
 /**
-   Push FOREACH as DYN_TOP. owns gives the loop the close of its
-   iterator: KOS_DYN_CAP_LEAVES and an entered extent, set before the
-   push so every node pushed above finds the skip bit. Callers: opcode
-   PUSH_FOREACH.
+   Push FOREACH as DYN_TOP. Callers: opcode PUSH_FOREACH.
 */
 KosDynForeach *kos_dyn_push_foreach(
     KosContext *ctx,
     KosOp *break_pc,
-    KosOp *continue_pc,
-    int owns) {
+    KosOp *continue_pc) {
 
   KosDynForeach *node = kos_dynforeach_new(KosContext_DYN_TOP(ctx), break_pc,
                                            continue_pc);
   if (! node)
     return NULL;
-  if (owns) {
-    KosDynNode_CAPS(node) |= KOS_DYN_CAP_LEAVES;
-    KosDynForeach_ENTERED(node) = 1;
-  }
   if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
     kos_dynforeach_free(node);
     return NULL;
@@ -231,58 +175,16 @@ static void kos_dyn_foreach_keep(KosContext *ctx, KosDynForeach *node) {
 }
 
 
-/**
-   The leave call of a loop that owns its iterator: the iterator's
-   close. See the extent machine in dynchain.c. A step still in flight
-   is finished first and the loop frame's resume cleared, as
-   kos_dyn_foreach_unwind does for a loop that owns nothing. An
-   exception in flight is stored on the node as the obligation the
-   close runs under, and the unlink re-raises it, or chains it under
-   what the close raised. The break value and a return are not
-   delivered here; the unlink does that after the node is gone.
-*/
-static KosOpResult kos_dyn_foreach_call_leave(
-    KosContext *ctx,
-    KosDynForeach *node) {
-
-  KosOpResult r;
-
-  kos_dyn_foreach_unwind(ctx, node);
-
-  if (PyErr_Occurred()) {
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-
-    PyErr_Fetch(&typ, &val, &tb);
-    if (kos_dyn_ob_store_exception((KosDynNode *) node, typ, val, tb) < 0)
-      return EVAL_RAISE();
-  }
-
-  KosDynForeach_PHASE(node) = KOS_EXTENT_LEAVING;
-  r = KosContext_CloseInto(
-      ctx, KosDynForeach_REQ(node),
-      (KosDynForeach_OB(node)->kind == KOS_OB_EXCEPTION)
-          ? KosDynForeach_OB(node)->u.exc.value : NULL);
-
-  /* closed in hand: the extent is left. A close that raised leaves
-     the pending phase for the raise walk to abort, and one in flight
-     keeps the node on the chain for the settle */
-  if (r.kind == KOS_RES_NORMAL)
-    KosDynForeach_PHASE(node) = KOS_EXTENT_LEFT;
-  return r;
-}
-
-
 /* === GC traversal === */
 
 
 /**
-   GC traverse a KOS_DYN_FOREACH: visit result and iterator refs, and
-   what the close is holding.
+   GC traverse a KOS_DYN_FOREACH: visit result and iterator refs.
 */
 static int dynnode_traverse_foreach(KosDynNode *node, visitproc visit, void *arg) {
   Py_VISIT(KosDynForeach_RESULT((KosDynForeach *) node));
   Py_VISIT(KosDynForeach_REQ(node)->iter);
-  return kos_dyn_ob_traverse(KosDynForeach_OB(node), visit, arg);
+  return 0;
 }
 
 

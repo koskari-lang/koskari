@@ -126,16 +126,15 @@ class TestOpCodeExtentFacts(unittest.IsolatedAsyncioTestCase):
 
     async def test_discardable_is_the_tail_call_set(self):
         """
-        a tail call passes through NS and LOOP, whose uninstall is a
-        pure release, and through no other extent: a FOREACH closes an
-        iterator its loop holds alone
+        a tail call passes through NS, LOOP and FOREACH, whose uninstall
+        is a pure release, and through no other extent
         """
 
         discardable = frozenset(op for op in OpCode if op.discardable)
         self.assertEqual(
-            frozenset((OpCode.PUSH_NS, OpCode.PUSH_LOOP)),
+            frozenset((OpCode.PUSH_NS, OpCode.PUSH_LOOP,
+                       OpCode.PUSH_FOREACH)),
             discardable)
-        self.assertFalse(OpCode.PUSH_FOREACH.discardable)
         self.assertFalse(OpCode.PUSH_TRY.discardable)
         self.assertFalse(OpCode.POP_NS.discardable)
 

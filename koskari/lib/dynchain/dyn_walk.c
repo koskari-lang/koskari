@@ -508,18 +508,6 @@ KosOpResult kos_dyn_unwind_to_loop(
      push result */
   KosOp *break_pc = KosDynRegion_BREAK_PC(region);
 
-  /* A for-each that owns its iterator closes it as it is left: the
-     break value waits on the node, the pc moves on, and the unlink
-     runs the close and then delivers the value to the revealed block.
-     A close still in flight leaves the node on the chain, and its
-     settle does the rest. */
-  if (KosDynNode_HAS_CAP(region, KOS_DYN_CAP_LEAVES)) {
-    if (kos_dyn_ob_store_value(region, result) < 0)
-      return EVAL_RAISE();
-    KosContext_SET_PC(ctx, break_pc);
-    return kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0);
-  }
-
   if (KosDynNode_IS_LOOP(region)) {
     if (kos_dyn_pop_loop(ctx, (KosDynLoop *) region) < 0) {
       Py_DECREF(result);

@@ -184,9 +184,9 @@ class TestLabelResolution(unittest.TestCase):
 class TestTailCallExtentValidation(unittest.TestCase):
     """
     A tail call may run through the extents frame handoff can discard,
-    NS and LOOP, and through nothing else; the compiler never emits the
-    other shape, so a hand-assembled stream carrying it is refused when
-    the Code is built
+    NS, LOOP and FOREACH, and through nothing else; the compiler never
+    emits the other shape, so a hand-assembled stream carrying it is
+    refused when the Code is built
     """
 
     def test_tail_call_inside_try_is_refused(self):

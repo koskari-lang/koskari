@@ -105,34 +105,6 @@ else:
 `for-each [[k v] (d.items)]:`. The `else:` peer runs when the iterable
 is exhausted without a `break`.
 
-A loop left early closes its iterator when the loop holds the only
-reference to it. A `break`, a `return`, and an exception leaving the
-body each close it before the code after the loop runs. The iterator's
-cleanup may `await`, and an error it raises is raised from the loop.
-
-```koskari
-for-each [x (make-gen)]:    ; the generator is closed at the break
-  break
-
-var g (make-gen)
-for-each [x g]:             ; g is held by its name, and stays open
-  break
-(next g)
-```
-
-| The loop is over | At an early exit |
-|------------------|------------------|
-| a call that returns a new generator | closed |
-| a generator held in a variable, an argument or an attribute | left open |
-| a list, a range, a dict | nothing to close |
-| an object whose `__iter__` returns a new generator | closed |
-| an object whose `__iter__` returns a generator it keeps | left open |
-
-A loop that runs to exhaustion closes nothing, and neither does a
-continuation transfer out of the loop. An iterator stepped by hand with
-`next` is closed by the code that stepped it, or by Python when it is
-dropped.
-
 ## `break` and `continue`
 
 `continue` jumps to the next iteration. `break` leaves the loop, and may

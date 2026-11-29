@@ -19,9 +19,7 @@
    the cache slot. Stack: [iterable].
    Pops iterable, creates iterator, stores it in region (result defaults
    to NULL), pushes FOREACH region (with its own segment). Continue target =
-   next insn. A region whose loop holds the only reference to an
-   iterator that can be closed owns it, and closes it when the loop is
-   left by a break, a return or a raise.
+   next insn.
 */
 
 KOS_OP_HANDLER(PUSH_FOREACH) {
@@ -47,15 +45,9 @@ KOS_OP_HANDLER(PUSH_FOREACH) {
   if (! iter)
     RESULT_RAISE();
 
-  /* The loop closes its iterator on an early exit when the reference
-     in hand is the only one, and the iterator has a close to run: a
-     list's iterator, held alone like any fresh one, has none, and its
-     loop carries nothing for it. */
-  int owns = kos_object_unique(iter) && kos_iter_closable_object(iter);
-
   /* Push region */
   KosDynNode *region = (KosDynNode *) kos_dyn_push_foreach(
-    ctx, pop + 1, ((KosOp *) insn) + 1, owns);
+    ctx, pop + 1, ((KosOp *) insn) + 1);
   if (! region) {
     Py_DECREF(iter);
     PyErr_NoMemory();

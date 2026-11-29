@@ -17,10 +17,9 @@ tests.reproducers.test_yield_from_delegate_teardown
 
 A generator delegating with yield-from hands its delegate every
 protocol event, as PEP 380 lays out: closing the delegating generator
-(close, aclose, collection, a for-each that breaks out of a loop over
-a generator it holds alone) closes a Koskari delegate so its finally
-runs, and closes a plain delegate that has a close method; an
-exception thrown into the delegating generator is
+(close, aclose, collection, a for-each that breaks) closes a Koskari
+delegate so its finally runs, and closes a plain delegate that has a
+close method; an exception thrown into the delegating generator is
 thrown into a delegate that has throw, and raised at the yield-from
 point for one that does not, where the delegating generator's own
 handler takes it.
@@ -200,9 +199,8 @@ class TestYieldFromDelegateTeardown(unittest.IsolatedAsyncioTestCase):
 
     async def test_for_each_break_runs_the_koskari_delegate_finally(self):
         m = await self.load("yf_break")
-        # the loop closes the generator it holds alone as it breaks,
-        # with no turn of the event loop
         col = await m["loop-outer"]([])
+        await self.run_loop()
         self.assertEqual(["inner finally", "outer finally"], col)
 
 

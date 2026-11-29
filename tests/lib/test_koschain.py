@@ -44,14 +44,12 @@ async def agen(items):
 
 class ClosingSource:
     """
-    A sync iterator recording whether its close was reached, on itself
-    and in the log it was given
+    A sync iterator recording whether its close was reached
     """
 
-    def __init__(self, items, log=None):
+    def __init__(self, items):
         self.it = iter(items)
         self.closed = False
-        self.log = log
 
     def __iter__(self):
         return self
@@ -61,8 +59,6 @@ class ClosingSource:
 
     def close(self):
         self.closed = True
-        if self.log is not None:
-            self.log.append("closed")
 
 
 class Tracked:
@@ -198,28 +194,11 @@ class TestKosChainDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosChainTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Close reaches the live source when the chain holds it alone, and
-    never a source the chain has not reached
+    A closed chain lets go of its live source without closing it, as
+    Python's does, and never touches a source it has not reached
     """
 
-    async def test_close_closes_a_live_source_held_alone(self):
-        import koskari.lib as kl
-
-        log = []
-
-        def series():
-            yield ClosingSource([1, 2, 3], log)
-            yield ClosingSource([4, 5], log)
-
-        c = getattr(kl, 'chain-from-iterable')(series())
-
-        self.assertEqual(next(iter(c)), 1)
-        await c.aclose()
-
-        # the second was never reached, so never made to be closed
-        self.assertEqual(log, ["closed"])
-
-    async def test_close_leaves_a_live_source_held_elsewhere(self):
+    async def test_close_leaves_the_live_source_open(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([4, 5])
         c = KosChain(first, second)

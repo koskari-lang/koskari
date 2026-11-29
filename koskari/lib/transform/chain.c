@@ -41,7 +41,7 @@ typedef struct KosChain {
   /* the base's view: the live source, iter NULL between sources, and
      the series, the acquired iterator over the iterables not yet
      reached, iter NULL once it runs out. Each is bound with its kind. A
-     close reaches the source and then the series */
+     close lets go of both */
   KosIterRequest srcs[2];
 } KosChain;
 
@@ -302,8 +302,9 @@ static PyObject *chain_build(PyTypeObject *type, PyObject *series) {
   }
 
   /* One source is live at a time: the step fills its slot as it
-     advances, and close reaches whichever source is current and then
-     the series. A NULL slot is nothing to close. */
+     advances, and a close lets go of whichever source is current and
+     of the series. An iterable the series has not produced is never
+     touched. */
   kos_transform_init_view(&c->base, c->srcs, 2);
 
   return (PyObject *) c;

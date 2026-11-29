@@ -763,13 +763,6 @@ struct KosDynNode {
     struct {
       KosDynRegionFields region;
       KosIterRequest req;    /* the loop's iterator and its in-flight step */
-      /* the close of the iterator, for a loop that holds it alone
-         (KOS_DYN_CAP_LEAVES): entered from the push, the leave is the
-         close, and the obligation holds the break value, the exception
-         or the return the close runs under. Left once the iterator is
-         exhausted, and idle with entered 0 on a loop that does not own
-         its iterator */
-      KosExtent extent;
     } foreach;
     struct {
       PyObject *bindings;  /* PyDict: key -> value (what we bind; keys from ParamRef) */
@@ -1311,7 +1304,7 @@ void kos_dyn_swap_frame_for_tail(KosContext *ctx, KosDynFrame *ready);
 */
 void kos_dynframe_clear_resume(KosDynFrame *frame);
 
-/* Drop discardable extent nodes (NS, LOOP) above frame before
+/* Drop discardable extent nodes (NS, LOOP, FOREACH) above frame before
    tail-call frame reuse; errors on any other open node kind. The
    out-of-line half of kos_dyn_teardown_to_frame (eval.h). */
 int kos_dyn_teardown_extents_to_frame(KosContext *ctx, KosDynFrame *frame);
@@ -1597,14 +1590,12 @@ KosDynLoop *kos_dyn_push_loop(
 KosDynForeach *kos_dyn_push_foreach(
     KosContext *ctx,
     KosOp *break_pc,
-    KosOp *continue_pc,
-    int owns);
+    KosOp *continue_pc);
 
 
 /* Uninstall hook: a step still in flight is finished and the loop
    frame's resume cleared. Callers: kos_dyn_uninstall_handler,
-   kos_dyn_release_top, and for a loop that owns its iterator the
-   leave and the unlink under a transfer. */
+   kos_dyn_release_top. */
 void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node);
 
 
@@ -2710,10 +2701,6 @@ static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
 #define KosDynForeach_RESULT(r)      (((KosDynNode *)(r))->u.foreach.region.result)
 #define KosDynForeach_REQ(r)         (&((KosDynNode *)(r))->u.foreach.req)
 #define KosDynForeach_ITER(r)        (KosDynForeach_REQ(r)->iter)
-#define KosDynForeach_EXTENT(r)      (&((KosDynNode *)(r))->u.foreach.extent)
-#define KosDynForeach_ENTERED(r)     KosExtent_ENTERED(KosDynForeach_EXTENT(r))
-#define KosDynForeach_PHASE(r)       KosExtent_PHASE(KosDynForeach_EXTENT(r))
-#define KosDynForeach_OB(r)          (&KosDynForeach_EXTENT(r)->ob)
 
 
 #define KosDynParam_BINDINGS(n)    (((KosDynNode *)(n))->u.param.bindings)
