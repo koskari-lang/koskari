@@ -54,7 +54,6 @@ typedef struct KosAfterFree {
 static KosOpResult kos_dyn_uninstall_handler(
     KosContext *ctx,
     KosDynNode *node,
-    KosXferEvent event,
     KosAfterFree *after);
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
@@ -1430,9 +1429,6 @@ KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node) {
   KosExtent *ext;
 
   if (KosDynNode_KIND(node) == KOS_DYN_PARAM) {
-    /* already bound: a pass after a suspension re-derives its place */
-    if (KosDynParam_SAVED(node))
-      return EVAL_NORMAL();
     if (kos_dyn_param_wind(ctx, (KosDynParam *) node) < 0)
       return EVAL_RAISE();
     return EVAL_NORMAL();
@@ -1458,14 +1454,9 @@ KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node) {
 }
 
 
-KosOpResult kos_dyn_extent_leave(
-    KosContext *ctx,
-    KosDynNode *node,
-    KosXferEvent ev) {
+KosOpResult kos_dyn_extent_leave(KosContext *ctx, KosDynNode *node) {
 
   KosExtent *ext = kos_dyn_node_extent(node);
-
-  (void) ev;
 
   if (! ext) {
     PyErr_Format(PyExc_RuntimeError,
@@ -2608,7 +2599,7 @@ static KosOpResult kos_dyn_unlink_top_take(
          discharged, and nothing else of it runs */
       kos_dyn_extent_abort(node);
     } else {
-      KosOpResult r = kos_dyn_extent_leave(ctx, node, ev);
+      KosOpResult r = kos_dyn_extent_leave(ctx, node);
       if (r.kind != KOS_RES_NORMAL)
         return r;
     }
@@ -2618,7 +2609,7 @@ static KosOpResult kos_dyn_unlink_top_take(
     ob = *slot;
     slot->kind = KOS_OB_NONE;
   } else {
-    KosOpResult r = kos_dyn_uninstall_handler(ctx, node, ev, &after);
+    KosOpResult r = kos_dyn_uninstall_handler(ctx, node, &after);
     if (r.kind != KOS_RES_NORMAL)
       return r;
   }
@@ -2732,10 +2723,8 @@ KosOpResult kos_dyn_unlink_top(
 static KosOpResult kos_dyn_uninstall_handler(
     KosContext *ctx,
     KosDynNode *node,
-    KosXferEvent event,
     KosAfterFree *after) {
 
-  (void) event;
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_GEN:
       if (! KosDynNode_PARENT(node)) {
@@ -2837,7 +2826,7 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
     if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-      KosOpResult r = kos_dyn_extent_leave(ctx, node, KOS_XFER_EVENT_TRANSFER);
+      KosOpResult r = kos_dyn_extent_leave(ctx, node);
       if (r.kind != KOS_RES_NORMAL)
         return r;
     } else {

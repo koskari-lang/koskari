@@ -290,16 +290,12 @@ static void kos_dyn_with_exit_done_exc(KosDynWith *node) {
    own, and an exit that completed later for the frame it was written
    in goes on through kos_dyn_with_exit_resume.
 */
-static int kos_dyn_with_classify_exit(
-    KosContext *ctx,
-    KosDynWith *node,
-    PyObject *result) {
+static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
 
   KosObligation *ob = KosDynWith_OB(node);
   int handling = (ob->kind == KOS_OB_EXCEPTION);
   int swallow = 0;
 
-  (void) ctx;
   kos_dyn_with_exit_done_exc(node);
 
   if (handling) {
@@ -432,7 +428,7 @@ static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
 
     kr = KosContext_Settle(ctx, kr.val, &result);
     if (kr.kind == KOS_RES_NORMAL) {
-      if (kos_dyn_with_classify_exit(ctx, node, result) < 0)
+      if (kos_dyn_with_classify_exit(node, result) < 0)
         return EVAL_RAISE();
       return EVAL_NORMAL();
     }
@@ -495,7 +491,7 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
     result = KosContext_StackPopRef(ctx);
   if (! result)
     return -1;
-  return kos_dyn_with_classify_exit(ctx, node, result);
+  return kos_dyn_with_classify_exit(node, result);
 }
 
 

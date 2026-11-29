@@ -1997,7 +1997,7 @@ void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node);
   unlinks itself, and the node never reads the transfer state. enter
   also serves a PARAM, which a transfer re-enters as it does a WIND
   (KOS_DYN_CAP_WINDS): it binds synchronously, answering EVAL_NORMAL
-  (also when already bound) or EVAL_RAISE.
+  or EVAL_RAISE.
 
   enter / leave answer EVAL_NORMAL when the obligation is discharged,
   EVAL_REPROLOGUE when a thunk or __enter__/__exit__ frame was
@@ -2015,10 +2015,7 @@ void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node);
 */
 KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node);
 
-KosOpResult kos_dyn_extent_leave(
-    KosContext *ctx,
-    KosDynNode *node,
-    KosXferEvent ev);
+KosOpResult kos_dyn_extent_leave(KosContext *ctx, KosDynNode *node);
 
 int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node);
 

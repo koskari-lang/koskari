@@ -874,7 +874,7 @@ static KOS_NOINLINE KosOpResult goal_wind_out(
   PyObject *val;
 
   while ((node = kos_dyn_gen_wind_out_next(ctx, goal))) {
-    KosOpResult r = kos_dyn_extent_leave(ctx, node, KOS_XFER_EVENT_TRANSFER);
+    KosOpResult r = kos_dyn_extent_leave(ctx, node);
 
     if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT) {
       goal_wait(goal, node);
