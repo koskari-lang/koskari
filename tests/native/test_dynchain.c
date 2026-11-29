@@ -2425,6 +2425,9 @@ static int test_state_clear_releases_resting_effects(void) {
     value_refs = Py_REFCNT(value);
 
     KosContext_EvalEnter(ctx, NULL);
+    /* the consumer is running, as it is at a real yield: its handled
+       exception is the thread's */
+    KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
     kos_gen_state_init(&state, root);
     TEST_ASSERT_EQ(
         kos_dyn_gen_install_bootstrap(ctx, owner, &state, (KosDynNode *) root),
@@ -2459,6 +2462,7 @@ static int test_state_clear_releases_resting_effects(void) {
     TEST_ASSERT_EQ(
         Py_REFCNT(value), value_refs, "and the param's value");
 
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
     Py_DECREF(owner);
@@ -2505,6 +2509,9 @@ static int test_state_clear_releases_wound_span(void) {
     value_refs = Py_REFCNT(value);
 
     KosContext_EvalEnter(ctx, NULL);
+    /* the consumer is running, as it is at a real yield: its handled
+       exception is the thread's */
+    KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
     kos_gen_state_init(&state, root);
     TEST_ASSERT_EQ(
         kos_dyn_gen_install_bootstrap(ctx, owner, &state, (KosDynNode *) root),
@@ -2539,6 +2546,7 @@ static int test_state_clear_releases_wound_span(void) {
         Py_REFCNT(value), value_refs, "and the param's value");
     TEST_ASSERT_EQ(state.effects.cap, 0, "and frees the array");
 
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
     Py_DECREF(owner);

@@ -2546,6 +2546,119 @@ static int test_eval_yield_refused_raise_caught_in_span(void) {
 }
 
 
+/* === Test: an undone install gives back the handled exception === */
+
+/* The thread's handled exception, borrowed, or NULL when it has none. */
+static PyObject *thread_handled(void) {
+
+    PyObject *typ, *val, *tb;
+
+    PyErr_GetExcInfo(&typ, &val, &tb);
+    Py_XDECREF(typ);
+    Py_XDECREF(tb);
+    if (val == Py_None)
+        Py_CLEAR(val);
+    Py_XDECREF(val);
+    return val;
+}
+
+
+static int test_eval_unsplice_gives_back_handled_exception(void) {
+
+    /*
+      Bytecode: PUSH_TRY(3), CONST exc, RAISE 1, LABEL(3), EXCEPTION,
+                YIELD 1, POP_TRY, RETURN 1.
+      First eval: the handler yields the exception it is handling, so
+      the generator rests inside its handler. The caller then handles
+      an exception of its own and installs the generator with no
+      evaluator entered, which puts the generator's handled exception
+      in the context's slot and leaves the thread's alone. Undoing that
+      install puts both back: the thread still shows the caller's, and
+      the context's slot holds none. A second install and a send of 77
+      run the generator to its return, and the caller's handled
+      exception is the thread's again afterwards.
+    */
+    PyObject *exc_inst = PyObject_CallFunction(
+        (PyObject *) PyExc_ValueError, "s", "the generator's");
+    PyObject *caller_exc = PyObject_CallFunction(
+        (PyObject *) PyExc_RuntimeError, "s", "the caller's");
+    PyObject *label_3 = PyLong_FromLong(3);
+    PyObject *instr = PyList_New(8);
+
+    TEST_ASSERT_NOT_NULL(exc_inst, "create the generator's exception");
+    TEST_ASSERT_NOT_NULL(caller_exc, "create the caller's exception");
+
+    PyList_SET_ITEM(instr, 0, make_instr_int(KOS_OP_PUSH_TRY, 3));
+    PyList_SET_ITEM(instr, 1, make_instr(KOS_OP_CONST, exc_inst));
+    PyList_SET_ITEM(instr, 2, make_instr_int(KOS_OP_RAISE, 1));
+    PyList_SET_ITEM(instr, 3, make_instr(KOS_OP_LABEL, label_3));
+    PyList_SET_ITEM(instr, 4, make_instr_int(KOS_OP_EXCEPTION, 0));
+    PyList_SET_ITEM(instr, 5, make_instr_int(KOS_OP_YIELD, 1));
+    PyList_SET_ITEM(instr, 6, make_instr_int(KOS_OP_POP_TRY, 0));
+    PyList_SET_ITEM(instr, 7, make_instr_int(KOS_OP_RETURN, 1));
+    Py_DECREF(label_3);
+
+    PyObject *code_obj = NULL;
+    KosContext *ctx = NULL;
+    PyObject *dyn_gen = NULL;
+    int rc = make_simple_ctx(instr, &code_obj, &ctx, &dyn_gen);
+    Py_DECREF(instr);
+    TEST_ASSERT(rc == 0, "create context");
+
+    KosOpResult ev = koskari_eval(ctx, NULL, NULL, NULL, NULL);
+    TEST_ASSERT(ev.kind == KOS_RES_YIELD, "first event is YIELD");
+    TEST_ASSERT_SAME(ev.val, exc_inst, "the handler yields its exception");
+    Py_DECREF(ev.val);
+    TEST_ASSERT(
+        ! KosExc_Held(KosContext_EXC_INFO(ctx)),
+        "the resting context holds no handled exception");
+
+    Py_INCREF(PyExc_RuntimeError);
+    Py_INCREF(caller_exc);
+    PyErr_SetExcInfo(PyExc_RuntimeError, caller_exc, NULL);
+
+    TEST_ASSERT(install_frozen_gen(ctx, dyn_gen) == 0, "install frozen gen");
+    TEST_ASSERT_SAME(
+        thread_handled(), caller_exc,
+        "the install leaves the caller's handled exception on the thread");
+    TEST_ASSERT_SAME(
+        KosContext_EXC_INFO(ctx)->value, exc_inst,
+        "the context's slot takes the generator's handled exception");
+
+    KosContext_EvalEnter(ctx, NULL);
+    kos_dyn_gen_unsplice(ctx, &((KosPyAsyncGen *) dyn_gen)->state);
+    KosContext_EvalExit(ctx);
+    TEST_ASSERT_SAME(
+        thread_handled(), caller_exc,
+        "the undone install leaves the caller's on the thread");
+    TEST_ASSERT(
+        ! KosExc_Held(KosContext_EXC_INFO(ctx)),
+        "the undone install empties the context's slot");
+
+    TEST_ASSERT(install_frozen_gen(ctx, dyn_gen) == 0, "install again");
+
+    PyObject *send_val = PyLong_FromLong(77);
+    ev = koskari_eval(ctx, NULL, send_val, NULL, NULL);
+    Py_DECREF(send_val);
+    TEST_ASSERT(ev.kind == KOS_RES_RETURN, "second event is RETURN");
+    TEST_ASSERT_NOT_NULL(ev.val, "return val");
+    TEST_ASSERT_EQ(PyLong_AsLong(ev.val), 77, "the generator returns 77");
+    Py_DECREF(ev.val);
+    TEST_ASSERT_SAME(
+        thread_handled(), caller_exc,
+        "the caller's handled exception is the thread's after the eval");
+
+    PyErr_SetExcInfo(NULL, NULL, NULL);
+    Py_DECREF(ctx);
+    Py_XDECREF(dyn_gen);
+    Py_DECREF(code_obj);
+    Py_DECREF(exc_inst);
+    Py_DECREF(caller_exc);
+
+    return 0;
+}
+
+
 /* === Test: frozen async gen teardown without resume install === */
 
 
@@ -3706,6 +3819,7 @@ int run_eval_tests(void) {
     RUN_TEST(test_eval_opcode_error_caught_by_try);
     RUN_TEST(test_eval_yield_refused_raise_awaits_in_exit);
     RUN_TEST(test_eval_yield_refused_raise_caught_in_span);
+    RUN_TEST(test_eval_unsplice_gives_back_handled_exception);
     RUN_TEST(test_eval_frozen_gen_teardown_without_install);
     RUN_TEST(test_gen_return_into_frame_without_resume_is_fatal);
     RUN_TEST(test_agen_flatten_clears_wrapper_registers);

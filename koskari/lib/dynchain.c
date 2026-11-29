@@ -1143,21 +1143,44 @@ static inline void kos_exc_slot_leave(KosExcSlot *slot) {
 
 
 /**
-   The owner goes to rest off the chain: its own exception comes off
-   the thread into saved and the displaced one goes back, innermost
-   first, so whoever runs meanwhile sees its own handled exception, as
-   CPython pops a generator's exc_info at a yield. Only a HANDLING
-   slot acts.
+   Where ctx's handler-visible exception is. The evaluator swaps the
+   context's own slot onto the thread on its way in and back on its
+   way out (koskari_eval), so a running context's is on the thread,
+   and one that is not running keeps it in its slot. kos_exc_slot_out
+   and kos_exc_slot_in exchange with whichever this answers: an
+   install made before the evaluator is entered (a generator stepped
+   from Python on a context that is not running) exchanges with the
+   slot, which the entry swap then installs, and undoing that install
+   exchanges with the slot again.
 */
-static inline void kos_exc_slot_out(KosExcSlot *slot) {
+static inline int kos_exc_on_thread(KosContext *ctx) {
+  return (KosContext_FLAGS(ctx) & KOS_CTX_RUNNING) != 0;
+}
+
+
+/**
+   The owner goes to rest off the chain: its own exception comes off
+   the handler-visible state into saved and the displaced one goes
+   back, innermost first, so whoever runs meanwhile sees its own
+   handled exception, as CPython pops a generator's exc_info at a
+   yield. Only a HANDLING slot acts.
+*/
+static inline void kos_exc_slot_out(KosContext *ctx, KosExcSlot *slot) {
   KosExcState own;
 
   if (slot->state != KOS_EXC_HANDLING)
     return;
 
   KosExc_Init(&own);
-  KosExc_Fetch(&own);
-  KosExc_Install(&slot->saved);
+  if (kos_exc_on_thread(ctx)) {
+    KosExc_Fetch(&own);
+    KosExc_Install(&slot->saved);
+  } else {
+    KosExcState *info = KosContext_EXC_INFO(ctx);
+
+    KosExc_Move(&own, info);
+    KosExc_Move(info, &slot->saved);
+  }
   KosExc_Move(&slot->saved, &own);
   slot->state = KOS_EXC_FROZEN;
 }
@@ -1170,11 +1193,6 @@ static inline void kos_exc_slot_out(KosExcSlot *slot) {
    owner's own exception becomes handler-visible again. The owner
    later leaves by giving back a current state, not the one it
    displaced in an earlier run. Only a FROZEN slot acts.
-
-   Under a consumer the exchange is with the thread. An adapter-driven
-   install (no frame below the generator) runs before koskari_eval has
-   swapped the context's handler-visible state onto the thread, so the
-   exchange is with the context's slot, which that swap then installs.
 */
 static inline void kos_exc_slot_in(KosContext *ctx, KosExcSlot *slot) {
   KosExcState own;
@@ -1184,7 +1202,7 @@ static inline void kos_exc_slot_in(KosContext *ctx, KosExcSlot *slot) {
 
   KosExc_Init(&own);
   KosExc_Move(&own, &slot->saved);
-  if (KosContext_FRAME(ctx)) {
+  if (kos_exc_on_thread(ctx)) {
     KosExc_Fetch(&slot->saved);
     KosExc_Install(&own);
   } else {
@@ -1571,7 +1589,7 @@ static inline void kos_dyn_effect_out(KosContext *ctx, KosDynNode *node) {
       break;
     case KOS_DYN_TRY:
     case KOS_DYN_FINALLY:
-      kos_exc_slot_out(kos_dyn_region_slot(node));
+      kos_exc_slot_out(ctx, kos_dyn_region_slot(node));
       break;
     default:
       break;
