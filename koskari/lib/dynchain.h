@@ -267,12 +267,16 @@ typedef struct KosCloneShape {
    Where the step in flight runs, recorded in KosGenState::busy: on a
    consumer's chain, or on the generator's own context (a Python
    adapter's drive). Only a step on its own context can be left there
-   mid-await with nothing driving it.
+   mid-await with nothing driving it. A generator being torn down is
+   marked for the whole of the teardown, whose frees run user code (a
+   local's __del__): a step or a close arriving from there is refused
+   as one arriving during a step is.
 */
 typedef enum KosGenBusy {
   KOS_GEN_IDLE = 0,
   KOS_GEN_BUSY_CONSUMER,  /* installed on a consumer's chain */
   KOS_GEN_BUSY_OWN,       /* on the generator's own context */
+  KOS_GEN_BUSY_CLOSING,   /* being torn down */
 } KosGenBusy;
 
 

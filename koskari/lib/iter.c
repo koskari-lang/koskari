@@ -159,6 +159,7 @@ static int asyncgen_parked(KosPyAsyncGen *agen) {
 void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
 
   KosGenState *state;
+  int live;
 
   if (! agen)
     return;
@@ -166,8 +167,17 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
 
   /* a live chain on the wrapper's context with no step marked, or a
      step left there mid-await */
-  if (state->busy ? asyncgen_parked(agen)
-      : (agen->ctx && KosContext_DYN_TOP(agen->ctx))) {
+  live = state->busy ? asyncgen_parked(agen)
+      : (agen->ctx && KosContext_DYN_TOP(agen->ctx));
+
+  /* The teardown owns the generator from here to its end. The close
+     it drives and the frees it makes run user code, and a step or a
+     close of this generator arriving from there would tear it down a
+     second time under this one, dropping the context this one still
+     uses. The mark refuses them, as a step in flight does. */
+  state->busy = KOS_GEN_BUSY_CLOSING;
+
+  if (live) {
     /* Live chain: the generator was left mid-await, where the
        resting-span teardown below cannot reach it. Close it through
        the suspended context, exception-fenced; whatever the close
@@ -175,7 +185,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
        froze, is freed, and what the close owes is then reported.
        The step is over either way: a close that wound the chain down
        finished it through the GEN, and one that could not leaves
-       nothing to resume, so the busy mark goes. */
+       nothing to resume. */
     PyObject *fence_typ, *fence_val, *fence_tb;
     PyObject *typ, *val, *tb;
 
@@ -183,7 +193,6 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     (void) kos_close_drive(agen->ctx, &typ, &val, &tb);
     asyncgen_free_chain_on(agen->ctx);
     asyncgen_free_span(agen);
-    state->busy = KOS_GEN_IDLE;
     kos_close_report((PyObject *) agen, typ, val, tb);
     PyErr_Restore(fence_typ, fence_val, fence_tb);
   }
@@ -215,8 +224,10 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
   }
 
   /* a chain still on the wrapper's context, with its GEN node, goes
-     with the context, before the wrapper's memory does */
+     with the context, before the wrapper's memory does; the mark goes
+     last, the context's free being the teardown's too */
   Py_CLEAR(agen->ctx);
+  state->busy = KOS_GEN_IDLE;
 }
 
 
@@ -834,6 +845,14 @@ static int agen_iter_close(PyObject *self) {
 static void agen_iter_finish(PyObject *self, int exhausted) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
+
+  /* a teardown's close drive finishes the generator through here, and
+     the mark is the teardown's to clear at its own end */
+  if (agen->state.busy == KOS_GEN_BUSY_CLOSING) {
+    if (exhausted)
+      agen->closed = 1;
+    return;
+  }
 
   if (! exhausted) {
     /* a step on a consumer's chain ends here on the one compare; one
