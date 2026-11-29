@@ -691,8 +691,9 @@ void kos_dyn_gen_unsplice(KosContext *ctx, KosGenState *state) {
   if (! gen || ! KosDynNode_IS_GEN(gen))
     return;
 
-  /* the failure's error is the one the caller reports; the freeze's
-     own, should it have one, is not */
+  /* The caller's error is kept across the freeze, which does not
+     refuse here: the span is the one the plain freeze rested, so it
+     holds no winder and its effect list is sized for it already. */
   PyErr_Fetch(&typ, &val, &tb);
   if (kos_dyn_gen_freeze(ctx, gen) < 0)
     PyErr_Clear();

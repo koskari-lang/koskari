@@ -1389,6 +1389,11 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state);
    a resting span. A pending error is kept across the freeze. No-op
    when the span is not spliced.
 
+   Only for a span the plain freeze rested and the install put back
+   whole: it holds no winder and its effect list is already sized, so
+   the freeze has nothing to refuse. A span whose yield left winders
+   is installed through a goal and is not undone here.
+
    :param ctx: the context the span was installed on
    :param state: the owner's state record
 */
