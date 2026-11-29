@@ -155,7 +155,8 @@ class TestYieldFromCloseAwaits(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await gen.__anext__(), 1)
         with self.assertRaises(RuntimeError) as caught:
             await gen.aclose()
-        self.assertIn("ignored GeneratorExit", str(caught.exception))
+        self.assertEqual(
+            str(caught.exception), "async generator ignored GeneratorExit")
         self.assertEqual(col, ["inner finally", "outer finally"])
 
 
