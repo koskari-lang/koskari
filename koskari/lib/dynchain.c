@@ -456,7 +456,11 @@ static void kos_exc_supersede_chain(
   if (old_val && old_tb)
     PyException_SetTraceback(old_val, old_tb);
 
-  if (*new_val && old_val) {
+  if (*new_val && old_val == *new_val) {
+    /* the same exception raised again, by a bare raise or an __exit__
+       raising what it was given: it is not its own context */
+    Py_DECREF(old_val);
+  } else if (*new_val && old_val) {
     PyObject *existing = PyException_GetContext(*new_val);
     if (existing) {
       Py_DECREF(existing);
@@ -1094,7 +1098,6 @@ static int kos_dyn_effects_in(KosContext *ctx, KosDynEffects *fx) {
 #include "dynchain/dyn_cc.c"
 #include "dynchain/dyn_shift.c"
 #include "dynchain/dyn_gen.c"
-#include "dynchain/dyn_wind.c"
 
 
 /* === Region exception restore === */
@@ -1138,6 +1141,46 @@ static inline void kos_exc_slot_leave(KosExcSlot *slot) {
     KosExc_Install(&slot->saved);
     slot->state = KOS_EXC_NONE;
   }
+}
+
+
+/**
+   Take the exception in flight onto node, as the obligation the call
+   its leave makes is handling: the call may suspend, and the unlink
+   raises the exception again. Nothing is taken when none is pending.
+
+   :return: 0, or -1 with an error set
+*/
+static int kos_dyn_ob_take_raised(KosDynNode *node) {
+
+  PyObject *typ = NULL, *val = NULL, *tb = NULL;
+
+  if (! PyErr_Occurred())
+    return 0;
+  PyErr_Fetch(&typ, &val, &tb);
+  return kos_dyn_ob_store_exception(node, typ, val, tb);
+}
+
+
+/**
+   The call a leave makes, an __exit__ or an after segment, runs as a
+   handler of the exception ob holds, as CPython runs __exit__ and a
+   finally block inside the except block: sys.exc_info(), a bare raise
+   and logging.exception in it see the exception. The state displaced
+   goes to slot, and is given back when the call is done, by any route
+   (kos_exc_slot_leave). A leave with no exception displaces nothing.
+*/
+static void kos_dyn_ob_handle(KosObligation *ob, KosExcSlot *slot) {
+
+  KosExcState handling;
+
+  if (ob->kind != KOS_OB_EXCEPTION)
+    return;
+
+  KosExc_Init(&handling);
+  KosExc_Copy(&handling, &ob->u.exc);
+  kos_exc_slot_displace(slot);
+  KosExc_Install(&handling);
 }
 
 
@@ -1241,6 +1284,7 @@ static void kos_dyn_region_leave_exc(KosDynNode *node) {
 #include "dynchain/dyn_collect.c"
 #include "dynchain/dyn_param.c"
 #include "dynchain/dyn_with.c"
+#include "dynchain/dyn_wind.c"
 #include "dynchain/dyn_iter_node.c"
 
 
@@ -1412,14 +1456,23 @@ static KosOpResult kos_dyn_ob_resume_exception(KosObligation *ob) {
 
 
 /**
-   The call in flight is gone and left nothing to take. A WITH's
-   __exit__ gives back the handler-visible state it displaced; what
-   the node stored stays for the unlink to chain or discard.
+   The handled-exception slot of an extent's node: where the call its
+   leave makes keeps the state it displaced.
+*/
+static inline KosExcSlot *kos_dyn_extent_slot(KosDynNode *node) {
+  return KosDynNode_KIND(node) == KOS_DYN_WITH
+      ? KosDynWith_EXC(node) : KosDynWind_EXC(node);
+}
+
+
+/**
+   The call in flight is gone and left nothing to take. An __exit__ or
+   an after segment gives back the handler-visible state it displaced;
+   what the node stored stays for the unlink to chain or discard.
 */
 static inline void kos_dyn_extent_aborted(KosDynNode *node, KosExtent *ext) {
 
-  if (KosDynNode_KIND(node) == KOS_DYN_WITH)
-    kos_dyn_with_exit_done_exc((KosDynWith *) node);
+  kos_exc_slot_leave(kos_dyn_extent_slot(node));
   KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
 }
 
@@ -1626,6 +1679,10 @@ int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node) {
       if ((wind ? kos_dyn_wind_call_done(ctx)
                 : kos_dyn_with_leave_done(ctx, (KosDynWith *) node)) < 0)
         return -1;
+      /* the after segment is done handling; a with gave its state
+         back as its result was classified */
+      if (wind)
+        kos_exc_slot_leave(KosDynWind_EXC(node));
       KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
       return 0;
 

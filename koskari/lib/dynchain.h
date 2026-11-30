@@ -747,6 +747,9 @@ struct KosDynNode {
       /* the extent's phase, and in its obligation the body result at
          POP_WIND, or what a walk stored while the after-thunk runs */
       KosExtent extent;
+      /* the after segment runs as a handler of the obligation's
+         exception, as a with's __exit__ does */
+      KosExcSlot exc;
     } wind;
     struct {
       KosOp *handler_pc;
@@ -2680,6 +2683,7 @@ int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop);
 #define KosDynWind_AFTER(w)        KosExtra_ASIDE(KosDynWind_ROW(w), 1)
 #define KosDynWind_EXTENT(w)       (&((KosDynNode *)(w))->u.wind.extent)
 #define KosDynWind_OB(w)           (&KosDynWind_EXTENT(w)->ob)
+#define KosDynWind_EXC(w)          (&((KosDynNode *)(w))->u.wind.exc)
 #define KosDynWind_ENTERED(w)      KosExtent_ENTERED(KosDynWind_EXTENT(w))
 #define KosDynWind_PHASE(w)        KosExtent_PHASE(KosDynWind_EXTENT(w))
 

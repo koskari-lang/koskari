@@ -749,9 +749,11 @@ static int test_node_header_size(void) {
     TEST_ASSERT_EQ(
         sizeof(KosExtent), sizeof(KosObligation),
         "an extent is no larger than its obligation");
+    /* the code, the row, the extent and the slot for the handled state
+       its after segment displaces */
     TEST_ASSERT_EQ(
-        sizeof(((KosDynNode *) 0)->u.wind), 6 * sizeof(void *),
-        "the WIND payload is six words");
+        sizeof(((KosDynNode *) 0)->u.wind), 10 * sizeof(void *),
+        "the WIND payload is ten words");
     TEST_ASSERT_EQ(
         sizeof(((KosDynNode *) 0)->u.with), 13 * sizeof(void *),
         "the WITH payload is thirteen words");

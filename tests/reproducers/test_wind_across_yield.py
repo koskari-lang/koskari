@@ -1098,9 +1098,12 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         """
         The try between the two dyn-winds is still handling its
         exception for the inner after segment that raises, which is the
-        new exception's context; the raise ends the handler, and the
-        outer after segment and the step see no handled exception
+        new exception's context; the raise ends the handler, the outer
+        after segment it then runs sees that new exception as the one
+        it is handling, and the step sees no handled exception
         """
+
+        raised_out = "ValueError('inner-out')"
 
         log = []
         fail = []
@@ -1109,7 +1112,7 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
             await self.mod.two_steps(gen, log, fail, "inner-out"),
             FIRST_TRY + [
                 ("outer-in", "None"), ("inner-in", HELD),
-                ("inner-out", HELD), ("outer-out", "None"),
+                ("inner-out", HELD), ("outer-out", raised_out),
                 ("caught", "inner-out", "c2", HELD),
             ] + LEFT)
         await self.finished(gen, log)
@@ -1126,7 +1129,7 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repr(raised.exception.__context__), HELD)
         self.assertEqual(log, [
             ("outer-in", "None"), ("inner-in", HELD),
-            ("inner-out", HELD), ("outer-out", "None")])
+            ("inner-out", HELD), ("outer-out", raised_out)])
         self.assertIsNone(sys.exc_info()[1])
         await self.finished(gen, log)
 
@@ -1159,8 +1162,11 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         The try is handling its exception again for the inner before
         segment that raises at re-entry, which is the new exception's
         context; the raise ends the handler before the outer after
-        segment runs
+        segment runs, which sees that new exception as the one it is
+        handling
         """
+
+        raised_in = "ValueError('inner-in')"
 
         log = []
         fail = []
@@ -1169,7 +1175,7 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
             await self.mod.two_steps(gen, log, fail, "inner-in"),
             FIRST_TRY + [
                 ("outer-in", "None"), ("inner-in", HELD),
-                ("outer-out", "None"),
+                ("outer-out", raised_in),
                 ("caught", "inner-in", "c2", HELD),
             ] + LEFT)
         await self.finished(gen, log)
@@ -1185,7 +1191,8 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(raised.exception), "inner-in")
         self.assertEqual(repr(raised.exception.__context__), HELD)
         self.assertEqual(log, [
-            ("outer-in", "None"), ("inner-in", HELD), ("outer-out", "None")])
+            ("outer-in", "None"), ("inner-in", HELD),
+            ("outer-out", raised_in)])
         self.assertIsNone(sys.exc_info()[1])
         await self.finished(gen, log)
 

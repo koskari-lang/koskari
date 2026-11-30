@@ -56,6 +56,13 @@ def local-exit []:
 ;; => ["before", "body", "after", "caught"]
 ```
 
+An after segment run because an exception is leaving the body runs as a
+handler of that exception, as a `finally` block does in Python.
+`sys.exc_info()` shows it there, a bare `raise` raises it again, and an
+exception raised in its place carries it as `__context__`. Once the
+segment is done the exception goes on out of the form. An after segment
+run by a normal exit, a transfer or a `yield` handles nothing.
+
 ## Continuation transfers
 
 Calling a continuation moves control from one place in the program to

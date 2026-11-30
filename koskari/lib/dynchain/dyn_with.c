@@ -378,28 +378,12 @@ static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
   PyObject *exit_fn = KosDynWith_EXIT(node);
   KosObligation *ob = KosDynWith_OB(node);
 
-  /* The exception in flight is stored on the node as the obligation __exit__
-     is handling: __exit__ may suspend, and the unlink re-raises it. A
-     normal exit passes None three times. */
-  if (PyErr_Occurred()) {
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-    PyErr_Fetch(&typ, &val, &tb);
-    if (kos_dyn_ob_store_exception((KosDynNode *) node, typ, val, tb) < 0)
-      return EVAL_RAISE();
-  }
-
-  /* __exit__ runs as a handler of that exception, as CPython runs it
-     inside the except block: sys.exc_info(), a bare raise and
-     logging.exception in it see the exception. The state displaced is
-     given back when __exit__ is done, by any route. */
-  if (ob->kind == KOS_OB_EXCEPTION) {
-    KosExcState handling;
-
-    KosExc_Init(&handling);
-    KosExc_Copy(&handling, &ob->u.exc);
-    kos_exc_slot_displace(KosDynWith_EXC(node));
-    KosExc_Install(&handling);
-  }
+  /* The exception in flight is stored on the node as the obligation
+     __exit__ is handling, and __exit__ runs as its handler. A normal
+     exit passes None three times. */
+  if (kos_dyn_ob_take_raised((KosDynNode *) node) < 0)
+    return EVAL_RAISE();
+  kos_dyn_ob_handle(ob, KosDynWith_EXC(node));
 
   /* The exception triple as a vector, with the manager in front when
      __exit__ is a plain function resolved on the type. */

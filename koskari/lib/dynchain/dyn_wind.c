@@ -46,6 +46,7 @@ KosDynWind *kos_dynwind_new(
   KosDynWind_OB(wind)->kind = KOS_OB_NONE;
   KosDynWind_ENTERED(wind) = 0;
   KosDynWind_PHASE(wind) = KOS_EXTENT_IDLE;
+  kos_exc_slot_init(KosDynWind_EXC(wind));
   return wind;
 }
 
@@ -92,12 +93,14 @@ KosDynWind *kos_dynwind_clone(KosDynWind *wind) {
   KosDynWind_OB(clone)->kind = KOS_OB_NONE;
   KosDynWind_ENTERED(clone) = 0;
   KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+  kos_exc_slot_init(KosDynWind_EXC(clone));
   return clone;
 }
 
 
 /**
-   DECREF the code and body_result; return to freelist.
+   DECREF the code, release what the node holds for after its leave and
+   the handled state its after segment displaced; return to freelist.
 */
 void kos_dynwind_free(KosDynWind *wind) {
   if (! wind)
@@ -106,6 +109,7 @@ void kos_dynwind_free(KosDynWind *wind) {
   Py_CLEAR(KosDynWind_CODE(wind));
   KosDynWind_ROW(wind) = NULL;
   kos_dyn_ob_clear(KosDynWind_OB(wind));
+  KosExc_Clear(&KosDynWind_EXC(wind)->saved);
   kos_dynnode_return_to_freelist(wind);
 }
 
@@ -171,8 +175,11 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    run, so the segment runs with none pending, as a with's __exit__
    call stores it: the unlink raises it again once the segment is
    done, or chains it under whatever the segment, or the attempt to
-   run it, raised. A wind with no after segment runs nothing, and the
-   exception stays pending.
+   run it, raised. The segment runs as that exception's handler, and
+   the state it displaced is given back when the segment is done
+   (kos_dyn_extent_settle) or its call is dead (kos_dyn_extent_aborted).
+   A wind with no after segment runs nothing, and the exception stays
+   pending.
 */
 static KosOpResult kos_dyn_wind_call_leave(KosContext *ctx, KosDynWind *node) {
 
@@ -181,13 +188,9 @@ static KosOpResult kos_dyn_wind_call_leave(KosContext *ctx, KosDynWind *node) {
     return EVAL_NORMAL();
   }
 
-  if (PyErr_Occurred()) {
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-
-    PyErr_Fetch(&typ, &val, &tb);
-    if (kos_dyn_ob_store_exception((KosDynNode *) node, typ, val, tb) < 0)
-      return EVAL_RAISE();
-  }
+  if (kos_dyn_ob_take_raised((KosDynNode *) node) < 0)
+    return EVAL_RAISE();
+  kos_dyn_ob_handle(KosDynWind_OB(node), KosDynWind_EXC(node));
 
   KosDynWind_PHASE(node) = KOS_EXTENT_LEAVING;
   return kos_dyn_wind_fire(ctx, node, KosDynWind_AFTER(node));
@@ -240,12 +243,18 @@ KosDynWind *kos_dyn_push_wind(
 
 
 /**
-   GC traverse a KOS_DYN_WIND: visit the code and the stored body
-   result.
+   GC traverse a KOS_DYN_WIND: visit the code, the handled state its
+   after segment displaced, and what the node holds for after its
+   leave.
 */
 static int dynnode_traverse_wind(KosDynNode *node, visitproc visit, void *arg) {
   KosDynWind *wind = (KosDynWind *) node;
+  int res;
+
   Py_VISIT(KosDynWind_CODE(wind));
+  res = KosExc_Traverse(&KosDynWind_EXC(wind)->saved, visit, arg);
+  if (res)
+    return res;
   return kos_dyn_ob_traverse(KosDynWind_OB(wind), visit, arg);
 }
 
