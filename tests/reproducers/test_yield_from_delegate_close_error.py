@@ -12,13 +12,15 @@
 # along with this library; if not, see <http://www.gnu.org/licenses/>.
 
 """
-A yield-from delegate whose close raises is reported, not dropped
+A yield-from delegate whose close raises is raised or reported, not
+dropped
 
 A generator delegating to a Python generator closes the delegate when
-it is torn down. An error the delegate raises from that close has no
-frame to propagate into, so it is handed to sys.unraisablehook the way
-a finalizer error is, both when the delegating generator is abandoned
-and when it is closed explicitly.
+it is closed. An explicit close raises the delegate's error to its
+caller, as a Python generator's close does. An abandoned generator has
+no caller: where an event loop is running, the loop closes it in a
+task and reports the task's error; where none is, the error is handed
+to sys.unraisablehook the way a finalizer error is.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -50,55 +52,97 @@ def inner():
         raise ValueError("delegate close failed")
 
 
+async def load():
+    module = new_module("yield_from_delegate_close_error")
+    vars(module)["__file__"] = "<yield_from_delegate_close_error>"
+    vars(module)["inner"] = inner
+    await load_module_source_async(module, SRC, layout=False)
+    return vars(module)
+
+
+def capture(test):
+    """
+    Install a recording unraisable hook for the test after clearing
+    garbage that has nothing to do with it
+    """
+
+    gc.collect()
+    seen = []
+    prior = sys.unraisablehook
+    sys.unraisablehook = seen.append
+    test.addCleanup(setattr, sys, "unraisablehook", prior)
+    return seen
+
+
 class TestYieldFromDelegateCloseError(unittest.IsolatedAsyncioTestCase):
 
-    async def load(self):
-        module = new_module("yield_from_delegate_close_error")
-        vars(module)["__file__"] = "<yield_from_delegate_close_error>"
-        vars(module)["inner"] = inner
-        await load_module_source_async(module, SRC, layout=False)
-        return vars(module)
+    async def asyncSetUp(self):
+        self.handled = []
+        asyncio.get_running_loop().set_exception_handler(self.handle)
 
-    def capture(self):
-        """
-        Install a recording unraisable hook after clearing garbage that
-        has nothing to do with the test
-        """
+    def handle(self, loop, context):
+        exc = context.get("exception")
+        self.handled.append((context["message"], type(exc), str(exc)))
 
+    async def test_explicit_close_raises_close_error(self):
+        mod = await load()
+        gen = mod["outer"]()
+        self.assertEqual(await gen.__anext__(), 1)
+        seen = capture(self)
+        with self.assertRaisesRegex(ValueError, "delegate close failed"):
+            await gen.aclose()
+        self.assertEqual(seen, [])
+        self.assertEqual(self.handled, [])
+
+    async def test_abandoned_delegation_reports_close_error_to_loop(self):
+        mod = await load()
+        gen = mod["outer"]()
+        self.assertEqual(await gen.__anext__(), 1)
+        seen = capture(self)
+        del gen
         gc.collect()
-        seen = []
-        prior = sys.unraisablehook
-        sys.unraisablehook = seen.append
-        self.addCleanup(setattr, sys, "unraisablehook", prior)
-        return seen
+        # the dropped generator closes in the aclose task the running
+        # loop's finalizer hook schedules; the task fails, and reports
+        # to the loop once it is collected
+        for _ in range(5):
+            await asyncio.sleep(0)
+        gc.collect()
+        self.assertEqual(self.handled, [(
+            "Task exception was never retrieved",
+            ValueError,
+            "delegate close failed")])
+        self.assertEqual(seen, [])
 
-    def assert_reported(self, seen):
+
+class TestYieldFromDelegateCloseErrorNoLoop(unittest.TestCase):
+    """
+    The same closes with no event loop running, the generator stepped
+    through its sync surface
+    """
+
+    def start(self):
+        mod = asyncio.run(load())
+        it = iter(mod["outer"]())
+        self.assertEqual(next(it), 1)
+        return it
+
+    def test_explicit_close_raises_close_error(self):
+        it = self.start()
+        seen = capture(self)
+        with self.assertRaisesRegex(ValueError, "delegate close failed"):
+            it.close()
+        self.assertEqual(seen, [])
+
+    def test_abandoned_delegation_reports_close_error(self):
+        it = self.start()
+        seen = capture(self)
+        del it
+        gc.collect()
         self.assertEqual(len(seen), 1)
         report = seen[0]
         self.assertIsInstance(report.exc_value, ValueError)
         self.assertIn("delegate close failed", str(report.exc_value))
-        self.assertEqual(report.object.__name__, "inner")
-
-    async def test_abandoned_delegation_reports_close_error(self):
-        mod = await self.load()
-        gen = mod["outer"]()
-        self.assertEqual(await gen.__anext__(), 1)
-        seen = self.capture()
-        del gen
-        gc.collect()
-        # at rest, the dropped generator closes in the aclose the running
-        # loop's finalizer hook schedules
-        for _ in range(5):
-            await asyncio.sleep(0)
-        self.assert_reported(seen)
-
-    async def test_explicit_close_reports_close_error(self):
-        mod = await self.load()
-        gen = mod["outer"]()
-        self.assertEqual(await gen.__anext__(), 1)
-        seen = self.capture()
-        await gen.aclose()
-        self.assert_reported(seen)
+        self.assertEqual(report.object.__name__, "outer")
 
 
 # The end.

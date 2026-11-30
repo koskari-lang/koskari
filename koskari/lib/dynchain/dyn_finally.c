@@ -28,20 +28,18 @@
    Allocate FINALLY with handler_pc; handles RAISE and RETURN when enabled.
 */
 KosDynFinally *kos_dynfinally_new(KosDynNode *parent, KosOp *handler_pc) {
-  KosDynFinally *node = kos_dynnode_alloc();
+  KosDynFinally *node = kos_dynnode_alloc(KOS_DYN_FINALLY);
 
   if (! node)
     return NULL;
 
   kos_dynnode_init(node, KOS_DYN_FINALLY, parent,
-                   KOS_DYN_CAP_INTERCEPTS_RAISE);
+                   0);
   KosDynFinally_HANDLER_PC(node) = handler_pc;
   KosDynFinally_ENABLED(node) = 1;
   KosDynFinally_HANDLING_RAISE(node) = 0;
   KosDynFinally_HANDLING_CONTROL(node) = 0;
-  KosDynFinally_EXC_SAVED(node) = 0;
-  KosDynFinally_EXC_FROZEN(node) = 0;
-  KosExc_Init(KosDynFinally_SAVED(node));
+  kos_exc_slot_init(KosDynFinally_EXC(node));
   KosExc_Init(KosDynFinally_HANDLING(node));
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
@@ -59,10 +57,7 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
   KosDynFinally_ENABLED(clone) = KosDynFinally_ENABLED(node);
   KosDynFinally_HANDLING_RAISE(clone) = KosDynFinally_HANDLING_RAISE(node);
   KosDynFinally_HANDLING_CONTROL(clone) = KosDynFinally_HANDLING_CONTROL(node);
-  KosDynFinally_EXC_SAVED(clone) = KosDynFinally_EXC_SAVED(node);
-  KosDynFinally_EXC_FROZEN(clone) = KosDynFinally_EXC_FROZEN(node);
-  KosExc_Init(KosDynFinally_SAVED(clone));
-  KosExc_Copy(KosDynFinally_SAVED(clone), KosDynFinally_SAVED(node));
+  kos_exc_slot_copy(KosDynFinally_EXC(clone), KosDynFinally_EXC(node));
   KosExc_Init(KosDynFinally_HANDLING(clone));
   KosExc_Copy(KosDynFinally_HANDLING(clone), KosDynFinally_HANDLING(node));
   return clone;
@@ -73,7 +68,7 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
    Release both exception states; return node to freelist.
 */
 void kos_dynfinally_free(KosDynFinally *node) {
-  KosExc_Clear(KosDynFinally_SAVED(node));
+  KosExc_Clear(&KosDynFinally_EXC(node)->saved);
   KosExc_Clear(KosDynFinally_HANDLING(node));
   kos_dynnode_return_to_freelist((KosDynNode *) node);
 }
@@ -114,21 +109,17 @@ KosDynFinally *kos_dyn_push_finally(KosContext *ctx, KosOp *handler_pc) {
 
 
 /**
-   Pop FINALLY when top. Callers: opcode POP_FINALLY.
+   Pop the FINALLY that is the top of the chain; the caller has read it
+   from there and tested its kind. Callers: opcode POP_FINALLY.
 */
 int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
-  if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
-    PyErr_SetString(PyExc_RuntimeError, "FINALLY node is not at top of chain");
-    return -1;
-  }
-  {
-    KosDynNode *parent = KosDynNode_PARENT((KosDynNode *) node);
 
-    kos_dyn_region_leave_exc((KosDynNode *) node);
-    kos_dyn_commit_dyn_top(ctx, parent);
-    KosDynNode_PARENT((KosDynNode *) node) = NULL;
-    kos_dynfinally_free(node);
-  }
+  KosDynNode *parent = KosDynNode_PARENT((KosDynNode *) node);
+
+  kos_dyn_region_leave_exc((KosDynNode *) node);
+  kos_dyn_commit_dyn_top(ctx, parent);
+  KosDynNode_PARENT((KosDynNode *) node) = NULL;
+  kos_dynfinally_free(node);
   return 0;
 }
 
@@ -140,8 +131,10 @@ int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
    GC traverse a KOS_DYN_FINALLY: both exception states.
 */
 static int dynnode_traverse_finally(KosDynNode *node, visitproc visit, void *arg) {
-  if (KosExc_Traverse(KosDynFinally_SAVED((KosDynFinally *) node), visit, arg))
-    return -1;
+  int res = KosExc_Traverse(&KosDynFinally_EXC(node)->saved, visit, arg);
+
+  if (res)
+    return res;
   return KosExc_Traverse(KosDynFinally_HANDLING((KosDynFinally *) node),
                          visit, arg);
 }

@@ -74,68 +74,61 @@ static void iter_close_report(PyObject *iter) {
 
 
 /**
-   Close an acquired iterator, best-effort and exception-fenced: a
-   provider through its suite's ki_close, a sync iterator through
-   close(), an async iterator through aclose() with its awaitable
-   demand-driven -- an immediate completion honors the cleanup, a
-   genuine suspension takes the cannot-honor fallback of closing the
-   in-flight iterator. A missing close method is ignored; an error the
-   close raises is reported as unraisable. Any pending exception is
-   preserved.
+   Close what cannot be awaited, best-effort and exception-fenced: a
+   provider through its suite's ki_close, anything else through its
+   close() when it has one -- a sync iterator or generator, and a
+   pending await, a native coroutine included. A missing close method
+   is ignored; an error the close raises is reported as unraisable.
+   Any pending exception is preserved. An async iterator's aclose is
+   not this function's: a close that can be awaited is made by the
+   delegation that holds the iterator.
 */
 void kos_iter_close(PyObject *iter) {
 
   PyObject *ftyp, *fval, *ftb;
+  KosIterSlots *islots;
 
   if (! iter)
     return;
 
   PyErr_Fetch(&ftyp, &fval, &ftb);
 
-  {
-    KosIterSlots *islots;
-
-    if (KosIter_CheckSlots(iter, &islots)) {
-      (void) islots->ki_close(iter);
-      iter_close_report(iter);
-
-    } else if (Py_TYPE(iter)->tp_iternext) {
-      (void) kos_iter_close_or_raise(iter);
-      iter_close_report(iter);
-
-    } else {
-      /* Look the method up apart from calling it, so only a missing
-         aclose is ignored and an AttributeError its body raises is
-         reported like any other error. */
-      PyObject *meth = PyObject_GetAttrString(iter, "aclose");
-      PyObject *aw = NULL;
-
-      if (meth) {
-        aw = PyObject_CallNoArgs(meth);
-        Py_DECREF(meth);
-      } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
-        PyErr_Clear();
-      }
-
-      if (aw) {
-        PyObject *it = kos_get_awaitable(aw);
-        Py_DECREF(aw);
-        if (it) {
-          PyObject *step = NULL;
-          if (kos_iter_send(it, Py_None, &step) == PYGEN_NEXT) {
-            /* Suspend attempt during close; cannot honor further --
-               close the iterator so its GeneratorExit cleanup runs. */
-            (void) kos_iter_close_or_raise(it);
-          }
-          Py_XDECREF(step);
-          Py_DECREF(it);
-        }
-      }
-      iter_close_report(iter);
-    }
-  }
+  if (KosIter_CheckSlots(iter, &islots))
+    (void) islots->ki_close(iter);
+  else
+    (void) kos_iter_close_or_raise(iter);
+  iter_close_report(iter);
 
   PyErr_Restore(ftyp, fval, ftb);
+}
+
+
+/**
+   Replace the refusal of a suspension, set and uncaught out of a close
+   with no caller, by the error that close owes: the body met its
+   GeneratorExit by trying to suspend. The refusal becomes the error's
+   context.
+*/
+static void close_drive_ignored_exit(void) {
+
+  PyObject *rtyp, *rval, *rtb;
+  PyObject *typ, *val, *tb;
+
+  PyErr_Fetch(&rtyp, &rval, &rtb);
+  PyErr_NormalizeException(&rtyp, &rval, &rtb);
+  if (rval && rtb)
+    PyException_SetTraceback(rval, rtb);
+
+  PyErr_SetString(PyExc_RuntimeError, "async generator ignored GeneratorExit");
+  PyErr_Fetch(&typ, &val, &tb);
+  PyErr_NormalizeException(&typ, &val, &tb);
+  if (val && rval)
+    PyException_SetContext(val, rval);  /* steals rval */
+  else
+    Py_XDECREF(rval);
+  Py_XDECREF(rtyp);
+  Py_XDECREF(rtb);
+  PyErr_Restore(typ, val, tb);
 }
 
 
@@ -181,6 +174,19 @@ int kos_close_drive(
     return 1;
   }
 
+  /* A close with no caller cannot suspend, and says so as every such
+     boundary does: each frame on the chain is marked, as the unwind
+     surfaces them in turn, and a generator installed under the close
+     inherits the mark. An await is then refused where it is made and
+     the refusal unwinds, so the cleanup outside it runs. */
+  {
+    KosDynNode *node;
+
+    for (node = KosContext_DYN_TOP(ctx); node; node = KosDynNode_PARENT(node))
+      if (KosDynNode_IS_FRAME(node))
+        KosDynFrame_FLAGS((KosDynFrame *) node) |= KOS_FRAME_DEMAND;
+  }
+
   res = koskari_eval(ctx, NULL, NULL, PyExc_GeneratorExit, exc);
   Py_DECREF(exc);
   Py_XDECREF(res.val);
@@ -189,9 +195,8 @@ int kos_close_drive(
     case KOS_RES_RETURN:
       break;
 
-    case KOS_RES_AWAIT:
     case KOS_RES_YIELD:
-      /* a close with no caller cannot suspend: cannot honor */
+      /* a yield under the close: cannot honor */
       PyErr_SetString(
           PyExc_RuntimeError, "async generator ignored GeneratorExit");
       left = 1;
@@ -199,11 +204,14 @@ int kos_close_drive(
 
     default:
       /* GeneratorExit or StopIteration coming back is the close
-         completing; anything else is what the cleanup raised */
+         completing; a refused suspension nothing caught is the close
+         ignored; anything else is what the cleanup raised */
       if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
           || PyErr_ExceptionMatches(PyExc_StopIteration)
           || PyErr_ExceptionMatches(PyExc_StopAsyncIteration))
         PyErr_Clear();
+      else if (kos_demand_sync_violation_set())
+        close_drive_ignored_exit();
       break;
   }
 
@@ -227,6 +235,30 @@ void kos_close_report(
 
   PyErr_Restore(typ, val, tb);
   PyErr_WriteUnraisable(obj);
+}
+
+
+int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value) {
+
+  if (req->islots)
+    kos_iter_finish(req->iter, req->islots, 1);
+
+  if (value) {
+    Py_DECREF(value);
+    if (req->kind != KOS_IREQ_KIND_PROVIDER)
+      return 0;
+    PyErr_SetString(PyExc_RuntimeError,
+                    "async generator ignored GeneratorExit");
+    return -1;
+  }
+
+  if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
+      || PyErr_ExceptionMatches(PyExc_StopIteration)
+      || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+    PyErr_Clear();
+    return 0;
+  }
+  return -1;
 }
 
 
@@ -337,7 +369,13 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
   *out = NULL;
 
 #if KOS_EVAL_SAFETYNET
-  if (! kos_iter_kind_fits(req->iter, req->kind, req->islots)) {
+  /* the provider case calls through the suite; the python cases read
+     the iterator's type */
+  if (unlikely(req->kind == KOS_IREQ_KIND_PROVIDER
+               ? ! req->islots
+               : ((req->kind == KOS_IREQ_KIND_PY_SYNC
+                   || req->kind == KOS_IREQ_KIND_PY_ASYNC)
+                  && ! req->iter))) {
     PyErr_SetString(PyExc_SystemError,
                     "iteration request kind does not match its iterator");
     return KOS_IREQ_ERROR;

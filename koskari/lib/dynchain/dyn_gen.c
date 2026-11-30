@@ -49,11 +49,11 @@ KosDynGen *kos_dyngen_new(PyObject *owner, KosGenState *state) {
   if (gen) {
     state->node = NULL;
   } else {
-    gen = (KosDynGen *) kos_dynnode_alloc();
+    gen = (KosDynGen *) kos_dynnode_alloc(KOS_DYN_GEN);
     if (! gen)
       return NULL;
     kos_dynnode_init((KosDynNode *) gen, KOS_DYN_GEN, NULL,
-                     KOS_DYN_CAP_INTERCEPTS_RAISE);
+                     0);
     KosDynNode_NS(gen) = Py_NewRef(KosNamespace_Empty());
     KosDynGen_STATE(gen) = state;
   }
@@ -64,15 +64,27 @@ KosDynGen *kos_dyngen_new(PyObject *owner, KosGenState *state) {
 
 void kos_dyngen_rest(KosDynGen *gen) {
 
+  /* kos_dynnode_link onto nothing, for a node known not to be a frame */
   KosDynGen_OWNER(gen) = NULL;
   KosDynNode_PARENT(gen) = NULL;
+  KosDynNode_SKIP(gen) = NULL;
   KosDynGen_STATE(gen)->node = (KosDynNode *) gen;
 }
 
 
 void kos_dyngen_free(KosDynGen *gen) {
 
-  kos_dynnode_return_to_freelist((KosDynNode *) gen);
+  kos_dynnode_return_minor((KosDynNode *) gen);
+}
+
+
+/**
+   The storage of the goal that leaves and enters a span's winders: the
+   head of the allocation state->pieces is the rest of. Only for a
+   state with pieces.
+*/
+static inline KosXferGoal *kos_dyn_gen_wind_goal(KosGenState *state) {
+  return ((KosXferGoal *) state->pieces) - 1;
 }
 
 
@@ -81,6 +93,15 @@ void kos_dyngen_free(KosDynGen *gen) {
    is the owner's, and it takes its resting node out before freeing
    it. An installed node is not in the state (kos_dyngen_new took it
    out), and goes with its chain.
+
+   The winding goal at the head of the pieces allocation may still be
+   on a context's goal list when the state is cleared:
+   the collector's clear of the owner can come before the clear of the
+   context holding it. A live goal holds the owner through
+   continuation_ref, from kos_xfer_goal_init until kos_xfer_goal_free
+   lets it go, so the allocation stays with the state until then, and
+   the owner's dealloc, which comes after the goal is freed, clears the
+   state again and frees it.
 */
 void kos_gen_state_clear(KosGenState *state) {
 
@@ -95,6 +116,22 @@ void kos_gen_state_clear(KosGenState *state) {
   state->node = NULL;
   if (node)
     kos_dyngen_free((KosDynGen *) node);
+
+  /* the list named nodes of the span just freed, and the counts are of
+     that list and of the pieces naming its nodes */
+  kos_dyn_effects_clear(&state->effects);
+  state->piece_count = 0;
+  state->wound_count = 0;
+
+  if (state->pieces) {
+    KosXferGoal *goal = kos_dyn_gen_wind_goal(state);
+
+    if (goal->continuation_ref)
+      return;
+    PyMem_Free(goal);
+  }
+  state->pieces = NULL;
+  state->piece_cap = 0;
 }
 
 
@@ -124,9 +161,12 @@ static int dynnode_to_dict_gen(KosDynNode *node, PyObject *data) {
 
 
 KosDynGen *kos_dyn_find_gen(KosContext *ctx) {
-  KosDynNode *n = (KosDynNode *) KosContext_FRAME(ctx);
 
-  for (; n; n = KosDynNode_PARENT(n)) {
+  /* a GEN carries a skip bit, so the walk follows the skip links and
+     meets only the nodes that carry one */
+  KosDynNode *n = kos_dyn_skip_from((KosDynNode *) KosContext_FRAME(ctx));
+
+  for (; n; n = KosDynNode_SKIP(n)) {
     if (KosDynNode_IS_GEN(n))
       return (KosDynGen *) n;
   }
@@ -167,23 +207,55 @@ void kos_live_regs_apply(KosContext *ctx, const KosLiveRegs *regs) {
 /* === the installs === */
 
 
+static inline KosExtent *kos_dyn_node_extent(const KosDynNode *node);
+
+static int kos_dyn_gen_install_winding(
+    KosContext *ctx,
+    KosGenState *state,
+    KosDynGen *gen,
+    KosDynNode *active);
+
+
 /**
-   Put back what the freeze took out, outermost first, so each node's
-   record of the table beneath it is the consumer's table as it is now.
-   On a failure the nodes already installed are frozen again and the
-   span is as the freeze left it.
+   Put a resting span's bottom onto gen and gen onto the chain's top.
+   The live registers are not changed: the caller loads the ones of
+   whatever part of the span it leaves at dyn_top.
 */
-static int kos_dyn_gen_install_span(KosContext *ctx, KosDynNode *node) {
-  if (! node)
-    return 0;
-  if (kos_dyn_gen_install_span(ctx, KosDynNode_PARENT(node)) < 0)
-    return -1;
-  if (kos_dyn_extent_install(ctx, node) < 0) {
-    for (KosDynNode *n = KosDynNode_PARENT(node); n; n = KosDynNode_PARENT(n))
-      (void) kos_dyn_extent_freeze(ctx, n);
-    return -1;
-  }
-  return 0;
+static inline void kos_dyn_gen_splice(
+    KosContext *ctx,
+    KosGenState *state,
+    KosDynGen *gen,
+    KosDynNode *active,
+    KosDynNode *bottom) {
+
+  /* The consumer's registers, restored at the next freeze. */
+  kos_live_regs_capture(ctx, &state->host);
+
+  /* The span kept its interior unwind caches across the freeze; the
+     two on its bottom node name the consumer, and are rewritten from
+     the registers just recorded. Done before the registers change:
+     stamps never overwrite, so a stale link here would survive the
+     rebuild. */
+  if (KosDynNode_IS_FRAME(bottom))
+    KosDynFrame_BACK_FRAME(bottom) = state->host.frame;
+  if (KosDynNode_STACK(bottom))
+    KosSegment_BACK(KosDynNode_STACK(bottom)) = state->host.block;
+
+  /* The GEN goes under the chain's top and the span above it; the
+     span's interior links are intact, so only its bottom is relinked.
+     The bottom's parent-is-frame flag is clear for a GEN as for the
+     NULL it rested under, so no note is needed. Nor do the span's skip
+     links change: the ones that reach below it name this GEN, the
+     node the state keeps from one install to the next, so only the
+     GEN's own is set, as kos_dynnode_link sets it for a node known
+     not to be a frame. A span that rested under another GEN node has
+     them set over again. */
+  KosDynNode_PARENT(gen) = KosContext_DYN_TOP(ctx);
+  KosDynNode_SKIP(gen) = kos_dynnode_skip_under(KosContext_DYN_TOP(ctx));
+  KosDynNode_PARENT(bottom) = (KosDynNode *) gen;
+  if (unlikely(KosDynNode_SKIP(bottom) != (KosDynNode *) gen))
+    kos_dyn_relink_skips(active, (KosDynNode *) gen);
+  state->active = NULL;
 }
 
 
@@ -240,11 +312,16 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state) {
 
   /* The resumed frames sit above the consumer's frame; a resume that
      would not fit raises RecursionError at the request, as Python's
-     next() does, with the generator left suspended. The freeze
-     counted the frames; the invoker frame in hand is the base depth,
-     and the numbering stands while it is the one of the last install. */
+     next() does, with the generator left suspended. The span's
+     frames are numbered without a gap, so their count is the top
+     frame's depth less the bottom's, plus one; the invoker frame in
+     hand is the base depth, and the numbering stands while it is the
+     one of the last install. */
   {
-    unsigned count = state->nframes;
+    unsigned count = state->frozen.frame
+        ? (unsigned) KosDynFrame_DEPTH(state->frozen.frame)
+            - KosDynFrame_DEPTH(bottom) + 1u
+        : 0u;
     unsigned base = invoker_frame ? KosDynFrame_DEPTH(invoker_frame) : 0;
 
     if (kos_eval_check_frame_room(ctx, invoker_frame, count) < 0) {
@@ -259,45 +336,28 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state) {
 
   /* What the freeze took out comes back before the splice: a refusal
      here leaves the span resting, nothing spliced. */
-  if (state->installs) {
-    if (kos_dyn_gen_install_span(ctx, active) < 0) {
-      kos_dyngen_rest(gen);
-      return -1;
-    }
-    state->installs = 0;
+  if (state->effects.count && kos_dyn_effects_in(ctx, &state->effects) < 0) {
+    kos_dyngen_rest(gen);
+    return -1;
   }
 
-  /* The consumer's registers, restored at the next freeze. */
-  kos_live_regs_capture(ctx, &state->host);
+  kos_dyn_gen_splice(ctx, state, gen, active, bottom);
 
-  /* The span kept its interior unwind caches across the freeze; the
-     two on its bottom node name the consumer, and are rewritten from
-     the registers just recorded. Done before either splice path
-     below: stamps never overwrite, so a stale link here would survive
-     the rebuild. */
-  if (KosDynNode_IS_FRAME(bottom))
-    KosDynFrame_BACK_FRAME(bottom) = state->host.frame;
-  if (KosDynNode_STACK(bottom))
-    KosSegment_BACK(KosDynNode_STACK(bottom)) = state->host.block;
-
-  /* The GEN goes under the chain's top and the span above it; the
-     span's interior links are intact, so only its bottom is relinked.
-     The bottom's parent-is-frame flag is clear for a GEN as for the
-     NULL it rested under, so no note is needed. */
-  KosDynNode_PARENT(gen) = KosContext_DYN_TOP(ctx);
-  KosDynNode_PARENT(bottom) = (KosDynNode *) gen;
-  state->active = NULL;
-
-  /* frozen.top always equals the active head here: kos_dyn_gen_freeze
-     writes active and the frozen snapshot together and nothing else
-     sets active non-NULL. The compare is kept so a future freeze path
-     that records one without the other takes the rebuild instead of
-     stale registers; the same holds for host.top at the freeze. */
+  /* frozen.top equals the active head for a span kos_dyn_gen_freeze
+     rested: it writes active and the frozen snapshot together and
+     nothing else sets active non-NULL. A span whose yield left
+     winders rests with frozen.top NULL (kos_dyn_gen_freeze_wound), so
+     the one test tells it from the rest at no cost to them, and it
+     goes on only up to its outermost winder. Any other mismatch takes
+     the rebuild instead of stale registers; the same holds for
+     host.top at the freeze. */
   if (state->frozen.top == active && state->frozen.frame) {
     /* The registers the freeze recorded for this very head: apply
        them. Same outcome as the rebuild without its find walk. */
     kos_live_regs_apply(ctx, &state->frozen);
   } else {
+    if (state->piece_count)
+      return kos_dyn_gen_install_winding(ctx, state, gen, active);
     kos_dyn_commit_dyn_top(ctx, active);
   }
   state->frozen.top = NULL;
@@ -328,6 +388,365 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state) {
 }
 
 
+/* === winding across a yield === */
+
+
+void kos_dyn_gen_wind_reset(KosGenState *state) {
+
+  state->effects.count = 0;
+  state->wound_count = 0;
+  state->piece_count = 0;
+}
+
+
+/**
+   Record the listed winders, outermost first, each with the node
+   resting on it: one walk by parent links from top down to the
+   outermost winder. Returns 0, or -1 with MemoryError set.
+*/
+static int kos_dyn_gen_pieces(KosGenState *state, KosDynNode *top) {
+
+  KosDynEffects *fx = &state->effects;
+  KosDynNode **items = kos_dyn_effects_items(fx);
+  KosDynNode *above = NULL;
+  size_t count = 0;
+  size_t at;
+
+  for (size_t i = 0; i < fx->count; i++)
+    count += (size_t) kos_dyn_node_winder(items[i]);
+
+  if (count > state->piece_cap) {
+    /* no winding goal is live here: the yield is about to fill it */
+    KosXferGoal *grown = PyMem_Realloc(
+        state->pieces ? kos_dyn_gen_wind_goal(state) : NULL,
+        sizeof(KosXferGoal) + count * sizeof(KosXferPiece));
+
+    if (! grown) {
+      PyErr_NoMemory();
+      return -1;
+    }
+    /* the head goal is not live until its init: kos_gen_state_clear
+       reads continuation_ref, which a grow keeps NULL */
+    if (! state->pieces)
+      grown->continuation_ref = NULL;
+    state->pieces = (KosXferPiece *) (grown + 1);
+    state->piece_cap = (uint16_t) count;
+  }
+
+  at = count;
+  for (KosDynNode *n = top; at; n = KosDynNode_PARENT(n)) {
+    if (kos_dyn_node_winder(n)) {
+      KosXferPiece *piece = &state->pieces[--at];
+
+      piece->rest = above;
+      piece->regs = (KosLiveRegs) { 0 };
+      piece->regs.top = n;
+    }
+    above = n;
+  }
+  state->piece_count = (uint16_t) count;
+  return 0;
+}
+
+
+KosXferGoal *kos_dyn_gen_wind_out_begin(
+    KosContext *ctx,
+    KosDynGen *gen,
+    PyObject *val) {
+
+  KosGenState *state = KosDynGen_STATE(gen);
+  KosXferGoal *goal;
+
+  if (kos_dyn_gen_pieces(state, KosContext_DYN_TOP(ctx)) < 0) {
+    kos_dyn_gen_wind_reset(state);
+    return NULL;
+  }
+  goal = kos_dyn_gen_wind_goal(state);
+
+  /* the list is the winding's from here: the plain install puts
+     nothing of it back */
+  state->wound_count = state->effects.count;
+  state->effects.count = 0;
+
+  kos_xfer_goal_init(goal, NULL, NULL, val, NULL, KosDynGen_OWNER(gen), 0);
+  goal->phase = KOS_GOAL_WINDING_OUT;
+  goal->gen_state = state;
+  goal->is_throw = 0;
+  KosContext_FlushLiveRegsToFrame(ctx);
+  kos_live_regs_capture(ctx, &goal->shape.top);
+  return goal;
+}
+
+
+KosDynNode *kos_dyn_gen_wind_out_next(KosContext *ctx, KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  KosDynNode **items = kos_dyn_effects_items(&state->effects);
+  /* the winder left last, whose rest is still cut off */
+  KosXferPiece *left = goal->piece_entered
+      ? &state->pieces[state->piece_count - goal->piece_entered] : NULL;
+
+  while (goal->piece_next < state->wound_count) {
+    KosDynNode *node = items[goal->piece_next];
+    KosXferPiece *piece;
+
+    if (! kos_dyn_node_winder(node)) {
+      kos_dyn_effect_out(ctx, node);
+      goal->piece_next++;
+      continue;
+    }
+
+    piece = &state->pieces[state->piece_count - 1 - goal->piece_entered];
+    if (! piece->regs.frame) {
+      /* Cut above this winder before the one above it gets its rest
+         back, so the nodes the goal holds never reach the chain. */
+      if (piece->rest) {
+        KosDynNode_PARENT(piece->rest) = NULL;
+        goal->target = goal->shape.top.top;
+      }
+      if (left && left->rest)
+        KosDynNode_PARENT(left->rest) = left->regs.top;
+      if (KosContext_DYN_TOP(ctx) != node) {
+        KosContext_DYN_TOP(ctx) = node;
+        kos_dyn_resync_chain(ctx);
+      }
+      kos_live_regs_capture(ctx, &piece->regs);
+    }
+    return node;
+  }
+
+  /* every winder is left: the span is whole at dyn_top again */
+  if (left && left->rest)
+    KosDynNode_PARENT(left->rest) = left->regs.top;
+  goal->target = NULL;
+  if (KosContext_DYN_TOP(ctx) != goal->shape.top.top)
+    kos_live_regs_apply(ctx, &goal->shape.top);
+  return NULL;
+}
+
+
+void kos_dyn_gen_wind_left(
+    KosContext *ctx,
+    KosXferGoal *goal,
+    KosDynNode *node) {
+
+  KosExtent *ext = kos_dyn_node_extent(node);
+
+  KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+  KosExtent_ENTERED(ext) = 0;
+  goal->piece_entered++;
+  goal->piece_next++;
+}
+
+
+/**
+   Put back the effects listed outside the outermost winder and leave
+   the goal at that winder. Returns 0, or -1 with PyErr set and those
+   effects out again.
+*/
+static int kos_dyn_gen_wind_in_outer(
+    KosContext *ctx,
+    KosGenState *state,
+    KosXferGoal *goal) {
+
+  KosDynNode **items = kos_dyn_effects_items(&state->effects);
+  size_t at = state->wound_count;
+
+  while (! kos_dyn_node_winder(items[at - 1])) {
+    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+      for (; at < state->wound_count; at++)
+        kos_dyn_effect_out(ctx, items[at]);
+      return -1;
+    }
+    at--;
+  }
+  goal->piece_next = at - 1;
+  return 0;
+}
+
+
+int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  KosDynNode **items = kos_dyn_effects_items(&state->effects);
+  KosXferPiece *piece = &state->pieces[goal->piece_entered];
+  KosXferPiece *next = (goal->piece_entered + 1u < state->piece_count)
+      ? piece + 1 : NULL;
+  KosDynFrame *below = KosContext_FRAME(ctx);
+  uint32_t demand = below
+      ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
+  size_t at = goal->piece_next;
+
+  /* the effects go back while their nodes are still off the chain, so
+     a refusal leaves no node on it with its effect out */
+  while (at && ! kos_dyn_node_winder(items[at - 1])) {
+    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+      for (; at < goal->piece_next; at++)
+        kos_dyn_effect_out(ctx, items[at]);
+      return -1;
+    }
+    at--;
+  }
+  goal->piece_next = next ? at - 1 : at;
+
+  /* cut above the next winder first, then give this one its rest */
+  if (next && next->rest)
+    KosDynNode_PARENT(next->rest) = NULL;
+  else
+    goal->target = NULL;
+  if (piece->rest)
+    KosDynNode_PARENT(piece->rest) = piece->regs.top;
+  kos_live_regs_apply(ctx, next ? &next->regs : &goal->shape.top);
+
+  /* each piece's frame runs under what the one below it runs under */
+  kos_dyn_gen_inherit_demand(ctx, demand);
+  goal->piece_entered++;
+  return 0;
+}
+
+
+int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  KosDynNode **items = kos_dyn_effects_items(&state->effects);
+  const int out = (goal->phase == KOS_GOAL_WINDING_OUT);
+  KosXferPiece *piece;
+  KosDynNode *node;
+  KosExtent *ext;
+  KosDynFrame *below;
+  uint32_t demand;
+  size_t at;
+
+  /* no winder is current: every one is left, or entered with its rest
+     attached, and the span is whole already */
+  if (goal->piece_entered >= state->piece_count
+      || goal->piece_next >= state->wound_count)
+    return 0;
+
+  piece = out
+      ? &state->pieces[state->piece_count - 1 - goal->piece_entered]
+      : &state->pieces[goal->piece_entered];
+  node = piece->regs.top;
+  if (KosContext_DYN_TOP(ctx) != node || items[goal->piece_next] != node)
+    return 0;
+
+  /* The failing winder stays on the chain, since the body it holds may
+     go on and reach its end: a call in flight is dead, and a leave that
+     failed is a leave done. It stands as one never entered, like the
+     winders a yield left, so nothing runs for it again until a later
+     step enters it. An enter that failed outright left it so already,
+     and one whose attach failed is entered, and is left by the raise. */
+  ext = kos_dyn_node_extent(node);
+  if (kos_dyn_extent_in_flight(node)) {
+    kos_dyn_extent_abort(node);
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
+  } else if (out) {
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
+  }
+
+  /* every effect listed inside the winder is out, whichever way the
+     winding was going: they go back, outermost first, while their
+     nodes are still off the chain */
+  for (at = goal->piece_next; at; at--) {
+    if (kos_dyn_node_winder(items[at - 1]))
+      continue;
+    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+      for (; at < goal->piece_next; at++) {
+        if (! kos_dyn_node_winder(items[at]))
+          kos_dyn_effect_out(ctx, items[at]);
+      }
+      return -1;
+    }
+  }
+
+  if (piece->rest)
+    KosDynNode_PARENT(piece->rest) = node;
+  goal->target = NULL;
+
+  below = KosContext_FRAME(ctx);
+  demand = below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
+  kos_live_regs_apply(ctx, &goal->shape.top);
+  kos_dyn_gen_inherit_demand(ctx, demand);
+  return 1;
+}
+
+
+/**
+   The rest of kos_dyn_gen_install for a span whose yield left
+   winders, spliced onto gen with the consumer's registers still live:
+   the effects outside the outermost winder go back, the span stays on
+   the chain up to that winder, and a goal is pushed that enters each
+   winder and attaches what rests on it. What rests on the outermost
+   is cut off and is the goal's until then. A refusal takes the span
+   off gen again and leaves it resting.
+
+   On a running context the consumer's step goes on at once, and
+   threads into whatever frame is live. None is left live here, so the
+   step goes to the prologue (kos_iter_installed), whose drain runs
+   the goal, which loads the registers the yield recorded with the
+   winder at dyn_top (kos_dyn_gen_wind_load). A context that is not
+   running enters the evaluator next, and gets those registers now.
+
+   Returns 1, or -1 with PyErr set and the span resting.
+*/
+static KOS_NOINLINE int kos_dyn_gen_install_winding(
+    KosContext *ctx,
+    KosGenState *state,
+    KosDynGen *gen,
+    KosDynNode *active) {
+
+  KosXferPiece *first = &state->pieces[0];
+  KosXferGoal *goal = kos_dyn_gen_wind_goal(state);
+
+  /* the yield's goal is done: its storage is this one's */
+  kos_xfer_goal_init(goal, NULL, NULL, NULL, NULL, KosDynGen_OWNER(gen), 0);
+  goal->in_place = 2;
+  if (kos_dyn_gen_wind_in_outer(ctx, state, goal) < 0) {
+    kos_xfer_goal_free(goal);
+    KosDynNode_PARENT(state->bottom) = NULL;
+    kos_dyngen_rest(gen);
+    state->active = active;
+    return -1;
+  }
+
+  goal->phase = KOS_GOAL_WINDING_IN;
+  goal->gen_state = state;
+  goal->is_throw = 0;
+  goal->shape.top = state->frozen;
+  goal->shape.top.top = active;
+  if (first->rest) {
+    KosDynNode_PARENT(first->rest) = NULL;
+    goal->target = active;
+  }
+  kos_xfer_goal_push(ctx, goal);
+
+  if (KosContext_FLAGS(ctx) & KOS_CTX_RUNNING) {
+    KosContext_DYN_TOP(ctx) = first->regs.top;
+    kos_dyn_resync_apply(ctx, NULL, first->regs.block, first->regs.ns, 1);
+  } else {
+    kos_dyn_gen_wind_load(ctx, goal);
+    KosContext_SetSuspensionEvent(ctx, KOS_SUSP_WIND);
+  }
+  return 1;
+}
+
+
+void kos_dyn_gen_wind_load(KosContext *ctx, KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  KosDynFrame *below = (KosDynFrame *) state->host.frame;
+
+  kos_live_regs_apply(ctx, &state->pieces[0].regs);
+  /* the first winder's frame runs under the frame below the GEN, which
+     the splice recorded, as each later piece's runs under the one
+     below it */
+  kos_dyn_gen_inherit_demand(
+      ctx, below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0);
+}
+
+
 void kos_dyn_gen_unsplice(KosContext *ctx, KosGenState *state) {
 
   KosDynNode *bottom = state->bottom;
@@ -337,11 +756,12 @@ void kos_dyn_gen_unsplice(KosContext *ctx, KosGenState *state) {
   if (! bottom)
     return;
   gen = (KosDynGen *) KosDynNode_PARENT(bottom);
-  if (! gen || KosDynNode_KIND(gen) != KOS_DYN_GEN)
+  if (! gen || ! KosDynNode_IS_GEN(gen))
     return;
 
-  /* the failure's error is the one the caller reports; the freeze's
-     own, should it have one, is not */
+  /* The caller's error is kept across the freeze, which does not
+     refuse here: the span is the one the plain freeze rested, so it
+     holds no winder and its effect list is sized for it already. */
   PyErr_Fetch(&typ, &val, &tb);
   if (kos_dyn_gen_freeze(ctx, gen) < 0)
     PyErr_Clear();
@@ -403,9 +823,10 @@ int kos_dyn_gen_install_bootstrap(
     gen = kos_dyngen_new(owner, state);
     if (! gen)
       return -1;
-    KosDynNode_PARENT(root) = (KosDynNode *) gen;
-    if (KosDynNode_IS_FRAME(root))
-      kos_dynframe_note_parent((KosDynFrame *) root);
+    /* the GEN goes under nodes linked before it existed: their skip
+       links are set over again, once in the generator's life */
+    kos_dynnode_link(root, (KosDynNode *) gen);
+    kos_dyn_relink_skips(chain_head, (KosDynNode *) gen);
     state->started = 1;
   }
 
@@ -416,7 +837,7 @@ int kos_dyn_gen_install_bootstrap(
   /* The consumer's registers, restored at the first freeze. */
   kos_live_regs_capture(ctx, &state->host);
 
-  KosDynNode_PARENT(gen) = KosContext_DYN_TOP(ctx);
+  kos_dynnode_link((KosDynNode *) gen, KosContext_DYN_TOP(ctx));
   kos_dyn_commit_dyn_top(ctx, chain_head);
 
   kos_dyn_gen_inherit_demand(ctx, invoker_demand);
@@ -457,108 +878,6 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
      GEN are still allocated; the chain is freed only afterwards. */
   kos_dyn_commit_dyn_top(ctx, consumer);
   kos_dynchain_free(frame, consumer);
-  return 0;
-}
-
-
-/* === spans: a chain moved between contexts === */
-
-
-void kos_dyn_span_detach(KosContext *ctx, KosDynSpan *span) {
-
-  KosDynNode *head = KosContext_DYN_TOP(ctx);
-  KosDynNode *root = NULL;
-  unsigned nframes = 0;
-  int installs = 0;
-  KosExcState thread_exc;
-
-  /* the parked frame's pc fields come from the registers, as at any
-     chain edit */
-  KosContext_FlushLiveRegsToFrame(ctx);
-
-  /* A region's freeze exchanges its handled exception with the
-     thread's, which belongs to whoever is running: the awaiter, not
-     this parked context. The context's own slot, where its handler
-     state went when its last eval left, stands in for the thread
-     across the freezes, and takes back what they leave. */
-  KosExc_Init(&thread_exc);
-  KosExc_Fetch(&thread_exc);
-  KosExc_Install(KosContext_EXC_INFO(ctx));
-
-  for (KosDynNode *n = head; n; n = KosDynNode_PARENT(n)) {
-    nframes += KosDynNode_IS_FRAME(n) ? 1u : 0u;
-    installs |= kos_dyn_extent_freeze(ctx, n);
-    root = n;
-  }
-
-  KosExc_Fetch(KosContext_EXC_INFO(ctx));
-  KosExc_Install(&thread_exc);
-
-  span->head = head;
-  span->root = root;
-  span->nframes = (uint16_t) nframes;
-  span->installs = installs ? 1 : 0;
-  KosContext_ClearLiveRegs(ctx);
-}
-
-
-int kos_dyn_span_attach(KosContext *ctx, KosDynSpan *span) {
-
-  KosDynNode *under = KosContext_DYN_TOP(ctx);
-  KosDynFrame *live = KosContext_FRAME(ctx);
-  uint32_t demand = live ? (KosDynFrame_FLAGS(live) & KOS_FRAME_DEMAND) : 0;
-  unsigned base = live ? KosDynFrame_DEPTH(live) : 0;
-
-  if (! span->head) {
-    PyErr_SetString(PyExc_SystemError, "kos_dyn_span_attach: empty span");
-    return -1;
-  }
-  if (kos_eval_check_frame_room(ctx, live, span->nframes) < 0)
-    return -1;
-  kos_dyn_renumber_frames_counted(span->head, NULL, base, span->nframes);
-
-  /* a generator's frames were numbered for the base its state records;
-     numbered here for another, the record is void, so the next install
-     at any base renumbers rather than trusting a match */
-  if (KosDynNode_IS_GEN(span->root))
-    KosDynGen_STATE((KosDynGen *) span->root)->base_depth = UINT16_MAX;
-
-  /* what the detach took out comes back before the link: a refusal
-     here leaves the span resting, nothing linked */
-  if (span->installs) {
-    if (kos_dyn_gen_install_span(ctx, span->head) < 0)
-      return -1;
-    span->installs = 0;
-  }
-
-  /* the root's unwind caches name the frame and block beneath the
-     splice; stamps never overwrite, so they are set before the commit
-     rebuilds */
-  if (KosDynNode_IS_FRAME(span->root))
-    KosDynFrame_BACK_FRAME(span->root) = (KosDynNode *) live;
-  if (KosDynNode_STACK(span->root))
-    KosSegment_BACK(KosDynNode_STACK(span->root)) = KosContext_BLOCK(ctx);
-  KosDynNode_PARENT(span->root) = under;
-  kos_dynnode_note_parent(span->root);
-
-  kos_dyn_commit_dyn_top(ctx, span->head);
-
-  /* The demand bit is drive-state, assigned from the frame beneath the
-     splice to every frame of the span, not only the surfaced one: a
-     frame lower in the span awaits after the one above it returns,
-     and a child frame inherits the bit only at its creation. */
-  for (KosDynNode *n = span->head; n && n != under; n = KosDynNode_PARENT(n)) {
-    if (! KosDynNode_IS_FRAME(n))
-      continue;
-    if (demand)
-      KosDynFrame_FLAGS(n) |= KOS_FRAME_DEMAND;
-    else
-      KosDynFrame_FLAGS(n) &= ~KOS_FRAME_DEMAND;
-  }
-
-  span->head = NULL;
-  span->root = NULL;
-  span->nframes = 0;
   return 0;
 }
 

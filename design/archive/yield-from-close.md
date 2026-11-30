@@ -1,5 +1,25 @@
 # Closing a delegate through `yield-from`
 
+Status: resolved and archived (2026-11-28). The question below is
+settled: a GeneratorExit at a waiting delegation routes through the
+throw kinds like every other throw, and the throw kind closes the
+delegate, awaiting the close where the delegate has one that awaits.
+The rule and its design are in
+[form-owned-close.md](form-owned-close.md), which supersedes "What the
+rule should be" here and answers the open questions. The text was not
+revised to match what was built: where the two differ, the code
+governs.
+
+A close with no caller (a generator dropped with no loop hook, a
+stepper abandoned mid-await, a transform's finalizer) takes the same
+one delivery, the throw kind. It is a boundary that cannot suspend and
+says so the way demand does: every frame on its chain carries the
+demand mark, an await made under it is refused by the await event
+where it is made, and the refusal unwinds through the raise ingress,
+so the cleanup outside the await runs. A refusal nothing catches is
+held by the close as the ignored-GeneratorExit RuntimeError, the
+refusal as its context (2026-11-29).
+
 A throw into a generator suspended in `yield-from` is thrown into the
 delegate: the frame's resume kind names a throw kind, the ingress sets
 it on the frame with the exception as its delivery, and the throw kind
@@ -12,9 +32,12 @@ GeneratorExit propagates. That close is where the delegate kinds part
 ways. The kind's clear runs the same close on a teardown with no
 delivery coming.
 
-**See also:** [generator-extent-freeze.md](generator-extent-freeze.md)
-(the other yield-time question), [extent-wind-unwind.md](extent-wind-unwind.md),
-[demand-flattening.md](../archive/demand-flattening.md).
+**See also:**
+[form-owned-close.md](form-owned-close.md) (the design that settled
+this), [generator-extent-freeze.md](generator-extent-freeze.md)
+(the other yield-time question, resolved),
+[extent-wind-unwind.md](../interpreter/extent-wind-unwind.md),
+[demand-flattening.md](demand-flattening.md).
 
 ## What exists today
 

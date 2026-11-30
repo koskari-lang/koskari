@@ -181,17 +181,19 @@ class TestKosCycleDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosCycleTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source while it is still the source
+    A closed cycle lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_before_the_switch_reaches_the_source(self):
+    async def test_close_before_the_switch_leaves_the_source_open(self):
         src = ClosingSource("ABCD")
         c = KosCycle(src)
 
         self.assertEqual(next(iter(c)), 'A')
         await c.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 'B')
 
     async def test_close_after_the_switch(self):
         src = ClosingSource("AB")

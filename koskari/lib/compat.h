@@ -416,8 +416,8 @@ PySendResult kos_iter_throw(PyObject *iter, PyObject *exc, PyObject **result);
 
 /* Close a delegated iterator: its close when it has one, an error from
    it propagating. Returns 0, or -1 with the exception set. The fenced
-   teardown form that also covers providers and async iterators is
-   kos_iter_close in eval.h. */
+   teardown form that also covers providers is kos_iter_close in
+   eval.h. */
 int kos_iter_close_or_raise(PyObject *iter);
 
 
@@ -453,6 +453,14 @@ int koskari_FetchStopIterationValue(PyObject **ptr);
    (new ref).  Replaces PyErr_GetRaisedException (added in 3.12).
 */
 PyObject *koskari_Err_GetRaisedException(void);
+
+
+/**
+   Raise exc, an exception instance, as the current exception with no
+   __context__ chained, stealing the reference; NULL clears the current
+   exception.  Replaces PyErr_SetRaisedException (added in 3.12).
+*/
+void koskari_Err_SetRaisedException(PyObject *exc);
 
 
 /**

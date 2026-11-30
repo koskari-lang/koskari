@@ -16,13 +16,15 @@ tests.lib.test_coroutine_close_from_await
 
 A Koskari coroutine waiting on a Python awaitable forwards each send,
 throw, and close into it. Code inside that awaitable which calls close,
-send, or throw on the waiting coroutine is refused with RuntimeError,
+send, or throw on the waiting coroutine is refused with ValueError,
 and the awaitable it runs in stays alive for the rest of the step.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
 """
 
+import gc
+import inspect
 import unittest
 
 import pytest
@@ -55,7 +57,7 @@ class Reenter:
         finally:
             try:
                 self.action(self.holder["coro"])
-            except RuntimeError:
+            except ValueError:
                 self.outcome["nested"] = "refused"
             else:
                 self.outcome["nested"] = "accepted"
@@ -83,7 +85,7 @@ class TestCoroutineCloseFromAwait(unittest.IsolatedAsyncioTestCase):
             await Suspender()
             try:
                 holder["coro"].close()
-            except RuntimeError:
+            except ValueError:
                 return "refused"
             return "closed"
 
@@ -103,7 +105,7 @@ class TestCoroutineCloseFromAwait(unittest.IsolatedAsyncioTestCase):
             await Suspender()
             try:
                 holder["coro"].send(None)
-            except RuntimeError:
+            except ValueError:
                 return "refused"
             return "sent"
 
@@ -125,7 +127,7 @@ class TestCoroutineCloseFromAwait(unittest.IsolatedAsyncioTestCase):
                 pass
             try:
                 holder["coro"].close()
-            except RuntimeError:
+            except ValueError:
                 return "refused"
             return "closed"
 
@@ -153,6 +155,39 @@ class TestCoroutineCloseFromAwait(unittest.IsolatedAsyncioTestCase):
 
     async def test_send_from_inside_a_forwarded_close_is_refused(self):
         await self.check_reenter_during_close(lambda coro: coro.send(None))
+
+    async def waiting_on_native(self, log):
+        mod = await self.load()
+
+        async def inner():
+            try:
+                await Suspender()
+            finally:
+                log.append("inner finally")
+
+        held = inner()
+        coro = mod["waiter"](held)
+        self.assertEqual(coro.send(None), "suspended")
+        return coro, held
+
+    async def test_close_closes_the_awaited_native_coroutine(self):
+        log = []
+        coro, held = await self.waiting_on_native(log)
+
+        self.assertIsNone(coro.close())
+        self.assertEqual(log, ["inner finally"])
+        self.assertEqual(
+            inspect.getcoroutinestate(held), inspect.CORO_CLOSED)
+
+    async def test_dropped_waiter_closes_the_awaited_native_coroutine(self):
+        log = []
+        coro, held = await self.waiting_on_native(log)
+
+        del coro
+        gc.collect()
+        self.assertEqual(log, ["inner finally"])
+        self.assertEqual(
+            inspect.getcoroutinestate(held), inspect.CORO_CLOSED)
 
 
 # The end.

@@ -246,20 +246,33 @@ KosIterStepResult kos_transform_stage(
 
 
 /**
-   Close every acquired iterator the view names. A NULL slot -- one a
-   lazy provider has not reached, or one it cleared as it finished --
-   is a no-op in kos_iter_close, so a partly populated view needs no
-   special case. A retracted view (reqs NULL) closes nothing.
+   Let go of every source the view names. A closed transform closes no
+   source itself, as Python's map and zip close none: it drops its
+   references, and a source nothing else holds is then collected as
+   any dropped iterator is, its finalizer closing it at once or, under
+   a running event loop, handing it to the loop to close. A source
+   held elsewhere stays open for its holder. A NULL slot -- one a lazy
+   provider has not reached, or one it cleared as it finished -- is
+   nothing to release, and a retracted view (reqs NULL) releases
+   nothing.
 */
-static void close_sources(KosTransform *t) {
+static void release_sources(KosTransform *t) {
 
   uint16_t i;
 
   if (! t->reqs)
     return;
 
-  for (i = 0; i < t->nsrc; i++)
-    kos_iter_close(t->reqs[i].iter);
+  for (i = 0; i < t->nsrc; i++) {
+    KosIterRequest *req = &t->reqs[i];
+    PyObject *iter = req->iter;
+
+    /* unbound before the release, which may run a finalizer */
+    req->iter = NULL;
+    req->islots = NULL;
+    req->kind = KOS_IREQ_KIND_NONE;
+    Py_XDECREF(iter);
+  }
 }
 
 
@@ -282,11 +295,11 @@ KosIterStepResult kos_transform_throw(
     return KOS_ITER_ERROR;
 
   if (PyErr_GivenExceptionMatches(throw_typ, PyExc_GeneratorExit)) {
-    /* Generator close semantics: run the source's cleanup, mark
-       closed, and let GeneratorExit propagate as the success shape. */
+    /* Generator close semantics: mark closed, let go of the sources,
+       and let GeneratorExit propagate as the success shape. */
     t->closed = 1;
     t->busy = KOS_TF_IDLE;
-    close_sources(t);
+    release_sources(t);
   }
 
   PyErr_SetObject(throw_typ, throw_exc);
@@ -298,17 +311,15 @@ int kos_transform_close(PyObject *self) {
 
   KosTransform *t = (KosTransform *) self;
 
-  if (t->closed)
-    return 0;
-
   /* Declined while a step is in flight; that drive's completion owns
      the state. Reached from teardown paths, so no error is raised. */
   if (t->busy)
     return 0;
 
+  /* an exhausted transform is closed already and still names its
+     sources: the release runs either way */
   t->closed = 1;
-  t->busy = KOS_TF_IDLE;
-  close_sources(t);
+  release_sources(t);
 
   return 0;
 }
@@ -425,7 +436,8 @@ static PyObject *transform_chain_gens(KosContext *ctx) {
     PyErr_Clear();
     return NULL;
   }
-  for (; n; n = KosDynNode_PARENT(n)) {
+  /* every GEN carries a skip bit: the skip links reach them all */
+  for (; n; n = KosDynNode_SKIP(n)) {
     if (KosDynNode_IS_GEN(n)
         && PyList_Append(owners, KosDynGen_OWNER((KosDynGen *) n)) < 0) {
       PyErr_Clear();

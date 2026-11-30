@@ -60,8 +60,8 @@
   KOS_DYN_PARAM    - Parameter bindings (parameterize extent)
   KOS_DYN_WITH     - Context manager (with / dyn-with); a dyn-with carries
                      KOS_DYN_CAP_WINDS, not a second kind
-  KOS_DYN_GEN      - Generator node; intercepts handle(RETURN/RAISE),
-                     denies handle(ABORT)
+  KOS_DYN_GEN      - Generator node; intercepts handle(RETURN/RAISE);
+                     no abort's prompt seek crosses it
   KOS_DYN_UNKNOWN  - Sentinel value for unknown node kind
 */
 typedef enum KosDynKind {
@@ -109,25 +109,23 @@ typedef enum KosDynFlags {
 
 
 /**
-   KosDynNode capability bits. Generic code checks these for behavior
-   instead of node type. Set at creation and copied on clone. Two
-   change at run time: CLEAR_LOOP and CLEAR_FOREACH take LOOP_REGION
-   away, and a frame's OWNS_NS follows its code object and moves with
-   it (a placeholder filled with code gains it, a cached function frame
-   keeps it).
+   KosDynNode capability bits: what a node does and what it is, in one
+   field. A node is found by a bit, never by its kind; the kind selects
+   a node's own behaviour once the node is in hand. Set at creation and
+   copied on clone. Two change at run time: CLEAR_LOOP and
+   CLEAR_FOREACH take LOOP_REGION away, and a frame's OWNS_NS follows
+   its code object and moves with it (a placeholder filled with code
+   gains it, a cached function frame keeps it). FRAME, GEN, MAJOR and
+   CC are never cleared while the node lives.
+
+   Bits 0 to 3 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
+   one has work to do when control crosses it, and is what a node's
+   skip link names.
 */
-#define KOS_DYN_CAP_CATCH                    (1u << 0)
 
-/* a LOOP or FOREACH region still running its body: the region a break
-   or continue targets. CLEAR_LOOP and CLEAR_FOREACH take it away when
-   the else clause starts, so a break or continue written there belongs
-   to the enclosing loop. The one record of the region's enabled state. */
-#define KOS_DYN_CAP_LOOP_REGION              (1u << 2)
-
-/* a transfer runs this node: its leave on the way out, its enter on
-   re-entry. Carried by WIND, PARAM, and a WITH pushed by dyn-with; the
-   kind's own enter and leave do the work (kos_dyn_extent_enter) */
-#define KOS_DYN_CAP_WINDS                    (1u << 4)
+/* may consume or deny a control transit: the fast first check before
+   kos_dyn_handle. Carried by TRY, FINALLY, GEN and PROMPT. */
+#define KOS_DYN_CAP_INTERCEPT                (1u << 0)
 
 /* the node reacts when control returns into it from a frame it owns:
    the extent contract has work for it (WITH, WIND), and it carries an
@@ -136,19 +134,32 @@ typedef enum KosDynFlags {
    runs, or a return crossing a leave in flight; kos_dyn_node_ob is the
    accessor behind the cap. A node without it takes a callee's value on
    its segment and nothing more */
-#define KOS_DYN_CAP_CONTROL_HOOK             (1u << 6)
+#define KOS_DYN_CAP_LEAVES                   (1u << 1)
+
+/* a transfer runs this node: its leave on the way out, its enter on
+   re-entry. Carried by WIND, PARAM, and a WITH pushed by dyn-with; the
+   kind's own enter and leave do the work (kos_dyn_extent_enter) */
+#define KOS_DYN_CAP_WINDS                    (1u << 2)
+
+/* the node holds runtime-owned state outside itself, which leaves with
+   it when its span rests: the parameter cells a PARAM swapped in, the
+   handled exception a TRY or FINALLY installed on the thread */
+#define KOS_DYN_CAP_EFFECT                   (1u << 3)
 
 /**
    A plain pop refuses to unlink the node (kos_dyn_unlink_top with
    allow_barrier 0); the raise walk crosses it. Carried by PROMPT.
 */
-#define KOS_DYN_CAP_BARRIER                  (1u << 7)
+#define KOS_DYN_CAP_BARRIER                  (1u << 4)
 
-/**
-   Node participates in raise-walk dispatch (handle); the fast
-   first check before kos_dyn_handle.
-*/
-#define KOS_DYN_CAP_INTERCEPTS_RAISE         (1u << 10)
+/* a LOOP or FOREACH region still running its body: the region a break
+   or continue targets. CLEAR_LOOP and CLEAR_FOREACH take it away when
+   the else clause starts, so a break or continue written there belongs
+   to the enclosing loop. The one record of the region's enabled state. */
+#define KOS_DYN_CAP_LOOP_REGION              (1u << 5)
+
+/* may swallow an exception during its unwind. Carried by WITH. */
+#define KOS_DYN_CAP_CATCH                    (1u << 6)
 
 /* The namespace in this node's ns field is its own: a scope the node
    introduced (a frame with code, a let, a collect), as opposed to the
@@ -156,16 +167,24 @@ typedef enum KosDynFlags {
    reference is owned either way; the cap says whose scope it is, and
    the collector reaches an untracked scope through its owner alone. A
    native or code-less frame carries a fill and does not have it. */
-#define KOS_DYN_CAP_OWNS_NS                 (1u << 11)
+#define KOS_DYN_CAP_OWNS_NS                  (1u << 7)
 
+/* an activation record. Carried by FRAME. */
+#define KOS_DYN_CAP_FRAME                    (1u << 8)
 
-typedef enum KosDynWindPhase {
-  KOS_WIND_PHASE_IDLE,
-  KOS_WIND_PHASE_PRE_BEGIN,
-  KOS_WIND_PHASE_POST_BEGIN,
-  KOS_WIND_PHASE_PRE_AFTER,
-  KOS_WIND_PHASE_POST_AFTER,
-} KosDynWindPhase;
+/* a generator span's root marker. Carried by GEN. */
+#define KOS_DYN_CAP_GEN                      (1u << 9)
+
+/* the node owns an operand segment. Carried by every kind but PROMPT,
+   CC and GEN. */
+#define KOS_DYN_CAP_MAJOR                    (1u << 10)
+
+/* a call/cc block. Carried by CC. */
+#define KOS_DYN_CAP_CC                       (1u << 11)
+
+#define KOS_DYN_CAP_SKIP                                        \
+  (KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_LEAVES                   \
+   | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT)
 
 
 /* === KosIterRequest: the iteration request sidecar === */
@@ -227,6 +246,10 @@ typedef struct KosCloneShape {
   struct KosDynNode *bottom;
   unsigned frames;
   KosLiveRegs top;
+  /* where the attach's skip-link repair starts: the clone's lowest
+     skip-bit node, or its top when it has none. The skip links that
+     reach below the clone are NULL until then (kos_dyn_repair_tail) */
+  struct KosDynNode *tail;
 
   /* for an attach only */
   struct KosDynNode *open_frame;
@@ -244,13 +267,63 @@ typedef struct KosCloneShape {
    Where the step in flight runs, recorded in KosGenState::busy: on a
    consumer's chain, or on the generator's own context (a Python
    adapter's drive). Only a step on its own context can be left there
-   mid-await with nothing driving it.
+   mid-await with nothing driving it. A generator being torn down is
+   marked for the whole of the teardown, whose frees run user code (a
+   local's __del__): a step or a close arriving from there is refused
+   as one arriving during a step is.
 */
 typedef enum KosGenBusy {
   KOS_GEN_IDLE = 0,
   KOS_GEN_BUSY_CONSUMER,  /* installed on a consumer's chain */
   KOS_GEN_BUSY_OWN,       /* on the generator's own context */
+  KOS_GEN_BUSY_CLOSING,   /* being torn down */
 } KosGenBusy;
+
+
+/* KosExcSlot states */
+#define KOS_EXC_NONE      0  /* the slot holds nothing */
+#define KOS_EXC_HANDLING  1  /* saved is what the owner's exception displaced */
+#define KOS_EXC_FROZEN    2  /* saved is the owner's own, off the thread */
+
+
+/**
+   One handled exception's place in a node: a TRY or FINALLY handling
+   a raise, or a WITH whose __exit__ is handling one. The owner's
+   exception is the thread's handled exception while it is HANDLING,
+   and saved is the handler-visible state that displaced, given back
+   when the owner is done. FROZEN is the same owner at rest off the
+   chain, in a generator's span or a continuation: the two are
+   exchanged, so the thread shows what it showed before and saved
+   holds the owner's own. kos_exc_slot_out and kos_exc_slot_in make
+   that exchange and nothing else does. lent is three bytes of the
+   record's own padding, the embedding payload's to use for its small
+   fields.
+*/
+typedef struct KosExcSlot {
+  KosExcState saved;
+  uint8_t state;
+  uint8_t lent[3];
+} KosExcSlot;
+
+
+/**
+   An effect list: the nodes of a resting span whose effect is out
+   (kos_dyn_effect_out), innermost first, the order they went out in.
+   They go back in from the list's end, so each node finds the tables
+   as the node outside it left them. The nodes are the span's own and
+   borrowed. Two entries are held inline; a longer list moves to a heap
+   array that the record keeps from then on, so a list that has reached
+   its size allocates nothing more. cap is that array's capacity, or 0
+   while the list is inline.
+*/
+typedef struct KosDynEffects {
+  union {
+    struct KosDynNode *pair[2];
+    struct KosDynNode **heap;
+  } items;
+  uint16_t count;
+  uint16_t cap;
+} KosDynEffects;
 
 
 /**
@@ -268,6 +341,10 @@ typedef enum KosGenBusy {
    generator's registers taken at the freeze, applied at install while
    active is still frozen.top. A guard mismatch falls back to the chain
    rebuild.
+
+   The span's frame count is not kept: its frames are numbered without
+   a gap, so the count is the depth of frozen.frame, the span's top
+   frame, less the bottom frame's, plus one.
 */
 typedef struct KosGenState {
   struct KosDynNode *active;   /* the resting span's top; NULL while
@@ -275,19 +352,38 @@ typedef struct KosGenState {
   struct KosDynNode *bottom;   /* the span's bottom node, the root frame */
   struct KosDynNode *node;     /* the GEN node resting between installs,
                                   or NULL */
-  uint16_t nframes;            /* frames in the span, counted at the
-                                  freeze for the install's room check */
   uint16_t base_depth;         /* consumer depth the span's frames are
                                   numbered for; UINT16_MAX until the
                                   first frozen install */
   uint8_t started;             /* the first install has entered the frame;
                                   a resting span resumes a yield rather
                                   than entering fresh code */
-  uint8_t installs;            /* a node of the resting span holds an
-                                  effect the install puts back */
   uint8_t busy;                /* KosGenBusy: a step is in flight, from
                                   the drive's start to the owner's
                                   finish; any nonzero value is busy */
+  KosDynEffects effects;       /* what the freeze took out and the
+                                  install puts back */
+  /* A span whose yield left winders. The list in effects then holds
+     the winders among the effects, and its length is wound_count, with
+     effects.count 0: nothing in it is put back by the plain install.
+     pieces are those winders, outermost first, each with the node
+     resting on it and the registers live with it at dyn_top
+     (kos_dyn_gen_wind_out_next); owned, and kept from one yield to the
+     next. The array's allocation begins with the storage of the goal
+     that leaves and enters them, one at a time, so a yield and a step
+     allocate nothing. piece_count and wound_count are nonzero from the
+     yield's start of the leaves (kos_dyn_gen_wind_out_begin) until the
+     step that enters the winders again is done, and frozen.top is NULL
+     while such a span rests, which is what sends the install to
+     them. */
+  KosXferPiece *pieces;
+  uint16_t piece_count;
+  /* the pieces the allocation holds, kept across yields, so a later
+     yield with no more winders reallocates nothing */
+  uint16_t piece_cap;
+  /* the list's length while the winding owns it: effects.count stays 0
+     then, so the plain install's one test of it puts nothing back */
+  uint16_t wound_count;
   KosLiveRegs host;
   KosLiveRegs frozen;
 } KosGenState;
@@ -348,10 +444,10 @@ typedef enum {
 
 /**
    KosXferEvent says why a node is leaving the chain. Every walk and
-   unlink passes one, and kos_dyn_unlink_top acts on the node's
-   obligation by kind and event (deliver a stored value, re-raise a
-   stored exception, release, or fault), so the event decides what a
-   leaving node does with what it holds.
+   every kos_dyn_unlink_top passes one, and kos_dyn_unlink_top acts on
+   the node's obligation by kind and event (deliver a stored value,
+   re-raise a stored exception, release, or fault), so the event decides
+   what a leaving node does with what it holds.
 */
 typedef enum KosXferEvent {
   KOS_XFER_EVENT_NONE = 0,
@@ -372,7 +468,8 @@ typedef enum KosXferEvent {
    propagating, or a return waiting to resume. Stored by the walk that
    stopped at the node (or by the node's own leave), released by the
    unlink once the node is gone, and discarded with the node when a
-   raise or a transfer tears it down. One slot: a node never holds two,
+   transfer tears it down; a raise chains a stored exception and
+   discards the rest. One slot: a node never holds two,
    because a raise inside a thunk supersedes what the thunk was running
    for.
 */
@@ -389,6 +486,9 @@ typedef enum KosObligationKind {
 
 typedef struct KosObligation {
   uint8_t kind;
+  /* three bytes of the record's own padding, the embedding record's
+     to use (see KosExtent) */
+  uint8_t lent[3];
   union {
     PyObject *value;               /* KOS_OB_VALUE: owned */
     KosExcState exc;               /* KOS_OB_EXCEPTION: owned triple */
@@ -398,6 +498,35 @@ typedef struct KosObligation {
     } ret;
   } u;
 } KosObligation;
+
+
+/* KosExtent phases */
+#define KOS_EXTENT_IDLE      0  /* no call in flight: before the enter,
+                                   or in the body once entered */
+#define KOS_EXTENT_ENTERING  1  /* the enter call is in flight */
+#define KOS_EXTENT_LEAVING   2  /* the leave call is in flight */
+#define KOS_EXTENT_LEFT      3  /* terminal: every further leave is a
+                                   no-op */
+
+
+/**
+   The state of an extent that runs user code on the way in and on the
+   way out: a WIND's before and after segments, a WITH's __enter__ and
+   __exit__. One machine runs both kinds (kos_dyn_extent_enter, _leave,
+   _settle, _abort); the kind supplies the two calls. A call in flight
+   has been started and has not returned: its frame is installed above
+   the node, or it suspended on an awaitable. entered is 1 once the
+   enter has completed, and says whether a leave has anything to run.
+   ob is what the node holds for after its leave. The phase and
+   entered live in the obligation's lent bytes, so the extent is no
+   larger than the obligation.
+*/
+typedef struct KosExtent {
+  KosObligation ob;
+} KosExtent;
+
+#define KosExtent_PHASE(e)    ((e)->ob.lent[0])
+#define KosExtent_ENTERED(e)  ((e)->ob.lent[1])
 
 
 /**
@@ -420,9 +549,11 @@ typedef enum KosHandleResult {
 /**
    KosDynNode is the single structure for all dynamic chain nodes.
    Base fields (parent, kind, flags) are fixed; the union u holds
-   kind-specific payloads. All node kinds share one allocation size
-   for a single freelist. Use the accessor macros; do not touch u
-   directly outside this header.
+   kind-specific payloads. A node of a major kind (KOS_DYN_CAP_MAJOR)
+   is the whole structure; a PROMPT, CC or GEN node ends after the
+   largest of those three payloads. Each size has a freelist of its
+   own. Use the accessor macros; do not touch u directly outside this
+   header.
 */
 
 
@@ -530,10 +661,17 @@ typedef struct KosDynRegionFields {
 
 struct KosDynNode {
   KosDynNode *parent;   /* enclosing node (toward root); reused as freelist link */
-  KosDynKind kind;      /* discriminator for node type */
-  uint32_t flags;       /* KosDynFlags bitfield */
-  uint32_t caps;        /* capability bits for generic code (KOS_DYN_CAP_*) */
-  uint32_t node_id;     /* stable allocation ID; copied on clone for LCA matching */
+  uint8_t kind;         /* KosDynKind: discriminator for the payload */
+  uint8_t flags;        /* KosDynFlags bitfield */
+  uint16_t caps;        /* capability bits (KOS_DYN_CAP_*) */
+  uint32_t node_id;     /* see kos_dynnode_id; a call/cc clone copies it */
+  /* The nearest ancestor carrying a skip bit (KOS_DYN_CAP_SKIP), or
+     NULL: set with the parent by kos_dynnode_link. A walk that only
+     has work at such nodes follows this and re-tests caps on arrival,
+     since a node may lose a skip bit. A segment off the chain keeps
+     the links inside it; the ones that name a node outside it are
+     repaired when it is attached. */
+  KosDynNode *skip;
   /* Owned operand segment. Region kinds always own one (aimed at the
      embedded iseg at construction or push, heap after a spill); NULL
      marks a transfer bookmark (CC, PROMPT, GEN), which inherits the
@@ -553,11 +691,12 @@ struct KosDynNode {
       uint32_t frame_flags;
       /* Frame nesting depth on this context's chain: the enclosing
          frame's depth + 1, the root frame at 1. Set at install, set by
-         the clone for a continuation's copy, and renumbered whenever a
-         generator's span is spliced in, so the frame
-         depth test against the frame depth limit at install is one
-         load and one compare. The limit defaults to 10000 and is
-         settable up to KOS_FRAME_DEPTH_MAX, the width of this field. */
+         the clone for a continuation's copy, and renumbered when a
+         generator's span is spliced in over a base depth other than
+         the one it was numbered for, so the frame depth test against
+         the frame depth limit at install is one load and one compare.
+         The limit defaults to KOS_FRAME_DEPTH_DEFAULT and is settable
+         up to KOS_FRAME_DEPTH_MAX, natively the width of this field. */
       uint16_t depth;
       /* A caller-owned one-frame cache (KosDynFrame **) this frame
          is stored into when the return path frees it; meaningful
@@ -605,29 +744,23 @@ struct KosDynNode {
          asides, each NULL for none */
       KosCode *code;
       const KosExtra *row;
-      /* the body result at POP_WIND, or what a walk stored while the
-         after-thunk runs */
-      KosObligation ob;
-      uint8_t entered;
-      uint8_t phase;          /* KosDynWindPhase; WIND_IDLE until thunk invoked */
+      /* the extent's phase, and in its obligation the body result at
+         POP_WIND, or what a walk stored while the after-thunk runs */
+      KosExtent extent;
+      /* the after segment runs as a handler of the obligation's
+         exception, as a with's __exit__ does */
+      KosExcSlot exc;
     } wind;
     struct {
       KosOp *handler_pc;
-      uint8_t enabled;
-      uint8_t exc_saved;      /* consumed a raise: saved is what it displaced */
-      /* in a frozen span: saved is the region's own handled exception,
-         taken off the thread */
-      uint8_t exc_frozen;
-      KosExcState saved;      /* handler-visible state before this region */
+      /* the raise the handler consumed; lent[0] is enabled */
+      KosExcSlot exc;
     } try_;
     struct {
       KosOp *handler_pc;
-      uint8_t enabled;
-      uint8_t handling_raise;
-      uint8_t handling_control;  /* KosPendingReturnKind stored here */
-      uint8_t exc_saved;      /* as for try_ */
-      uint8_t exc_frozen;     /* as for try_ */
-      KosExcState saved;      /* handler-visible state before this region */
+      /* as for try_; lent[0] is enabled, lent[1] handling_raise, and
+         lent[2] handling_control, a KosPendingReturnKind */
+      KosExcSlot exc;
       KosExcState handling;   /* the raise being propagated through the body */
     } finally_;
     /* LOOP and FOREACH open with the same region record, so a break or
@@ -646,21 +779,16 @@ struct KosDynNode {
       PyObject *mgr;       /* context manager (owned) */
       PyObject *enter;     /* resolved enter callable (owned) */
       PyObject *exit;      /* resolved exit callable (owned) */
-      /* KOS_WITH_SELF_*: which of enter/exit is a plain function kept
-         unbound, called with mgr first */
-      uint8_t self_bind;
-      uint8_t entered;     /* 1 after enter succeeded */
-      uint8_t phase;       /* KOS_WITH_PHASE_* */
-      /* __exit__ runs as a handler of the obligation's exception: saved
-         is the handler-visible state that displaced, given back when
-         __exit__ is done */
-      uint8_t exc_saved;
       PyObject *name;     /* binding name or NULL (owned) */
       KosOp *resume_pc;    /* the instruction after the with body (pop + 1) */
-      /* the exception __exit__ is handling, or what a walk stored while
-         __exit__ runs */
-      KosObligation ob;
-      KosExcState saved;
+      /* the extent's phase, and in its obligation the exception
+         __exit__ is handling, or what a walk stored while __exit__
+         runs */
+      KosExtent extent;
+      /* __exit__ runs as a handler of the obligation's exception.
+         lent[0] is self_bind, KOS_WITH_SELF_*: which of enter/exit is
+         a plain function kept unbound, called with mgr first */
+      KosExcSlot exc;
     } with;
     struct {
       /* The generator object whose span this node marks, borrowed. It
@@ -670,8 +798,9 @@ struct KosDynNode {
          cleared in its dealloc. A chain that outlives the owner, a
          consumer's context freed after the record let the generator
          go, frees the node without reading the owner or its state.
-         The node exists from an install to the freeze or the
-         teardown, and the chain frees it like any other. */
+         The node is made at the first install and rests in the
+         state between installs (kos_dyngen_rest); one a teardown finds
+         on a chain is freed with it like any other. */
       PyObject *owner;
       /* the owner's state record, borrowed; valid while owner is */
       KosGenState *state;
@@ -680,8 +809,11 @@ struct KosDynNode {
 
   /* Embedded operand-segment storage for region kinds: stack aims
      here at construction and spills to a heap segment on growth (the
-     storage then sits dormant until node reuse). Transfer bookmarks
-     (CC, PROMPT, GEN) leave it unused. */
+     storage then sits dormant until node reuse). A transfer bookmark
+     (CC, PROMPT, GEN) is a minor node, allocated without it and
+     without the payloads of the other kinds: nothing may read past a
+     minor node's own payload, and no code takes sizeof(KosDynNode)
+     but the allocator. */
   KosInlineSegment iseg;
 };
 
@@ -725,7 +857,7 @@ typedef struct KosDynNode KosDynFrame;
    a resume-carrying frame answered the exception by completing itself
    (the caller applies the return from the live frame).
 
-   Callers: process_raise (the unified RAISE ingress in eval.c).
+   Callers: process_raise (the raise step in eval.c).
    Implemented in dynchain.c (dyn_walk).
 */
 KosOpResult kos_dyn_unwind_raise(KosContext *ctx);
@@ -751,10 +883,11 @@ typedef struct KosDynNode KosDynGen;
 /**
    KosContinuation holds a captured delimited continuation.
 
-   The captured_chain is a cloned segment of the dynamic chain from the
-   capture point down through the prompt, whole frames up to and
-   including the reset's body (delimited), or from above the CC block
-   down to root (undelimited).
+   The captured_chain is the template: for a shift (delimited), the
+   nodes the abort left, from the capture point down, whole frames up
+   to and including the reset's body, kept on a copy of the prompt;
+   for call/cc (undelimited), a cloned segment from above the CC block
+   down to root.
 
    The resume_pc is the instruction to resume at; the frame it
    resumes in is resolved from the chain at invoke time (the attached
@@ -783,6 +916,11 @@ struct KosContinuation {
 /* === DynNode allocation and lifecycle === */
 
 
+/* How many freed nodes each size's freelist keeps; tunable. */
+#define DYN_MAJOR_MAX_FREE KOS_FREELIST_CAP(128)
+#define DYN_MINOR_MAX_FREE KOS_FREELIST_CAP(64)
+
+
 /**
    Allocate a new frame node.
 
@@ -801,8 +939,9 @@ KosDynFrame *kos_dynframe_new(
 /**
    Clone a frame node for continuation capture.
 
-   Clones the frame's stack using DeepCopy. Does NOT clone
-   the parent chain; use kos_dyn_clone_segment for that.
+   Copies the frame's operand segment: into the clone's inline segment
+   when it fits, by KosStack_DeepCopy otherwise. Does NOT clone the
+   parent chain; use kos_dyn_clone_segment for that.
 
    :param frame: frame to clone
 
@@ -999,23 +1138,14 @@ void kos_dyn_settle_clone(KosContext *ctx, KosCloneShape *shape);
 void kos_live_regs_apply(KosContext *ctx, const KosLiveRegs *regs);
 
 
-#if KOS_EVAL_SAFETYNET
-/**
-   Whether the live frame, block and namespace are what a walk from
-   dyn_top derives. A diagnostic for a register load from recorded
-   facts.
-*/
-int kos_dyn_live_regs_derived(KosContext *ctx);
-#endif
-
-
 /* === Unified dynamic chain API === */
 
 
 /**
    Push a node onto the context's dynamic chain.  Caller must have
-   allocated the node and set its parent.  Calls install handler if
-   the type has one.  Updates dyn_top.
+   allocated the node and set its parent.  The push only links: a kind
+   with enter-time work (PARAM, WITH, WIND) runs it around the push.
+   Updates dyn_top.
 
    :param ctx: execution context
    :param node: node to push (parent already set)
@@ -1232,57 +1362,28 @@ void kos_dyngen_free(KosDynGen *gen);
 
 
 /**
-   A chain at rest between contexts: the span from head, the chain's
-   top, down to root, its bottom node with no parent, each node's
-   outward effect taken back and its frames counted. A parked
-   coroutine's or stepper's chain travels onto an awaiter's chain in
-   one of these; the generator's own resting span is its KosGenState.
-*/
-typedef struct KosDynSpan {
-  struct KosDynNode *head;
-  struct KosDynNode *root;
-  uint16_t nframes;
-  uint8_t installs;
-} KosDynSpan;
+   Install a resting, started span onto the context's chain: the GEN
+   node (kos_dyngen_new) under the chain's top, the span above it, the
+   live registers retargeted to the span's top, and Py_None pushed as
+   the suspended yield's placeholder, unless the surfaced frame carries
+   a resume, which takes its delivery through the pending slot.
+   Requires state->active and state->started.
 
-
-/**
-   Take ctx's whole chain off it as a resting span. The chain must be
-   at rest, parked at a suspension with nothing running on it. Each
-   node's outward effect is taken back (kos_dyn_extent_freeze), the
-   frames are counted for the attach's room check, and ctx is left
-   with no chain and cleared registers; everything else it holds stays.
-   Cannot fail.
-*/
-void kos_dyn_span_detach(KosContext *ctx, KosDynSpan *span);
-
-
-/**
-   Put a resting span onto ctx's chain under its top. The frames are
-   checked for room above the live frame and renumbered from its
-   depth, each node's effect is put back over ctx's tables, the root
-   is linked under the top with its unwind caches naming the live
-   frame and block, the registers follow the span's head, and every
-   frame of the span takes the live frame's demand bit. Returns 0 with
-   the span emptied, or -1 with PyErr set and the span resting as it
-   was: refused for room before anything moved, or an effect's install
-   failed with the effects put back out. A context with no chain takes
-   the span as its whole chain.
-*/
-int kos_dyn_span_attach(KosContext *ctx, KosDynSpan *span);
-
-
-/**
-   Install a resting, started span onto the context's chain: a new GEN
-   node under the chain's top, the span above it, the live registers
-   retargeted to the span's top, and Py_None pushed as the suspended
-   yield's placeholder. Requires state->active and state->started.
+   A span whose yield left winders (state->piece_count) is installed
+   up to its outermost winder only, with a goal pushed that enters each
+   winder and attaches what rests on it (KOS_GOAL_WINDING_IN). The rest
+   of the span is the goal's until then, no placeholder is pushed, and
+   the goal delivers the sent value or the throw after the last enter
+   (kos_xfer_goal_hand, kos_xfer_goal_take_entry). A context that is
+   not running is left with KOS_SUSP_WIND as its suspension event, so
+   its next entry hands the goal what it carries.
 
    :param ctx: execution context (may have empty or non-empty chain)
    :param owner: the generator object the GEN node refers to
    :param state: the owner's state record
 
-   :return: 0 on success, -1 on error
+   :return: 0 with the whole span installed, 1 with the goal pushed,
+       -1 on error with the span resting
 */
 int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state);
 
@@ -1294,6 +1395,11 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state);
    the generator stays suspended where it was and the next drive finds
    a resting span. A pending error is kept across the freeze. No-op
    when the span is not spliced.
+
+   Only for a span the plain freeze rested and the install put back
+   whole: it holds no winder and its effect list is already sized, so
+   the freeze has nothing to refuse. A span whose yield left winders
+   is installed through a goal and is not undone here.
 
    :param ctx: the context the span was installed on
    :param state: the owner's state record
@@ -1465,6 +1571,17 @@ KosDynWind *kos_dyn_push_wind(
 
 
 /**
+   Enter a wind fresh from kos_dyn_push_wind: phase IDLE, not entered.
+   Runs the before segment, or with none marks the wind entered. Any
+   other wind enters through kos_dyn_extent_enter.
+
+   :return: EVAL_NORMAL, EVAL_REPROLOGUE with the segment's frame
+     installed, or EVAL_RAISE
+*/
+KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node);
+
+
+/**
    Push a region onto the dynamic chain. TRY and FINALLY take the
    handler instruction; LOOP and FOREACH take the break and continue
    targets.
@@ -1489,7 +1606,8 @@ KosDynForeach *kos_dyn_push_foreach(
 
 
 /* Uninstall hook: a step still in flight is finished and the loop
-   frame's resume cleared. Callers: kos_dyn_uninstall_handler. */
+   frame's resume cleared. Callers: kos_dyn_uninstall_handler,
+   kos_dyn_release_top. */
 void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node);
 
 
@@ -1509,17 +1627,20 @@ KosDynGen *kos_dyn_find_gen(KosContext *ctx);
 /**
    The GEN node a yield in the running frame suspends: the nearest GEN
    walking outward from the frame. NULL with a RuntimeError set when
-   the chain ran out. Callers: kos_yield_deliver and the trampoline's
-   YIELD arm, which then freeze the node through kos_dyn_gen_freeze.
+   the chain ran out. Callers: kos_yield_deliver and a winding goal's
+   YIELD answer (eval_goal_yielded), which then freeze the node through
+   kos_dyn_gen_freeze or kos_dyn_gen_freeze_wound.
 */
 KosDynGen *kos_dyn_yield_gen(KosContext *ctx);
 
 
 /**
-   Pop a region from the dynamic chain.
+   Pop a region from the dynamic chain. The caller passes dyn_top as it
+   read it. kos_dyn_pop_try refuses a NULL or a node of another kind;
+   kos_dyn_pop_finally takes a node its caller has already tested.
 
    :param ctx: execution context
-   :param region: region to pop (must be dyn_top)
+   :param node: the region to pop, which is dyn_top
 */
 int kos_dyn_pop_try(KosContext *ctx, KosDynTry *node);
 int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node);
@@ -1603,9 +1724,10 @@ int kos_dyn_pop_param(KosContext *ctx, KosDynParam *node);
 
 
 /**
-   Push a provisional WITH node (phase PENDING_ENTER_AWAIT) before calling
-   enter. winds is KOS_DYN_CAP_WINDS for a dyn-with, which a transfer
-   runs, or 0 for a plain with, which is local to its body. self_bind
+   Push a provisional WITH node (phase KOS_EXTENT_IDLE, not entered)
+   before calling enter. winds is KOS_DYN_CAP_WINDS for a dyn-with,
+   which a transfer runs, or 0 for a plain with, which is local to its
+   body. self_bind
    carries KOS_WITH_SELF_ENTER and KOS_WITH_SELF_EXIT for the protocol
    methods that were resolved on the type as plain functions and are
    called with mgr as their first argument; the others are already
@@ -1622,6 +1744,17 @@ KosDynWith *kos_dyn_push_with_provisional(
     PyObject *name,
     KosOp *resume_pc,
     uint32_t winds);
+
+
+/**
+   Enter a WITH fresh from kos_dyn_push_with_provisional: phase IDLE,
+   not entered. Calls __enter__ and binds its result when it returns
+   in hand. Any other WITH enters through kos_dyn_extent_enter.
+
+   :return: EVAL_NORMAL, EVAL_REPROLOGUE with __enter__'s frame
+     installed, EVAL_AWAIT, or EVAL_RAISE
+*/
+KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node);
 
 
 /**
@@ -1645,9 +1778,13 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node);
 
 
 /**
-   Unlink dyn_top: the one site a node leaves the chain through.
+   Unlink dyn_top under an event. A node carrying a skip bit leaves a
+   walk or a transfer through here unless it is kept
+   (kos_dyn_unlink_top_keep); one without a skip bit leaves through
+   kos_dyn_release_top, and the pops of most kinds unlink their node
+   directly (kos_dyn_pop_try).
 
-   1. A KOS_DYN_CAP_CONTROL_HOOK node is asked to leave
+   1. A KOS_DYN_CAP_LEAVES node is asked to leave
       (kos_dyn_extent_leave); any answer but NORMAL returns unchanged,
       with the node still on the chain -- the caller stores what it
       carries and asks again later. Under KOS_XFER_EVENT_TRANSFER a
@@ -1723,6 +1860,33 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept);
 
 
 /**
+   The bytes a node of kind is allocated with: the whole KosDynNode
+   for a major kind, the header and the largest minor payload for a
+   PROMPT, CC or GEN. A node's size is not stored; the kind's
+   KOS_DYN_CAP_MAJOR says which. For the allocator and the native
+   tests.
+*/
+size_t kos_dyn_kind_size(KosDynKind kind);
+
+
+/**
+   Take node, which is dyn_top and carries no skip bit
+   (KOS_DYN_CAP_SKIP), off the chain. Such a node is offered nothing,
+   runs nothing and holds nothing outside itself, and no goal waits on
+   one, so its leaving is one step with no answer to read: release
+   frees it, as kos_dyn_unlink_top would, and keep hands it to the
+   caller with no parent, as kos_dyn_unlink_top_keep would. A FOREACH
+   finishes the request of a step in flight either way, by kind on the
+   node in hand. Every walk that takes nodes off the chain tests the
+   skip bits first and comes here for a node without one. Implemented
+   in dynchain/dyn_walk.c.
+*/
+void kos_dyn_release_top(KosContext *ctx, KosDynNode *node);
+
+void kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
+
+
+/**
    Put the handled exception of each frozen TRY or FINALLY from top
    down to stop (not included) back on the thread, outermost first:
    the region's exception becomes handler-visible and the region
@@ -1736,6 +1900,18 @@ void kos_dyn_install_regions(
     KosContext *ctx,
     KosDynNode *top,
     const KosDynNode *stop);
+
+
+/**
+   Whether the generator span whose top is top holds a handled
+   exception of its own on the thread: a TRY or FINALLY region (the
+   nodes carrying both KOS_DYN_CAP_INTERCEPT and KOS_DYN_CAP_EFFECT)
+   handling its exception, between top and the span's GEN, the first
+   node down carrying KOS_DYN_CAP_GEN. The consumer's regions below the
+   GEN are not the span's. Proportional to the span; for the throw
+   paths only.
+*/
+int kos_dyn_span_handles(const KosDynNode *top);
 
 
 /**
@@ -1763,16 +1939,17 @@ typedef enum KosPendingReturnKind {
 
 
 /**
-   The unwind walks. Each pops from dyn_top toward its target through
-   kos_dyn_unlink_top and answers KosOpResult: EVAL_NORMAL when the
-   target is dyn_top; EVAL_REPROLOGUE or EVAL_AWAIT (payload in .val)
+   The unwind walks. Each pops from dyn_top toward its target, a node
+   carrying a skip bit through kos_dyn_unlink_top and one without
+   through kos_dyn_release_top, and answers KosOpResult: EVAL_NORMAL
+   when the target is dyn_top; EVAL_REPROLOGUE or EVAL_AWAIT (payload in .val)
    when a node's leave went into a thunk frame or onto an awaitable, the
    node still at dyn_top for the hook to settle; EVAL_RAISE or EVAL_FATAL
    with PyErr set.
 
-   kos_dyn_unwind_to_node offers nothing: it unlinks each node above
-   the target through kos_dyn_unlink_top with the barrier allowed, so
-   it crosses barriers and no node can consume. A
+   kos_dyn_unwind_to_node offers nothing: it unlinks each skip-bit node
+   above the target through kos_dyn_unlink_top with the barrier
+   allowed, so it crosses barriers and no node can consume. A
    suspension leaves the value the caller is carrying with the caller,
    to store on the node whose leave is in flight, which is stored in
    *out_pending (NULL otherwise; the out-param itself may be NULL when
@@ -1812,35 +1989,28 @@ KosOpResult kos_dyn_unwind_to_loop(
     PyObject *result);
 
 
-/**
-   1 when target lies on the chain from dyn_top, 0 when not. Used to
-   validate a node pointer kept across a suspension before it is
-   dereferenced.
-*/
-int kos_dyn_reaches(KosContext *ctx, const KosDynNode *target);
-
-
 int kos_dyn_param_wind(KosContext *ctx, KosDynParam *node);
 
 void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node);
 
 
 /**
-  The extent contract for KOS_DYN_CAP_CONTROL_HOOK nodes (WIND, WITH).
+  The extent contract for KOS_DYN_CAP_LEAVES nodes (WIND, WITH).
   Total and re-entrant: asking again is always legal, the node never
   unlinks itself, and the node never reads the transfer state. enter
   also serves a PARAM, which a transfer re-enters as it does a WIND
   (KOS_DYN_CAP_WINDS): it binds synchronously, answering EVAL_NORMAL
-  (also when already bound) or EVAL_RAISE.
+  or EVAL_RAISE.
 
   enter / leave answer EVAL_NORMAL when the obligation is discharged,
   EVAL_REPROLOGUE when a thunk or __enter__/__exit__ frame was
   installed, EVAL_AWAIT (payload in .val) when the call suspended on an
-  awaitable, EVAL_RAISE when the node's own code raised. A node in a
-  pending phase (WIND PRE_*, WITH PENDING_*) is in flight: enter and
-  leave answer REPROLOGUE while its thunk frame sits above it, and
-  leave aborts it once it is dyn_top, since nothing is above it and
-  the thunk is gone (it raised, or a walk crossed it).
+  awaitable, EVAL_RAISE when the node's own code raised. A WIND or
+  WITH runs through one machine over its KosExtent, the kind supplying
+  the two calls. A node whose phase is ENTERING or LEAVING is in
+  flight: enter answers REPROLOGUE while its call's frame sits above
+  it, and leave aborts it once it is dyn_top, since nothing is above
+  it and the call is gone (it raised, or a walk crossed it).
 
   settle: the pending call has returned and its result sits on the
   live block; take it and advance the phase. abort: the pending call
@@ -1848,10 +2018,7 @@ void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node);
 */
 KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node);
 
-KosOpResult kos_dyn_extent_leave(
-    KosContext *ctx,
-    KosDynNode *node,
-    KosXferEvent ev);
+KosOpResult kos_dyn_extent_leave(KosContext *ctx, KosDynNode *node);
 
 int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node);
 
@@ -1859,34 +2026,16 @@ void kos_dyn_extent_abort(KosDynNode *node);
 
 
 /**
-  freeze / install: a generator freeze moves the span above the GEN off
-  the live chain intact, and the install moves it back. A kind whose
-  effect lives outside its node (PARAM: the cells it swapped into the
-  context's table) takes that effect out at the freeze and puts it back
-  at the install, over the table as it is then. Every other kind is a
-  no-op. freeze cannot fail and returns 1 when it took an effect out
-  that the install must put back, else 0; install returns 0, or -1
-  with PyErr set and the node's effect not applied.
-
-  Callers: kos_dyn_gen_freeze, kos_dyn_gen_install.
-*/
-int kos_dyn_extent_freeze(KosContext *ctx, KosDynNode *node);
-
-int kos_dyn_extent_install(KosContext *ctx, KosDynNode *node);
-
-
-/**
-  True when node is a CONTROL_HOOK node whose enter or leave is in
-  flight.
+  True when node is a WIND or WITH whose enter or leave is in flight.
 */
 int kos_dyn_extent_in_flight(const KosDynNode *node);
 
 
 /**
   The one hook a returning thunk, __enter__ or __exit__ fires: when
-  dyn_top is a CONTROL_HOOK node in a pending phase, settle it, and
-  when what settled was a leave, unlink it (unless a transfer step is
-  waiting on that node, in which case the step does). Called after a
+  dyn_top is a KOS_DYN_CAP_LEAVES node in a pending phase, settle it,
+  and when what settled was a leave, unlink it (unless a transfer goal
+  waits on that node, in which case the goal does both). Called after a
   frame return delivers into a non-frame node, and at an await revive
   with the awaited value already on the block.
 
@@ -1901,7 +2050,7 @@ KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return);
 
 
 /**
-  The obligation slot of a KOS_DYN_CAP_CONTROL_HOOK node. Callers
+  The obligation slot of a KOS_DYN_CAP_LEAVES node. Callers
   test the cap first; this is the per-kind dispatch behind it.
 */
 KosObligation *kos_dyn_node_ob(KosDynNode *node);
@@ -1939,7 +2088,7 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
 
 /**
    Offer a control transit to a node.  Does not unlink; only decides
-   whether the node consumes, passes through, defers, or errors.
+   whether the node consumes, passes through, or errors.
 
    :param ctx: context
    :param node: node to offer the event to
@@ -1975,20 +2124,120 @@ KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node);
 
 /**
   Freeze gen at a yield: the span from dyn_top down to gen leaves the
-  live chain into the owner's state record, gen is unlinked and freed,
-  dyn_top returns to what gen's parent was, and the live registers
-  retarget to it. A yield is not an unwind: no node between the frame
-  and its GEN acts on it (no finally, no __exit__), so the open extents
+  live chain into the owner's state record, gen is unlinked and rests
+  in the state (kos_dyngen_rest), dyn_top returns to what gen's parent
+  was, and the live registers retarget to it. A yield is not an
+  unwind: no node between the frame and its GEN but a winder acts on
+  it (no finally, no plain with's __exit__), so the other open extents
   freeze with the chain and return on the next install. A node whose
-  effect lives outside itself takes it out (kos_dyn_extent_freeze) and
-  puts it back at the install. gen is the node kos_dyn_find_gen
-  returned for the running frame.
+  effect lives outside itself takes it out (kos_dyn_effect_out) and
+  the install puts it back: the freeze follows the skip links from
+  dyn_top to gen, lists the live effects in the state, then takes
+  them out innermost first. The list is sized before anything
+  changes. gen is the node kos_dyn_find_gen returned for the running
+  frame.
 
-  Callers: eval.c eval_event_yield.
+  A span that holds a winder, a dyn-wind or a dyn-with, is not frozen
+  until each has been left: the freeze lists them with the effects,
+  changes nothing and answers 1, and the yield leaves them through a
+  goal (kos_dyn_gen_wind_out_begin), then rests the span with
+  kos_dyn_gen_freeze_wound.
 
-  :return: 0, or -1 with PyErr set
+  Callers: eval.c eval_event_yield, kos_dyn_gen_unsplice.
+
+  :return: 0; 1 with the winders listed and nothing changed; -1 with
+      PyErr set; or -2 with MemoryError set and the chain, the span and
+      its effects as they were, when the list could not be sized
 */
 int kos_dyn_gen_freeze(KosContext *ctx, KosDynGen *gen);
+
+
+/**
+  Rest a span whose winders the yield has left
+  (kos_dyn_gen_wind_out_next answered NULL): every listed effect is out
+  already, so nothing is listed and nothing taken out. The span rests
+  with no top recorded, which sends the next install to its winders.
+  Returns 0, or -1 with PyErr set.
+*/
+int kos_dyn_gen_freeze_wound(KosContext *ctx, KosDynGen *gen);
+
+
+/**
+  Start the leaves a yield owes: record each listed winder with the
+  node resting on it, by one walk from dyn_top to the outermost winder,
+  and fill the generator's winding goal to run them
+  (KOS_GOAL_WINDING_OUT, for kos_xfer_goal_run_kept). The goal takes
+  its own reference to val and to the generator. Returns the goal, or
+  NULL with MemoryError set, the list emptied and nothing else changed.
+*/
+KosXferGoal *kos_dyn_gen_wind_out_begin(
+    KosContext *ctx,
+    KosDynGen *gen,
+    PyObject *val);
+
+
+/**
+  The next winder a yield leaves, innermost first, at dyn_top with only
+  the chain outside it: every listed effect inside it is out, and what
+  rested on it is cut off and held as the goal's target. Called again
+  for a winder whose leave was in flight, it answers the same node.
+  NULL when none is left: the span is whole at dyn_top again, with the
+  registers the yield had.
+*/
+KosDynNode *kos_dyn_gen_wind_out_next(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+  node's leave is done. A yield's leave does not end the extent: it is
+  put back as one never entered, so the next step's enter runs.
+*/
+void kos_dyn_gen_wind_left(
+    KosContext *ctx,
+    KosXferGoal *goal,
+    KosDynNode *node);
+
+
+/**
+  The winder at dyn_top is entered: put back the effects listed between
+  it and the next winder, then attach what rested on it, up to and
+  including the next winder, or all of it when there is none. Returns
+  0, or -1 with PyErr set and nothing attached.
+*/
+int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+  A winding goal's step failed with its winder at dyn_top: make the
+  span whole there, as it rested at the yield, so the failure can be
+  raised at that yield. What the goal held goes back onto the winder,
+  the effects listed inside it go back in, and the yield's registers
+  are loaded. The winder stays on the chain as one never entered,
+  unless its enter was done; the winders a yield had left stay so too.
+  The goal holds nothing afterwards.
+
+  :return: 1 when the span is whole at dyn_top; 0 when no winder of the
+    goal's is at dyn_top and nothing was done; -1 with PyErr set when an
+    effect refused to go back, with what the goal held still its own
+*/
+int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+  Load the registers of the outermost winder: at the install for a
+  context that is not running, and at the goal's first run for a
+  running context, whose winding in was pushed without them
+  (kos_dyn_gen_install). The frame under the winder is live, and takes
+  the demand bit of the frame below the GEN, the one the splice
+  recorded in state->host.
+*/
+void kos_dyn_gen_wind_load(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+  Forget the listed effects and winders: their nodes are gone, or are
+  back on the chain and entered.
+*/
+void kos_dyn_gen_wind_reset(KosGenState *state);
 
 
 /**
@@ -2006,7 +2255,7 @@ KosDynNode *kos_dyn_clone(KosDynNode *node);
   chain, walking from dyn_top toward root. Read-only; never sets
   PyErr.
 
-  Callers: opcode/ITER_NEXT.c, kos_dyn_unwind_to_loop.
+  Callers: kos_dyn_unwind_to_loop.
 
   :param ctx: context
 
@@ -2083,7 +2332,7 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k);
 /**
   Free a captured continuation.
 
-  Frees the cloned chain and releases the stack reference.
+  Frees the captured chain and releases the token reference.
 
   :param k: continuation to free (may be NULL)
 */
@@ -2225,6 +2474,7 @@ PyObject *kos_dynchain_snapshot_to_list(KosDynNode *node);
 #define KosDynNode_FLAGS(n)   (((KosDynNode *)(n))->flags)
 #define KosDynNode_CAPS(n)    (((KosDynNode *)(n))->caps)
 #define KosDynNode_NODE_ID(n) (((KosDynNode *)(n))->node_id)
+#define KosDynNode_SKIP(n)    (((KosDynNode *)(n))->skip)
 
 /* Mint a fresh, never-zero node id. */
 uint32_t kos_dynnode_mint_id(void);
@@ -2245,7 +2495,7 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
 }
 #define KosDynNode_HAS_CAP(n, cap)  (KosDynNode_CAPS(n) & (cap))
 
-#define KosDynNode_IS_FRAME(n)   (KosDynNode_KIND(n) == KOS_DYN_FRAME)
+#define KosDynNode_IS_FRAME(n)   (KosDynNode_CAPS(n) & KOS_DYN_CAP_FRAME)
 #define KosDynNode_IS_PROMPT(n)  (KosDynNode_KIND(n) == KOS_DYN_PROMPT)
 #define KosDynNode_IS_WIND(n)    (KosDynNode_KIND(n) == KOS_DYN_WIND)
 #define KosDynNode_IS_TRY(n)     (KosDynNode_KIND(n) == KOS_DYN_TRY)
@@ -2254,10 +2504,10 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
 #define KosDynNode_IS_FOREACH(n) (KosDynNode_KIND(n) == KOS_DYN_FOREACH)
 #define KosDynNode_IS_NS(n)      (KosDynNode_KIND(n) == KOS_DYN_NS)
 #define KosDynNode_IS_COLLECT(n) (KosDynNode_KIND(n) == KOS_DYN_COLLECT)
-#define KosDynNode_IS_CC(n)      (KosDynNode_KIND(n) == KOS_DYN_CC)
+#define KosDynNode_IS_CC(n)      (KosDynNode_CAPS(n) & KOS_DYN_CAP_CC)
 #define KosDynNode_IS_PARAM(n)       (KosDynNode_KIND(n) == KOS_DYN_PARAM)
 #define KosDynNode_IS_WITH(n)       (KosDynNode_KIND(n) == KOS_DYN_WITH)
-#define KosDynNode_IS_GEN(n)      (KosDynNode_KIND(n) == KOS_DYN_GEN)
+#define KosDynNode_IS_GEN(n)      (KosDynNode_CAPS(n) & KOS_DYN_CAP_GEN)
 
 #define KosDynGen_OWNER(n)        (((KosDynNode *)(n))->u.gen.owner)
 #define KosDynGen_STATE(n)        (((KosDynNode *)(n))->u.gen.state)
@@ -2357,6 +2607,67 @@ static inline void kos_dynnode_note_parent(KosDynNode *node) {
 }
 
 
+/**
+   The skip link of a node whose parent is parent: the parent itself
+   when it carries a skip bit, else whatever the parent names.
+*/
+static inline KosDynNode *kos_dynnode_skip_under(KosDynNode *parent) {
+  if (! parent)
+    return NULL;
+  return (KosDynNode_CAPS(parent) & KOS_DYN_CAP_SKIP)
+      ? parent : KosDynNode_SKIP(parent);
+}
+
+
+/**
+   Put node on parent: the parent link, the skip link that follows from
+   it, and a frame's record of its parent's kind. Every write of a
+   parent goes through here but three: a node going to a freelist or a
+   cache, whose next link sets both; a cut, a parent set to NULL to
+   take a segment off a chain, which leaves the skip links for the
+   attach to repair; and a segment's own interior, linked as it is
+   built (kos_dyn_clone_segment, a continuation's kept nodes).
+*/
+static inline void kos_dynnode_link(KosDynNode *node, KosDynNode *parent) {
+  KosDynNode_PARENT(node) = parent;
+  KosDynNode_SKIP(node) = kos_dynnode_skip_under(parent);
+  kos_dynnode_note_parent(node);
+}
+
+
+/**
+   Repair the skip links at the bottom of a segment just attached. The
+   nodes from tail down to bottom are the ones whose nearest skip-bit
+   ancestor lies below the segment: tail is the segment's lowest
+   skip-bit node, or its top when it has none. bottom is linked
+   already (kos_dynnode_link), so its skip link is the value they all
+   take.
+*/
+static inline void kos_dyn_repair_tail(KosDynNode *tail, KosDynNode *bottom) {
+  KosDynNode *outer = KosDynNode_SKIP(bottom);
+
+  for (KosDynNode *n = tail; n != bottom; n = KosDynNode_PARENT(n))
+    KosDynNode_SKIP(n) = outer;
+}
+
+
+/**
+   Recompute every skip link of the segment from top down to the node
+   resting on stop, which is linked already. For a segment whose
+   lowest skip-bit node is not known; proportional to the segment.
+   Implemented in dynchain.c.
+*/
+void kos_dyn_relink_skips(KosDynNode *top, KosDynNode *stop);
+
+
+/**
+   Whether every skip link from top down to the node resting on stop
+   is the one its parents give. For the native tests; proportional to
+   the run walked. Implemented in dynchain.c.
+*/
+int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop);
+
+
 /* A resume is set when the kind is non-NULL; the name is a read-only
    view through the kind for messages and the snapshot. */
 #define KosDynFrame_RESUME_NAME(f)                                        \
@@ -2370,22 +2681,23 @@ static inline void kos_dynnode_note_parent(KosDynNode *node) {
 #define KosDynWind_ROW(w)          (((KosDynNode *)(w))->u.wind.row)
 #define KosDynWind_BEFORE(w)       KosExtra_ASIDE(KosDynWind_ROW(w), 0)
 #define KosDynWind_AFTER(w)        KosExtra_ASIDE(KosDynWind_ROW(w), 1)
-#define KosDynWind_OB(w)           (&((KosDynNode *)(w))->u.wind.ob)
-#define KosDynWind_ENTERED(w)      (((KosDynNode *)(w))->u.wind.entered)
-#define KosDynWind_PHASE(w)        (((KosDynNode *)(w))->u.wind.phase)
+#define KosDynWind_EXTENT(w)       (&((KosDynNode *)(w))->u.wind.extent)
+#define KosDynWind_OB(w)           (&KosDynWind_EXTENT(w)->ob)
+#define KosDynWind_EXC(w)          (&((KosDynNode *)(w))->u.wind.exc)
+#define KosDynWind_ENTERED(w)      KosExtent_ENTERED(KosDynWind_EXTENT(w))
+#define KosDynWind_PHASE(w)        KosExtent_PHASE(KosDynWind_EXTENT(w))
 
 #define KosDynTry_HANDLER_PC(r)      (((KosDynNode *)(r))->u.try_.handler_pc)
-#define KosDynTry_ENABLED(r)         (((KosDynNode *)(r))->u.try_.enabled)
-#define KosDynTry_EXC_SAVED(r)       (((KosDynNode *)(r))->u.try_.exc_saved)
-#define KosDynTry_EXC_FROZEN(r)      (((KosDynNode *)(r))->u.try_.exc_frozen)
-#define KosDynTry_SAVED(r)           (&((KosDynNode *)(r))->u.try_.saved)
+#define KosDynTry_ENABLED(r)         (((KosDynNode *)(r))->u.try_.exc.lent[0])
+#define KosDynTry_EXC(r)             (&((KosDynNode *)(r))->u.try_.exc)
 #define KosDynFinally_HANDLER_PC(r)  (((KosDynNode *)(r))->u.finally_.handler_pc)
-#define KosDynFinally_ENABLED(r)     (((KosDynNode *)(r))->u.finally_.enabled)
-#define KosDynFinally_HANDLING_RAISE(r) (((KosDynNode *)(r))->u.finally_.handling_raise)
-#define KosDynFinally_HANDLING_CONTROL(r) (((KosDynNode *)(r))->u.finally_.handling_control)
-#define KosDynFinally_EXC_SAVED(r)   (((KosDynNode *)(r))->u.finally_.exc_saved)
-#define KosDynFinally_EXC_FROZEN(r)  (((KosDynNode *)(r))->u.finally_.exc_frozen)
-#define KosDynFinally_SAVED(r)       (&((KosDynNode *)(r))->u.finally_.saved)
+#define KosDynFinally_ENABLED(r) \
+  (((KosDynNode *)(r))->u.finally_.exc.lent[0])
+#define KosDynFinally_HANDLING_RAISE(r) \
+  (((KosDynNode *)(r))->u.finally_.exc.lent[1])
+#define KosDynFinally_HANDLING_CONTROL(r) \
+  (((KosDynNode *)(r))->u.finally_.exc.lent[2])
+#define KosDynFinally_EXC(r)         (&((KosDynNode *)(r))->u.finally_.exc)
 #define KosDynFinally_HANDLING(r)    (&((KosDynNode *)(r))->u.finally_.handling)
 
 /* The region record of a LOOP or a FOREACH, read the same way for
@@ -2421,13 +2733,6 @@ static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
 #define KosDynParam_SAVED(n)       (((KosDynNode *)(n))->u.param.saved)
 
 
-#define KOS_WITH_PHASE_IDLE                0
-#define KOS_WITH_PHASE_PENDING_EXIT_AWAIT  1
-#define KOS_WITH_PHASE_PENDING_ENTER_AWAIT 2
-
-/** terminal: the extent has been left; every further leave is a no-op */
-#define KOS_WITH_PHASE_LEFT                3
-
 /** enter is a plain function: call it with mgr as the first argument */
 #define KOS_WITH_SELF_ENTER 1u
 
@@ -2437,14 +2742,14 @@ static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
 #define KosDynWith_MGR(n)          (((KosDynNode *)(n))->u.with.mgr)
 #define KosDynWith_ENTER(n)        (((KosDynNode *)(n))->u.with.enter)
 #define KosDynWith_EXIT(n)         (((KosDynNode *)(n))->u.with.exit)
-#define KosDynWith_SELF_BIND(n)    (((KosDynNode *)(n))->u.with.self_bind)
-#define KosDynWith_ENTERED(n)      (((KosDynNode *)(n))->u.with.entered)
-#define KosDynWith_PHASE(n)        (((KosDynNode *)(n))->u.with.phase)
+#define KosDynWith_SELF_BIND(n)    (((KosDynNode *)(n))->u.with.exc.lent[0])
+#define KosDynWith_EXTENT(n)       (&((KosDynNode *)(n))->u.with.extent)
+#define KosDynWith_ENTERED(n)      KosExtent_ENTERED(KosDynWith_EXTENT(n))
+#define KosDynWith_PHASE(n)        KosExtent_PHASE(KosDynWith_EXTENT(n))
 #define KosDynWith_NAME(n)         (((KosDynNode *)(n))->u.with.name)
 #define KosDynWith_RESUME_PC(n)    (((KosDynNode *)(n))->u.with.resume_pc)
-#define KosDynWith_OB(n)           (&((KosDynNode *)(n))->u.with.ob)
-#define KosDynWith_EXC_SAVED(n)    (((KosDynNode *)(n))->u.with.exc_saved)
-#define KosDynWith_SAVED(n)        (&((KosDynNode *)(n))->u.with.saved)
+#define KosDynWith_OB(n)           (&KosDynWith_EXTENT(n)->ob)
+#define KosDynWith_EXC(n)          (&((KosDynNode *)(n))->u.with.exc)
 
 
 /**
@@ -2455,11 +2760,9 @@ static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
   returned, kos_dyn_extent_abort once the call has died.
 */
 #define KosDynWith_ENTER_PENDING(n) \
-  (KosDynWith_PHASE(n) == KOS_WITH_PHASE_PENDING_ENTER_AWAIT)
+  (KosDynWith_PHASE(n) == KOS_EXTENT_ENTERING)
 #define KosDynWith_EXIT_PENDING(n) \
-  (KosDynWith_PHASE(n) == KOS_WITH_PHASE_PENDING_EXIT_AWAIT)
-#define KosDynWith_LEFT(n) \
-  (KosDynWith_PHASE(n) == KOS_WITH_PHASE_LEFT)
+  (KosDynWith_PHASE(n) == KOS_EXTENT_LEAVING)
 
 
 /* === Unit lifecycle === */

@@ -27,7 +27,6 @@
 
 
 static void kos_dynwith_free(KosDynWith *node);
-static void kos_dyn_with_abort_impl(KosDynWith *node);
 
 
 /**
@@ -45,26 +44,24 @@ static KosDynWith *kos_dyn_with_allocate(
     KosOp *resume_pc,
     uint32_t winds) {
 
-  KosDynWith *node = (KosDynWith *) kos_dynnode_alloc();
+  KosDynWith *node = (KosDynWith *) kos_dynnode_alloc(KOS_DYN_WITH);
 
   if (! node)
     return NULL;
 
   kos_dynnode_init((KosDynNode *) node, KOS_DYN_WITH, parent,
-                   KOS_DYN_CAP_CATCH | KOS_DYN_CAP_CONTROL_HOOK
-                   | (winds & KOS_DYN_CAP_WINDS));
+                   winds & KOS_DYN_CAP_WINDS);
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   KosDynWith_MGR(node) = mgr;
   KosDynWith_ENTER(node) = enter;
   KosDynWith_EXIT(node) = exit;
   KosDynWith_SELF_BIND(node) = self_bind;
   KosDynWith_ENTERED(node) = 0;
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_IDLE;
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWith_NAME(node) = name;
   KosDynWith_RESUME_PC(node) = resume_pc;
   KosDynWith_OB(node)->kind = KOS_OB_NONE;
-  KosDynWith_EXC_SAVED(node) = 0;
-  KosExc_Init(KosDynWith_SAVED(node));
+  kos_exc_slot_init(KosDynWith_EXC(node));
   return node;
 }
 
@@ -115,14 +112,13 @@ KosDynWith *kos_dyn_with_clone(KosDynWith *src) {
      copy exits locally. */
   KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
       ? 0 : KosDynWith_ENTERED(src);
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_IDLE;
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWith_NAME(node) = KosDynWith_NAME(src);
   if (KosDynWith_NAME(node))
     Py_INCREF(KosDynWith_NAME(node));
   KosDynWith_RESUME_PC(node) = KosDynWith_RESUME_PC(src);
   KosDynWith_OB(node)->kind = KOS_OB_NONE;
-  KosDynWith_EXC_SAVED(node) = 0;
-  KosExc_Init(KosDynWith_SAVED(node));
+  kos_exc_slot_init(KosDynWith_EXC(node));
   return node;
 }
 
@@ -143,7 +139,7 @@ static void kos_dynwith_free(KosDynWith *node) {
   Py_XDECREF(KosDynWith_NAME(node));
   KosDynWith_NAME(node) = NULL;
   kos_dyn_ob_clear(KosDynWith_OB(node));
-  KosExc_Clear(KosDynWith_SAVED(node));
+  KosExc_Clear(&KosDynWith_EXC(node)->saved);
 
   kos_dynnode_return_to_freelist((KosDynNode *) node);
 }
@@ -181,7 +177,8 @@ static int dynnode_to_dict_with(KosDynNode *node, PyObject *data) {
 
 
 /**
-   Push provisional node before async __enter__ completes (PENDING_ENTER_AWAIT).
+   Push provisional node before async __enter__ completes (phase
+   KOS_EXTENT_IDLE, not entered).
 */
 KosDynWith *kos_dyn_push_with_provisional(
     KosContext *ctx,
@@ -199,8 +196,6 @@ KosDynWith *kos_dyn_push_with_provisional(
   if (! node)
     return NULL;
 
-  KosDynWith_ENTERED(node) = 0;
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_IDLE;
   if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
     kos_dynwith_free(node);
     return NULL;
@@ -269,7 +264,7 @@ static int kos_dyn_with_bind_entered(KosContext *ctx, KosDynWith *node) {
   Py_DECREF(result);
 
   KosDynWith_ENTERED(node) = 1;
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_IDLE;
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   return 0;
 }
 
@@ -279,10 +274,7 @@ static int kos_dyn_with_bind_entered(KosContext *ctx, KosDynWith *node) {
    it displaced. A call that handled nothing displaced nothing.
 */
 static void kos_dyn_with_exit_done_exc(KosDynWith *node) {
-  if (KosDynWith_EXC_SAVED(node)) {
-    KosExc_Install(KosDynWith_SAVED(node));
-    KosDynWith_EXC_SAVED(node) = 0;
-  }
+  kos_exc_slot_leave(KosDynWith_EXC(node));
 }
 
 
@@ -292,11 +284,13 @@ static void kos_dyn_with_exit_done_exc(KosDynWith *node) {
    released and the node now owes None in its place. Any other outcome
    leaves the triple where it is for the unlink to re-raise. Returns -1
    with the error set when the result's truth test raises.
+
+   The pc is not touched: whoever had the node leave owns it. A
+   transfer keeps or frees the frame where it stood, a walk sets its
+   own, and an exit that completed later for the frame it was written
+   in goes on through kos_dyn_with_exit_resume.
 */
-static int kos_dyn_with_classify_exit(
-    KosContext *ctx,
-    KosDynWith *node,
-    PyObject *result) {
+static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
 
   KosObligation *ob = KosDynWith_OB(node);
   int handling = (ob->kind == KOS_OB_EXCEPTION);
@@ -318,27 +312,34 @@ static int kos_dyn_with_classify_exit(
   if (swallow) {
     kos_dyn_ob_clear(ob);
     ob->kind = KOS_OB_SWALLOWED;
-    if (KosContext_FRAME(ctx))
-      KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
-  } else if (! handling) {
-    if (KosContext_FRAME(ctx))
-      KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
   }
   Py_DECREF(result);
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_LEFT;
+  KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
   return 0;
 }
 
 
 /**
-   Enter: run __enter__ once. See the extent contract in dynchain.h.
+   An __exit__ that did not complete where it was called has returned,
+   and the frame the with is written in carries on: past the with's
+   block, unless the exception __exit__ was handling is still to be
+   raised. POP_WITH left the pc on itself when __exit__ suspended, and
+   a swallowed raise left it where the raise happened. Callers:
+   kos_dyn_settle_top, never a transfer's settle.
 */
-static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
+static void kos_dyn_with_exit_resume(KosContext *ctx, KosDynWith *node) {
 
-  if (KosDynWith_LEFT(node) || KosDynWith_ENTERED(node))
-    return EVAL_NORMAL();
-  if (KosDynWith_ENTER_PENDING(node))
-    return EVAL_REPROLOGUE();  /* __enter__ in flight */
+  if (KosDynWith_OB(node)->kind == KOS_OB_EXCEPTION)
+    return;
+  if (KosContext_FRAME(ctx))
+    KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
+}
+
+
+/**
+   The enter call: __enter__. See the extent machine in dynchain.c.
+*/
+KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
 
   PyObject *enter_fn = KosDynWith_ENTER(node);
 
@@ -362,68 +363,27 @@ static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
 
   /* An installed callee has not run, and an awaitable has not settled:
      the completion runs at the settle. */
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_PENDING_ENTER_AWAIT;
+  KosDynWith_PHASE(node) = KOS_EXTENT_ENTERING;
   return (kr.kind == KOS_RES_NORMAL) ? EVAL_REPROLOGUE() : kr;
 }
 
 
 /**
-   Leave: run __exit__ once. See the extent contract in dynchain.h. The
+   The leave call: __exit__. See the extent machine in dynchain.c. The
    body value and a re-raise are not delivered here; the unlink does that
    after the node is gone.
 */
-static KosOpResult kos_dyn_with_leave(
-    KosContext *ctx,
-    KosDynWith *node,
-    KosXferEvent ev) {
-
-  (void) ev;
-
-  if (KosDynWith_LEFT(node))
-    return EVAL_NORMAL();
-
-  if (KosDynWith_EXIT_PENDING(node) || KosDynWith_ENTER_PENDING(node)) {
-    /* A call in flight sat in a frame above this node. The node is
-       dyn_top, so that frame is gone (it raised, or the walk crossed
-       it): the manager is discharged with nothing to take, and an
-       __exit__ that raised has replaced the exception it was handling. */
-    kos_dyn_with_abort_impl(node);
-    return EVAL_NORMAL();
-  }
-
-  if (! KosDynWith_ENTERED(node)) {
-    /* never entered: no __exit__. A dyn-with's copy that a transfer
-       attached and has not yet entered arrives this way. */
-    KosDynWith_PHASE(node) = KOS_WITH_PHASE_LEFT;
-    return EVAL_NORMAL();
-  }
+static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
 
   PyObject *exit_fn = KosDynWith_EXIT(node);
   KosObligation *ob = KosDynWith_OB(node);
 
-  /* The exception in flight is stored on the node as the obligation __exit__
-     is handling: __exit__ may suspend, and the unlink re-raises it. A
-     normal exit passes None three times. */
-  if (PyErr_Occurred()) {
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-    PyErr_Fetch(&typ, &val, &tb);
-    if (kos_dyn_ob_store_exception((KosDynNode *) node, typ, val, tb) < 0)
-      return EVAL_RAISE();
-  }
-
-  /* __exit__ runs as a handler of that exception, as CPython runs it
-     inside the except block: sys.exc_info(), a bare raise and
-     logging.exception in it see the exception. The state displaced is
-     given back when __exit__ is done, by any route. */
-  if (ob->kind == KOS_OB_EXCEPTION) {
-    KosExcState handling;
-
-    KosExc_Init(&handling);
-    KosExc_Copy(&handling, &ob->u.exc);
-    KosExc_Fetch(KosDynWith_SAVED(node));
-    KosDynWith_EXC_SAVED(node) = 1;
-    KosExc_Install(&handling);
-  }
+  /* The exception in flight is stored on the node as the obligation
+     __exit__ is handling, and __exit__ runs as its handler. A normal
+     exit passes None three times. */
+  if (kos_dyn_ob_take_raised((KosDynNode *) node) < 0)
+    return EVAL_RAISE();
+  kos_dyn_ob_handle(ob, KosDynWith_EXC(node));
 
   /* The exception triple as a vector, with the manager in front when
      __exit__ is a plain function resolved on the type. */
@@ -441,7 +401,7 @@ static KosOpResult kos_dyn_with_leave(
     argv[argc++] = Py_None;
   }
 
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_PENDING_EXIT_AWAIT;
+  KosDynWith_PHASE(node) = KOS_EXTENT_LEAVING;
   KosOpResult kr = KosContext_Call(
       ctx, exit_fn, argv, argc, NULL, 0, NULL, NULL);
 
@@ -452,7 +412,7 @@ static KosOpResult kos_dyn_with_leave(
 
     kr = KosContext_Settle(ctx, kr.val, &result);
     if (kr.kind == KOS_RES_NORMAL) {
-      if (kos_dyn_with_classify_exit(ctx, node, result) < 0)
+      if (kos_dyn_with_classify_exit(node, result) < 0)
         return EVAL_RAISE();
       return EVAL_NORMAL();
     }
@@ -472,51 +432,50 @@ static KosOpResult kos_dyn_with_leave(
 
 
 /**
-   The pending __enter__ or __exit__ returned; its result is staged or
-   is the top of the live block.
+   A pending with node sits above its owning frame, so that frame is
+   live while the node is; without it there is no operand block to
+   take a result from. Returns 0, or -1 with the error set.
 */
-static int kos_dyn_with_settle(KosContext *ctx, KosDynWith *node) {
+static int kos_dyn_with_result_frame(KosContext *ctx) {
 
-  /* A pending with node sits above its owning frame, so that frame is
-     live while the node is; without it there is no operand block to
-     settle from. */
   if (! KosContext_FRAME(ctx)) {
     PyErr_SetString(PyExc_SystemError,
                     "with settle: pending node with no live frame");
     return -1;
-  }
-
-  if (KosDynWith_ENTER_PENDING(node))
-    return kos_dyn_with_bind_entered(ctx, node);
-
-  if (KosDynWith_EXIT_PENDING(node)) {
-    PyObject *result = kos_dyn_take_staged_result(ctx);
-
-    if (! result)
-      result = KosContext_StackPopRef(ctx);
-    if (! result)
-      return -1;
-    return kos_dyn_with_classify_exit(ctx, node, result);
   }
   return 0;
 }
 
 
 /**
-   The pending __enter__ or __exit__ died: the manager is discharged
-   with nothing to take.
+   The pending __enter__ returned; its result is staged or is the top
+   of the live block.
 */
-static void kos_dyn_with_abort_impl(KosDynWith *node) {
-  /* what was stored stays for the unlink to chain or discard */
-  kos_dyn_with_exit_done_exc(node);
-  KosDynWith_PHASE(node) = KOS_WITH_PHASE_LEFT;
+static int kos_dyn_with_enter_done(KosContext *ctx, KosDynWith *node) {
+
+  if (kos_dyn_with_result_frame(ctx) < 0)
+    return -1;
+  return kos_dyn_with_bind_entered(ctx, node);
 }
 
 
-static void kos_dyn_with_abort(KosDynWith *node) {
+/**
+   The pending __exit__ returned; its result is staged or is the top
+   of the live block.
+*/
+static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
 
-  if (KosDynWith_ENTER_PENDING(node) || KosDynWith_EXIT_PENDING(node))
-    kos_dyn_with_abort_impl(node);
+  PyObject *result;
+
+  if (kos_dyn_with_result_frame(ctx) < 0)
+    return -1;
+
+  result = kos_dyn_take_staged_result(ctx);
+  if (! result)
+    result = KosContext_StackPopRef(ctx);
+  if (! result)
+    return -1;
+  return kos_dyn_with_classify_exit(node, result);
 }
 
 
@@ -528,12 +487,15 @@ static void kos_dyn_with_abort(KosDynWith *node) {
 */
 static int dynnode_traverse_with(KosDynNode *node, visitproc visit, void *arg) {
   KosDynWith *with_node = (KosDynWith *) node;
+  int res;
+
   Py_VISIT(KosDynWith_MGR(with_node));
   Py_VISIT(KosDynWith_ENTER(with_node));
   Py_VISIT(KosDynWith_EXIT(with_node));
   Py_VISIT(KosDynWith_NAME(with_node));
-  if (KosExc_Traverse(KosDynWith_SAVED(with_node), visit, arg) < 0)
-    return -1;
+  res = KosExc_Traverse(&KosDynWith_EXC(with_node)->saved, visit, arg);
+  if (res)
+    return res;
   return kos_dyn_ob_traverse(KosDynWith_OB(with_node), visit, arg);
 }
 

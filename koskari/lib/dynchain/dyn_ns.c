@@ -31,13 +31,13 @@ static KosDynNs *kos_dynns_new(
     KosDynNode *parent,
     PyObject *ns) {
 
-  KosDynNs *ns_node = kos_dynnode_alloc();
+  KosDynNs *ns_node = kos_dynnode_alloc(KOS_DYN_NS);
   if (! ns_node) {
     Py_DECREF(ns);
     return NULL;
   }
 
-  kos_dynnode_init(ns_node, KOS_DYN_NS, parent, KOS_DYN_CAP_OWNS_NS);
+  kos_dynnode_init(ns_node, KOS_DYN_NS, parent, 0);
   KosDynNode_NS(ns_node) = ns;  /* caller transferred ownership */
   return ns_node;
 }

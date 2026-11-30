@@ -192,17 +192,19 @@ class TestKosBatchedDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosBatchedTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source through the base's view
+    A closed batched lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource(range(10))
         b = KosBatched(src, 3)
 
         self.assertEqual(next(iter(b)), (0, 1, 2))
         await b.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 3)
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

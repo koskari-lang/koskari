@@ -165,17 +165,19 @@ class TestKosStarMapDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosStarMapTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source through the base's view
+    A closed starmap lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource([(1, 2), (3, 4)])
         s = KosStarMap(operator.add, src)
 
         self.assertEqual(next(iter(s)), 3)
         await s.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), (3, 4))
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

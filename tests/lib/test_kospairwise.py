@@ -149,18 +149,19 @@ class TestKosPairwiseDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosPairwiseTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source, and an exhausted pairwise keeps
-    nothing alive
+    A closed pairwise lets go of its source without closing it, as
+    Python's does, and an exhausted pairwise keeps nothing alive
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource([1, 2, 3])
         p = KosPairwise(src)
 
         self.assertEqual(next(iter(p)), (1, 2))
         await p.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 3)
 
     async def test_abandoned_mid_stream_collects(self):
         p = KosPairwise(agen("ABCD"))

@@ -17,12 +17,12 @@ tests.reproducers.test_yield_from_delegate_teardown
 
 A generator delegating with yield-from hands its delegate every
 protocol event, as PEP 380 lays out: closing the delegating generator
-(close, aclose, collection, a for-each that breaks) closes a Koskari
-delegate so its finally runs, and closes a plain delegate that has a
-close method; an exception thrown into the delegating generator is
-thrown into a delegate that has throw, and raised at the yield-from
-point for one that does not, where the delegating generator's own
-handler takes it.
+(close, aclose, or collection, as after a for-each that breaks) closes
+a Koskari delegate so its finally runs, and closes a plain delegate
+that has a close method; an exception thrown into the delegating
+generator is thrown into a delegate that has throw, and raised at the
+yield-from point for one that does not, where the delegating
+generator's own handler takes it.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3

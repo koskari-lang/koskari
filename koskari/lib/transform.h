@@ -37,7 +37,7 @@
    bound request, its kind and provider suite classified once at
    acquisition so no step classifies it again; sources beyond the first
    live in storage the provider owns and publishes through the reqs
-   view, which the base reads only to close what it holds.
+   view, which the base reads only to release what it holds.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -492,7 +492,13 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
   } while (0)
 
 
-/* The suite functions other than ki_step, shared by every provider. */
+/* The suite functions other than ki_step, shared by every provider.
+
+   A closed transform closes no source itself, as Python's map and zip
+   close none: kos_transform_close, and kos_transform_throw given
+   GeneratorExit, mark it closed and let go of its sources. A source
+   nothing else holds is then collected as any dropped iterator is; one
+   held elsewhere stays open. */
 KosIterStepResult kos_transform_throw(
     KosContext *ctx,
     PyObject *self,

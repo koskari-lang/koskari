@@ -26,9 +26,15 @@
    drive, waits on the delegate's step: the awaited result arrives through the
    revive. Every element is re-yielded as the delegating generator's
    own with the drive kind set for the send that answers it; the end
-   releases the delegate and threads to the next instruction; the
-   kind's clear closes the delegate on a teardown with no delivery
-   coming, and its clone shares it on capture.
+   releases the delegate and threads to the next instruction. A
+   GeneratorExit thrown at a waiting drive closes the delegate, with
+   the close awaited where the delegate has one that awaits, under a
+   closing kind, and is then raised at the delegating frame. That is
+   every close of the delegating generator: an explicit one, and one
+   with no caller, whose chain cannot suspend. The kind's clear closes
+   the delegate when the frame is freed with no delivery coming, which
+   is a chain freed at a boundary, with no evaluator to do the close
+   as its own work. No kind clones.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -173,15 +179,27 @@ static int yield_from_normalize(
 
 /**
    Close a delegate of the given KOS_YF_* kind the delegation is
-   leaving while it may still be active: a sync iterator or generator
+   leaving while it may still be active, where nothing can await: a
+   frame freed with no delivery coming, or a GeneratorExit delivered
+   to the frame as a failure. A sync iterator or generator closes
    through its close method, a provider through its suite. A python
-   async delegate is only released: this runs where nothing can await,
-   and aclose would make a coroutine nothing awaits; the delegate
-   finalizes itself (a python async generator's finalizer hook runs
-   aclose on the event loop). An explicit close of the delegating
-   generator takes this path too: its GeneratorExit is never thrown
-   into the delegate but raised at the frame, so a python async
-   delegate is released here and its own finalizer closes it.
+   async delegate is only released: aclose would make a coroutine
+   nothing awaits, and the delegate finalizes itself (a python async
+   generator's finalizer hook runs aclose on the event loop).
+
+   A close of the delegating generator does not come here, with a
+   caller or without one: the throw kind closes the delegate, a
+   provider by a flattened throw and a python delegate by an awaited
+   aclose. Nor does a failing dyn-wind or dyn-with action at the
+   generator's yield, which the throw kind takes too. A provider at
+   rest that is closed here runs its cleanup in a drive of its own, so
+   what comes here is kept to a chain freed at a boundary and a
+   GeneratorExit delivered as a failure. Delivered to a frame waiting
+   on the provider's installed step, it finds a provider its own
+   unwind has finished. Delivered to a frame waiting at a drive, it
+   finds one at rest: that takes a yield refused after the element was
+   produced, or a continuation escaping from a winding action, and no
+   Koskari source is known to reach it.
 */
 static void yield_from_close_delegate(PyObject *delegate, int kind) {
 
@@ -203,10 +221,11 @@ static void yield_from_close_delegate(PyObject *delegate, int kind) {
 
 
 /* The clears' shared body: a teardown with no delivery coming (the
-   frame freed, cached or reused with the delegation in flight, a raise
-   walk unwinding past it) closes the delegate per its kind and
-   releases it. The pending exception, when the teardown runs under
-   one, is kept across the close. */
+   frame freed, cached or reused with the delegation in flight) closes
+   the delegate per its kind and releases it. A raise walk does not
+   come here: it offers the failure to the frame's resume, which takes
+   the delegate with the delivery. The pending exception, when the
+   teardown runs under one, is kept across the close. */
 static inline void yield_from_state_close(void *state, int kind) {
 
   PyObject *delegate = (PyObject *) state;
@@ -293,6 +312,30 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_await_py_async_iter(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_await_py_async_gen(
     KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_emit_thrown_kos_iter(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_athrow_py_async_gen(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
+    KosContext *ctx, void *state, PyObject *value);
+
+/* A kind taking a call's result, settled first: the awaited aclose of
+   a delegate being closed. */
+#define YF_KIND_SETTLED(ident, fnp, clearp)                             \
+  static const KosResumeKind ident = {                                  \
+    "yield-from", (fnp), (clearp), NULL, NULL, 1,                       \
+    yield_from_state_traverse }
+
+/* The closing kinds: the waits on a delegate's close, begun by a
+   GeneratorExit thrown at a waiting drive. One function, under a kind
+   per delegate kind's clear: a provider's installed close delivers as
+   it is, and a python delegate's aclose delivers its settled result. */
+YF_KIND(yf_closing_kos_iter_kind, yf_closing,
+        yf_state_clear_kos_iter);
+YF_KIND_SETTLED(yf_closing_sync_kind, yf_closing,
+                yf_state_clear_sync);
+YF_KIND_SETTLED(yf_closing_py_async_kind, yf_closing,
+                yf_state_clear_py_async);
 
 /* The throw kinds: a throw into a waiting drive, the exception object
    as the value, thrown into the delegate per its kind. */
@@ -327,6 +370,14 @@ YF_KIND(yf_emit_kos_iter_kind, yf_emit_kos_iter,
 YF_KIND(yf_await_py_async_iter_kind, yf_await_py_async_iter,
         yf_state_clear_py_async);
 YF_KIND(yf_await_py_async_gen_kind, yf_await_py_async_gen,
+        yf_state_clear_py_async);
+
+/* The same waits after a throw into the delegate: a failure the
+   delegate raises comes back as the throw's own outcome, raised again
+   at the delegating generator's yield (yf_thrown_back). */
+YF_KIND(yf_emit_thrown_kos_iter_kind, yf_emit_thrown_kos_iter,
+        yf_state_clear_kos_iter);
+YF_KIND(yf_athrow_py_async_gen_kind, yf_athrow_py_async_gen,
         yf_state_clear_py_async);
 
 
@@ -438,6 +489,102 @@ static int yf_take_failure(PyObject *delegate, int kind) {
 }
 
 
+/**
+   A throw into the delegate failed, with the delegate's exception
+   pending: CPython's yield from resumes the delegating generator with
+   it as a throw of its own, so it is raised again at the delegating
+   generator's yield (KosContext_RaiseThrownAtYield), chained to that
+   generator's own handled exception when it has one. The end of the
+   delegate, which ends the delegation, is no failure and stays as it
+   is. A send that fails is not passed here: its exception propagates
+   as it was raised.
+*/
+static KOS_NOINLINE void yf_thrown_back(KosContext *ctx, int kind) {
+
+  if (! yf_is_end(kind))
+    KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
+}
+
+
+/* === the close of a delegate at a waiting drive === */
+
+
+/* Whether exc, the delivery of a throw kind, closes the delegation. */
+static inline int yf_closes(PyObject *exc) {
+  return PyErr_GivenExceptionMatches(exc, PyExc_GeneratorExit);
+}
+
+
+/**
+   The delegate is closed: GeneratorExit is raised at the delegating
+   generator's yield-from point, as the throw that closed it. A new
+   instance, since the close may have awaited and the kinds keep the
+   delegate alone.
+*/
+static void yf_raise_closed(KosContext *ctx) {
+
+  PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+
+  if (exc)
+    KosContext_RaiseThrownAtYield(ctx, exc);
+}
+
+
+/**
+   The closing kinds' resume: the delegate's close has delivered. A
+   close that finished (kos_iter_close_outcome) raises GeneratorExit
+   at the delegating generator's yield-from point; what the cleanup
+   raised, an element yielded under the close among it, is raised
+   there in its place. The delegate is released either way.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  PyObject *delegate = (PyObject *) state;
+  KosIterRequest req;
+
+  if (! value && ! PyErr_Occurred()) {
+    Py_DECREF(delegate);
+    PyErr_SetString(PyExc_SystemError, "yield-from close with no delivery");
+    RESULT_RAISE();
+  }
+
+  kos_iter_request_bind_next(&req, delegate);
+  if (kos_iter_close_outcome(&req, value) < 0)
+    KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
+  else
+    yf_raise_closed(ctx);
+
+  Py_DECREF(delegate);
+  RESULT_RAISE();
+}
+
+
+/* Close a python delegate through its aclose, awaited, under the
+   closing kind given: the result, or the failure, reaches yf_closing.
+   A thread function's tail. */
+#define YF_CLOSE_AWAITED(ctx, delegate, closing)                        \
+  do {                                                                  \
+    PyObject *kos_yc_meth_ = PyObject_GetAttr((delegate), str_aclose);  \
+    KosOpResult kos_yc_r_;                                              \
+                                                                        \
+    if (! kos_yc_meth_)                                                 \
+      RESUME_HOP((closing), (ctx), (delegate), NULL);                   \
+    kos_yc_r_ = KosContext_Call((ctx), kos_yc_meth_, NULL, 0, NULL, 0,  \
+                                (closing), (delegate));                 \
+    Py_DECREF(kos_yc_meth_);                                            \
+    if (kos_yc_r_.kind == KOS_RES_RAISE)                                \
+      RESUME_HOP((closing), (ctx), (delegate), NULL);                   \
+    RESULT_ENTRY((ctx), kos_yc_r_, (closing), (delegate));              \
+  } while (0)
+
+
+/* Whether a python delegate has an aclose to await. */
+static inline int yf_has_aclose(PyObject *delegate) {
+  return PyType_Lookup(Py_TYPE(delegate), str_aclose) != NULL;
+}
+
+
 /* The drive kinds' common entry: a NULL delivery with an error
    pending is a failure delivered to the waiting frame. Relays it or
    finishes the delegation; falls through on a delivery to step on. */
@@ -525,7 +672,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_sync_iter(
 
 
 /* A throw into a sync iterator: through its throw when it has one,
-   else it raises at the yield-from point (kos_iter_throw). */
+   else it raises at the yield-from point (kos_iter_throw). A
+   GeneratorExit closes it: through its aclose, awaited, when it has
+   one, else through its close, as kos_iter_throw closes it. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_sync_iter(
     KosContext *ctx, void *state, PyObject *exc) {
 
@@ -536,8 +685,15 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_sync_iter(
 
   YF_THROW_ENTRY(ctx, delegate, exc, KOS_YF_SYNC_ITER);
 
+  if (yf_closes(exc) && yf_has_aclose(delegate)) {
+    Py_DECREF(exc);
+    YF_CLOSE_AWAITED(ctx, delegate, &yf_closing_sync_kind);
+  }
+
   sr = kos_iter_throw(delegate, exc, &res);
   Py_DECREF(exc);
+  if (sr == PYGEN_ERROR)
+    yf_thrown_back(ctx, KOS_YF_SYNC_ITER);
   YF_SYNC_OUTCOME(ctx, frame, &yf_drive_sync_iter_kind, delegate, sr, res);
 }
 
@@ -559,7 +715,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_sync_gen(
 }
 
 
-/* A throw into a sync generator: through its throw. */
+/* A throw into a sync generator: through its throw. A GeneratorExit
+   closes it through its close, as kos_iter_throw closes it. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_sync_gen(
     KosContext *ctx, void *state, PyObject *exc) {
 
@@ -572,6 +729,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_sync_gen(
 
   sr = kos_iter_throw(delegate, exc, &res);
   Py_DECREF(exc);
+  if (sr == PYGEN_ERROR)
+    yf_thrown_back(ctx, KOS_YF_SYNC_GEN);
   YF_SYNC_OUTCOME(ctx, frame, &yf_drive_sync_gen_kind, delegate, sr, res);
 }
 
@@ -700,7 +859,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_py_async_gen(
 
 /* A throw into a python async iterator with no athrow: a
    StopAsyncIteration closes the delegation quietly, anything else
-   raises at the yield-from point. */
+   raises at the yield-from point, as a throw into the delegating
+   generator itself. A GeneratorExit closes the iterator first,
+   through its aclose, awaited, when it has one. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_py_async_iter(
     KosContext *ctx, void *state, PyObject *exc) {
 
@@ -708,27 +869,41 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_py_async_iter(
 
   YF_THROW_ENTRY(ctx, delegate, exc, KOS_YF_PY_ASYNC_ITER);
 
+  if (yf_closes(exc) && yf_has_aclose(delegate)) {
+    Py_DECREF(exc);
+    YF_CLOSE_AWAITED(ctx, delegate, &yf_closing_py_async_kind);
+  }
+
   if (PyErr_GivenExceptionMatches(exc, PyExc_StopAsyncIteration)) {
     Py_DECREF(exc);
     YF_FINISH(ctx, delegate);
   }
-  PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
-  Py_DECREF(exc);
+  KosContext_RaiseThrownAtYield(ctx, exc);
   Py_DECREF(delegate);
   RESULT_RAISE();
 }
 
 
 /* A throw into a python async generator: through athrow, awaited as
-   a step. A StopAsyncIteration closes the delegation quietly. */
+   a step, with the thrown await kind set for a step that suspends. A
+   StopAsyncIteration closes the delegation quietly; a failure is the
+   throw's own (yf_thrown_back). A GeneratorExit closes the generator
+   through its aclose, awaited: an athrow of it would let the
+   generator yield past the close. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_py_async_gen(
     KosContext *ctx, void *state, PyObject *exc) {
 
   PyObject *delegate = (PyObject *) state;
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *awaitable;
+  KosOpResult r;
 
   YF_THROW_ENTRY(ctx, delegate, exc, KOS_YF_PY_ASYNC_GEN);
+
+  if (yf_closes(exc) && yf_has_aclose(delegate)) {
+    Py_DECREF(exc);
+    YF_CLOSE_AWAITED(ctx, delegate, &yf_closing_py_async_kind);
+  }
 
   if (PyErr_GivenExceptionMatches(exc, PyExc_StopAsyncIteration)) {
     Py_DECREF(exc);
@@ -736,8 +911,14 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_py_async_gen(
   }
   awaitable = PyObject_CallMethodObjArgs(delegate, str_athrow, exc, NULL);
   Py_DECREF(exc);
-  YF_PY_ASYNC_STEP(ctx, frame, delegate, awaitable,
-                   &yf_drive_py_async_gen_kind, &yf_await_py_async_gen_kind);
+  r = awaitable
+      ? yf_py_async_await(ctx, frame, delegate, awaitable,
+                          &yf_drive_py_async_gen_kind,
+                          &yf_athrow_py_async_gen_kind)
+      : yf_py_async_no_awaitable(delegate);
+  if (r.kind == KOS_RES_RAISE)
+    yf_thrown_back(ctx, KOS_YF_PY_ASYNC_GEN);
+  RESULT_RELAY(ctx, r);
 }
 
 
@@ -783,13 +964,27 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_await_py_async_gen(
 }
 
 
+/* The awaited athrow of a python async delegate: a failure is the
+   throw's own (yf_thrown_back), then taken as the plain await's. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_athrow_py_async_gen(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  if (! value && PyErr_Occurred())
+    yf_thrown_back(ctx, KOS_YF_PY_ASYNC_GEN);
+  TAILCALL(yf_await_py_async_gen, ctx, state, value);
+}
+
+
 /* === the provider drive === */
 
 
 /* The outcome of a provider delegate's step or throw, sr with out: an
-   install leaves the frame read at entry waiting on the emit kind for
-   the element, a value is emitted, the end ends the delegation. */
-#define YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out)      \
+   install leaves the frame read at entry waiting on emit for the
+   element, a value is emitted, the end ends the delegation. thrown is
+   1 for a throw, whose failure is the throw's own (yf_thrown_back),
+   and its emit kind is the thrown one. */
+#define YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out,      \
+                            emit, thrown)                               \
   do {                                                                  \
     switch (sr) {                                                       \
       case KOS_ITER_INSTALLED:                                          \
@@ -798,7 +993,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_await_py_async_gen(
            emit kind, which finishes the delegate's step. The          \
            installed frame is live now, so the phase goes on the       \
            frame read at entry, never on KosContext_FRAME. */          \
-        KosDynFrame_RESUME_KIND(frame) = &yf_emit_kos_iter_kind;       \
+        KosDynFrame_RESUME_KIND(frame) = (emit);                       \
         KosDynFrame_RESUME_STATE(frame) = (void *) (delegate);         \
         /* A throw the ingress left raised for the installed frame is  \
            processed by the prologue, never threaded past; otherwise   \
@@ -816,6 +1011,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_await_py_async_gen(
         YF_FINISH((ctx), (delegate));                                   \
       case KOS_ITER_ERROR:                                              \
       default:                                                          \
+        if (thrown)                                                     \
+          yf_thrown_back((ctx), KOS_YF_KOS_ITER);                       \
         Py_DECREF(delegate);                                            \
         RESULT_RAISE();                                                 \
     }                                                                   \
@@ -856,7 +1053,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_kos_iter(
 
   sr = kos_iter_step_provider(ctx, delegate, islots, value, &out);
   Py_XDECREF(value);
-  YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out);
+  YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out,
+                      &yf_emit_kos_iter_kind, 0);
 }
 
 
@@ -883,8 +1081,46 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw_kos_iter(
     YF_FINISH(ctx, delegate);
   }
   sr = islots->ki_throw(ctx, delegate, (PyObject *) Py_TYPE(exc), exc, &out);
+
+  if (yf_closes(exc)) {
+    /* The throw is the delegate's close, flattened. One whose frames
+       are installed delivers to the closing kind; one that answered
+       in hand is judged here, a failure being the answer of a delegate
+       that had no step to finish. */
+    Py_DECREF(exc);
+    switch (sr) {
+      case KOS_ITER_INSTALLED:
+      case KOS_ITER_INSTALLED_VALUE:
+        KosDynFrame_RESUME_KIND(frame) = &yf_closing_kos_iter_kind;
+        KosDynFrame_RESUME_STATE(frame) = (void *) delegate;
+        if (PyErr_Occurred())
+          RESULT_REPROLOGUE(ctx);
+        KOS_ITER_INSTALLED_THREAD(ctx);
+      case KOS_ITER_VALUE:
+      case KOS_ITER_EXHAUSTED:
+        if (sr == KOS_ITER_EXHAUSTED) {
+          Py_CLEAR(out);
+          PyErr_SetNone(PyExc_StopIteration);
+        }
+        RESUME_HOP(&yf_closing_kos_iter_kind, ctx, delegate, out);
+      case KOS_ITER_ERROR:
+      default:
+        if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
+            || PyErr_ExceptionMatches(PyExc_StopIteration)
+            || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+          PyErr_Clear();
+          yf_raise_closed(ctx);
+        } else {
+          KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
+        }
+        Py_DECREF(delegate);
+        RESULT_RAISE();
+    }
+  }
+
   Py_DECREF(exc);
-  YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out);
+  YF_KOS_ITER_OUTCOME(ctx, frame, delegate, islots, sr, out,
+                      &yf_emit_thrown_kos_iter_kind, 1);
 }
 
 
@@ -917,6 +1153,18 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_emit_kos_iter(
   if (islots)
     kos_iter_finish(delegate, islots, 0);
   YF_EMIT(ctx, frame, &yf_drive_kos_iter_kind, delegate, value);
+}
+
+
+/* The installed step of a throw into a provider delegate: a failure
+   is the throw's own (yf_thrown_back), then taken as the plain emit
+   takes it. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_emit_thrown_kos_iter(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  if (! value && PyErr_Occurred())
+    yf_thrown_back(ctx, KOS_YF_KOS_ITER);
+  TAILCALL(yf_emit_kos_iter, ctx, state, value);
 }
 
 

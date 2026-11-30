@@ -221,17 +221,19 @@ class TestKosAccumulateDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosAccumulateTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source through the base's view
+    A closed accumulate lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource([1, 2, 3])
         a = KosAccumulate(src)
 
         self.assertEqual(next(iter(a)), 1)
         await a.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 2)
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

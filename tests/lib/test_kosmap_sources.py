@@ -382,17 +382,20 @@ class TestKosMapSourcesDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosMapSourcesClose(unittest.IsolatedAsyncioTestCase):
     """
-    Closing the map closes every source
+    A closed map lets go of every source without closing one, as
+    Python's map does
     """
 
-    async def test_aclose_reaches_every_source(self):
+    async def test_aclose_leaves_every_source_open(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([10, 20, 30])
         m = KosMap(add, first, second)
         self.assertEqual(await m.__anext__(), 11)
         await m.aclose()
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 2)
+        self.assertEqual(next(second), 20)
 
     async def test_closed_map_is_exhausted(self):
         m = KosMap(add, [1, 2], [10, 20])

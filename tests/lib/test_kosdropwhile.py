@@ -173,17 +173,19 @@ class TestKosDropWhileDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosDropWhileTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches the source through the base's view
+    A closed dropwhile lets go of its source without closing it, as
+    Python's does
     """
 
-    async def test_close_reaches_the_source(self):
+    async def test_close_leaves_the_source_open(self):
         src = ClosingSource([1, 2, 3, 4])
         d = KosDropWhile(lambda x: x < 3, src)
 
         self.assertEqual(next(iter(d)), 3)
         await d.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 4)
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

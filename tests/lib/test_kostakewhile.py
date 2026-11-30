@@ -182,18 +182,19 @@ class TestKosTakeWhileDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosTakeWhileTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    A run ended by a rejection leaves the source open; an explicit
-    close still reaches it
+    A close, and a run ended by a rejection, leave the source open, as
+    Python's takewhile does
     """
 
-    async def test_close_before_the_run_ends_reaches_the_source(self):
+    async def test_close_before_the_run_ends_leaves_the_source_open(self):
         src = ClosingSource([1, 2, 3, 4])
         t = KosTakeWhile(lambda x: x < 3, src)
 
         self.assertEqual(next(iter(t)), 1)
         await t.aclose()
 
-        self.assertTrue(src.closed)
+        self.assertFalse(src.closed)
+        self.assertEqual(next(src), 2)
 
     async def test_rejection_does_not_close_the_source(self):
         src = ClosingSource([1, 2, 3, 4])

@@ -76,6 +76,7 @@
 
 /* Module-level string constants for await/send/throw/close.  Initialized
    in koskari_eval_init, cleared in koskari_eval_clear. */
+static PyObject *str_aclose = NULL;
 static PyObject *str_asend = NULL;
 static PyObject *str_athrow = NULL;
 static PyObject *str_enter = NULL;
@@ -128,6 +129,8 @@ static void kos_eval_mark_context_dead(KosContext *ctx);
 
 static KosOpResult process_raise(KosContext *ctx);
 
+static KosOpResult eval_event_raise(KosContext *ctx);
+
 static KosOpResult apply_kos_op_result(KosContext *ctx, KosOpResult res);
 
 static KosOpResult kos_eval_walk_outcome(KosContext *ctx, KosOpResult r);
@@ -140,6 +143,8 @@ static KosOpResult eval_event_yield(
     KosContext *ctx,
     KosDynGen *gen,
     PyObject *val);
+
+static KosOpResult eval_goal_yielded(KosContext *ctx, PyObject *val);
 
 static KosOpResult eval_event_await(KosContext *ctx, PyObject *val);
 
@@ -296,9 +301,6 @@ static KosOpResult revive_await(
         PyObject *throw_exc,
         KosObligation *out_return) {
 
-  /* the suspension is being resumed: what it handed out is spent */
-  Py_CLEAR(KosContext_PY_AWAIT_YIELDED(ctx));
-
   if (throw_exc != NULL) {
     PyObject *typ_eff = throw_typ ? throw_typ
         : (PyObject *) Py_TYPE(throw_exc);
@@ -403,15 +405,16 @@ static KosEvalMode revive_yield(
 
   /* A frame waiting on a resume (a yield-from delegation in flight)
      took no placeholder at install and takes its delivery through the
-     pending slot. A throw goes to the resume the same way, which
-     throws it into the delegate; GeneratorExit raises at the frame
-     instead, the raise offers it to the same resume as a NULL with
-     the exception pending, and the yf_drive_* kind closes the delegate. */
+     pending slot. A throw, an instance from every entry, goes to the
+     resume the same way when its kind takes one: the throw kind
+     throws it into the delegate, and closes the delegate with a
+     GeneratorExit, from a close with a caller and from one with none
+     alike. Any other frame gets it raised at the yield
+     (KosContext_ThrowAtYield). */
   if (KosContext_FRAME(ctx)
       && KosDynFrame_RESUME_KIND(KosContext_FRAME(ctx))) {
     if (throw_exc != NULL) {
-      PyErr_SetObject(throw_typ, throw_exc);
-      return KosContext_ThrowIntoResume(ctx)
+      return KosContext_ThrowAtYield(ctx, Py_NewRef(throw_exc))
           ? KOS_MODE_NORMAL : KOS_MODE_EXCEPTION;
     }
     to_push = (send_val != NULL) ? send_val : Py_None;
@@ -422,7 +425,7 @@ static KosEvalMode revive_yield(
   if (throw_exc != NULL) {
     if (KosContext_FRAME(ctx))
       Py_XDECREF(KosContext_StackPopRef(ctx));
-    PyErr_SetObject(throw_typ, throw_exc);
+    (void) KosContext_ThrowAtYield(ctx, Py_NewRef(throw_exc));
     return KOS_MODE_EXCEPTION;
   }
   if (KosContext_FRAME(ctx)) {
@@ -853,13 +856,20 @@ own_fail:
 
 
 /**
-   Unified exception ingress (the RAISE hub).  All PyErr / KOS_RES_RAISE
-   ingress converges here: post-opcode results (apply_kos_op_result),
-   the prologue's pending PyErr (kos_eval_prologue),
-   revive-throw (eval_phase_entry KOS_MODE_EXCEPTION), and transfer goal
-   step failures (kos_eval_drain_goal).  One deliberate non-ingress
-   carve-out lives in kos_eval_drain_goal: a foreign cc-unwind's boundary
-   raise (signal delivery, not a failed transfer; must not see try_local).
+   The raise step (the RAISE hub): one unwind of the exception in
+   flight. It has two callers. eval_event_raise is the ingress every
+   PyErr / KOS_RES_RAISE converges on: post-opcode results
+   (apply_kos_op_result), the prologue's pending PyErr
+   (kos_eval_prologue), revive-throw (eval_phase_entry
+   KOS_MODE_EXCEPTION), the settle hook, and transfer goal step
+   failures (kos_eval_drain_goal, kos_eval_goal_thread).
+   eval_event_await raises its refusal under demand through here. An
+   AWAIT answered here is raw, and those two apply it; nothing else
+   calls this.  One deliberate non-ingress carve-out lives in
+   kos_eval_drain_goal and kos_eval_goal_thread: a foreign cc-unwind's
+   boundary raise, a RAISE with ctx->terminal set (signal delivery, not
+   a failed transfer; it is already through its event and must not come
+   here).
 
    Ordering contract:
      1. guard        - no PyErr: SystemError + prepare_boundary_raise,
@@ -867,9 +877,10 @@ own_fail:
      2. cc test      - PyErr_ExceptionMatches(KoskariContinuationApply),
                        exactly once
      3. nest abandon - kos_xfer_goal_abandon_stepping when a goal is
-                       active AND the exception is not a continuation
-                       signal: the goals not waiting on a thunk go; a
-                       waiting one goes when the walk reaches its node
+                       active, for an error and a continuation signal
+                       alike: the goals not waiting on a thunk go; a
+                       waiting one goes when the walk reaches its node.
+                       Only an error is told to a generator's winding
      4. cc dispatch  - continuation signal: handle_continuation_apply
                        (own token: invoke; foreign: cc-unwind goal);
                        REPROLOGUE re-enters the loop with a goal active
@@ -880,9 +891,9 @@ own_fail:
                        RESUME: the live frame, or one a frame pop
                        revealed, has a resume; the failure goes to it
                        as a NULL delivery.
-                       AWAIT: async unwind started; tag KOS_SUSP_AWAIT,
-                       mark suspended, propagate awaitable (caller owns
-                       tl.val).
+                       AWAIT: a leave the unwind ran suspended; the
+                       awaitable goes back raw for the await event
+                       (caller owns tl.val).
                        RAISE: propagate; kos_eval_prepare_boundary_raise
                        already ran inside try_local - never call it again
                        (archive boundary-control-reemit.md invariant 7.4).
@@ -918,9 +929,17 @@ static KosOpResult process_raise(KosContext *ctx) {
      were stepping when the raise came, and it ends them, a continuation
      signal included: the transfer it starts voids a waiter whose node
      it unlinks, and would leave a stepping goal linked over nodes it
-     freed. */
-  if (KosContext_GOAL(ctx))
-    kos_xfer_goal_abandon_stepping(ctx);
+     freed. An error, not a signal, that ends a generator's winding in
+     is raised from the exception its step threw. */
+  if (KosContext_GOAL(ctx)) {
+    kos_xfer_goal_abandon_stepping(ctx, ! is_cc_apply);
+
+    /* a generator's winding that failed with its frame resting in a
+       delegation staged the error as that frame's delivery: there is
+       nothing left to unwind */
+    if (! PyErr_Occurred())
+      return EVAL_REPROLOGUE();
+  }
 
   if (is_cc_apply)
     return handle_continuation_apply(ctx);
@@ -931,10 +950,7 @@ static KosOpResult process_raise(KosContext *ctx) {
     case KOS_RES_REPROLOGUE:
       return EVAL_REPROLOGUE();
     case KOS_RES_RESUME:
-      return tl;
     case KOS_RES_AWAIT:
-      KosContext_SetSuspensionEvent(ctx, KOS_SUSP_AWAIT);
-      KosContext_MarkSuspendedNotRunning(ctx);
       return tl;
     case KOS_RES_FATAL:
       kos_eval_mark_context_dead(ctx);
@@ -1399,11 +1415,8 @@ static KosOpResult kos_await_dispatch(KosContext *ctx, PyObject *value) {
    here must not come back.
 */
 static KosOpResult kos_eval_walk_outcome(KosContext *ctx, KosOpResult r) {
-  if (r.kind == KOS_RES_RAISE) {
-    KosOpResult pr;
-    KOS_TRACE_POST_OP_WRAP(event_raise, pr = process_raise(ctx));
-    return pr;
-  }
+  if (r.kind == KOS_RES_RAISE)
+    return eval_event_raise(ctx);
   if (r.kind == KOS_RES_AWAIT)
     return eval_event_await(ctx, r.val);
   return r;
@@ -1650,6 +1663,42 @@ static KosOpResult kos_op_call_star(
 
 
 /**
+   Run the active goal, which will drive, and thread on its answer:
+   what the prologue's drain does (kos_eval_drain_goal), without the
+   pass. A generator's yield whose last winder is left rests the span
+   and presents the value (eval_goal_yielded), and its answer, through
+   the ingress, threads into a resume or the prologue or goes back to
+   the trampoline as it stands; a foreign cc-unwind's boundary raise, a
+   RAISE with ctx->terminal set, goes back to the trampoline as it
+   stands; any other answer is relayed as an instruction's is. insn
+   and val are unused.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_eval_goal_thread(
+    KosContext *ctx,
+    void *insn,
+    PyObject *val) {
+
+  KosOpResult r = kos_xfer_goal_run_pushed(ctx);
+
+  (void) insn;
+  (void) val;
+
+  if (r.kind == KOS_RES_YIELD) {
+    r = kos_eval_walk_outcome(ctx, eval_goal_yielded(ctx, r.val));
+    if (likely(r.kind == KOS_RES_RESUME))
+      TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
+    if (r.kind == KOS_RES_REPROLOGUE)
+      TAILCALL(kos_eval_prologue, ctx, NULL, NULL);
+    return r;
+  }
+  /* a foreign cc-unwind's boundary raise, through its event already */
+  if (unlikely(r.kind == KOS_RES_RAISE && ctx->terminal))
+    return r;
+  RESULT_RELAY(ctx, r);
+}
+
+
+/**
    The delivery of RETURN: val is the owned return value.  The four
    shapes that need no walk thread straight on: a plain bytecode parent
    takes the value on its stack and continues at its saved pc (the
@@ -1747,8 +1796,15 @@ KOS_PRESERVE_NONE KosOpResult kos_return_deliver(
         r = eval_region_return(ctx, child, parent, ft, val));
     if (likely(r.kind == KOS_RES_DISPATCH))
       RESULT_CONTINUE(ctx);
-    if (r.kind == KOS_RES_REPROLOGUE)
+    if (r.kind == KOS_RES_REPROLOGUE) {
+      /* the frame a transfer's step ran, a dyn-wind's segment or an
+         __enter__ or __exit__, returned onto the node its goal waits
+         on: the goal goes on from here */
+      if (KosContext_GOAL(ctx) && kos_xfer_goal_will_drive(ctx)
+          && ! PyErr_Occurred())
+        TAILCALL(kos_eval_goal_thread, ctx, NULL, NULL);
       TAILCALL(kos_eval_prologue, ctx, NULL, NULL);
+    }
     return r;
   }
 
@@ -1789,11 +1845,10 @@ KOS_PRESERVE_NONE KosOpResult kos_return_deliver(
 
 /**
    The delivery of YIELD: val is the owned yielded value.  A flattened
-   generator delivers to its consumer here and threads into it: the
-   same freeze and delivery the trampoline would run for the YIELD
-   signal, minus the trip.  A generator an adapter drives surfaces the
-   value as the terminal YIELD.  Reached by tail call from every YIELD
-   row; insn is unused.
+   generator delivers to its consumer here and threads into it.  A
+   generator an adapter runs surfaces the value as the terminal YIELD,
+   which the trampoline returns from koskari_eval.  Reached by tail
+   call from every YIELD row and from kos_eval_relay; insn is unused.
 */
 KOS_PRESERVE_NONE KosOpResult kos_yield_deliver(
     KosContext *ctx,
@@ -1824,17 +1879,11 @@ KOS_PRESERVE_NONE KosOpResult kos_yield_deliver(
   KOS_TRACE_POST_OP_WRAP(event_yield, r = eval_event_yield(ctx, gen, val));
   if (likely(r.kind == KOS_RES_RESUME))
     TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
-  if (unlikely(r.kind == KOS_RES_YIELD && flattened)) {
-    /* The freeze found no consumer for a generator that had one:
-       never hand the trampoline a YIELD it would deliver again. */
-    Py_DECREF(r.val);
-    ctx->terminal = 0;
-    PyErr_SetString(PyExc_SystemError,
-                    "flattened generator yield found no consumer");
-    RESULT_RAISE();
-  }
   if (r.kind == KOS_RES_REPROLOGUE)
     TAILCALL(kos_eval_prologue, ctx, NULL, NULL);
+  /* a winder's leave installed a frame that can be threaded into */
+  if (r.kind == KOS_RES_NORMAL)
+    KOS_THREAD_NEXT(ctx);
   return r;
 }
 
@@ -1914,7 +1963,7 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_raise(
   (void) val;
 
   KOS_TRACE_TRAMPOLINE_STEP();
-  KOS_TRACE_POST_OP_WRAP(event_raise, r = process_raise(ctx));
+  r = eval_event_raise(ctx);
   if (r.kind == KOS_RES_RESUME)
     TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
   if (r.kind == KOS_RES_REPROLOGUE)
@@ -2041,7 +2090,6 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_relay(
 #undef KOS_OP_REQUIRE_NS
 #undef KOS_OP_HANDLER
 #undef KOS_ELECTOR
-#undef KOS_ELECTOR_PAIR_SAFETYNET
 
 
 /* The handler table finalize resolves each KosOp's fn from.  Position
@@ -2310,7 +2358,6 @@ static KosOpResult entry_revive_await(
   if (ra.kind == KOS_RES_AWAIT) {
     KosContext_SetSuspensionEvent(ctx, KOS_SUSP_AWAIT);
     KosContext_MarkSuspendedNotRunning(ctx);
-    Py_XSETREF(KosContext_PY_AWAIT_YIELDED(ctx), Py_NewRef(ra.val));
     return ra;
   }
   *mode = (ra.kind == KOS_RES_RAISE) ? KOS_MODE_EXCEPTION : KOS_MODE_NORMAL;
@@ -2390,7 +2437,7 @@ static KOS_NOINLINE KosOpResult eval_phase_entry_call(KosContext *ctx) {
 
    Determines the initial KosEvalMode by dispatching through the current
    suspension state and send_val/throw_exc arguments.  Handles the EXCEPTION
-   outcome in-place via process_raise (the unified RAISE ingress).  Clears
+   outcome in-place via eval_event_raise (the raise ingress).  Clears
    suspension event after mode selection.
 
    :param mode_out: Receives the resolved KosEvalMode on EVAL_NORMAL return.
@@ -2445,6 +2492,11 @@ static KosOpResult eval_phase_entry(
         SAY("[eval] phase_entry -> revive_yield(send_val)");
         mode = revive_yield(ctx, send_val, throw_typ, throw_exc);
         break;
+      case KOS_SUSP_WIND:
+        /* no yield to revive yet: the goal that enters the generator's
+           winders delivers what this entry sends after the last enter */
+        kos_xfer_goal_take_entry(ctx, send_val, throw_exc);
+        break;
       case KOS_SUSP_AWAIT:
       default: {
         KosOpResult _ra = entry_revive_await(ctx, send_val, throw_typ,
@@ -2459,8 +2511,8 @@ static KosOpResult eval_phase_entry(
   KosContext_ClearSuspensionEvent(ctx);
 
   if (mode == KOS_MODE_EXCEPTION) {
-    KosOpResult pr = process_raise(ctx);
-    SAYF("[eval] phase_entry process_raise kind=%d\n", (int) pr.kind);
+    KosOpResult pr = eval_event_raise(ctx);
+    SAYF("[eval] phase_entry eval_event_raise kind=%d\n", (int) pr.kind);
 
     /* A RESUME answer leaves the failure pending for the prologue's
        error offer, which delivers it to the live frame's resume. */
@@ -2468,15 +2520,17 @@ static KosOpResult eval_phase_entry(
       *mode_out = KOS_MODE_NORMAL;
       return EVAL_NORMAL();
     }
-    /* AWAIT (tagged by the hub) / RAISE / FATAL are terminal here */
+    /* AWAIT (through the await event) / RAISE / FATAL are terminal */
     return pr;
   }
 
   /* The revive completed a node whose leave had a return, break, or
      continue stored on it (a wind whose after thunk tail-called the
      awaitable has no frame to return through). With that node gone,
-     the transfer continues instead of the frame's bytecode. The answer has been through the ingress:
-     a RAISE or an AWAIT is terminal, anything else goes on to dispatch. */
+     the transfer continues instead of the frame's bytecode. The answer
+     has been through its event: a RAISE is terminal, as is an AWAIT,
+     which the await event has recorded or, under demand, refused;
+     anything else goes on to dispatch. */
   if (mode == KOS_MODE_NORMAL && resume_return.kind == KOS_OB_RETURN) {
     KosOpResult rr = KosEval_ResumeReturn(ctx, &resume_return);
     switch (rr.kind) {
@@ -2511,8 +2565,9 @@ static KosOpResult eval_phase_entry(
 
    Drives the active transfer goal as far as the chain allows.  When no
    frame and no hook remain after draining, emits a terminal RETURN(None)
-   and marks the context dead.  Abandonment outcomes from the unified
-   RAISE ingress (AWAIT / RAISE / FATAL) are terminal here.
+   and marks the context dead.  Abandonment outcomes from the raise
+   ingress (AWAIT / RAISE / FATAL) are terminal here, an AWAIT having
+   been through the await event.
 
    :return: EVAL_NORMAL when the dispatch loop should start;
             terminal KosOpResult when eval should stop.
@@ -2545,11 +2600,136 @@ static KosOpResult eval_phase_transfer(KosContext *ctx) {
 
 
 /**
-   Centralized YIELD handler.  Flushes live registers to the frame, marks the
-   generator dead-after-yield, freezes gen (the running frame's GEN, from
-   kos_dyn_yield_gen), delivers to the live frame's resume when there is
-   one, and otherwise tags the suspension event.  val is a new
-   reference; ownership transfers to the caller or consumer.
+   Present a yielded value once its generator's span rests: the
+   consumer is the live frame, and its resume takes the element (a
+   for-each step, a next request, a yield-from over a provider), else
+   nobody, and the yield leaves the evaluator. Never a search outward:
+   a frame waiting on its own step sits between the producer and any
+   enclosing region. flattened is whether the generator ran on a
+   consumer's chain, read from its GEN before the freeze took the GEN
+   off that chain: such a generator's yield never leaves the evaluator,
+   and one that finds no resume answers a raw RAISE with a SystemError
+   set. val is consumed.
+*/
+KOS_OP_INLINE KosOpResult eval_yield_present(
+    KosContext *ctx,
+    PyObject *val,
+    const int flattened) {
+
+  if (iter_frame_has_resume(ctx))
+    return iter_deliver_to_resume(ctx, val, 0);
+
+  if (unlikely(flattened)) {
+    /* The freeze found no consumer for a generator that had one:
+       never leave the evaluator with a terminal YIELD for it. */
+    Py_DECREF(val);
+    PyErr_SetString(PyExc_SystemError,
+                    "flattened generator yield found no consumer");
+    return EVAL_RAISE();
+  }
+
+  /* Only a yield that stops the evaluator leaves the context not
+     running; a delivered yield keeps threading, and the context stays
+     RUNNING so the context's GC traverse keeps visiting the live state. */
+  KosContext_MarkDeadAfterYield(ctx);
+  KosContext_SetSuspensionEvent(ctx, KOS_SUSP_YIELD);
+  ctx->terminal = 1;
+  return EVAL_YIELD(val);
+}
+
+
+/**
+   The rest of a yield whose span held winders, each now left: rest the
+   span, which lists and takes out nothing more, and present the value.
+   Reached from the yield itself when no leave ran a frame, and through
+   eval_goal_yielded when the goal's last leave is done. Answers
+   RESUME, the terminal YIELD, FATAL when the span could not rest, or
+   a raw RAISE when a flattened generator's yield found no consumer;
+   never AWAIT or REPROLOGUE. val is consumed.
+*/
+static KOS_NOINLINE KosOpResult eval_yield_wound(
+    KosContext *ctx,
+    KosDynGen *gen,
+    PyObject *val) {
+
+  const int flattened = KosDynGen_IS_FLATTENED(gen);
+
+  if (kos_dyn_gen_freeze_wound(ctx, gen) < 0) {
+    Py_DECREF(val);
+    return EVAL_FATAL();
+  }
+  return eval_yield_present(ctx, val, flattened);
+}
+
+
+/**
+   A winding goal's YIELD answer, from the run that left the span's
+   last winder after the yield's own pass (kos_eval_drain_goal,
+   kos_eval_goal_thread): the running frame's GEN rests the span and
+   the value is presented (eval_yield_wound). With no GEN the answer is
+   a raw RAISE with the lookup's error set, and so is a flattened
+   generator's yield that found no consumer; the caller routes either
+   as it routes its other raises. val is consumed.
+*/
+static KosOpResult eval_goal_yielded(KosContext *ctx, PyObject *val) {
+
+  KosDynGen *gen = kos_dyn_yield_gen(ctx);
+
+  if (! gen) {
+    Py_DECREF(val);
+    return EVAL_RAISE();
+  }
+  return eval_yield_wound(ctx, gen, val);
+}
+
+
+/**
+   The freeze did not rest the span: frozen is its answer, and val is
+   consumed. A span that holds a dyn-wind or a dyn-with has each left
+   before the value is presented, innermost first, through a goal run
+   from here. A leave that runs a frame or awaits ends the pass with
+   that answer, already through the ingress, and the goal's last step
+   answers the yield through eval_goal_yielded. An effect list or a
+   goal that could not be sized raises at the yield, through the
+   ingress too. The answer is the yield's own, whatever it is: this
+   never goes back into eval_event_yield, which folds into the YIELD
+   row.
+*/
+static KOS_NOINLINE KosOpResult eval_yield_unfrozen(
+    KosContext *ctx,
+    PyObject *val,
+    int frozen) {
+
+  if (frozen == 1) {
+    KosDynGen *gen = kos_dyn_find_gen(ctx);
+    KosXferGoal *goal = kos_dyn_gen_wind_out_begin(ctx, gen, val);
+    KosOpResult r;
+
+    Py_DECREF(val);
+    if (! goal)
+      return kos_eval_walk_outcome(ctx, EVAL_RAISE());
+
+    r = kos_xfer_goal_run_kept(ctx, goal);
+    if (r.kind == KOS_RES_YIELD)
+      r = eval_yield_wound(ctx, gen, r.val);
+    return kos_eval_walk_outcome(ctx, r);
+  }
+
+  Py_DECREF(val);
+  /* -2: the freeze's effect list could not be sized, and nothing
+     has changed, so the yield raises where it stands */
+  if (frozen == -2)
+    return kos_eval_walk_outcome(ctx, EVAL_RAISE());
+  return EVAL_FATAL();
+}
+
+
+/**
+   Centralized YIELD handler.  Freezes gen (the running frame's GEN,
+   from kos_dyn_yield_gen), delivers to the live frame's resume when
+   there is one, and otherwise marks the generator dead-after-yield and
+   tags the suspension event.  val is a new reference; ownership
+   transfers to the caller or consumer.
 
    A yield delivered to a flattened consumer answers RESUME: the
    consumer frame's resume takes the element through the relay, by
@@ -2565,55 +2745,59 @@ static KosOpResult eval_event_yield(
      pcs when it switches to the consumer's. */
   SAYF("[eval] post_opcode KOS_RES_YIELD -> freeze gen=%p dyn_top=%p\n",
        (void *) gen, (void *) KosContext_DYN_TOP(ctx));
-  if (kos_dyn_gen_freeze(ctx, gen) < 0) {
-    Py_DECREF(val);
-    return EVAL_FATAL();
-  }
   {
-    /* The consumer is the live frame once the freeze has detached the
-       GEN: its resume takes the element (a for-each step, a next
-       request, a yield-from over a provider), else nobody, and the
-       yield leaves the evaluator. Never a search outward: a frame
-       waiting on its own step sits between the producer and any
-       enclosing region. */
-    if (iter_frame_has_resume(ctx))
-      return iter_deliver_to_resume(ctx, val, 0);
+    /* read before the freeze, which takes the GEN off its consumer */
+    const int flattened = KosDynGen_IS_FLATTENED(gen);
+    int frozen = kos_dyn_gen_freeze(ctx, gen);
+    KosOpResult r;
+
+    if (unlikely(frozen != 0))
+      return eval_yield_unfrozen(ctx, val, frozen);
+
+    /* a flattened yield that found no consumer raises at the frame
+       the freeze surfaced, through the ingress as every answer from
+       here is */
+    r = eval_yield_present(ctx, val, flattened);
+    if (unlikely(r.kind == KOS_RES_RAISE))
+      return kos_eval_walk_outcome(ctx, r);
+    return r;
   }
-  /* Only a yield that stops the evaluator leaves the context not
-     running; a delivered yield keeps threading, and the context stays
-     RUNNING so the context's GC traverse keeps visiting the live state. */
-  KosContext_MarkDeadAfterYield(ctx);
-  KosContext_SetSuspensionEvent(ctx, KOS_SUSP_YIELD);
-  ctx->terminal = 1;
-  return EVAL_YIELD(val);
 }
 
 
 /**
    Centralized AWAIT handler.  Demand-checks, marks suspended, and tags the
    suspension event.  val ownership transfers on success, or is released on
-   demand denial.
+   demand denial.  A denial raises through the unwind, and a leave it runs
+   may suspend in turn: that await is denied the same way, until the
+   unwind answers something other than an await.
 */
 static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
-  if (kos_eval_in_demand(ctx)) {
+  while (kos_eval_in_demand(ctx)) {
     Py_DECREF(val);
     KosContext_FLAGS(ctx) &= ~KOS_CTX_DEAD;
     KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
 
     /* The eager step stored the __await__ iterator for a resumption
-       that is now refused; nothing will drive it again. */
-    KosContext_PythonAwaitClearIter(ctx);
-    kos_demand_set_sync_violation(
-        "async suspension is not allowed in demand_sync");
+       that is now refused; nothing will drive it again, so what the
+       step started is closed. */
+    PyObject *await_iter = KosContext_PY_AWAIT_ITER(ctx);
+
+    KosContext_PY_AWAIT_ITER(ctx) = NULL;
+    kos_demand_refuse_suspended(
+        await_iter, "async suspension is not allowed in demand_sync");
     KosOpResult rs;
     KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));
-    return rs;
+    if (rs.kind != KOS_RES_AWAIT)
+      return rs;
+
+    /* a leave the unwind ran suspended: refused in its turn */
+    val = rs.val;
   }
 
   KosContext_MarkSuspendedNotRunning(ctx);
   KOS_TRACE_POST_OP_WRAP(event_await,
       KosContext_SetSuspensionEvent(ctx, KOS_SUSP_AWAIT));
-  Py_XSETREF(KosContext_PY_AWAIT_YIELDED(ctx), Py_NewRef(val));
   ctx->terminal = 1;
   return EVAL_AWAIT(val);
 }
@@ -2746,7 +2930,7 @@ KOS_OP_INLINE KosOpResult eval_plain_return(
    its step's element instead). Every retarget fact is cache-available:
    the back frame recorded at install, the freed segment's displaced
    owning slot, and the node's namespace fill. A node that reacts to
-   control returning into it says so with KOS_DYN_CAP_CONTROL_HOOK and
+   control returning into it says so with KOS_DYN_CAP_LEAVES and
    the transition runs its hook; the rest take the value and nothing
    more. Any missing fact falls through to the general path, mirroring
    the cache-or-walk split in kos_dyn_resync_after_pop.
@@ -2814,7 +2998,7 @@ KOS_OP_INLINE KosOpResult eval_region_return(
   if (KosContext_StackPUSH(ctx, val) < 0)
     return EVAL_FATAL();
 
-  if (KosDynNode_HAS_CAP(parent, KOS_DYN_CAP_CONTROL_HOOK))
+  if (KosDynNode_HAS_CAP(parent, KOS_DYN_CAP_LEAVES))
     return kos_eval_post_opcode_control_returned_after_hook(ctx);
   return kos_eval_delivery_done(ctx);
 }
@@ -2848,7 +3032,7 @@ KOS_OP_INLINE int kos_return_is_region_resume(
   if (! parent
       || KosDynNode_IS_FRAME(parent)
       || KosDynNode_IS_GEN(parent)
-      || KosDynNode_HAS_CAP(parent, KOS_DYN_CAP_CONTROL_HOOK))
+      || KosDynNode_HAS_CAP(parent, KOS_DYN_CAP_LEAVES))
     return 0;
 
   ft = (KosDynFrame *) KosDynFrame_BACK_FRAME(child);
@@ -2952,7 +3136,7 @@ KOS_OP_INLINE KosOpResult eval_prompt_return(
        and a node that hooks no control return has nothing to run */
     if (likely(KosDynFrame_CODE(ft)
                && ! KosDynFrame_RESUME_KIND(ft)
-               && ! KosDynNode_HAS_CAP(below, KOS_DYN_CAP_CONTROL_HOOK))) {
+               && ! KosDynNode_HAS_CAP(below, KOS_DYN_CAP_LEAVES))) {
       if (KosContext_StackPUSH(ctx, val) < 0)
         return EVAL_FATAL();
       return kos_eval_delivery_done(ctx);
@@ -3161,11 +3345,8 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
   resume_return.kind = KOS_OB_NONE;
   KOS_TRACE_POST_OP_WRAP(control_returned,
       r = kos_dyn_settle_top(ctx, &resume_return));
-  if (r.kind == KOS_RES_RAISE) {
-    KosOpResult rs;
-    KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));
-    return rs;
-  }
+  if (r.kind == KOS_RES_RAISE)
+    return eval_event_raise(ctx);
 
   /* The unlink handed back a return that was stored on the node it
      settled: the node is gone, so the return continues from there. */
@@ -3286,18 +3467,6 @@ static int eval_step_resume_take(
       *out_res = EVAL_RAISE();
       return 0;
     }
-
-#if KOS_EVAL_SAFETYNET
-    if (KosContext_StackLen(ctx) > 0) {
-      /* The empty-stack test above is the cold-start discriminator;
-         a second staged value would make it lie. */
-      Py_DECREF(val);
-      PyErr_SetString(PyExc_SystemError,
-                      "resume frame staged more than one value");
-      *out_res = EVAL_RAISE();
-      return 0;
-    }
-#endif
   }
 
   if (val && resume->settle) {
@@ -3340,9 +3509,32 @@ static inline KosOpResult apply_resume_result(KosContext *ctx, KosOpResult r) {
 
 
 /**
+   Centralized RAISE handler, the one raise ingress: process_raise
+   unwinds the exception in flight, and an AWAIT it answers, a leave in
+   the unwind having suspended, goes through eval_event_await, which
+   records the suspension or refuses it under demand and unwinds on.
+   Every site that has a raise to route calls this, so none sees a raw
+   AWAIT from an unwind. An AWAIT answered here is marked terminal, and
+   the trampoline leaves with it: the answer is never applied again.
+*/
+static KosOpResult eval_event_raise(KosContext *ctx) {
+
+  KosOpResult r;
+
+  KOS_TRACE_POST_OP_WRAP(event_raise, r = process_raise(ctx));
+  if (r.kind == KOS_RES_AWAIT)
+    KOS_TRACE_POST_OP_WRAP(event_await, r = eval_event_await(ctx, r.val));
+  return r;
+}
+
+
+/**
    Route a non-NORMAL opcode result through the appropriate event handler.
    NORMAL and REPROLOGUE both map to EVAL_REPROLOGUE (re-enter through the prologue).
-   A RESUME answer from any event is applied by apply_resume_result.
+   A RAISE enters through eval_event_raise. A RESUME answer from any event
+   is applied by apply_resume_result. No YIELD comes here: a yield is
+   delivered by kos_yield_deliver or a winding goal's answer, and one
+   that leaves the evaluator is terminal.
 */
 static KosOpResult apply_kos_op_result(KosContext *ctx, KosOpResult res) {
   switch (res.kind) {
@@ -3351,26 +3543,8 @@ static KosOpResult apply_kos_op_result(KosContext *ctx, KosOpResult res) {
   case KOS_RES_POLL:
     return EVAL_REPROLOGUE();
 
-  case KOS_RES_RAISE: {
-    KosOpResult r;
-    KOS_TRACE_POST_OP_WRAP(event_raise, r = process_raise(ctx));
-    return apply_resume_result(ctx, r);
-  }
-
-  case KOS_RES_YIELD: {
-    KosOpResult r;
-    KosDynGen *gen = kos_dyn_yield_gen(ctx);
-
-    if (unlikely(! gen)) {
-      /* the lookup set the error */
-      Py_DECREF(res.val);
-      KOS_TRACE_POST_OP_WRAP(event_raise, r = process_raise(ctx));
-      return apply_resume_result(ctx, r);
-    }
-    KOS_TRACE_POST_OP_WRAP(event_yield,
-        r = eval_event_yield(ctx, gen, res.val));
-    return apply_resume_result(ctx, r);
-  }
+  case KOS_RES_RAISE:
+    return apply_resume_result(ctx, eval_event_raise(ctx));
 
   case KOS_RES_AWAIT: {
     KosOpResult r;
@@ -3564,7 +3738,7 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
        the walk below unwinds as it always did, and this cannot loop.
 
        A goal in play is routed past this offer and through the phase
-       below, whose process_raise retires every goal not waiting on a
+       below, whose raise retires every goal not waiting on a
        thunk still above its node and then answers RESUME -- so a
        transfer the raise ends is retired first, and the resume still
        takes the failure. A goal left waiting is dormant below the
@@ -3577,11 +3751,11 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
     }
 
     /* Pending PyErr from a suspended transfer thunk (e.g. RAISE in a
-       wind before-thunk) must go through process_raise before
+       wind before-thunk) must go through the raise ingress before
        the goal's drain below; otherwise the goal could step on while
        PyErr is still set. */
     if (err) {
-      KosOpResult pend = process_raise(ctx);
+      KosOpResult pend = eval_event_raise(ctx);
       if (pend.kind == KOS_RES_RESUME)
         TAILCALL(kos_eval_resume_live, ctx, NULL, pend.val);
       if (pend.kind != KOS_RES_NORMAL) {
@@ -3622,18 +3796,6 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
         && KosDynFrame_RESUME_KIND(KosContext_FRAME(ctx)) != NULL) {
       KOS_PROLOGUE_DELIVER(ctx);
     }
-
-#if KOS_EVAL_SAFETYNET
-    /* Instruction dispatch never runs over a staged delivery: the slot
-       is consumed in the trip that staged it, so a capture made by an
-       opcode can never observe one. */
-    if (unlikely(KosContext_PENDING_VALUE(ctx))) {
-      Py_CLEAR(KosContext_PENDING_VALUE(ctx));
-      PyErr_SetString(PyExc_SystemError,
-                      "CPS delivery staged with no resume to take it");
-      return EVAL_FATAL();
-    }
-#endif
 
     #if KOS_STACK_TRACE
     {
@@ -3953,6 +4115,7 @@ int koskari_eval_init(PyObject *mod) {
   }
 
   /* Initialize string constants (cleared in koskari_eval_clear). */
+  STR_CONST(str_aclose, "aclose");
   STR_CONST(str_aenter, "__aenter__");
   STR_CONST(str_aexit, "__aexit__");
   STR_CONST(str_args, "args");
@@ -4027,6 +4190,7 @@ int koskari_eval_clear(PyObject *mod) {
   /* Clear import sentinel and string constants initialized in koskari_eval_init. */
   Py_CLEAR(_import_fromlist);
 
+  Py_CLEAR(str_aclose);
   Py_CLEAR(str_aenter);
   Py_CLEAR(str_aexit);
   Py_CLEAR(str_args);

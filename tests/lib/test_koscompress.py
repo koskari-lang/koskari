@@ -182,10 +182,11 @@ class TestKosCompressDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosCompressTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Teardown reaches both sources through the base's view
+    A closed compress lets go of both sources without closing them, as
+    Python's does
     """
 
-    async def test_close_reaches_both_sources(self):
+    async def test_close_leaves_both_sources_open(self):
         data = ClosingSource("ABCD")
         selectors = ClosingSource([1, 1, 1, 1])
         c = KosCompress(data, selectors)
@@ -193,8 +194,10 @@ class TestKosCompressTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(iter(c)), 'A')
         await c.aclose()
 
-        self.assertTrue(data.closed)
-        self.assertTrue(selectors.closed)
+        self.assertFalse(data.closed)
+        self.assertFalse(selectors.closed)
+        self.assertEqual(next(data), 'B')
+        self.assertEqual(next(selectors), 1)
 
     async def test_concurrent_step_refused(self):
         release = asyncio.Event()

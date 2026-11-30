@@ -2200,3 +2200,240 @@ tags:
   - special
   - continuation
 notes: abort-at goes to the delimiter carrying its tag; the plain reset on the way is left with the rest of the region
+---
+id: special-dyn-wind-yield-segments-004
+feature: special/compile/dyn-wind
+source: |-
+  (def winder [log]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (yield 1) (yield 2))
+      (after: (log.append "out")))
+    (yield 3))
+  
+  (def collect [gen log]
+    (for-each [x gen]
+      (log.append x))
+    log)
+  
+  (var log #[])
+  (collect (winder log) log)
+verify:
+  eval: list:["in", "out", 1, "in", "out", 2, "in", "out", 3]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - suspend
+  - iterate
+  - pragma:reader/dot-attrs
+notes: a yield leaves the dyn-wind and the next step enters it again, so the after segment runs before the consumer has each value and the before segment runs at each step; the yield after the dyn-wind runs neither. requires reader/dot-attrs (baseline on) for log.append
+---
+id: special-dyn-wind-yield-nested-order-005
+feature: special/compile/dyn-wind
+source: |-
+  (def deepening [log]
+    (dyn-wind
+      (before: (log.append "a-in"))
+      (body:
+        (yield 1)
+        (dyn-wind
+          (before: (log.append "b-in"))
+          (body: (yield 2))
+          (after: (log.append "b-out"))))
+      (after: (log.append "a-out"))))
+  
+  (def collect [gen log]
+    (for-each [x gen]
+      (log.append x))
+    log)
+  
+  (var log #[])
+  (collect (deepening log) log)
+verify:
+  eval: list:["a-in", "a-out", 1, "a-in", "b-in", "b-out", "a-out", 2, "a-in", "b-in", "b-out", "a-out"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - suspend
+  - pragma:reader/dot-attrs
+notes: "the second yield is under two dyn-winds: the yield runs the after segments innermost first, and the step that resumes runs the before segments outermost first. requires reader/dot-attrs (baseline on) for log.append"
+---
+id: special-dyn-with-yield-exit-enter-004
+feature: special/compile/dyn-with
+source: |-
+  (class Ctx []
+    (def __init__ [self log] (set-attr self log log))
+    (def __enter__ [self] (self.log.append "enter") self)
+    (def __exit__ [self *: args] (self.log.append "exit") False))
+  
+  (def managed [log]
+    (dyn-with [c (Ctx log)]
+      (yield 1)
+      (yield 2))
+    (yield 3))
+  
+  (def collect [gen log]
+    (for-each [x gen]
+      (log.append x))
+    log)
+  
+  (var log #[])
+  (collect (managed log) log)
+verify:
+  eval: list:["enter", "exit", 1, "enter", "exit", 2, "enter", "exit", 3]
+references:
+  - reference/specials/dyn-with.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - with
+  - context-manager
+  - yield
+  - generator
+  - suspend
+  - cleanup
+  - pragma:reader/dot-attrs
+notes: a yield in a dyn-with calls the manager's exit before the consumer has the value, and the next step calls enter again; the yield after the block calls neither. requires reader/dot-attrs (baseline on) for self.log.append and log.append
+---
+id: special-yield-with-finally-stay-entered-001
+feature: special/compile/yield
+source: |-
+  (class Ctx []
+    (def __init__ [self log] (set-attr self log log))
+    (def __enter__ [self] (self.log.append "enter") self)
+    (def __exit__ [self *: args] (self.log.append "exit") False))
+  
+  (def local_only [log]
+    (with [c (Ctx log)]
+      (try
+        (begin (yield 1) (yield 2))
+        (finally: (log.append "finally"))))
+    (yield 3))
+  
+  (def collect [gen log]
+    (for-each [x gen]
+      (log.append x))
+    log)
+  
+  (var log #[])
+  (collect (local_only log) log)
+verify:
+  eval: list:["enter", 1, 2, "finally", "exit", 3]
+references:
+  - reference/specials/compile-yield.md
+  - reference/specials/with.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - yield
+  - generator
+  - with
+  - try
+  - context-manager
+  - suspend
+  - cleanup
+  - pragma:reader/dot-attrs
+notes: "a plain with and a try stay entered across a yield: no exit and no finally runs at either yield; both run once, when the body leaves the try and then the with. Contrast a dyn-with, whose exit runs at each yield. requires reader/dot-attrs (baseline on)"
+---
+id: special-dyn-wind-yield-parameterize-position-006
+feature: special/compile/dyn-wind
+source: |-
+  (def positions [log]
+    (dyn-wind
+      (before: (log.append (+ "outer-in:" (parameterq p "unset"))))
+      (body:
+        (parameterize [[p "gen"]]
+          (dyn-wind
+            (before: (log.append (+ "inner-in:" (parameterq p "unset"))))
+            (body: (yield 1) (yield 2))
+            (after: (log.append (+ "inner-out:" (parameterq p "unset")))))))
+      (after: (log.append (+ "outer-out:" (parameterq p "unset")))))
+    (yield 3))
+
+  (def positions_stepped [log]
+    (var it (positions log))
+    (parameterize [[p "c1"]]
+      (next it)
+      (log.append (+ "consumer:" (parameterq p "unset"))))
+    (parameterize [[p "c2"]]
+      (next it)
+      (log.append (+ "consumer:" (parameterq p "unset"))))
+    (parameterize [[p "c3"]]
+      (next it)
+      (log.append (+ "consumer:" (parameterq p "unset"))))
+    log)
+
+  (positions_stepped #[])
+verify:
+  eval: list:["outer-in:c1", "inner-in:gen", "inner-out:gen", "outer-out:c1", "consumer:c1", "outer-in:c2", "inner-in:gen", "inner-out:gen", "outer-out:c2", "consumer:c2", "outer-in:c3", "inner-in:gen", "inner-out:gen", "outer-out:c3", "consumer:c3"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-parameterize.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - parameterize
+  - yield
+  - generator
+  - suspend
+  - name-resolution
+  - pragma:reader/dot-attrs
+notes: "each segment runs in the extent of its own dyn-wind: the inner dyn-wind is inside the generator's parameterize and reads gen; the outer one's parameterize is in its body, not around it, so its segments read the binding of the code making the step, c1, c2, then c3. The third step enters both extents, the body finishes, both after segments run, and the generator yields once more outside both. requires reader/dot-attrs (baseline on) for log.append"
+---
+id: special-yield-handled-exception-hidden-001
+feature: special/compile/yield
+source: |-
+  (import-from sys exc_info)
+  
+  (def handled []
+    (define e (item (exc_info) 1))
+    (if (is e None) "none" (str e)))
+  
+  (def holder []
+    (try
+      (raise (ValueError "held"))
+      ([e ValueError]
+        (yield (handled))
+        (yield (handled)))))
+  
+  (def looped []
+    (var out #[])
+    (for-each [x (holder)]
+      (out.append x)
+      (out.append (handled)))
+    out)
+  
+  (looped)
+verify:
+  eval: list:["held", "none", "held", "none"]
+references:
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - yield
+  - generator
+  - try
+  - catch
+  - suspend
+  - pragma:reader/dot-attrs
+notes: the exception a try handler in the generator is handling is taken out at each yield, so the consumer's loop body sees no handled exception, and put back at the next step, so the generator's handler sees it again. requires reader/dot-attrs (baseline on) for out.append

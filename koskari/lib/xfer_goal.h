@@ -23,13 +23,14 @@
    every pass, so a chain that moved under a suspension is its input
    rather than a hazard.
 
-   Four phases. LEAVING unlinks from dyn_top down to the seam. ATTACHING
-   splices the target onto the chain a piece at a time: each piece ends
-   at the next node a transfer runs (KOS_DYN_CAP_WINDS), outermost
-   first, and ENTERING runs that node's enter before the next piece goes
-   on, so a before thunk or __enter__ runs with only the extents outside
-   it on the chain, as dynamic-wind runs one. The two alternate until
-   the target is used up, and the last piece installs the resume pc.
+   A transfer has four phases. LEAVING unlinks from dyn_top down to the
+   seam. ATTACHING splices the target onto the chain a piece at a time:
+   each piece ends at the next node a transfer runs (KOS_DYN_CAP_WINDS),
+   outermost first, and ENTERING runs that node's enter before the next
+   piece goes on, so a before thunk or __enter__ runs with only the
+   extents outside it on the chain, as dynamic-wind runs one. The two
+   alternate until the target is used up, and the last piece installs
+   the resume pc.
    The target arrives as one clone that already numbered its frames,
    linked its frames' and segments' back links, and recorded each split
    point with the registers live there (KosCloneShape); the first
@@ -37,7 +38,8 @@
    ATTACHING is a relink and a register load, with no walk. DELIVERING
    pushes the payload, or sets the pending throw, and retires the goal.
    An abort to a prompt is the same four: its seam is the prompt, its
-   target the handler's one frame, and it has no payload.
+   target the handler's one frame, and its payload, when it has one, a
+   shift's continuation, is pushed for the handler.
 
    A leave or enter that hands control to a thunk frame or an awaitable
    makes the goal wait on that node: the thunk's frame installs directly
@@ -84,6 +86,12 @@ typedef enum KosXferGoalPhase {
   KOS_GOAL_ATTACHING,
   KOS_GOAL_ENTERING,
   KOS_GOAL_DELIVERING,
+  /* A generator's yield leaving the winders of its span, innermost
+     first, and its next step entering them again, outermost first. No
+     node leaves the chain for good: see kos_dyn_gen_wind_out_next and
+     kos_dyn_gen_wind_attach. */
+  KOS_GOAL_WINDING_OUT,
+  KOS_GOAL_WINDING_IN,
 } KosXferGoalPhase;
 
 
@@ -110,8 +118,9 @@ typedef struct KosXferRestore {
 struct KosXferGoal {
   KosXferGoal *outer;          /* waiting enclosing goal, or NULL */
 
-  /* owned clone still to attach, NULL once all of it is attached or
-     when there is nothing to attach */
+  /* owned: a transfer's clone still to attach, or a winding goal's
+     part of the span cut off above the winder at dyn_top; NULL once
+     all of it is attached or when there is nothing to attach */
   KosDynNode *target;
   KosDynNode *seam;            /* borrowed: leave down to this node and
                                   attach to it; NULL means the root */
@@ -123,7 +132,7 @@ struct KosXferGoal {
 
   /* what the clone of the target met: its bottom, its split points
      with their registers (shape.pieces, owned), and the registers at
-     its top; empty when there is no target */
+     its top; with no target only pieces is set, to NULL */
   KosCloneShape shape;
   size_t piece_next;           /* the entry the next ATTACHING splits at */
   size_t piece_entered;        /* entries whose node ENTERING has run */
@@ -135,7 +144,8 @@ struct KosXferGoal {
   KosContinuation *keep;
   KosDynNode *keep_tail;
 
-  /* owned: the value or the exception; NULL for an abort to a prompt */
+  /* owned: the value, the exception or a shift's continuation; NULL
+     for an abort to a prompt that carries none (ABORT) */
   PyObject *payload;
   PyObject *continuation_ref;  /* owned, or NULL: keeps the wrapper alive */
   KosOp *resume_pc;            /* NULL when unset */
@@ -147,8 +157,28 @@ struct KosXferGoal {
   /* LEAVING unlinked an outer's frontier; ATTACHING retires the voided
      outers */
   uint8_t voided_outer;
-  /* the goal is storage of kos_xfer_goal_run's caller, not its own */
+  /* the goal's storage is not its own: 1, kos_xfer_goal_run's
+     caller's, which the goal leaves if it pauses; 2, its generator's
+     (kos_xfer_goal_run_kept), which outlives it */
   uint8_t in_place;
+
+  /* The rest is a winding goal's, phase KOS_GOAL_WINDING_OUT or
+     KOS_GOAL_WINDING_IN, and is written and read for no other: the
+     goals of a transfer pay nothing for it. */
+
+  /* The generator's state, whose effect list and winders the goal
+     works through, set when the goal is filled. piece_next is its
+     place in the list and piece_entered the winders done; target is
+     the part of the span cut off above the winder at dyn_top;
+     shape.top the registers of the whole span; continuation_ref the
+     generator. Kept here because dynchain does not know the
+     generator's type, and the GEN is reached from the goal only by a
+     walk. */
+  KosGenState *gen_state;
+  /* a winding in whose payload is an exception to raise at the yield;
+     the payload alone does not say so, since a sent value may be an
+     exception instance */
+  uint8_t is_throw;
 };
 
 
@@ -162,10 +192,12 @@ struct KosXferGoal {
    payload is borrowed and a reference is taken; continuation_ref
    likewise. Cannot fail.
 
-   The shape is cleared only when there is no target. A caller with a
-   target sets the whole of shape to what its clone recorded, before or
-   after this call, and the goal then owns it: this call leaves it as
-   it stands.
+   Of the shape only pieces is set, to NULL, and only when there is no
+   target: a goal without one reads no other field of it but the
+   registers at its top, which a winding goal's caller sets. A caller
+   with a target sets the whole of shape to what its clone recorded,
+   before or after this call, and the goal then owns it: this call
+   leaves it as it stands.
 */
 void kos_xfer_goal_init(
     KosXferGoal *goal,
@@ -239,8 +271,34 @@ void kos_xfer_goal_abandon_all(KosContext *ctx);
    if it does not, the walk unlinks the node and retires the goal there
    (kos_xfer_goal_thunk_died). Every outer of a waiting goal waits on a
    node further down.
+
+   failure is 1 when the raise is an error, 0 for a continuation
+   signal. A generator's winding ended by an error is not freed with
+   what it held: its span is made whole at the yield it rests at and
+   the error is raised there, as a throw is, from the exception its
+   step threw when it threw one. A frame resting there in a delegation
+   takes the error as the delivery of its throw kind instead, and no
+   error is left set: the caller re-enters through the prologue. A
+   winding ended by a signal is freed and links nothing.
 */
-void kos_xfer_goal_abandon_stepping(KosContext *ctx);
+void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure);
+
+
+/**
+   The raise walk reached node, at dyn_top and carrying
+   KOS_DYNF_GOAL_WAIT, with the thunk a goal waited for on it gone.
+   When that goal is a generator's winding, the failure is the
+   generator's: every goal started above the waiter is given up, the
+   span is made whole on node at the yield it rests at, the error is
+   raised there as kos_xfer_goal_abandon_stepping describes, and the
+   waiter is given up holding nothing. node stays on the chain, its
+   mark gone.
+
+   :return: 0 when no winding goal waits on node, and nothing was done;
+     1 with the error set, for the walk to go on from the new dyn_top;
+     2 with none set and the error staged for the live frame's resume
+*/
+int kos_xfer_goal_wind_thunk_failed(KosContext *ctx, const KosDynNode *node);
 
 
 /**
@@ -250,7 +308,9 @@ void kos_xfer_goal_abandon_stepping(KosContext *ctx);
    started above it, and the outers its LEAVING voided, which its
    ATTACHING would have retired. The node is never dereferenced.
    Nothing to do when no goal waits on it (a mark a freed goal left
-   behind).
+   behind). A generator's winding never waits on a node unlinked this
+   way: the walk hands its failure over while the node is still dyn_top
+   (kos_xfer_goal_wind_thunk_failed).
 */
 void kos_xfer_goal_thunk_died(
     KosContext *ctx,
@@ -260,17 +320,19 @@ void kos_xfer_goal_thunk_died(
 
 /**
    Drive the active goal, and each outer it retires into, as far as the
-   chain allows.
+   chain allows. A RAISE with ctx->terminal set is a foreign
+   cc-unwind's signal, already prepared as a boundary raise and every
+   goal abandoned: the caller returns it to the driver as it stands,
+   without the raise ingress. Nothing else in a drive sets terminal.
 
-   :param out_boundary: set to 1 when the answer is a RAISE the caller
-     must return to the driver as it stands (a foreign cc-unwind's
-     signal, already prepared as a boundary raise), 0 otherwise
    :return: EVAL_NORMAL when no goal remains or the active goal is
      waiting; EVAL_REPROLOGUE when a leave or enter installed a frame;
-     EVAL_AWAIT with the awaitable when one suspended; EVAL_RAISE with
-     PyErr set when a step failed, or on a boundary raise
+     EVAL_AWAIT with the awaitable when one suspended; EVAL_YIELD with
+     the value when a generator's yield has left its last winder;
+     EVAL_RAISE with PyErr set when a step failed, or on a boundary
+     raise
 */
-KosOpResult kos_xfer_goal_drive(KosContext *ctx, int *out_boundary);
+KosOpResult kos_xfer_goal_drive(KosContext *ctx);
 
 
 /**
@@ -312,6 +374,64 @@ int kos_xfer_goal_traverse(KosXferGoal *goal, visitproc visit, void *arg);
      EVAL_RAISE with PyErr set when a step failed
 */
 KosOpResult kos_xfer_goal_run(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+   kos_xfer_goal_run for a goal in storage that outlives it, a
+   generator's winding goal (kos_dyn_gen_wind_out_begin): a goal that
+   pauses stays where it is.
+*/
+KosOpResult kos_xfer_goal_run_kept(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
+   kos_xfer_goal_run for the active goal, already pushed, which will
+   drive (kos_xfer_goal_will_drive): the goal a generator's install
+   pushed on a running context to enter the winders its yield left
+   (kos_dyn_gen_install), run from the step once the step has handed
+   it what it sends; and a goal whose frame has just returned onto the
+   node it waits on, run from that return. The answers are
+   kos_xfer_goal_run's, YIELD from a generator's yield whose last
+   winder is left, and, for a cc-unwind goal, the boundary raise as
+   kos_xfer_goal_drive answers it, a RAISE with ctx->terminal set.
+*/
+KosOpResult kos_xfer_goal_run_pushed(KosContext *ctx);
+
+
+/**
+   Free a goal that is not finished and is already unlinked from its
+   context: kos_xfer_goal_free, after a winding goal has told its
+   generator that the nodes its lists named are gone. Every site that
+   gives up a goal it did not create and run to its end frees through
+   here.
+*/
+void kos_xfer_goal_discard(KosXferGoal *goal);
+
+
+/**
+   Give the winding in just pushed on ctx what the step sends into its
+   generator: send_val, or the exception instance throw_exc, both
+   borrowed, or nothing. The goal keeps a reference to it as it is,
+   with nothing chained and the error indicator untouched, and delivers
+   it at the suspended yield once the last winder is entered; a throw
+   is chained there to the generator's own handled exception, if it
+   has one (KosContext_ThrowAtYield).
+*/
+void kos_xfer_goal_hand(
+    KosContext *ctx,
+    PyObject *send_val,
+    PyObject *throw_exc);
+
+
+/**
+   The evaluator's entry on a context whose suspension event is
+   KOS_SUSP_WIND: the winding in pushed there takes send_val or the
+   thrown exception instance, unless the step handed it one already.
+*/
+void kos_xfer_goal_take_entry(
+    KosContext *ctx,
+    PyObject *send_val,
+    PyObject *throw_exc);
 
 
 #endif

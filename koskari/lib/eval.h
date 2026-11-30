@@ -161,12 +161,16 @@ typedef enum KosSuspensionEvent {
   KOS_SUSP_NONE   = 0,
   KOS_SUSP_AWAIT  = 1,
   KOS_SUSP_YIELD  = 2,
+  /* not a suspension of the evaluator: a generator was installed on
+     the context up to its outermost winder, and the goal that enters
+     the winders takes what the next entry sends (kos_dyn_gen_install) */
+  KOS_SUSP_WIND   = 3,
 } KosSuspensionEvent;
 
 
 /**
   KosEvalMode is the result of entry/revive and drives the mode-handler loop.
-  NORMAL = run next insn or check completion; EXCEPTION = run process_raise.
+  NORMAL = run next insn or check completion; EXCEPTION = run eval_event_raise.
 */
 typedef enum KosEvalMode {
   KOS_MODE_NORMAL    = 0,
@@ -374,7 +378,6 @@ KOS_PRESERVE_NONE KosOpResult kos_await_python(
     KosContext *kos_dsp_ctx_ = (ctx);                                   \
     KosDynFrame *kos_dsp_frame_ = KosContext_FRAME(kos_dsp_ctx_);       \
     PyObject *kos_dsp_val_ = (value);                                   \
-    KOS_DISPATCH_SAFETYNET(kos_dsp_ctx_, kos_dsp_val_);                 \
     KosContext_PENDING_VALUE(kos_dsp_ctx_) = kos_dsp_val_;              \
     KosDynFrame_RESUME_KIND(kos_dsp_frame_) = (kind);                   \
     KosDynFrame_RESUME_STATE(kos_dsp_frame_) = (void *) (arg);          \
@@ -592,22 +595,6 @@ KOS_PRESERVE_NONE KosOpResult kos_await_python(
       TAILCALL(kos_eval_poll, (ctx), NULL, NULL);                       \
     KOS_THREAD_NEXT(ctx);                                               \
   } while (0)
-
-/* At most one delivery is staged at a time; a second is an internal
-   sequencing bug, reported under the safety net instead of leaking. */
-#if KOS_EVAL_SAFETYNET
-# define KOS_DISPATCH_SAFETYNET(ctx, val)                               \
-  do {                                                                  \
-    if (unlikely(KosContext_PENDING_VALUE(ctx))) {                      \
-      Py_XDECREF(val);                                                  \
-      PyErr_SetString(PyExc_SystemError,                                \
-                      "CPS delivery staged over a live one");           \
-      return EVAL_RAISE();                                              \
-    }                                                                   \
-  } while (0)
-#else
-# define KOS_DISPATCH_SAFETYNET(ctx, val)  ((void) 0)
-#endif
 
 
 /**
@@ -841,10 +828,13 @@ struct KosContext {
                          up */
   uint8_t terminal;         /* the result in flight is a boundary that
                          has been through its event: a raise walked to
-                         no handler, a suspension recorded for AWAIT or
-                         YIELD, a root return. The trampoline and the
-                         resume delivery leave with it instead of
-                         applying it again */
+                         no handler, a foreign cc-unwind's signal
+                         raised from the root, a suspension recorded
+                         for AWAIT or YIELD, a root return. The
+                         trampoline and the resume delivery leave with
+                         it instead of applying it again, and the goal
+                         drain and goal thread return a transfer's
+                         answer as it stands when it is set */
 
   /* Last eval boundary reason for revive */
   uint8_t suspension_event;  /* KosSuspensionEvent */
@@ -871,10 +861,6 @@ struct KosContext {
   /* --- Python bridge: await/yield suspend and resume --- */
   PyObject *py_resume_inject;  /* value to push on next koskari_eval when resuming */
   PyObject *py_await_iter;     /* iterator from __await__() when suspended on AWAIT */
-  PyObject *py_await_yielded;  /* the value the AWAIT suspension handed to
-                                  the driver, kept while suspended so a
-                                  chain moved to another context can be
-                                  suspended on it again; NULL otherwise */
 
   /* --- Entry call (set by a Python-boundary entry on a fresh context):
      koskari_eval installs it at entry, then clears it. Borrowed; the
@@ -906,7 +892,6 @@ extern PyTypeObject KosContextType;
 #define KosContext_PARAM_REFS(c)            (((KosContext *)(c))->param_refs)
 #define KosContext_GOAL(c)                   (((KosContext *)(c))->goal)
 #define KosContext_PY_AWAIT_ITER(c)          (((KosContext *)(c))->py_await_iter)
-#define KosContext_PY_AWAIT_YIELDED(c)       (((KosContext *)(c))->py_await_yielded)
 #define KosContext_PY_RESUME_INJECT(c)       (((KosContext *)(c))->py_resume_inject)
 #define KosContext_ENTRY_CALL(c)             (((KosContext *)(c))->entry_call)
 #define KosContext_EXC_INFO(c)               (&((KosContext *)(c))->exc_info)
@@ -1140,7 +1125,10 @@ static inline void KosContext_LoadFrame(
    resume (a generator suspended inside a yield-from) to that resume by
    tail call, its staged delivery or a plain next; else bounce through
    the prologue, which runs a code-less frame's entry sequence, whose
-   delivery rides the frame's own stack.
+   delivery rides the frame's own stack. A generator installed only up
+   to its outermost winder leaves no frame live, so it goes to the
+   prologue too, which runs the goal that enters the winders
+   (kos_dyn_gen_install).
 */
 static inline KosOpResult kos_iter_installed(KosContext *ctx) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
@@ -1158,8 +1146,11 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
    thread function makes once an iteration install has left its frame
    live: into the frame's next instruction, into the live frame's
    resume (kos_eval_resume_live) for a frame halted on one, into the
-   prologue otherwise. The calling function must have the KosThreadFn
-   prototype.
+   prologue otherwise. A generator installed only up to its outermost
+   winder has its goal run here (kos_xfer_goal_run_pushed), and the
+   answer relayed as an instruction's is: the first winder's segment
+   is threaded into without a pass of the prologue. The calling
+   function must have the KosThreadFn prototype.
 */
 #define KOS_ITER_INSTALLED_THREAD(ctx)                                  \
   do {                                                                  \
@@ -1169,6 +1160,8 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
     if (kos_iit_frame_ && KosDynFrame_CODE(kos_iit_frame_)              \
         && KosDynFrame_RESUME_KIND(kos_iit_frame_))                     \
       TAILCALL(kos_eval_resume_live, (ctx), NULL, NULL);                \
+    if (! kos_iit_frame_ && KosContext_GOAL(ctx))                       \
+      RESULT_RELAY((ctx), kos_xfer_goal_run_pushed(ctx));               \
     RESULT_REPROLOGUE(ctx);                                             \
   } while (0)
 
@@ -1335,8 +1328,24 @@ KOS_OP_INLINE void kos_dyn_push_ready_frame(
     KosContext *ctx,
     KosDynFrame *frame) {
 
-  KosDynNode_PARENT(frame) = KosContext_DYN_TOP(ctx);
-  kos_dynframe_note_parent(frame);
+  /* kos_dynnode_link, for a node known to be a frame. The live frame
+     as dyn_top is a frame and carries no skip bit, so the new frame
+     takes its skip link and the parent-is-frame flag with one compare
+     against a register already loaded. Any other parent takes the
+     general path, which reads the parent's caps. */
+  {
+    KosDynNode *parent = KosContext_DYN_TOP(ctx);
+
+    KosDynNode_PARENT(frame) = parent;
+    if (likely(parent
+               && parent == (KosDynNode *) KosContext_FRAME(ctx))) {
+      KosDynNode_SKIP(frame) = KosDynNode_SKIP(parent);
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_PARENT_IS_FRAME;
+    } else {
+      KosDynNode_SKIP(frame) = kos_dynnode_skip_under(parent);
+      kos_dynframe_note_parent(frame);
+    }
+  }
   KosDynNode_NODE_ID(frame) = 0;  /* a fresh instance; minted on first read */
 
   {
@@ -1373,15 +1382,6 @@ KosEvaluatorToken *KosContext_Token(const KosContext *ctx);
 
 void KosContext_PythonAwaitClearIter(KosContext *ctx);
 PyObject *KosContext_PythonAwaitIter(KosContext *ctx);
-
-/**
-   The value the context's AWAIT suspension handed to its driver,
-   borrowed; NULL when the context is not suspended on an await. Set
-   by the await event, replaced by a re-suspension at the revive and
-   by a driver's forward into the await iterator that yields again,
-   and cleared when the revive resumes the chain.
-*/
-PyObject *KosContext_PythonAwaitYielded(KosContext *ctx);
 void KosContext_PythonResumeSet(KosContext *ctx, PyObject *val);
 
 /**
@@ -1447,8 +1447,10 @@ int KosContext_Recycle(KosContext *ctx);
    cleared before any node is freed, so Python code a node's free runs
    (a __del__, a frame's cache reset, a delegate's close) that reaches
    the context, a collection traversing it included, finds no register
-   naming freed memory. Every release of a chain through its context
-   goes through here.
+   naming freed memory. Every transfer goal on the context is then
+   given up (kos_xfer_goal_abandon_all), since each waits on or would
+   attach to the chain just freed. Every release of a chain through its
+   context goes through here.
 */
 void KosContext_ReleaseChain(KosContext *ctx);
 
@@ -1496,15 +1498,14 @@ PyObject *kos_iter_acquire(PyObject *iterable);
 
 
 /**
-   Close an acquired iterator, best-effort and exception-fenced: a
-   KosIter provider through its suite's ki_close, a sync iterator
-   through close(), an async iterator through aclose() -- the aclose
-   awaitable is demand-driven, so an immediate completion honors the
-   cleanup and a genuine suspension takes the cannot-honor fallback of
-   closing the in-flight iterator. A missing close method is ignored;
-   an error the close raises has no frame to propagate into and is
-   reported through sys.unraisablehook. Any pending exception is
-   preserved across the close.
+   Close what cannot be awaited, best-effort and exception-fenced: a
+   KosIter provider through its suite's ki_close, anything else
+   through its close() when it has one -- a sync iterator or
+   generator, and a pending await, a native coroutine included. A
+   missing close method is ignored; an error the close raises has no
+   frame to propagate into and is reported through
+   sys.unraisablehook. Any pending exception is preserved across the
+   close. An async iterator's aclose is never called here.
 
    :param iter: borrowed; NULL is a no-op
 */
@@ -1512,11 +1513,29 @@ void kos_iter_close(PyObject *iter);
 
 
 /**
+   Judge a delivery to a resume that waits on the close of the bound
+   iterator req describes: a yield-from closing its delegate. value is
+   consumed. A provider is finished as exhausted. The close is done
+   when the delivery is a python close's result, or a NULL with
+   GeneratorExit, StopIteration or StopAsyncIteration pending, which
+   is cleared. An element from a provider is a yield under
+   GeneratorExit, a RuntimeError; any other failure stands.
+
+   :return: 0 with no error set, or -1 with the cleanup's error set
+*/
+int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value);
+
+
+/**
    Close the chain on ctx with GeneratorExit when there is no caller to
    raise into: the awaitable a mid-await chain holds is closed first,
-   then the throw runs at the suspension point to an outcome. No error
-   is left set; one the close owes is held in the out-params instead,
-   so the caller frees the chain before it reports or raises it.
+   then the throw runs at the suspension point to an outcome. The
+   close cannot suspend, and every frame on the chain is marked
+   KOS_FRAME_DEMAND before the throw, so an await made under it is
+   refused where it is made and the refusal unwinds through the
+   cleanup outside it. No error is left set; one the close owes is
+   held in the out-params instead, so the caller frees the chain before
+   it reports or raises it.
 
    :param ctx: the context holding the suspended chain
    :param typ: receives the held error's type, or NULL
@@ -1524,10 +1543,11 @@ void kos_iter_close(PyObject *iter);
    :param tb: receives the held error's traceback, or NULL
    :return: 0 when the chain wound down, with an error held only when
      the cleanup raised something other than GeneratorExit,
-     StopIteration or StopAsyncIteration; 1 when the chain was left in
-     place, with RuntimeError("async generator ignored GeneratorExit")
-     held when the body tried to suspend, or the error that kept the
-     throw from being made
+     StopIteration or StopAsyncIteration: what it raised, or
+     RuntimeError("async generator ignored GeneratorExit") with the
+     refusal as its context when a refused await went uncaught; 1 when
+     the chain was left in place, with that RuntimeError held when the
+     body yielded, or the error that kept the throw from being made
 */
 int kos_close_drive(
     KosContext *ctx,
@@ -1586,21 +1606,48 @@ KosOpResult koskari_eval(
 
 
 /**
-   Route the raised exception to the current frame's resume when its
-   kind takes a throw: the frame's kind becomes the throw kind and the
-   exception object is staged as its delivery, so a delegation in
-   flight throws it into the delegate and a delegate that catches it
-   answers with its next value, as CPython's yield from does.
-   GeneratorExit is not routed: it raises at the frame, the raise
-   offers it to the same resume as a NULL with the exception pending,
-   and the yf_drive_* kind closes the delegate.
+   Deliver exc, an exception thrown into a generator, at the yield the
+   generator's installed span rests at, with every effect of the span
+   back in. A frame waiting on a resume whose kind takes a throw (a
+   delegation in flight) takes it as its delivery: the frame's kind
+   becomes the throw kind and exc is staged, unchained, so it is thrown
+   into the delegate as it is and a delegate that catches it answers
+   with its next value, as CPython's yield from does. A GeneratorExit
+   reaches the throw kind the same way, which closes the delegate with
+   it and then raises GeneratorExit at the yield. Any other frame gets
+   exc raised at the yield by KosContext_RaiseThrownAtYield; a
+   GeneratorExit at a delegation whose delegate is mid-step is offered
+   by that raise to the frame's resume as a NULL, and the kind closes
+   the delegate without awaiting.
 
-   Callers: revive_yield, the flattened generator throw ingress.
+   Callers: revive_yield, the flattened throw (agen_iter_drive), and
+   the winding in of a generator's dyn-wind and dyn-with extents
+   (goal_wind_in).
 
-   :return: 1 when the exception was staged for the throw kind, 0 when
-       it stays raised for the frame
+   :param exc: the exception instance; stolen
+   :return: 1 when exc was staged for the throw kind, 0 when it is
+       raised for the frame
 */
-int KosContext_ThrowIntoResume(KosContext *ctx);
+int KosContext_ThrowAtYield(KosContext *ctx, PyObject *exc);
+
+
+/**
+   Raise exc, thrown into the generator whose span's top is dyn_top,
+   at that generator's yield, as CPython resumes a generator with a
+   throw: chained to the generator's own handled exception, the one a
+   TRY or FINALLY region of its span holds on the thread
+   (kos_dyn_span_handles, KosExc_RaiseChained), and to nothing when
+   the span holds none, so a consumer's handled exception, which
+   shares the thread with a flattened generator, is never linked; exc
+   is then raised as it is, its __context__ as it carried it.
+
+   Callers: KosContext_ThrowAtYield, and the yield-from throw kinds
+   for a delegated throw whose delegate raised, which CPython raises
+   again in the delegating generator the same way.
+
+   :param exc: the exception instance; stolen
+*/
+void KosContext_RaiseThrownAtYield(KosContext *ctx, PyObject *exc);
 
 
 /**

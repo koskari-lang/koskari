@@ -53,8 +53,8 @@ static PyObject *cycle_replay(KosCycle *c) {
 
 
 /**
-   The source is spent. Release the iterator -- the base's close loop
-   reads a NULL slot as nothing to close -- and switch to replaying.
+   The source is spent. Release the iterator -- the base's release
+   loop reads a NULL slot as nothing held -- and switch to replaying.
 
    :return: 1 when there is anything to replay, 0 for an empty cycle
 */

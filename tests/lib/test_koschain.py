@@ -194,10 +194,11 @@ class TestKosChainDriven(unittest.IsolatedAsyncioTestCase):
 
 class TestKosChainTeardown(unittest.IsolatedAsyncioTestCase):
     """
-    Close reaches whichever source is live, and only that one
+    A closed chain lets go of its live source without closing it, as
+    Python's does, and never touches a source it has not reached
     """
 
-    async def test_close_reaches_the_live_source(self):
+    async def test_close_leaves_the_live_source_open(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([4, 5])
         c = KosChain(first, second)
@@ -205,8 +206,8 @@ class TestKosChainTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(iter(c)), 1)
         await c.aclose()
 
-        self.assertTrue(first.closed)
-        # the second was never reached, so never acquired to be closed
+        self.assertFalse(first.closed)
+        self.assertEqual(next(first), 2)
         self.assertFalse(second.closed)
 
     async def test_concurrent_step_refused(self):

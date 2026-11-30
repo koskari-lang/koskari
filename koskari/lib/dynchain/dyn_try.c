@@ -25,21 +25,20 @@
 
 
 /**
-   Allocate TRY with handler_pc; INTERCEPTS_RAISE cap for kos_dyn_handle.
+   Allocate TRY with handler_pc. The kind's caps carry
+   KOS_DYN_CAP_INTERCEPT, for kos_dyn_handle.
 */
 KosDynTry *kos_dyntry_new(KosDynNode *parent, KosOp *handler_pc) {
-  KosDynTry *node = kos_dynnode_alloc();
+  KosDynTry *node = kos_dynnode_alloc(KOS_DYN_TRY);
 
   if (! node)
     return NULL;
 
   kos_dynnode_init(node, KOS_DYN_TRY, parent,
-                   KOS_DYN_CAP_INTERCEPTS_RAISE);
+                   0);
   KosDynTry_HANDLER_PC(node) = handler_pc;
   KosDynTry_ENABLED(node) = 1;
-  KosDynTry_EXC_SAVED(node) = 0;
-  KosDynTry_EXC_FROZEN(node) = 0;
-  KosExc_Init(KosDynTry_SAVED(node));
+  kos_exc_slot_init(KosDynTry_EXC(node));
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
@@ -54,10 +53,7 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
     return NULL;
   KosDynTry_HANDLER_PC(clone) = KosDynTry_HANDLER_PC(node);
   KosDynTry_ENABLED(clone) = KosDynTry_ENABLED(node);
-  KosDynTry_EXC_SAVED(clone) = KosDynTry_EXC_SAVED(node);
-  KosDynTry_EXC_FROZEN(clone) = KosDynTry_EXC_FROZEN(node);
-  KosExc_Init(KosDynTry_SAVED(clone));
-  KosExc_Copy(KosDynTry_SAVED(clone), KosDynTry_SAVED(node));
+  kos_exc_slot_copy(KosDynTry_EXC(clone), KosDynTry_EXC(node));
   return clone;
 }
 
@@ -66,7 +62,7 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
    Release the saved exception state; return TRY node to freelist.
 */
 void kos_dyntry_free(KosDynTry *node) {
-  KosExc_Clear(KosDynTry_SAVED(node));
+  KosExc_Clear(&KosDynTry_EXC(node)->saved);
   kos_dynnode_return_to_freelist((KosDynNode *) node);
 }
 
@@ -100,11 +96,13 @@ KosDynTry *kos_dyn_push_try(KosContext *ctx, KosOp *handler_pc) {
 
 
 /**
-   Pop TRY when it is top (fast path). Callers: opcode POP_TRY.
+   Pop the TRY that is the top of the chain. The caller passes the top
+   as it read it, untested: an empty chain or another kind is refused
+   here. Callers: opcode POP_TRY.
 */
 int kos_dyn_pop_try(KosContext *ctx, KosDynTry *node) {
-  if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
-    PyErr_SetString(PyExc_RuntimeError, "TRY node is not at top of chain");
+  if (! node) {
+    PyErr_SetString(PyExc_RuntimeError, "POP_TRY: the chain is empty");
     return -1;
   }
 
@@ -128,7 +126,7 @@ int kos_dyn_pop_try(KosContext *ctx, KosDynTry *node) {
    GC traverse a KOS_DYN_TRY: the saved exception state.
 */
 static int dynnode_traverse_try(KosDynNode *node, visitproc visit, void *arg) {
-  return KosExc_Traverse(KosDynTry_SAVED((KosDynTry *) node), visit, arg);
+  return KosExc_Traverse(&KosDynTry_EXC(node)->saved, visit, arg);
 }
 
 

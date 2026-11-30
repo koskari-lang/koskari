@@ -23,6 +23,7 @@ provider owns
 import asyncio
 import gc
 import unittest
+import weakref
 
 import pytest
 
@@ -300,10 +301,11 @@ class TestKosZipDriven(unittest.IsolatedAsyncioTestCase):
 class TestKosZipTeardown(unittest.IsolatedAsyncioTestCase):
     """
     The provider owns the source storage and publishes it to the base,
-    which closes every source it names
+    which lets go of every source it names when the zip is closed,
+    without closing one, as Python's zip does
     """
 
-    async def test_close_reaches_every_source(self):
+    async def test_close_leaves_every_source_open(self):
         first = ClosingSource([1, 2, 3])
         second = ClosingSource([4, 5, 6])
         z = KosZip(first, second)
@@ -311,17 +313,48 @@ class TestKosZipTeardown(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next(iter(z)), (1, 4))
         await z.aclose()
 
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 2)
+        self.assertEqual(next(second), 5)
 
-    async def test_close_before_any_step_reaches_every_source(self):
+    async def test_close_before_any_step_leaves_every_source_open(self):
         first = ClosingSource([1])
         second = ClosingSource([2])
 
         await KosZip(first, second).aclose()
 
-        self.assertTrue(first.closed)
-        self.assertTrue(second.closed)
+        self.assertFalse(first.closed)
+        self.assertFalse(second.closed)
+        self.assertEqual(next(first), 1)
+        self.assertEqual(next(second), 2)
+
+    async def test_iterator_close_after_exhaustion_releases_sources(self):
+        longer = ClosingSource([4, 5, 6])
+        held = weakref.ref(longer)
+        z = KosZip(ClosingSource([1]), longer)
+        step = iter(z)
+
+        self.assertEqual(list(step), [(1, 4)])
+        step.close()
+        self.assertFalse(longer.closed)
+
+        del longer
+        gc.collect()
+        self.assertIsNone(held())
+
+    async def test_aclose_after_exhaustion_releases_sources(self):
+        longer = ClosingSource([4, 5, 6])
+        held = weakref.ref(longer)
+        z = KosZip(ClosingSource([1]), longer)
+
+        self.assertEqual(list(iter(z)), [(1, 4)])
+        await z.aclose()
+        self.assertFalse(longer.closed)
+
+        del longer
+        gc.collect()
+        self.assertIsNone(held())
 
     async def test_abandoned_mid_row_collects(self):
         z = KosZip(agen([1, 2, 3]), agen("abc"))

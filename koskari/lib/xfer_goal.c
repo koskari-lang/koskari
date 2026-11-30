@@ -48,9 +48,10 @@ void kos_xfer_goal_init(
   goal->seam_id = seam ? kos_dynnode_id(seam) : 0;
   goal->frontier = NULL;
   goal->frontier_id = 0;
-  /* with a target the shape is the caller's to set */
+  /* with a target the shape is the caller's to set; without one the
+     free reads pieces, and a winding goal the top its caller sets */
   if (! target)
-    memset(&goal->shape, 0, sizeof(goal->shape));
+    goal->shape.pieces = NULL;
   goal->piece_next = 0;
   goal->piece_entered = 0;
   goal->keep = NULL;
@@ -108,7 +109,6 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
     kos_dynchain_free(target, NULL);
   }
   Py_CLEAR(goal->payload);
-  Py_CLEAR(goal->continuation_ref);
   if (goal->restore) {
     for (size_t i = 0; i < goal->restore_count; i++) {
       KosXferRestore *r = &goal->restore[i];
@@ -131,10 +131,18 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
   }
   /* the split points borrow nodes of the target or the chain */
   PyMem_Free(goal->shape.pieces);
-  memset(&goal->shape, 0, sizeof(goal->shape));
-  /* a goal run in place is its caller's storage */
-  if (! goal->in_place)
-    PyMem_Free(goal);
+  goal->shape.pieces = NULL;
+  /* The reference goes last: a winding goal is storage of the
+     generator it names, which this may free. A goal run in place is
+     its caller's storage. */
+  {
+    PyObject *ref = goal->continuation_ref;
+
+    goal->continuation_ref = NULL;
+    if (! goal->in_place)
+      PyMem_Free(goal);
+    Py_XDECREF(ref);
+  }
 }
 
 
@@ -304,23 +312,178 @@ static void kos_xfer_goal_pop(KosContext *ctx) {
 }
 
 
-void kos_xfer_goal_abandon_all(KosContext *ctx) {
-
-  while (KosContext_GOAL(ctx))
-    kos_xfer_goal_pop(ctx);
+/**
+   kos_xfer_goal_pop for the callers off a transfer's own path, so the
+   one on it, the delivery, keeps the pop folded in.
+*/
+static KOS_NOINLINE void kos_xfer_goal_pop_cold(KosContext *ctx) {
+  kos_xfer_goal_pop(ctx);
 }
 
 
-void kos_xfer_goal_abandon_stepping(KosContext *ctx) {
+/**
+   A winding goal that is given up: the nodes its generator's lists
+   named went with the target, or are on the chain for the raise to
+   unwind, so the lists are emptied. The generator is alive:
+   continuation_ref holds it.
+*/
+static void goal_winding_died(KosXferGoal *goal) {
+
+  if (goal->phase >= KOS_GOAL_WINDING_OUT)
+    kos_dyn_gen_wind_reset(goal->gen_state);
+}
+
+
+void kos_xfer_goal_discard(KosXferGoal *goal) {
+
+  if (goal)
+    goal_winding_died(goal);
+  kos_xfer_goal_free(goal);
+}
+
+
+/**
+   Give up the active goal: kos_xfer_goal_pop for one that did not run
+   to its end. A winding in pushed with no frame live leaves the
+   registers to be read from the chain.
+*/
+static void kos_xfer_goal_pop_dead(KosContext *ctx) {
+
+  KosXferGoal *goal = KosContext_GOAL(ctx);
+
+  goal_winding_died(goal);
+  if (goal->phase == KOS_GOAL_WINDING_IN) {
+    if (! KosContext_FRAME(ctx) && KosContext_DYN_TOP(ctx))
+      kos_dyn_resync_chain(ctx);
+    if (KosContext_SuspensionEvent(ctx) == KOS_SUSP_WIND)
+      KosContext_ClearSuspensionEvent(ctx);
+  }
+  kos_xfer_goal_pop_cold(ctx);
+}
+
+
+void kos_xfer_goal_abandon_all(KosContext *ctx) {
+
+  while (KosContext_GOAL(ctx))
+    kos_xfer_goal_pop_dead(ctx);
+}
+
+
+/**
+   A winding in given up by the error pending: when its step carried a
+   throw, the error is raised from the thrown exception, as `raise
+   error from thrown` would, so the throw is not lost with the goal.
+   No link when the error is the thrown exception itself, or already
+   names a cause or suppresses its context: an explicit `from`,
+   `from None` included, stands.
+*/
+static KOS_NOINLINE void goal_wind_in_failed(KosXferGoal *goal) {
+
+  PyObject *err;
+  PyObject *cause;
+
+  if (goal->phase != KOS_GOAL_WINDING_IN || ! goal->is_throw
+      || ! goal->payload || ! PyErr_Occurred())
+    return;
+
+  err = PyErr_GetRaisedException();
+  cause = PyException_GetCause(err);
+  if (err != goal->payload && ! cause
+      && ! ((PyBaseExceptionObject *) err)->suppress_context)
+    PyException_SetCause(err, Py_NewRef(goal->payload));
+  Py_XDECREF(cause);
+  PyErr_SetRaisedException(err);
+}
+
+
+static void goal_end_wait(KosXferGoal *goal);
+
+
+/**
+   A winding goal's step failed with the error pending: the failure is
+   the generator's, raised at the yield it rests at as a throw is. The
+   span is made whole there first (kos_dyn_gen_wind_heal), so a try, a
+   finally and a with inside the failing winder take the raise, and a
+   frame resting in a delegation takes it through its throw kind
+   (KosContext_ThrowAtYield). A winding in that carried a throw raises
+   the error from it (goal_wind_in_failed). The goal is left holding
+   nothing, for its caller to give up.
+
+   When an effect refuses to go back the span cannot be made whole:
+   what the goal held goes with it, and the refusal is raised with the
+   failure as its context.
+
+   :return: 0 when goal is no winding goal or no error is pending, and
+     nothing was done; 1 with the error set, to be raised from dyn_top;
+     2 with none set and the error staged as the delivery of the live
+     frame's resume
+*/
+static KOS_NOINLINE int goal_wind_failed(KosContext *ctx, KosXferGoal *goal) {
+
+  PyObject *exc;
+  int whole;
+
+  if (goal->phase < KOS_GOAL_WINDING_OUT || ! PyErr_Occurred())
+    return 0;
+
+  goal_wind_in_failed(goal);
+  exc = PyErr_GetRaisedException();
+  if (goal->frontier)
+    goal_end_wait(goal);
+
+  whole = kos_dyn_gen_wind_heal(ctx, goal);
+  if (whole < 0) {
+    PyObject *refusal = PyErr_GetRaisedException();
+
+    PyException_SetContext(refusal, exc);  /* steals exc */
+    PyErr_SetRaisedException(refusal);
+    return 1;
+  }
+  if (! whole) {
+    PyErr_SetRaisedException(exc);
+    return 1;
+  }
+  return KosContext_ThrowAtYield(ctx, exc) ? 2 : 1;
+}
+
+
+void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure) {
+
+  KosXferGoal *goal;
 
   /* A waiter whose node is dyn_top has no thunk above it any more: the
      call returned or failed, or what it waits on is an awaitable, so
      the raise is its thunk's. Every outer of a waiting goal waits on a
-     node further down. */
-  while (KosContext_GOAL(ctx)
-         && (! KosContext_GOAL(ctx)->frontier
-             || KosContext_GOAL(ctx)->frontier == KosContext_DYN_TOP(ctx)))
-    kos_xfer_goal_pop(ctx);
+     node further down. A winding goal's failure is raised at its
+     generator's yield, or staged for the frame resting there, which
+     leaves no error set. */
+  while ((goal = KosContext_GOAL(ctx))
+         && (! goal->frontier || goal->frontier == KosContext_DYN_TOP(ctx))) {
+    if (failure)
+      (void) goal_wind_failed(ctx, goal);
+    kos_xfer_goal_pop_dead(ctx);
+  }
+}
+
+
+int kos_xfer_goal_wind_thunk_failed(KosContext *ctx, const KosDynNode *node) {
+
+  KosXferGoal *goal;
+  int raised;
+
+  for (goal = KosContext_GOAL(ctx); goal; goal = goal->outer) {
+    if (goal->frontier == node)
+      break;
+  }
+  if (! goal || goal->phase < KOS_GOAL_WINDING_OUT)
+    return 0;
+
+  /* the goals started inside the thunk, then its waiter */
+  while (KosContext_GOAL(ctx) != goal)
+    kos_xfer_goal_pop_dead(ctx);
+  raised = goal_wind_failed(ctx, goal);
+  kos_xfer_goal_pop_dead(ctx);
+  return raised;
 }
 
 
@@ -340,13 +503,13 @@ void kos_xfer_goal_thunk_died(
 
   /* the goals started inside the thunk, then its waiter */
   while (KosContext_GOAL(ctx) != goal)
-    kos_xfer_goal_pop(ctx);
-  kos_xfer_goal_pop(ctx);
+    kos_xfer_goal_pop_dead(ctx);
+  kos_xfer_goal_pop_dead(ctx);
 
   /* the outers its LEAVING voided: their nodes left the chain, and the
      ATTACHING that would have retired them will not run */
   while (KosContext_GOAL(ctx) && ! KosContext_GOAL(ctx)->frontier)
-    kos_xfer_goal_pop(ctx);
+    kos_xfer_goal_pop_dead(ctx);
 }
 
 
@@ -466,10 +629,17 @@ int kos_xfer_goal_traverse(KosXferGoal *goal, visitproc visit, void *arg) {
    node kept before it, or as the template's top, and onto the
    template's bottom.
 */
-static void goal_keep_node(KosXferGoal *goal, KosDynNode *node) {
+KOS_OP_INLINE void goal_keep_node(KosXferGoal *goal, KosDynNode *node) {
 
   KosContinuation *k = goal->keep;
   KosDynNode *tail = goal->keep_tail;
+
+  /* The kept nodes keep the skip links among them. One that named the
+     prompt the abort stops at names the template's copy of it, the
+     node every kept node goes onto. */
+  if (KosDynNode_SKIP(node) == goal->seam)
+    KosDynNode_SKIP(node) = kos_dynnode_skip_under(
+        tail ? KosDynNode_PARENT(tail) : KosContinuation_CAPTURED_CHAIN(k));
 
   if (tail) {
     KosDynNode_PARENT(node) = KosDynNode_PARENT(tail);
@@ -502,18 +672,6 @@ static void goal_keep_node(KosXferGoal *goal, KosDynNode *node) {
 */
 static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
 
-#if KOS_EVAL_SAFETYNET
-  /* checked before anything is unlinked: a seam that is not on the
-     chain would otherwise be discovered only once the chain is empty */
-  if (goal->seam
-      && (! kos_dyn_reaches(ctx, goal->seam)
-      || kos_dynnode_id(goal->seam) != goal->seam_id)) {
-    PyErr_SetString(PyExc_SystemError,
-        "transfer: the seam is not on the chain");
-    return EVAL_RAISE();
-  }
-#endif
-
   while (KosContext_DYN_TOP(ctx) != goal->seam) {
     KosDynNode *top = KosContext_DYN_TOP(ctx);
     KosDynNode *kept = NULL;
@@ -524,6 +682,18 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
       PyErr_SetString(PyExc_SystemError,
           "transfer: the seam is not on the chain");
       return EVAL_RAISE();
+    }
+
+    /* A node with no skip bit runs nothing and no goal waits on it:
+       it is freed or kept in one step. */
+    if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP)) {
+      if (goal->keep) {
+        kos_dyn_keep_top(ctx, top);
+        goal_keep_node(goal, top);
+      } else {
+        kos_dyn_release_top(ctx, top);
+      }
+      continue;
     }
 
     /* an outer waits on this node: its id is read now, as the unlink
@@ -544,6 +714,18 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
       goal_wait(goal, top);
     return r;
   }
+
+#if KOS_EVAL_SAFETYNET
+  /* The seam is at dyn_top, so it is read as a live node: one that
+     took the address of the node the goal recorded carries another
+     id. A seam that is not on the chain at all is the loop's own
+     error above, with or without the safety net. */
+  if (goal->seam && kos_dynnode_id(goal->seam) != goal->seam_id) {
+    PyErr_SetString(PyExc_SystemError,
+        "transfer: the seam is not the node the goal recorded");
+    return EVAL_RAISE();
+  }
+#endif
   return EVAL_NORMAL();
 }
 
@@ -603,21 +785,17 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
       goal->target = NULL;
     }
 
-    KosDynNode_PARENT(bottom) = base;
-    kos_dynnode_note_parent(bottom);
+    /* A later piece goes back onto the split point it was cut from,
+       which its skip links name already. The first goes onto the seam,
+       and the links that reached below the copy are set from there. */
+    kos_dynnode_link(bottom, base);
+    if (first)
+      kos_dyn_repair_tail(shape->tail, bottom);
     kos_live_regs_apply(ctx, regs);
 
     /* a region captured while handling an exception handles it again */
     if (shape->frozen)
       kos_dyn_install_regions(ctx, regs->top, base);
-
-#if KOS_EVAL_SAFETYNET
-    if (! kos_dyn_live_regs_derived(ctx)) {
-      PyErr_SetString(PyExc_SystemError,
-          "transfer: a piece's registers are not the chain's");
-      return EVAL_RAISE();
-    }
-#endif
   }
 
   /* Below the seam the extents are the ones the capture ran in; only
@@ -654,7 +832,7 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
       if (! goal->seam || ! outer->frontier) {
         *link = outer->outer;
         outer->outer = NULL;
-        kos_xfer_goal_free(outer);
+        kos_xfer_goal_discard(outer);
       } else {
         link = &outer->outer;
       }
@@ -662,18 +840,6 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
     goal->voided_outer = 0;
   }
 
-#if KOS_EVAL_SAFETYNET
-  /* every outer left waits on a node still on the chain */
-  for (KosXferGoal *outer = goal->outer; outer; outer = outer->outer) {
-    if (! outer->frontier
-        || ! kos_dyn_reaches(ctx, outer->frontier)
-        || kos_dynnode_id(outer->frontier) != outer->frontier_id) {
-      PyErr_SetString(PyExc_SystemError,
-          "transfer: a waiting goal's node left the chain unnoticed");
-      return EVAL_RAISE();
-    }
-  }
-#endif
   return EVAL_NORMAL();
 }
 
@@ -705,10 +871,31 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
 
 
 /**
+   DELIVERING for a cc-unwind: raise its signal. The signal leaves the
+   context from its root, the seam the foreign path in eval.c gives: a
+   NULL seam, or the GEN at the bottom of a generator's own context.
+   Every goal, waiting outers included, is void with it. The raise is
+   prepared as the boundary raise, which sets ctx->terminal: that is
+   the record by which the drain and the goal thread return the answer
+   as it stands, without the raise ingress.
+*/
+static KOS_NOINLINE KosOpResult goal_deliver_signal(
+    KosContext *ctx,
+    KosXferGoal *goal) {
+
+  PyErr_SetObject((PyObject *) Py_TYPE(goal->payload), goal->payload);
+  kos_eval_prepare_boundary_raise(ctx);
+  kos_xfer_goal_abandon_all(ctx);
+  return EVAL_RAISE();
+}
+
+
+/**
    DELIVERING: push the payload, stage it for the receiving frame's
-   resume, set it as a pending throw, or raise it at the boundary; then
-   retire the goal. An abort to a prompt has no payload: its target is
-   the handler's frame, which takes nothing, and the goal only retires.
+   resume, set it as a pending throw, or raise a cc-unwind's signal at
+   the boundary; then retire the goal. An ABORT's abort to a prompt
+   has no payload: its target is the handler's frame, which takes
+   nothing, and the goal only retires.
    A shift's abort carries the continuation, pushed for the handler's
    first instruction to store.
    A receiving frame that carries a resume the goal
@@ -720,20 +907,10 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
    the instruction the transfer left: it is cleared and the payload is
    pushed.
 */
-static KosOpResult goal_deliver(
-    KosContext *ctx,
-    KosXferGoal *goal,
-    int *out_boundary) {
+static KosOpResult goal_deliver(KosContext *ctx, KosXferGoal *goal) {
 
-  if (goal->is_cc_unwind) {
-    /* the signal leaves this context: every goal, waiting outers
-       included, is void with it */
-    PyErr_SetObject((PyObject *) Py_TYPE(goal->payload), goal->payload);
-    kos_eval_prepare_boundary_raise(ctx);
-    kos_xfer_goal_abandon_all(ctx);
-    *out_boundary = 1;
-    return EVAL_RAISE();
-  }
+  if (unlikely(goal->is_cc_unwind))
+    return goal_deliver_signal(ctx, goal);
 
   if (! KosContext_FRAME(ctx)) {
     PyErr_SetString(PyExc_SystemError,
@@ -744,15 +921,8 @@ static KosOpResult goal_deliver(
     kos_dynframe_clear_resume(KosContext_FRAME(ctx));
 
   if (! goal->payload) {
-    /* an abort to a prompt: the handler's frame takes nothing */
+    /* an ABORT's abort to a prompt: the handler's frame takes nothing */
   } else if (KosDynFrame_RESUME_KIND(KosContext_FRAME(ctx))) {
-#if KOS_EVAL_SAFETYNET
-    if (KosContext_PENDING_VALUE(ctx)) {
-      PyErr_SetString(PyExc_SystemError,
-          "transfer: delivered to a frame with a delivery already staged");
-      return EVAL_RAISE();
-    }
-#endif
     Py_XSETREF(KosContext_PENDING_VALUE(ctx), Py_NewRef(goal->payload));
   } else if (KosContext_StackPushRef(ctx, goal->payload) < 0) {
     return EVAL_RAISE();
@@ -764,16 +934,134 @@ static KosOpResult goal_deliver(
 
 
 /**
+   WINDING_OUT: leave each winder of a yielding generator's span, with
+   the span cut above it. When the last is left the goal retires and
+   answers the yield itself, EVAL_YIELD with the value, for the yield
+   event to freeze the span and present it.
+*/
+static KOS_NOINLINE KosOpResult goal_wind_out(
+    KosContext *ctx,
+    KosXferGoal *goal) {
+
+  KosDynNode *node;
+  PyObject *val;
+
+  while ((node = kos_dyn_gen_wind_out_next(ctx, goal))) {
+    KosOpResult r = kos_dyn_extent_leave(ctx, node);
+
+    if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT) {
+      goal_wait(goal, node);
+      return r;
+    }
+    if (r.kind != KOS_RES_NORMAL)
+      return r;
+    kos_dyn_gen_wind_left(ctx, goal, node);
+  }
+
+  /* the lists stand for the freeze and the next install */
+  val = goal->payload;
+  goal->payload = NULL;
+  kos_xfer_goal_pop_cold(ctx);
+  return EVAL_YIELD(val);
+}
+
+
+/**
+   WINDING_IN: enter the winder at dyn_top, then attach what rested on
+   it, until the span is whole; then deliver what the step sent, as the
+   install of a span with no winder leaves it: a frame waiting on a
+   resume takes the value as its delivery, any other takes it on its
+   stack, and a throw is delivered at the yield as every throw is
+   (KosContext_ThrowAtYield), chained to the generator's own handled
+   exception, if it has one, now that every effect is back in.
+*/
+static KOS_NOINLINE KosOpResult goal_wind_in(
+    KosContext *ctx,
+    KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  PyObject *payload;
+  KosDynFrame *frame;
+  int is_throw;
+
+  /* pushed on a running context, which got no frame to thread into */
+  if (! KosContext_FRAME(ctx))
+    kos_dyn_gen_wind_load(ctx, goal);
+
+  while (goal->piece_entered < state->piece_count) {
+    KosDynNode *node = state->pieces[goal->piece_entered].regs.top;
+    KosOpResult r = kos_dyn_extent_enter(ctx, node);
+
+    if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT) {
+      goal_wait(goal, node);
+      return r;
+    }
+    if (r.kind != KOS_RES_NORMAL)
+      return r;
+    if (kos_dyn_gen_wind_attach(ctx, goal) < 0)
+      return EVAL_RAISE();
+  }
+
+  /* every listed node is back on the chain, in and entered */
+  kos_dyn_gen_wind_reset(state);
+  payload = goal->payload;
+  is_throw = goal->is_throw;
+  goal->payload = NULL;
+  kos_xfer_goal_pop_cold(ctx);
+  frame = KosContext_FRAME(ctx);
+
+  if (is_throw)
+    return KosContext_ThrowAtYield(ctx, payload)
+        ? EVAL_NORMAL() : EVAL_RAISE();
+  if (frame && KosDynFrame_RESUME_KIND(frame)) {
+    if (payload)
+      Py_XSETREF(KosContext_PENDING_VALUE(ctx), payload);
+    return EVAL_NORMAL();
+  }
+  if (KosContext_StackPushRef(ctx, payload ? payload : Py_None) < 0) {
+    Py_XDECREF(payload);
+    return EVAL_RAISE();
+  }
+  Py_XDECREF(payload);
+  return EVAL_NORMAL();
+}
+
+
+void kos_xfer_goal_hand(
+    KosContext *ctx,
+    PyObject *send_val,
+    PyObject *throw_exc) {
+
+  KosXferGoal *goal = KosContext_GOAL(ctx);
+
+  if (throw_exc) {
+    goal->payload = Py_NewRef(throw_exc);
+    goal->is_throw = 1;
+  } else if (send_val) {
+    goal->payload = Py_NewRef(send_val);
+  }
+}
+
+
+void kos_xfer_goal_take_entry(
+    KosContext *ctx,
+    PyObject *send_val,
+    PyObject *throw_exc) {
+
+  KosXferGoal *goal = KosContext_GOAL(ctx);
+
+  if (goal && goal->phase == KOS_GOAL_WINDING_IN && ! goal->payload)
+    kos_xfer_goal_hand(ctx, send_val, throw_exc);
+}
+
+
+/**
    Drive the active goal as far as the chain allows, and each outer it
    retires into; with only set, stop once only is no longer the active
-   goal.
+   goal. A RAISE with ctx->terminal set is a cc-unwind's boundary
+   raise, already prepared (goal_deliver_signal).
 */
-static KosOpResult goal_drive(
-    KosContext *ctx,
-    const KosXferGoal *only,
-    int *out_boundary) {
-
-  *out_boundary = 0;
+static KosOpResult goal_drive(KosContext *ctx, const KosXferGoal *only) {
 
   while (KosContext_GOAL(ctx) && (! only || KosContext_GOAL(ctx) == only)) {
     KosXferGoal *goal = KosContext_GOAL(ctx);
@@ -788,10 +1076,10 @@ static KosOpResult goal_drive(
       if (KosContext_DYN_TOP(ctx) != goal->frontier)
         return EVAL_NORMAL();
 #if KOS_EVAL_SAFETYNET
-      if (! kos_dyn_reaches(ctx, goal->frontier)
-          || kos_dynnode_id(goal->frontier) != goal->frontier_id) {
+      if (kos_dynnode_id(goal->frontier) != goal->frontier_id) {
         PyErr_SetString(PyExc_SystemError,
-            "transfer: the node it waited on left the chain");
+            "transfer: the node it waited on is not the node the goal"
+            " recorded");
         return EVAL_RAISE();
       }
 #endif
@@ -804,6 +1092,14 @@ static KosOpResult goal_drive(
     }
 
     switch (goal->phase) {
+      case KOS_GOAL_WINDING_OUT:
+        /* done, it answers the yield, and never NORMAL */
+        return goal_wind_out(ctx, goal);
+      case KOS_GOAL_WINDING_IN:
+        r = goal_wind_in(ctx, goal);
+        if (r.kind != KOS_RES_NORMAL)
+          return r;
+        break;
       case KOS_GOAL_LEAVING:
         r = goal_leave(ctx, goal);
         if (r.kind != KOS_RES_NORMAL)
@@ -829,7 +1125,7 @@ static KosOpResult goal_drive(
         /* fall through */
       case KOS_GOAL_DELIVERING:
       default:
-        r = goal_deliver(ctx, goal, out_boundary);
+        r = goal_deliver(ctx, goal);
         if (r.kind != KOS_RES_NORMAL)
           return r;
         break;
@@ -839,8 +1135,8 @@ static KosOpResult goal_drive(
 }
 
 
-KosOpResult kos_xfer_goal_drive(KosContext *ctx, int *out_boundary) {
-  return goal_drive(ctx, NULL, out_boundary);
+KosOpResult kos_xfer_goal_drive(KosContext *ctx) {
+  return goal_drive(ctx, NULL);
 }
 
 
@@ -864,7 +1160,7 @@ static int goal_keep(KosContext *ctx, KosXferGoal *goal) {
     goal->outer = NULL;
     if (goal->frontier)
       goal_end_wait(goal);
-    kos_xfer_goal_free(goal);
+    kos_xfer_goal_discard(goal);
     PyErr_NoMemory();
     return -1;
   }
@@ -876,44 +1172,100 @@ static int goal_keep(KosContext *ctx, KosXferGoal *goal) {
 }
 
 
-KosOpResult kos_xfer_goal_run(KosContext *ctx, KosXferGoal *goal) {
+/**
+   What a run answers for r, the drive's own answer. A step that
+   installed a frame for a segment, or for an __enter__ or __exit__,
+   left the goal waiting on it: the frame is threaded into from here,
+   NORMAL, when it can be and the breaker is down, as a call's install
+   is. A finished run threads on from the registers the transfer
+   loaded, unless a delivery is staged for the frame's resume or an
+   outer goal is still to be looked at. Anything else is the drive's
+   answer as it stands, for the caller's ingress.
+*/
+static inline KosOpResult goal_run_answer(KosContext *ctx, KosOpResult r) {
 
-  int boundary = 0;
-  int linked = 0;
+  const KosXferGoal *waiting = KosContext_GOAL(ctx);
+
+  if (r.kind == KOS_RES_REPROLOGUE) {
+    if (waiting && waiting->frontier
+        && KosContext_DYN_TOP(ctx) != waiting->frontier
+        && ! KosContext_PENDING_VALUE(ctx)
+        && kos_frame_threads(KosContext_FRAME(ctx))
+        && ! KOS_EVAL_BREAKER_UP(ctx))
+      return EVAL_NORMAL();
+    return r;
+  }
+  if (r.kind != KOS_RES_NORMAL)
+    return r;
+
+  if (! waiting
+      && ! KosContext_PENDING_VALUE(ctx)
+      && kos_frame_threads(KosContext_FRAME(ctx)))
+    return EVAL_NORMAL();
+  return EVAL_REPROLOGUE();
+}
+
+
+/**
+   The body of kos_xfer_goal_run and kos_xfer_goal_run_kept, kept the
+   constant: a goal in storage that outlives it is never moved.
+*/
+KOS_OP_INLINE KosOpResult goal_run(
+    KosContext *ctx,
+    KosXferGoal *goal,
+    const int kept) {
+
   KosOpResult r;
 
-  goal->in_place = 1;
+  goal->in_place = kept ? 2 : 1;
   kos_xfer_goal_push(ctx, goal);
 
   /* what the prologue does ahead of a drive: a delivery staged for the
      path the transfer replaces is dropped */
   Py_CLEAR(KosContext_PENDING_VALUE(ctx));
 
-  r = goal_drive(ctx, goal, &boundary);
+  r = goal_drive(ctx, goal);
 
-  for (KosXferGoal *g = KosContext_GOAL(ctx); g; g = g->outer) {
-    if (g == goal) {
-      linked = 1;
-      break;
+  if (! kept) {
+    int linked = 0;
+
+    for (KosXferGoal *g = KosContext_GOAL(ctx); g; g = g->outer) {
+      if (g == goal) {
+        linked = 1;
+        break;
+      }
+    }
+    if (linked && goal_keep(ctx, goal) < 0) {
+      if (r.kind == KOS_RES_AWAIT)
+        Py_XDECREF(r.val);
+      return EVAL_RAISE();
     }
   }
-  if (linked && goal_keep(ctx, goal) < 0) {
-    if (r.kind == KOS_RES_AWAIT)
-      Py_XDECREF(r.val);
-    return EVAL_RAISE();
-  }
 
-  if (r.kind != KOS_RES_NORMAL)
-    return r;
+  return goal_run_answer(ctx, r);
+}
 
-  /* done: thread on from the registers the transfer loaded, unless a
-     delivery is staged for the frame's resume or an outer goal is
-     still to be looked at */
-  if (! KosContext_GOAL(ctx)
-      && ! KosContext_PENDING_VALUE(ctx)
-      && kos_frame_threads(KosContext_FRAME(ctx)))
-    return EVAL_NORMAL();
-  return EVAL_REPROLOGUE();
+
+KosOpResult kos_xfer_goal_run(KosContext *ctx, KosXferGoal *goal) {
+  return goal_run(ctx, goal, 0);
+}
+
+
+KosOpResult kos_xfer_goal_run_kept(KosContext *ctx, KosXferGoal *goal) {
+  return goal_run(ctx, goal, 1);
+}
+
+
+KosOpResult kos_xfer_goal_run_pushed(KosContext *ctx) {
+
+  KosXferGoal *goal = KosContext_GOAL(ctx);
+
+  /* as the prologue does ahead of a drive: a goal whose frame has just
+     returned may find the frame's result staged, which its settle
+     takes; any other staged delivery is dropped */
+  if (! goal->frontier)
+    Py_CLEAR(KosContext_PENDING_VALUE(ctx));
+  return goal_run_answer(ctx, goal_drive(ctx, goal));
 }
 
 

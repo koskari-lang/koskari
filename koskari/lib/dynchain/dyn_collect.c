@@ -34,14 +34,14 @@ static void kos_dyncollect_free(KosDynCollect *col_node);
 static KosDynCollect *kos_dyncollect_new(
     KosDynNode *parent,
     PyObject *ns) {
-  KosDynCollect *col_node = (KosDynCollect *) kos_dynnode_alloc();
+  KosDynCollect *col_node = (KosDynCollect *) kos_dynnode_alloc(KOS_DYN_COLLECT);
   if (! col_node) {
     Py_DECREF(ns);
     return NULL;
   }
 
   kos_dynnode_init((KosDynNode *) col_node, KOS_DYN_COLLECT, parent,
-                   KOS_DYN_CAP_OWNS_NS);
+                   0);
   KosDynNode_NS((KosDynNode *) col_node) = ns;
   /* segment attaches at push (kos_dyn_ensure_region_segment): a clone
      built through this constructor must arrive stackless so the

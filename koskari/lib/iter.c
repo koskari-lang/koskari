@@ -27,6 +27,7 @@
 
 
 #include "lib.h"
+#include "xfer_goal.h"
 
 
 /* === KosPyAsyncGen type === */
@@ -48,8 +49,8 @@ static void asyncgen_free_span(KosPyAsyncGen *agen) {
 /**
    Free the chain on a context the wrapper stepped its generator on, if
    one is there: a span left installed after a close the eval could
-   not honor. The same two steps the context's clear takes; nothing
-   refuses them.
+   not honor, with the goals left waiting on it. The release the
+   context's clear takes; nothing refuses it.
 */
 static void asyncgen_free_chain_on(KosContext *ctx) {
 
@@ -66,8 +67,10 @@ static void asyncgen_free_chain_on(KosContext *ctx) {
    Assumes a started span resting in the state and ctx's chain empty.
 
    This is the demand-path close: the GeneratorExit drive runs
-   synchronously to completion, and a suspend attempt during close takes
-   the fallback (cannot honor). What the close owes, an ignored
+   synchronously to completion. An await during the close is refused
+   where it is made and the refusal unwinds, so the chain still winds
+   down; a yield during the close takes the fallback (cannot honor).
+   What the close owes, an ignored
    GeneratorExit or an error the cleanup raised, is reported as
    unraisable once the chain and span are freed, as CPython's finalizer
    reports it (kos_close_drive, kos_close_report). All koskari
@@ -158,6 +161,7 @@ static int asyncgen_parked(KosPyAsyncGen *agen) {
 void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
 
   KosGenState *state;
+  int live;
 
   if (! agen)
     return;
@@ -165,8 +169,17 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
 
   /* a live chain on the wrapper's context with no step marked, or a
      step left there mid-await */
-  if (state->busy ? asyncgen_parked(agen)
-      : (agen->ctx && KosContext_DYN_TOP(agen->ctx))) {
+  live = state->busy ? asyncgen_parked(agen)
+      : (agen->ctx && KosContext_DYN_TOP(agen->ctx));
+
+  /* The teardown owns the generator from here to its end. The close
+     it drives and the frees it makes run user code, and a step or a
+     close of this generator arriving from there would tear it down a
+     second time under this one, dropping the context this one still
+     uses. The mark refuses them, as a step in flight does. */
+  state->busy = KOS_GEN_BUSY_CLOSING;
+
+  if (live) {
     /* Live chain: the generator was left mid-await, where the
        resting-span teardown below cannot reach it. Close it through
        the suspended context, exception-fenced; whatever the close
@@ -174,7 +187,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
        froze, is freed, and what the close owes is then reported.
        The step is over either way: a close that wound the chain down
        finished it through the GEN, and one that could not leaves
-       nothing to resume, so the busy mark goes. */
+       nothing to resume. */
     PyObject *fence_typ, *fence_val, *fence_tb;
     PyObject *typ, *val, *tb;
 
@@ -182,7 +195,6 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     (void) kos_close_drive(agen->ctx, &typ, &val, &tb);
     asyncgen_free_chain_on(agen->ctx);
     asyncgen_free_span(agen);
-    state->busy = KOS_GEN_IDLE;
     kos_close_report((PyObject *) agen, typ, val, tb);
     PyErr_Restore(fence_typ, fence_val, fence_tb);
   }
@@ -214,8 +226,10 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
   }
 
   /* a chain still on the wrapper's context, with its GEN node, goes
-     with the context, before the wrapper's memory does */
+     with the context, before the wrapper's memory does; the mark goes
+     last, the context's free being the teardown's too */
   Py_CLEAR(agen->ctx);
+  state->busy = KOS_GEN_IDLE;
 }
 
 
@@ -225,7 +239,11 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
    run by the time clear or dealloc reaches here. A span installed on
    a consumer's chain is not in the state while installed, and goes
    with that chain, whose free touches neither the wrapper nor its
-   state; one on the wrapper's own context goes with the context.
+   state; one on the wrapper's own context goes with the context. A
+   winding goal still on a goal list keeps its storage in the state
+   (kos_gen_state_clear): the goal's discard resets the state's lists
+   and lets go of the wrapper, and the dealloc that follows frees the
+   storage.
 */
 static void asyncgen_drop_state(KosPyAsyncGen *agen) {
 
@@ -572,6 +590,30 @@ static int agen_iter_busy(PyObject *self, const char *method) {
 
 
 /**
+   The step of a generator whose yield left a dyn-wind or a dyn-with:
+   the span is on the chain only up to the outermost, and the goal the
+   install pushed enters each and attaches the rest. It takes what this
+   step sends, the value or the exception the throw ingress primed,
+   unchained, and delivers it at the yield after the last enter.
+*/
+static KOS_NOINLINE KosIterStepResult agen_iter_winding(
+    KosContext *ctx,
+    PyObject *send_val,
+    int throwing) {
+
+  if (throwing) {
+    PyObject *exc = PyErr_GetRaisedException();
+
+    kos_xfer_goal_hand(ctx, NULL, exc);
+    Py_DECREF(exc);
+  } else {
+    kos_xfer_goal_hand(ctx, send_val, NULL);
+  }
+  return KOS_ITER_INSTALLED;
+}
+
+
+/**
    Shared core of ki_step and ki_throw: guard, mark busy, splice the
    generator's frames onto the consumer context. On success the drive is
    in flight (KOS_ITER_INSTALLED); when throwing, the exception the
@@ -595,6 +637,7 @@ static KosIterStepResult agen_iter_drive(
   KosGenState *state = &agen->state;
   KosDynNode *active;
   int started;
+  int staged;
 
   if (agen_iter_busy((PyObject *) agen, NULL))
     return KOS_ITER_ERROR;
@@ -651,8 +694,12 @@ static KosIterStepResult agen_iter_drive(
     return KOS_ITER_INSTALLED;
   }
 
-  if (kos_dyn_gen_install(ctx, (PyObject *) agen, state) < 0)
-    goto drive_error;
+  staged = kos_dyn_gen_install(ctx, (PyObject *) agen, state);
+  if (unlikely(staged != 0)) {
+    if (staged < 0)
+      goto drive_error;
+    return agen_iter_winding(ctx, send_val, throwing);
+  }
 
   /* The installed frame sits at a yield, whichever context it last
      yielded on. A context that is not running enters the evaluator
@@ -663,11 +710,12 @@ static KosIterStepResult agen_iter_drive(
   if (! (KosContext_FLAGS(ctx) & KOS_CTX_RUNNING))
     KosContext_SetSuspensionEvent(ctx, KOS_SUSP_YIELD);
 
-  /* A throw ingress primed the exception: a frame waiting on a
-     resume takes it there and throws it into its delegate; any
-     other frame raises it at the resume point as before. */
+  /* A throw ingress primed the exception, unchained: with the span
+     installed and its effects back in, it is delivered at the yield,
+     to a delegate in flight as it is or raised there chained to the
+     generator's own handled exception, if it has one. */
   if (throwing)
-    (void) KosContext_ThrowIntoResume(ctx);
+    (void) KosContext_ThrowAtYield(ctx, PyErr_GetRaisedException());
 
   /* The frozen install pushed the Py_None placeholder for the
      suspended yield expression; replace it with the sent value. The
@@ -675,9 +723,16 @@ static KosIterStepResult agen_iter_drive(
   if (send_val) {
     KosDynFrame *frame = KosContext_FRAME(ctx);
     if (frame && KosDynFrame_RESUME_KIND(frame)) {
-      /* waiting on a resume: the sent value is its delivery */
-      Py_INCREF(send_val);
-      KosContext_StageDelivery(ctx, send_val);
+      /* waiting on a resume: the sent value is its delivery. A running
+         consumer threads into the frame in this trip, so the value is
+         staged here. A context that is not running takes the same
+         value at its entry, where the yield revive stages it: staged
+         here it would cross the step's exit, and no delivery staged
+         for a bytecode frame may. */
+      if (KosContext_FLAGS(ctx) & KOS_CTX_RUNNING) {
+        Py_INCREF(send_val);
+        KosContext_StageDelivery(ctx, send_val);
+      }
     } else {
       PyObject *popped = KosContext_StackPopRef(ctx);
       if (! popped)
@@ -742,12 +797,13 @@ static KosIterStepResult agen_iter_throw(
     return KOS_ITER_EXHAUSTED;
   }
 
-  /* Throw ingress: prime the exception, then attach; the pending error
-     is delivered at the resume point inside the flattened drive. A
-     generator the drive finds spent takes no delivery: a throw into a
-     finished generator completes quietly, and EXHAUSTED carries no
-     exception. */
-  PyErr_SetObject(throw_typ, throw_exc);
+  /* Throw ingress: prime the exception instance as it is, chained to
+     nothing the thrower handles, then attach; the install delivers it
+     at the generator's yield, where it is chained to the generator's
+     own handled exception, if it has one. A generator the drive finds
+     spent takes no delivery: a throw into a finished generator
+     completes quietly, and EXHAUSTED carries no exception. */
+  PyErr_SetRaisedException(Py_NewRef(throw_exc));
   {
     KosIterStepResult r = agen_iter_drive(ctx, agen, NULL, 1, out);
     if (r == KOS_ITER_EXHAUSTED)
@@ -791,6 +847,14 @@ static int agen_iter_close(PyObject *self) {
 static void agen_iter_finish(PyObject *self, int exhausted) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
+
+  /* a teardown's close drive finishes the generator through here, and
+     the mark is the teardown's to clear at its own end */
+  if (agen->state.busy == KOS_GEN_BUSY_CLOSING) {
+    if (exhausted)
+      agen->closed = 1;
+    return;
+  }
 
   if (! exhausted) {
     /* a step on a consumer's chain ends here on the one compare; one

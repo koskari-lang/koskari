@@ -64,14 +64,14 @@ static KosDynParam *kos_dynparam_new_from_bindings(
     }
   }
 
-  KosDynParam *node = (KosDynParam *) kos_dynnode_alloc();
+  KosDynParam *node = (KosDynParam *) kos_dynnode_alloc(KOS_DYN_PARAM);
   if (! node) {
     Py_DECREF(cells);
     return NULL;
   }
 
   kos_dynnode_init((KosDynNode *) node, KOS_DYN_PARAM, parent,
-                   KOS_DYN_CAP_WINDS);
+                   0);
 
   KosDynParam_BINDINGS(node) = cells;
   KosDynParam_SAVED(node) = NULL;
@@ -258,7 +258,7 @@ int kos_dyn_param_wind(KosContext *ctx, KosDynParam *node) {
 
 /**
    Restore outer param values on extent unwind. Callers:
-   kos_dyn_extent_freeze and kos_dyn_uninstall_handler.
+   kos_dyn_effect_out and kos_dyn_uninstall_handler.
 */
 void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node) {
   if (KOS_XFER_TRACE)

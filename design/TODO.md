@@ -359,26 +359,6 @@ Gaps per [documentation-goals.md](documentation-goals.md):
 
 ## To design (broader)
 
-### Extents across a generator yield (investigate)
-
-A yield moves the span above the GEN off the chain intact, so a
-`dynamic-wind` or `with` inside a generator holds its state while the
-consumer runs and does not re-establish it at the resume. PARAM restores
-its cells in `kos_dyn_extent_freeze` and re-enters them in
-`kos_dyn_extent_install`; decide whether other kinds need a leave and
-re-enter walk without unlinking.
-Ref: [interpreter/generator-extent-freeze.md](interpreter/generator-extent-freeze.md).
-
-### Closing a delegate through `yield-from` (investigate)
-
-A throw into a generator suspended in `yield-from` reaches the
-delegate; GeneratorExit does not. It raises at the frame and the raise
-walk closes a sync generator but only marks a KosIter finished and
-drops a Python async generator, so their cleanup runs at collection,
-not at the relay's aclose. Decide whether GeneratorExit should route
-through the resume so the drive can await the delegate's close.
-Ref: [interpreter/yield-from-close.md](interpreter/yield-from-close.md).
-
 ### A generator's return value through `yield-from` (design)
 
 A Koskari generator's `(return v)` reaches `(next g)` and every Python
@@ -387,6 +367,34 @@ consumer as the StopIteration or StopAsyncIteration value, but
 traced. Design the rule under which the value carries across every
 path that reads a generator's end, with `yield-from` evaluating to it.
 Ref: [interpreter/generator-return-value.md](interpreter/generator-return-value.md).
+
+### A throw into a transform delegate (investigate)
+
+A throw at `(yield-from (map f source))` is neither documented nor
+tested. CPython's `map` and itertools objects have no `throw`, so
+`yield from` raises at the delegating generator and leaves the source
+open. Run the four skipped `map` throw cells of the close matrix
+against that rule, fix what is red, and document it.
+Ref: [map-and-filter.md](../docs/reference/runtime/map-and-filter.md); `tests/reproducers/test_close_matrix.py` (`skip_reason`).
+
+### Unraisable reports in CPython 3.14's form (investigate)
+
+From 3.14 CPython's generator finalizer reports a failed close with a
+message naming the generator ("Exception ignored while closing
+generator ...") and no `object`. Koskari's own reports pass the object
+and no message on every version. Match the 3.14 form behind the
+version gate and split the tests that read a report's `object`.
+Ref: `kos_close_report` (`koskari/lib/eval/eval_iter.c`); `tests/lib/test_kosmap.py` (`test_suspending_cleanup_is_reported`).
+
+### Flattening generator methods and the native iterator (investigate)
+
+`(next it)` runs a generator on the caller's own evaluator, but a
+Koskari call of `send`, `throw`, `close` or `__next__` on a generator's
+step awaitable, or on the iterator `iter()` returns over one, starts a
+second evaluator. On the iterator that evaluator is synchronous, so an
+await in the generator raises KoskariSyncViolation under an async
+caller. Investigate flattening these calls like any other.
+Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
 
 ---
 
