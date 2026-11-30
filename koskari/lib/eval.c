@@ -129,6 +129,8 @@ static void kos_eval_mark_context_dead(KosContext *ctx);
 
 static KosOpResult process_raise(KosContext *ctx);
 
+static KosOpResult eval_event_raise(KosContext *ctx);
+
 static KosOpResult apply_kos_op_result(KosContext *ctx, KosOpResult res);
 
 static KosOpResult kos_eval_walk_outcome(KosContext *ctx, KosOpResult r);
@@ -852,15 +854,20 @@ own_fail:
 
 
 /**
-   Unified exception ingress (the RAISE hub).  All PyErr / KOS_RES_RAISE
-   ingress converges here: post-opcode results (apply_kos_op_result),
-   the prologue's pending PyErr (kos_eval_prologue),
-   revive-throw (eval_phase_entry KOS_MODE_EXCEPTION), and transfer goal
-   step failures (kos_eval_drain_goal, kos_eval_goal_thread).  One
-   deliberate non-ingress carve-out lives in kos_eval_drain_goal and
-   kos_eval_goal_thread: a foreign cc-unwind's boundary raise, a RAISE
-   with ctx->terminal set (signal delivery, not a failed transfer; it
-   is already through its event and must not come here).
+   The raise step (the RAISE hub): one unwind of the exception in
+   flight. It has two callers. eval_event_raise is the ingress every
+   PyErr / KOS_RES_RAISE converges on: post-opcode results
+   (apply_kos_op_result), the prologue's pending PyErr
+   (kos_eval_prologue), revive-throw (eval_phase_entry
+   KOS_MODE_EXCEPTION), the settle hook, and transfer goal step
+   failures (kos_eval_drain_goal, kos_eval_goal_thread).
+   eval_event_await raises its refusal under demand through here. An
+   AWAIT answered here is raw, and those two apply it; nothing else
+   calls this.  One deliberate non-ingress carve-out lives in
+   kos_eval_drain_goal and kos_eval_goal_thread: a foreign cc-unwind's
+   boundary raise, a RAISE with ctx->terminal set (signal delivery, not
+   a failed transfer; it is already through its event and must not come
+   here).
 
    Ordering contract:
      1. guard        - no PyErr: SystemError + prepare_boundary_raise,
@@ -881,9 +888,9 @@ own_fail:
                        RESUME: the live frame, or one a frame pop
                        revealed, has a resume; the failure goes to it
                        as a NULL delivery.
-                       AWAIT: async unwind started; tag KOS_SUSP_AWAIT,
-                       mark suspended, propagate awaitable (caller owns
-                       tl.val).
+                       AWAIT: a leave the unwind ran suspended; the
+                       awaitable goes back raw for the await event
+                       (caller owns tl.val).
                        RAISE: propagate; kos_eval_prepare_boundary_raise
                        already ran inside try_local - never call it again
                        (archive boundary-control-reemit.md invariant 7.4).
@@ -933,10 +940,7 @@ static KosOpResult process_raise(KosContext *ctx) {
     case KOS_RES_REPROLOGUE:
       return EVAL_REPROLOGUE();
     case KOS_RES_RESUME:
-      return tl;
     case KOS_RES_AWAIT:
-      KosContext_SetSuspensionEvent(ctx, KOS_SUSP_AWAIT);
-      KosContext_MarkSuspendedNotRunning(ctx);
       return tl;
     case KOS_RES_FATAL:
       kos_eval_mark_context_dead(ctx);
@@ -1401,11 +1405,8 @@ static KosOpResult kos_await_dispatch(KosContext *ctx, PyObject *value) {
    here must not come back.
 */
 static KosOpResult kos_eval_walk_outcome(KosContext *ctx, KosOpResult r) {
-  if (r.kind == KOS_RES_RAISE) {
-    KosOpResult pr;
-    KOS_TRACE_POST_OP_WRAP(event_raise, pr = process_raise(ctx));
-    return pr;
-  }
+  if (r.kind == KOS_RES_RAISE)
+    return eval_event_raise(ctx);
   if (r.kind == KOS_RES_AWAIT)
     return eval_event_await(ctx, r.val);
   return r;
@@ -1952,7 +1953,7 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_raise(
   (void) val;
 
   KOS_TRACE_TRAMPOLINE_STEP();
-  KOS_TRACE_POST_OP_WRAP(event_raise, r = process_raise(ctx));
+  r = eval_event_raise(ctx);
   if (r.kind == KOS_RES_RESUME)
     TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
   if (r.kind == KOS_RES_REPROLOGUE)
@@ -2426,7 +2427,7 @@ static KOS_NOINLINE KosOpResult eval_phase_entry_call(KosContext *ctx) {
 
    Determines the initial KosEvalMode by dispatching through the current
    suspension state and send_val/throw_exc arguments.  Handles the EXCEPTION
-   outcome in-place via process_raise (the unified RAISE ingress).  Clears
+   outcome in-place via eval_event_raise (the raise ingress).  Clears
    suspension event after mode selection.
 
    :param mode_out: Receives the resolved KosEvalMode on EVAL_NORMAL return.
@@ -2500,13 +2501,8 @@ static KosOpResult eval_phase_entry(
   KosContext_ClearSuspensionEvent(ctx);
 
   if (mode == KOS_MODE_EXCEPTION) {
-    KosOpResult pr = process_raise(ctx);
-    SAYF("[eval] phase_entry process_raise kind=%d\n", (int) pr.kind);
-
-    /* A leave the unwind ran suspended: the await event refuses it
-       under demand, or records the suspension. */
-    if (pr.kind == KOS_RES_AWAIT)
-      pr = eval_event_await(ctx, pr.val);
+    KosOpResult pr = eval_event_raise(ctx);
+    SAYF("[eval] phase_entry eval_event_raise kind=%d\n", (int) pr.kind);
 
     /* A RESUME answer leaves the failure pending for the prologue's
        error offer, which delivers it to the live frame's resume. */
@@ -2521,8 +2517,10 @@ static KosOpResult eval_phase_entry(
   /* The revive completed a node whose leave had a return, break, or
      continue stored on it (a wind whose after thunk tail-called the
      awaitable has no frame to return through). With that node gone,
-     the transfer continues instead of the frame's bytecode. The answer has been through the ingress:
-     a RAISE or an AWAIT is terminal, anything else goes on to dispatch. */
+     the transfer continues instead of the frame's bytecode. The answer
+     has been through its event: a RAISE is terminal, as is an AWAIT,
+     which the await event has recorded or, under demand, refused;
+     anything else goes on to dispatch. */
   if (mode == KOS_MODE_NORMAL && resume_return.kind == KOS_OB_RETURN) {
     KosOpResult rr = KosEval_ResumeReturn(ctx, &resume_return);
     switch (rr.kind) {
@@ -2557,8 +2555,9 @@ static KosOpResult eval_phase_entry(
 
    Drives the active transfer goal as far as the chain allows.  When no
    frame and no hook remain after draining, emits a terminal RETURN(None)
-   and marks the context dead.  Abandonment outcomes from the unified
-   RAISE ingress (AWAIT / RAISE / FATAL) are terminal here.
+   and marks the context dead.  Abandonment outcomes from the raise
+   ingress (AWAIT / RAISE / FATAL) are terminal here, an AWAIT having
+   been through the await event.
 
    :return: EVAL_NORMAL when the dispatch loop should start;
             terminal KosOpResult when eval should stop.
@@ -2782,9 +2781,7 @@ static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
     if (rs.kind != KOS_RES_AWAIT)
       return rs;
 
-    /* a leave the unwind ran suspended: the hub's tag is dropped with
-       the await it tagged */
-    KosContext_ClearSuspensionEvent(ctx);
+    /* a leave the unwind ran suspended: refused in its turn */
     val = rs.val;
   }
 
@@ -3338,11 +3335,8 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
   resume_return.kind = KOS_OB_NONE;
   KOS_TRACE_POST_OP_WRAP(control_returned,
       r = kos_dyn_settle_top(ctx, &resume_return));
-  if (r.kind == KOS_RES_RAISE) {
-    KosOpResult rs;
-    KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));
-    return rs;
-  }
+  if (r.kind == KOS_RES_RAISE)
+    return eval_event_raise(ctx);
 
   /* The unlink handed back a return that was stored on the node it
      settled: the node is gone, so the return continues from there. */
@@ -3505,14 +3499,15 @@ static inline KosOpResult apply_resume_result(KosContext *ctx, KosOpResult r) {
 
 
 /**
-   The raise ingress for a raise apply_kos_op_result takes: process_raise,
-   and an AWAIT it answers (a leave in the unwind suspended) through
-   eval_event_await, as the trampoline applies the AWAIT that
-   kos_eval_raise returns raw. The trampoline leaves with whatever
-   apply_kos_op_result answers short of DISPATCH or REPROLOGUE, so the
-   answer from here is never applied again.
+   Centralized RAISE handler, the one raise ingress: process_raise
+   unwinds the exception in flight, and an AWAIT it answers, a leave in
+   the unwind having suspended, goes through eval_event_await, which
+   records the suspension or refuses it under demand and unwinds on.
+   Every site that has a raise to route calls this, so none sees a raw
+   AWAIT from an unwind. An AWAIT answered here is marked terminal, and
+   the trampoline leaves with it: the answer is never applied again.
 */
-static KosOpResult apply_raise(KosContext *ctx) {
+static KosOpResult eval_event_raise(KosContext *ctx) {
 
   KosOpResult r;
 
@@ -3526,7 +3521,7 @@ static KosOpResult apply_raise(KosContext *ctx) {
 /**
    Route a non-NORMAL opcode result through the appropriate event handler.
    NORMAL and REPROLOGUE both map to EVAL_REPROLOGUE (re-enter through the prologue).
-   A RAISE enters through apply_raise. A RESUME answer from any event
+   A RAISE enters through eval_event_raise. A RESUME answer from any event
    is applied by apply_resume_result. No YIELD comes here: a yield is
    delivered by kos_yield_deliver or a winding goal's answer, and one
    that leaves the evaluator is terminal.
@@ -3539,7 +3534,7 @@ static KosOpResult apply_kos_op_result(KosContext *ctx, KosOpResult res) {
     return EVAL_REPROLOGUE();
 
   case KOS_RES_RAISE:
-    return apply_resume_result(ctx, apply_raise(ctx));
+    return apply_resume_result(ctx, eval_event_raise(ctx));
 
   case KOS_RES_AWAIT: {
     KosOpResult r;
@@ -3733,7 +3728,7 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
        the walk below unwinds as it always did, and this cannot loop.
 
        A goal in play is routed past this offer and through the phase
-       below, whose process_raise retires every goal not waiting on a
+       below, whose raise retires every goal not waiting on a
        thunk still above its node and then answers RESUME -- so a
        transfer the raise ends is retired first, and the resume still
        takes the failure. A goal left waiting is dormant below the
@@ -3746,11 +3741,11 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
     }
 
     /* Pending PyErr from a suspended transfer thunk (e.g. RAISE in a
-       wind before-thunk) must go through process_raise before
+       wind before-thunk) must go through the raise ingress before
        the goal's drain below; otherwise the goal could step on while
        PyErr is still set. */
     if (err) {
-      KosOpResult pend = process_raise(ctx);
+      KosOpResult pend = eval_event_raise(ctx);
       if (pend.kind == KOS_RES_RESUME)
         TAILCALL(kos_eval_resume_live, ctx, NULL, pend.val);
       if (pend.kind != KOS_RES_NORMAL) {

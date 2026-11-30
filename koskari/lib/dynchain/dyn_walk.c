@@ -556,8 +556,7 @@ static void kos_dyn_gen_convert_escaping_stop(void) {
    KosOpResult (the eval-loop boundary type): EVAL_REPROLOGUE when a handler
    applied, EVAL_RESUME(NULL) when the live frame has a resume to take
    the failure, EVAL_RAISE when none remains, EVAL_AWAIT when an async
-   unwind started. Callers: process_raise (the unified RAISE ingress in
-   eval.c).
+   unwind started. Callers: process_raise (the raise step in eval.c).
 */
 KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
   #if VERBOSE_DEBUG

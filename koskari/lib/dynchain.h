@@ -854,7 +854,7 @@ typedef struct KosDynNode KosDynFrame;
    a resume-carrying frame answered the exception by completing itself
    (the caller applies the return from the live frame).
 
-   Callers: process_raise (the unified RAISE ingress in eval.c).
+   Callers: process_raise (the raise step in eval.c).
    Implemented in dynchain.c (dyn_walk).
 */
 KosOpResult kos_dyn_unwind_raise(KosContext *ctx);

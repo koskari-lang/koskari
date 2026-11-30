@@ -1426,9 +1426,10 @@ static PyObject *pyiter_step_run(
 
       case KOS_RES_AWAIT:
         /* Unreachable: the frame carries KOS_FRAME_DEMAND (forced
-           above), so eval_event_await converts AWAIT to an in-eval
-           KoskariSyncViolation before it can surface here. Kept
-           defensively. */
+           above), and every await that leaves the evaluator has been
+           through eval_event_await, an await from a leave an unwind
+           ran included, which raises KoskariSyncViolation in its
+           place under demand. Kept defensively. */
         islots->ki_finish(gen->provider, 1);
         pyiter_release_state(gen);
         Py_XDECREF(res.val);

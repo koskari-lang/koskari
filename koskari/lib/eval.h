@@ -170,7 +170,7 @@ typedef enum KosSuspensionEvent {
 
 /**
   KosEvalMode is the result of entry/revive and drives the mode-handler loop.
-  NORMAL = run next insn or check completion; EXCEPTION = run process_raise.
+  NORMAL = run next insn or check completion; EXCEPTION = run eval_event_raise.
 */
 typedef enum KosEvalMode {
   KOS_MODE_NORMAL    = 0,
