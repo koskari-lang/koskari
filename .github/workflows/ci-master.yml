@@ -73,9 +73,9 @@ jobs:
           fetch-depth: 0
 
       # The corpus-data anchor covers everything baked into the parquet
-      # views: corpus records, the export tooling, the docs subtrees the
-      # koskari-docs view ingests, and the examples tree the
-      # koskari-programs view ingests.
+      # views: corpus records, the export tooling, the docs subtrees and
+      # root pages the koskari-docs view ingests, and the examples tree
+      # the koskari-programs view ingests.
       - name: Detect relevant changes
         id: filter
         uses: dorny/paths-filter@v4
@@ -85,10 +85,11 @@ jobs:
               - 'docs/corpus/records/**'
               - 'tools/corpus/**'
               - 'docs/reference/**'
-              - 'docs/start/**'
+              - 'docs/tutorials/**'
               - 'docs/guide/**'
-              - 'docs/patterns/**'
               - 'docs/agents/**'
+              - 'docs/quickstart.md'
+              - 'docs/faq.md'
               - 'examples/**'
             base:
               - 'koskari/**'
