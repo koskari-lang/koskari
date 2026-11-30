@@ -143,11 +143,19 @@ quick coverage [--min-entries N] [--feature <f>]
    cases only.
 4. If eval produces an unexpected exception, do not suppress it — write an
    `invalid` entry with `notes: corrective: <the fixed form>`.
-5. If `quick insert` fails, fix the entry and retry. Do not skip.
-6. Tag `surface:block` on any entry that tests layout/indentation syntax.
-7. When unsure what a form should expand or evaluate to, check
+5. If eval succeeds but the result shows the form did not do what the
+   source plainly sets out to do -- a segment that never ran, a
+   function that was built and never called, an effect missing from
+   the log -- the source is wrong usage, not an example. Do not write
+   a note that explains the result away. Find the correct form, record
+   that as the valid entry, and file the original as an `invalid`
+   entry tagged `surprising`, keeping its `verify.eval` beside
+   `verify.invalid`, with `notes: corrective: <the fixed form>`.
+6. If `quick insert` fails, fix the entry and retry. Do not skip.
+7. Tag `surface:block` on any entry that tests layout/indentation syntax.
+8. When unsure what a form should expand or evaluate to, check
    `docs/corpus/records/` for similar existing entries first.
-8. **Write `source:` as a block scalar** (`source: |`) so colons, brackets,
+9. **Write `source:` as a block scalar** (`source: |`) so colons, brackets,
    quotes, and leading special characters in Koskari code never collide with
    YAML syntax — e.g. `(cond [else: 5])` is invalid unquoted YAML (the `: `
    reads as a mapping). Keep `verify` strings double-quoted as shown. If
