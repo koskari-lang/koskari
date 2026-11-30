@@ -1,7 +1,7 @@
 # Form-owned close: implementation plan
 
 The work order for
-[form-owned-close.md](../archive/form-owned-close.md). That
+[form-owned-close.md](form-owned-close.md). That
 note holds the rule, the rulings and the test lists; this one holds
 what each piece changes in the code, and where the code differs from
 what that note assumed.
@@ -32,20 +32,14 @@ What the tree holds after the removal:
   every source. `KosChain` keeps a two-slot view of its source and
   series so the base's release covers both.
 
-Red tests awaiting a ruling:
-
-- `tests/reproducers/test_yield_from_delegate_close_error.py`, both
-  tests: a delegate's close error is raised from the delegating
-  generator's `aclose`, or lands in the `aclose` task the loop
-  schedules, where the tests expect one unraisable report.
-- `tests/lib/test_kosmap.py::TestKosMapSourceCleanup`, three tests,
-  and `tests/lib/test_kosfilter.py::TestKosFilterSourceCleanup`, two:
-  each closes a map or filter over an async source nothing else holds
-  and asserts the source's `finally` has run at once. The source is
-  now released and closed by the loop's scheduled `aclose`, a turn of
-  the loop later.
-
-Not run: `make test` as the phased target, `make test-pyversions`.
+Two groups of tests turned red at the removal and were ruled in
+favour of the new behaviour (commit `2ec86191`). The tests in
+`tests/reproducers/test_yield_from_delegate_close_error.py` expect a
+delegate's close error raised from the delegating generator's
+`aclose`. The source cleanup tests in `tests/lib/test_kosmap.py` and
+`tests/lib/test_kosfilter.py` expect an async source nothing else
+holds to be released and closed by the loop's scheduled `aclose`, a
+turn of the loop later.
 
 ## Where the code differs from the design
 
@@ -238,8 +232,8 @@ Files: `koskari/lib/eval/eval_chain.c`,
 `koskari/lib/opcode/YIELD_FROM.c`.
 
 1. Confirm the yield-from drive kinds are the only kinds with a
-   `throw_kind` (`KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE`). Not yet
-   checked.
+   `throw_kind` (`KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE`). Checked:
+   `opcode/YIELD_FROM.c` is the only user.
 2. `KosContext_ThrowAtYield` (`eval_chain.c:40-57`): drop the
    `GeneratorExit` exclusion at `:49`, so it reaches the throw kind.
 3. Each throw kind, given `GeneratorExit`, closes the delegate instead

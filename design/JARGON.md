@@ -250,18 +250,6 @@ aside while the after segment or `__exit__` runs, or a RETURN crossing a
 leave in flight. Released at unlink by kind and by event. Reference:
 EVALUATOR.md §6.3, interpreter/extent-wind-unwind.md.
 
-## started (suspended, active)
-
-The states a Koskari coroutine's or generator step's chain can be in
-when it is neither fresh nor done. Suspended: at rest on the object's
-own context, at a Python await or a yield, with nothing running on it;
-whoever stepped it there steps it on, and a Koskari await of it is
-refused, as CPython refuses a second awaiter. Active: on its own
-chain, being evaluated under a Python drive; every entry from anywhere
-is refused as already in progress until the drive returns. A fresh
-coroutine or step a Koskari await takes runs on the awaiter's chain,
-and the object is done, or the stepper spent, from the take.
-
 ## provider
 
 A KosIter provider: a type whose `kos_iter` suite carries `ki_step`,
@@ -300,6 +288,18 @@ mechanism.
 A generator's chain at rest off the chain between installs, from its
 head down to its root frame, each node's outward effect taken out and
 listed; it rests in the generator's `KosGenState`.
+
+## started (suspended, active)
+
+The states a Koskari coroutine's or generator step's chain can be in
+when it is neither fresh nor done. Suspended: at rest on the object's
+own context, at a Python await or a yield, with nothing running on it;
+whoever stepped it there steps it on, and a Koskari await of it is
+refused, as CPython refuses a second awaiter. Active: on its own
+chain, being evaluated under a Python drive; every entry from anywhere
+is refused as already in progress until the drive returns. A fresh
+coroutine or step a Koskari await takes runs on the awaiter's chain,
+and the object is done, or the stepper spent, from the take.
 
 ## suite
 

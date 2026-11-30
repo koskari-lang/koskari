@@ -28,7 +28,7 @@ What stands:
 
 The text was not revised: where it and the code differ, the code
 governs.
-[form-owned-close-plan.md](../interpreter/form-owned-close-plan.md)
+[form-owned-close-plan.md](form-owned-close-plan.md)
 records what was built and what remains.
 
 Line numbers are as of commit `e43dc7f6`.
