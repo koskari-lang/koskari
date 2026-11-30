@@ -177,8 +177,8 @@ static void kos_dynnode_init(
    the embedded operand segment. A minor node, a PROMPT, CC or GEN,
    owns no segment and ends after the largest of those three payloads,
    before anything a major kind uses. The size is not stored: the cap
-   says which, at alloc, at clone and at free, and each size has a
-   freelist of its own. */
+   says which at alloc, each kind's clone and free name the size
+   themselves, and each size has a freelist of its own. */
 #define KOS_DYN_MAX2(a, b)  ((a) > (b) ? (a) : (b))
 
 #define KOS_DYN_MINOR_PAYLOAD                                      \
@@ -2368,21 +2368,6 @@ static void kos_dyn_resync_after_pop(
 
 
 /**
-   Full chain walk: recompute live frame, block, and namespace on ctx from dyn_top.
-
-   Use when incremental push or pop retarget does not apply:
-   kos_dyn_gen_install, koskari_eval entry, tail koscall frame
-   replacement, opcode paths that assign a segment after push, or any
-   time dyn_top was published without new_top == parent(removed). A
-   transfer attaching a continuation's copy does not need it: the clone
-   recorded the registers each piece leaves live, and the attach loads
-   them (kos_live_regs_apply). Walks from
-   ctx->dyn_top toward parents, then kos_dyn_resync_apply.
-   Prefer kos_dyn_resync_after_push or kos_dyn_resync_after_pop inside
-   kos_dyn_push and kos_dyn_commit_dyn_top when the edit is a single-head push
-   or parent pop.
-*/
-/**
    Restamp the unstamped top region of the chain after a splice.
    Spliced spans arrive with NULL unwind caches: clones are born
    clear, detaches clear, and direct links never stamp. (A
@@ -2527,6 +2512,21 @@ static void kos_dyn_stamp_span(
 }
 
 
+/**
+   Full chain walk: recompute live frame, block, and namespace on ctx from dyn_top.
+
+   Use when incremental push or pop retarget does not apply:
+   kos_dyn_gen_install, koskari_eval entry, tail koscall frame
+   replacement, opcode paths that assign a segment after push, or any
+   time dyn_top was published without new_top == parent(removed). A
+   transfer attaching a continuation's copy does not need it: the clone
+   recorded the registers each piece leaves live, and the attach loads
+   them (kos_live_regs_apply). Walks from
+   ctx->dyn_top toward parents, then kos_dyn_resync_apply.
+   Prefer kos_dyn_resync_after_push or kos_dyn_resync_after_pop inside
+   kos_dyn_push and kos_dyn_commit_dyn_top when the edit is a single-head push
+   or parent pop.
+*/
 void kos_dyn_resync_chain(KosContext *ctx) {
 
   KOS_TRACE_EVENTS_INC(KOS_TE_LIVE_REBUILD);
@@ -2986,9 +2986,10 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
 
 /**
    Offer a control transit to dyn_top without unlinking: PASS, CONSUMED,
-   or ERROR. Central dispatch for exception/return/yield
-   semantics (TRY/FINALLY except/finally PCs, GEN node).
-   Callers: the kos_dyn_unwind_* walks (raise, return, yield, to_frame).
+   or ERROR. Central dispatch for exception, return, break and
+   continue semantics (TRY/FINALLY except/finally PCs, GEN node).
+   Callers: the raise walk (kos_dyn_unwind_raise), and kos_dyn_walk for
+   a walk that offers its event.
    An abort's seek for its prompt does not come here (kos_prompt_seek).
 
    TRY: CONSUMED when RAISE, enabled, PyErr set, and extent has except_pc.

@@ -12,7 +12,7 @@
    Where zip ends at its first spent source, this one replaces that
    source with the fill value and carries on until every source is
    spent. A spent source's view slot is cleared to NULL, which the
-   base's close loop skips, so the provider tracks only how many
+   base's release loop skips, so the provider tracks only how many
    remain live.
 
    The provider catches a source running out rather than propagating
@@ -41,7 +41,7 @@ typedef struct KosZipLongest {
 /**
    Retire source i: drop the iterator, clear its view slot, and say
    whether any source is still live. A cleared slot reads as spent on
-   every later row and is skipped by the base's close loop.
+   every later row and is skipped by the base's release loop.
 
    :return: 1 while a source remains live, 0 once every one is spent
 */

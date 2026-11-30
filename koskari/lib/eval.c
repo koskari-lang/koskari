@@ -877,9 +877,10 @@ own_fail:
      2. cc test      - PyErr_ExceptionMatches(KoskariContinuationApply),
                        exactly once
      3. nest abandon - kos_xfer_goal_abandon_stepping when a goal is
-                       active AND the exception is not a continuation
-                       signal: the goals not waiting on a thunk go; a
-                       waiting one goes when the walk reaches its node
+                       active, for an error and a continuation signal
+                       alike: the goals not waiting on a thunk go; a
+                       waiting one goes when the walk reaches its node.
+                       Only an error is told to a generator's winding
      4. cc dispatch  - continuation signal: handle_continuation_apply
                        (own token: invoke; foreign: cc-unwind goal);
                        REPROLOGUE re-enters the loop with a goal active

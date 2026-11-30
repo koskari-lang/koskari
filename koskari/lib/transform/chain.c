@@ -9,12 +9,12 @@
    provider on the shared transform body (transform.c). This unit
    holds only the chain step and the resume chain it arms.
 
-   One source is live at a time, so the base's single source slot is
-   the whole of the view: nsrc stays 1 and close reaches whichever
-   source is current. The iterables behind it are held unacquired
-   until reached, since acquiring one has effects -- calling a
-   generator function, opening a file in __iter__ -- that a chain
-   which never gets that far must not cause. That laziness is the
+   One source is live at a time, so the view is two slots: the series
+   of iterables and the source in hand, and the base's release reaches
+   whichever source is current. The iterables behind it are held
+   unacquired until reached, since acquiring one has effects --
+   calling a generator function, opening a file in __iter__ -- that a
+   chain which never gets that far must not cause. That laziness is the
    reason itertools.chain acquires as it goes, and the reason the
    koskari-written version it replaces did too.
 

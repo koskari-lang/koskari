@@ -19,7 +19,9 @@
   Pop the value(s) from the stack and tail-call kos_yield_deliver, which
   freezes the generator and delivers the value to its consumer, or
   leaves the evaluator with the terminal yield.
-  Resumption (send value) is handled by py_resume_inject at re-entry.
+  The next step's install pushes a placeholder for the yield
+  expression's value, and the revive replaces it with what was sent
+  (revive_yield).
 */
 KOS_OP_HANDLER(YIELD) {
   KOS_SYNC_PC(ctx, insn);

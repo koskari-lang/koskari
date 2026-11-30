@@ -9,7 +9,7 @@
    transform body (transform.c). A multi-source provider on the
    shared KosTransformMulti shape: the acquired iterators live in the
    request array that shape owns, published to the base through the
-   sources view so the base closes them without knowing where they are
+   sources view so the base releases them without knowing where they are
    kept, and the last row emitted is kept in that shape's row field, to
    be refilled in place for the next element while zip alone holds it.
 

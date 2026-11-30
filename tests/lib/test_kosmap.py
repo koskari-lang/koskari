@@ -235,7 +235,7 @@ class TestKosMapSourceCleanup(unittest.IsolatedAsyncioTestCase):
         await src.aclose()
         self.assertEqual(log, ["cleaned"])
 
-    async def test_close_runs_sync_generator_close(self):
+    async def test_close_releases_a_sync_generator_source(self):
         log = []
 
         def src():

@@ -37,7 +37,7 @@
    bound request, its kind and provider suite classified once at
    acquisition so no step classifies it again; sources beyond the first
    live in storage the provider owns and publishes through the reqs
-   view, which the base reads only to close what it holds.
+   view, which the base reads only to release what it holds.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
