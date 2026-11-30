@@ -731,7 +731,7 @@ references:
 stability: evolving
 tags:
   - special
-notes: compile/call invokes add fixture with 3 and 4
+notes: call with the function + as a value; 3+4=7
 ---
 id: special-call-lambda-002
 feature: special/compile/call

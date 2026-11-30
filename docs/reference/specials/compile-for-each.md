@@ -28,7 +28,8 @@ When an else body is present, it is compiled next and POP_FOREACH delivers
 its value from the region's stack; a `compile/break` or `compile/continue`
 written in the else body belongs to the enclosing loop, since this one has
 finished. When there is no else body, POP_FOREACH pushes the region's result
-(None unless a `compile/continue` set one). User `compile/break` from the
+(the value of the last iteration, or None when there was none). User
+`compile/break` from the
 body jumps to after_pop with its value already on the parent stack.
 
 **Examples:**
