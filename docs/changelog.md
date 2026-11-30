@@ -4,9 +4,34 @@ User-visible changes: language behavior, the command line, tooling, and
 documentation. Each release entry says what changed for a reader first
 and links to the page that covers it.
 
+## 0.3.0
+
+In development. Published as weekly `0.3.0.devYYYYMMDD` snapshots.
+
+Two changes to control flow alter what existing programs do: `shift`
+aborts to its prompt before its handler runs, and a `yield` leaves the
+dynamic extents open around it.
+
+- `shift` aborts first. The body's extents between the `shift` and its
+  `reset` are left, their leaving actions run, and the handler then
+  runs at the `reset`; calling the continuation enters them again.
+  `reset-at` and `shift-at` name a prompt by tag, and `abort` leaves
+  one without capturing. See [shift](reference/specials/compile-shift.md)
+  and [reset](reference/specials/compile-reset.md).
+- A `yield` inside a `dyn-wind` or `dyn-with` leaves the extent before
+  the consumer has the value, and the step that resumes the generator
+  enters it again; a `parameterize` binding is taken out and put back
+  the same way. A plain `with`, a `try` and a `finally` run nothing at
+  a `yield`. See
+  [Dynamic extents in generators](guide/dynamic-extents.md#dynamic-extents-in-generators).
+- Closing a generator at a `yield-from` closes its delegate first, and
+  a delegate cleanup that awaits completes within the close. See
+  [yield-from](reference/specials/compile-yield-from.md).
+
 ## 0.2.0
 
-In development. Published as weekly `0.2.0.devYYYYMMDD` snapshots.
+Published as weekly `0.2.0.devYYYYMMDD` snapshots; no final 0.2.0 was
+released.
 
 The binding forms are realigned. Source written for 0.1.0 needs
 migrating. Most old spellings raise errors; two change meaning, because

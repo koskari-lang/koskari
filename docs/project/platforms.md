@@ -19,7 +19,7 @@ not listed needs a C compiler with musttail support and is untested. See
 ## WebAssembly
 
 The Pyodide wheel runs Koskari in a browser or under Node.js. It is
-experimental beyond the rest of the `0.2.0` development line:
+experimental beyond the rest of the `0.3.0` development line:
 
 - It may change or break in any snapshot without a changelog entry.
 - A snapshot may ship without it. A build or test failure on this
