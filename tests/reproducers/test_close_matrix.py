@@ -427,6 +427,25 @@ def end_sync(cell, holder):
     return first, outcome, reports.seen, after
 
 
+def setUpModule():
+    """
+    Set aside every object alive before the cells run. Each cell forces
+    full collections, and a full collection scans the whole heap, which
+    late in a suite run is large; a frozen object is skipped
+    """
+
+    gc.collect()
+    gc.freeze()
+
+
+def tearDownModule():
+    """
+    Put the objects set aside back under collection
+    """
+
+    gc.unfreeze()
+
+
 class TestCloseMatrixRules(unittest.TestCase):
     """
     The rule set against itself and against CPython
