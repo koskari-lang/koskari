@@ -1012,6 +1012,7 @@ references:
 stability: evolving
 tags:
   - special
+  - dyn-with
   - with
   - context-manager
   - cleanup
@@ -1031,6 +1032,7 @@ references:
 stability: evolving
 tags:
   - special
+  - dyn-with
   - with
   - context-manager
   - cleanup
@@ -1050,6 +1052,7 @@ references:
 stability: evolving
 tags:
   - special
+  - dyn-with
   - with
   - context-manager
   - cleanup
@@ -1067,7 +1070,9 @@ references:
 stability: experimental
 tags:
   - special
+  - dyn-wind
   - continuation
+  - cleanup
 notes: positional form, before then body then after; each part is a body, not a function to call. The body's value is the form's value, and the values of the before and after segments are discarded
 ---
 id: special-dyn-wind-events-002
@@ -1082,7 +1087,9 @@ references:
 stability: experimental
 tags:
   - special
+  - dyn-wind
   - continuation
+  - cleanup
 notes: each part of the dyn-wind is a body, not a function to call; the before segment runs on entry, then the body, then the after segment on exit
 ---
 id: special-dyn-wind-expand-003
@@ -1097,6 +1104,7 @@ references:
 stability: experimental
 tags:
   - special
+  - dyn-wind
   - continuation
 notes: dyn-wind takes three expressions; no macro expansion; compiles to a PUSH_WIND / POP_WIND pair around the body
 ---
@@ -2301,6 +2309,7 @@ references:
 stability: evolving
 tags:
   - special
+  - dyn-with
   - with
   - context-manager
   - yield
@@ -2589,6 +2598,7 @@ references:
 stability: evolving
 tags:
   - special
+  - dyn-with
   - with
   - context-manager
   - yield
