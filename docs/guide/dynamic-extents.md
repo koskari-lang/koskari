@@ -225,8 +225,7 @@ Choose by what the cleanup protects:
 ### Python code between two Koskari extents
 
 Python code that Koskari calls has its own `with` blocks and `finally:`
-clauses, and it may call back into Koskari. Two facts decide how those
-blocks line up with the Koskari extents around them.
+clauses, and it may call back into Koskari.
 
 A Koskari function called from Python returns an awaitable. Python code
 that returns that awaitable has left its own blocks before the function

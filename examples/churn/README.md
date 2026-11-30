@@ -190,7 +190,7 @@ and a `results` list, each entry carrying `tags`, `ok`, `expected`, the
 | `coroutines` | hosted: await-chain recursion (pyperformance coroutines) | fib(25) = 75025 |
 | `async_generators` | hosted: async generator consumed by `async for` (pyperformance async_generators) | sum of range(20000) |
 
-The first eleven carry no external oracle — correctness rests
+The first eleven carry no external oracle -- correctness rests
 on the Python and Koskari answers agreeing. Every other benchmark carries a
 known result, so it stays correctness-checked even in `--mode koskari` with no
 Python side present.
@@ -220,7 +220,7 @@ the driver discovers every non-underscore module in `py/`.
        acc
    ```
 
-2. **Variant + descriptor** — `py/<name>.py`, the Python variant (none for
+2. **Variant + descriptor** -- `py/<name>.py`, the Python variant (none for
    a perf-only kernel) and the `BENCHMARK` the driver reads:
 
    ```python
