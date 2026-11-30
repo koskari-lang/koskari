@@ -239,3 +239,58 @@ tags:
   - pitfall
   - pragma:reader/dot-attrs
 notes: "runtime failure, not a compile error; read succeeds and next works on the generator. corrective: (it.aclose) to close it, (it.athrow exc) to throw into it. requires reader/dot-attrs (baseline on) for it.close"
+---
+id: special-dyn-wind-thunks-invalid-001
+feature: special/compile/dyn-wind
+source: |-
+  (let [[events (#list)]]
+    (dyn-wind
+      (lambda [] (call-attr events append "before"))
+      (lambda [] (call-attr events append "body"))
+      (lambda [] (call-attr events append "after")))
+    events)
+verify:
+  read: (let [[events (#list)]] (dyn-wind (lambda [] (call-attr events append "before")) (lambda [] (call-attr events append "body")) (lambda [] (call-attr events append "after"))) events)
+  eval: list:[]
+  invalid: Scheme's dynamic-wind takes three functions of no arguments and calls them; dyn-wind takes three bodies. Each part here is a body that builds a lambda and nothing calls it, so no error is raised, nothing is appended, and the form's value is the body's lambda. Write the work of each segment directly as its body.
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - continuation
+  - lambda
+  - invalid
+  - surprising
+  - pitfall
+notes: "runs without error and does nothing: events stays empty. corrective: (dyn-wind (call-attr events append \"before\") (call-attr events append \"body\") (call-attr events append \"after\"))"
+---
+id: special-dyn-wind-function-names-invalid-002
+feature: special/compile/dyn-wind
+source: |-
+  (begin
+    (var events (#list))
+    (def setup [] (call-attr events append "setup"))
+    (def work [] (call-attr events append "work"))
+    (def teardown [] (call-attr events append "teardown"))
+    (dyn-wind setup work teardown)
+    events)
+verify:
+  read: (begin (var events (#list)) (def setup [] (call-attr events append "setup")) (def work [] (call-attr events append "work")) (def teardown [] (call-attr events append "teardown")) (dyn-wind setup work teardown) events)
+  eval: list:[]
+  invalid: each part of a dyn-wind is a body, not a function to call. A bare function name as a segment is evaluated as a name and never called, so setup, work and teardown never run, no error is raised, and the form's value is the function work. Call each function in its segment.
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - continuation
+  - function
+  - invalid
+  - surprising
+  - pitfall
+notes: "runs without error and does nothing: events stays empty. corrective: (dyn-wind (setup) (work) (teardown))"

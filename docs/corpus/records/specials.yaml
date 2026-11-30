@@ -1058,8 +1058,8 @@ notes: multiple body forms; last form value is returned; both happen within cont
 id: special-dyn-wind-call-001
 feature: special/compile/dyn-wind
 source: |-
-  (begin (let [[r (dyn-wind (lambda [] None) (lambda [] 99) (lambda [] None))]] (call r)))
-  
+  (let [[events (#list)]] (dyn-wind (call-attr events append "before") 99 (call-attr events append "after")))
+
 verify:
   eval: "99"
 references:
@@ -1068,30 +1068,30 @@ stability: experimental
 tags:
   - special
   - continuation
-notes: each part of the dyn-wind is a body, not a function to call; the body evaluates (lambda [] 99), which is the form's value, and (call r) calls it for 99. The before and after bodies run on entry and exit and only build functions here
+notes: positional form, before then body then after; each part is a body, not a function to call. The body's value is the form's value, and the values of the before and after segments are discarded
 ---
 id: special-dyn-wind-events-002
 feature: special/compile/dyn-wind
 source: |-
-  (let [[events (#list)]] (call (dyn-wind (lambda [] (call-attr events append "before")) (lambda [] (call-attr events append "body")) (lambda [] (call-attr events append "after")))) events)
-  
+  (let [[events (#list)]] (dyn-wind (call-attr events append "before") (call-attr events append "body") (call-attr events append "after")) events)
+
 verify:
-  eval: "list:[\"body\"]"
+  eval: "list:[\"before\", \"body\", \"after\"]"
 references:
   - reference/specials/compile-dyn-wind.md
 stability: experimental
 tags:
   - special
   - continuation
-notes: each part of the dyn-wind is a body, not a function to call; the before and after bodies run on entry and exit but only build lambdas that nothing calls, and the body's lambda is the form's value, so calling it records only "body"
+notes: each part of the dyn-wind is a body, not a function to call; the before segment runs on entry, then the body, then the after segment on exit
 ---
 id: special-dyn-wind-expand-003
 feature: special/compile/dyn-wind
 source: |-
-  (dyn-wind before thunk after)
-  
+  (dyn-wind before body after)
+
 verify:
-  expand: (dyn-wind before thunk after)
+  expand: (dyn-wind before body after)
 references:
   - reference/specials/compile-dyn-wind.md
 stability: experimental
