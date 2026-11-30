@@ -273,11 +273,32 @@ void kos_xfer_goal_abandon_all(KosContext *ctx);
    node further down.
 
    failure is 1 when the raise is an error, 0 for a continuation
-   signal: a generator's winding in freed by an error raises the error
-   from the exception its step threw (as kos_xfer_goal_thunk_died
-   does), and one freed by a signal links nothing.
+   signal. A generator's winding ended by an error is not freed with
+   what it held: its span is made whole at the yield it rests at and
+   the error is raised there, as a throw is, from the exception its
+   step threw when it threw one. A frame resting there in a delegation
+   takes the error as the delivery of its throw kind instead, and no
+   error is left set: the caller re-enters through the prologue. A
+   winding ended by a signal is freed and links nothing.
 */
 void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure);
+
+
+/**
+   The raise walk reached node, at dyn_top and carrying
+   KOS_DYNF_GOAL_WAIT, with the thunk a goal waited for on it gone.
+   When that goal is a generator's winding, the failure is the
+   generator's: every goal started above the waiter is given up, the
+   span is made whole on node at the yield it rests at, the error is
+   raised there as kos_xfer_goal_abandon_stepping describes, and the
+   waiter is given up holding nothing. node stays on the chain, its
+   mark gone.
+
+   :return: 0 when no winding goal waits on node, and nothing was done;
+     1 with the error set, for the walk to go on from the new dyn_top;
+     2 with none set and the error staged for the live frame's resume
+*/
+int kos_xfer_goal_wind_thunk_failed(KosContext *ctx, const KosDynNode *node);
 
 
 /**
@@ -287,9 +308,9 @@ void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure);
    started above it, and the outers its LEAVING voided, which its
    ATTACHING would have retired. The node is never dereferenced.
    Nothing to do when no goal waits on it (a mark a freed goal left
-   behind). A waiter that is a generator's winding in whose step threw
-   raises the pending error from the thrown exception, unless the error
-   is that exception or names its own cause.
+   behind). A generator's winding never waits on a node unlinked this
+   way: the walk hands its failure over while the node is still dyn_top
+   (kos_xfer_goal_wind_thunk_failed).
 */
 void kos_xfer_goal_thunk_died(
     KosContext *ctx,

@@ -930,8 +930,15 @@ static KosOpResult process_raise(KosContext *ctx) {
      it unlinks, and would leave a stepping goal linked over nodes it
      freed. An error, not a signal, that ends a generator's winding in
      is raised from the exception its step threw. */
-  if (KosContext_GOAL(ctx))
+  if (KosContext_GOAL(ctx)) {
     kos_xfer_goal_abandon_stepping(ctx, ! is_cc_apply);
+
+    /* a generator's winding that failed with its frame resting in a
+       delegation staged the error as that frame's delivery: there is
+       nothing left to unwind */
+    if (! PyErr_Occurred())
+      return EVAL_REPROLOGUE();
+  }
 
   if (is_cc_apply)
     return handle_continuation_apply(ctx);

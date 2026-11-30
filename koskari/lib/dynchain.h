@@ -2204,6 +2204,22 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal);
 
 
 /**
+  A winding goal's step failed with its winder at dyn_top: make the
+  span whole there, as it rested at the yield, so the failure can be
+  raised at that yield. What the goal held goes back onto the winder,
+  the effects listed inside it go back in, and the yield's registers
+  are loaded. The winder stays on the chain as one never entered,
+  unless its enter was done; the winders a yield had left stay so too.
+  The goal holds nothing afterwards.
+
+  :return: 1 when the span is whole at dyn_top; 0 when no winder of the
+    goal's is at dyn_top and nothing was done; -1 with PyErr set when an
+    effect refused to go back, with what the goal held still its own
+*/
+int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal);
+
+
+/**
   Load the registers of the outermost winder: at the install for a
   context that is not running, and at the goal's first run for a
   running context, whose winding in was pushed without them

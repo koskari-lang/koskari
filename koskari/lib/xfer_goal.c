@@ -396,6 +396,57 @@ static KOS_NOINLINE void goal_wind_in_failed(KosXferGoal *goal) {
 }
 
 
+static void goal_end_wait(KosXferGoal *goal);
+
+
+/**
+   A winding goal's step failed with the error pending: the failure is
+   the generator's, raised at the yield it rests at as a throw is. The
+   span is made whole there first (kos_dyn_gen_wind_heal), so a try, a
+   finally and a with inside the failing winder take the raise, and a
+   frame resting in a delegation takes it through its throw kind
+   (KosContext_ThrowAtYield). A winding in that carried a throw raises
+   the error from it (goal_wind_in_failed). The goal is left holding
+   nothing, for its caller to give up.
+
+   When an effect refuses to go back the span cannot be made whole:
+   what the goal held goes with it, and the refusal is raised with the
+   failure as its context.
+
+   :return: 0 when goal is no winding goal or no error is pending, and
+     nothing was done; 1 with the error set, to be raised from dyn_top;
+     2 with none set and the error staged as the delivery of the live
+     frame's resume
+*/
+static KOS_NOINLINE int goal_wind_failed(KosContext *ctx, KosXferGoal *goal) {
+
+  PyObject *exc;
+  int whole;
+
+  if (goal->phase < KOS_GOAL_WINDING_OUT || ! PyErr_Occurred())
+    return 0;
+
+  goal_wind_in_failed(goal);
+  exc = PyErr_GetRaisedException();
+  if (goal->frontier)
+    goal_end_wait(goal);
+
+  whole = kos_dyn_gen_wind_heal(ctx, goal);
+  if (whole < 0) {
+    PyObject *refusal = PyErr_GetRaisedException();
+
+    PyException_SetContext(refusal, exc);  /* steals exc */
+    PyErr_SetRaisedException(refusal);
+    return 1;
+  }
+  if (! whole) {
+    PyErr_SetRaisedException(exc);
+    return 1;
+  }
+  return KosContext_ThrowAtYield(ctx, exc) ? 2 : 1;
+}
+
+
 void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure) {
 
   KosXferGoal *goal;
@@ -403,13 +454,36 @@ void kos_xfer_goal_abandon_stepping(KosContext *ctx, int failure) {
   /* A waiter whose node is dyn_top has no thunk above it any more: the
      call returned or failed, or what it waits on is an awaitable, so
      the raise is its thunk's. Every outer of a waiting goal waits on a
-     node further down. */
+     node further down. A winding goal's failure is raised at its
+     generator's yield, or staged for the frame resting there, which
+     leaves no error set. */
   while ((goal = KosContext_GOAL(ctx))
          && (! goal->frontier || goal->frontier == KosContext_DYN_TOP(ctx))) {
     if (failure)
-      goal_wind_in_failed(goal);
+      (void) goal_wind_failed(ctx, goal);
     kos_xfer_goal_pop_dead(ctx);
   }
+}
+
+
+int kos_xfer_goal_wind_thunk_failed(KosContext *ctx, const KosDynNode *node) {
+
+  KosXferGoal *goal;
+  int raised;
+
+  for (goal = KosContext_GOAL(ctx); goal; goal = goal->outer) {
+    if (goal->frontier == node)
+      break;
+  }
+  if (! goal || goal->phase < KOS_GOAL_WINDING_OUT)
+    return 0;
+
+  /* the goals started inside the thunk, then its waiter */
+  while (KosContext_GOAL(ctx) != goal)
+    kos_xfer_goal_pop_dead(ctx);
+  raised = goal_wind_failed(ctx, goal);
+  kos_xfer_goal_pop_dead(ctx);
+  return raised;
 }
 
 
@@ -430,7 +504,6 @@ void kos_xfer_goal_thunk_died(
   /* the goals started inside the thunk, then its waiter */
   while (KosContext_GOAL(ctx) != goal)
     kos_xfer_goal_pop_dead(ctx);
-  goal_wind_in_failed(goal);
   kos_xfer_goal_pop_dead(ctx);
 
   /* the outers its LEAVING voided: their nodes left the chain, and the

@@ -462,15 +462,25 @@ reports any exception in a finalizer.
 
 ### Actions that raise
 
-A leaving action that raises at a `yield` raises from its own form. A
-`try` in the body does not see the exception, one around the form does,
-and the value is not handed to the consumer. The action does not run a
-second time for that exit.
+An action that raises at a `yield` or at a step is raised at the
+`yield`, as a throw is. A `try` in the body around that `yield` can
+catch it, a `finally` or a `with` there runs, and a generator
+delegating with `yield-from` at that point hands it to its delegate.
+This differs from a transfer, where nothing inside the form sees an
+entering action's exception.
 
-An entering action that raises at a step behaves as it does on a
-transfer: the body does not continue, nothing inside the form sees the
-exception, the extents the step had already entered are left, and the
-exception is raised by the step.
+A leaving action that raises at a `yield` does not hand the value to the
+consumer, and does not run a second time for that exit. An entering
+action that raises at a step leaves its form not entered: the forms
+inside it are not entered either, and its own leaving action does not
+run. Uncaught, the exception leaves the forms the step had already
+entered and is raised by the step. Caught in the body, the body goes on
+with the failing form not entered until a later step enters it.
+
+When the step is a throw or a close, the action's exception replaces the
+one the step carried and is raised from it, which is its `__cause__`. A
+body that catches it during a close and yields again has ignored the
+close.
 
 ### Continuations and generators
 

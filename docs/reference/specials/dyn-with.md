@@ -18,8 +18,11 @@ thunk's does.
 **Generators:** A `yield` in the body leaves the `dyn-with` as a transfer
 does. The yield calls exit, with no exception, before the consumer has the
 value, and the generator's next step calls enter again and binds `name` to
-its result before the body continues. An exit that raises at a yield raises
-from the `dyn-with`, and the value is not presented. An enter that raises
+its result before the body continues. An exit or an enter that raises there
+is raised at the yield, as a throw is, where a `try` in the body can catch
+it and a `finally` runs; an exit that raises does not present the value,
+and an enter that raises leaves the `dyn-with` not entered, so exit does not
+run for it. An enter that raises
 while a throw or a close steps the generator raises from the exception
 thrown, which is its `__cause__`. The order among nested
 extents, and a generator closed or dropped at such a yield, are as for a

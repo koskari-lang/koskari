@@ -79,7 +79,7 @@ SRC = """
     (body:
       (try
         (yield 1)
-        ([e ValueError] (log.append "inner-caught")))
+        ([e KeyError] (log.append "inner-caught")))
       (log.append "resumed"))
     (after:
       (log.append "out")
@@ -786,15 +786,15 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await drain(self.mod.winder(log), log), WOUND)
 
 
-    async def test_after_raising_is_caught_outside_its_extent(self):
+    async def test_after_raising_is_caught_inside_its_extent(self):
         """
-        An after segment raising at a yield raises from its dyn-wind:
-        a try in the body does not see it, one around the dyn-wind
-        does, the value is never presented, and the segment does not
-        run a second time
+        An after segment raising at a yield is raised at the yield: a
+        try in the body catches it before one around the dyn-wind is
+        asked, the value is never presented, the body goes on to its
+        end, and the segment does not run a second time
         """
 
-        expect = ["in", "out", "outer-caught", "recovered"]
+        expect = ["in", "out", "inner-caught", "resumed"]
 
         log = []
         self.assertEqual(
@@ -805,6 +805,11 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_after_raising_uncaught_reaches_the_consumer(self):
+        """
+        The try in the body names another exception type, so nothing in
+        the generator catches the after segment's
+        """
+
         self.assertEqual(
             await self.mod.stepped_after_raises([]),
             ["in", "out", "raised:after"])
@@ -822,24 +827,30 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
 
     async def test_before_raising_with_two_extents_outside(self):
         """
-        A before segment raising at re-entry never enters its body: the
-        body's try does not see the exception and its own after segment
-        does not run. The two extents entered before it unwind, and the
-        exception reaches the step
+        A before segment raising at re-entry is raised at the yield.
+        At the first yield the body's try catches it: the body goes on
+        to its next yield, which leaves only the two extents that were
+        entered. At that yield nothing catches it: the segment's own
+        after does not run, the two extents entered before it unwind,
+        and the exception reaches the step
         """
 
         first = ["a-in", "b-in", "c-in", "c-out", "b-out", "a-out", 1]
+        caught = ["a-in", "b-in", "c-in", "body-caught", "b-out", "a-out"]
         failed = ["a-in", "b-in", "c-in", "b-out", "a-out"]
 
         self.assertEqual(
             await self.mod.stepped_nested([], [], "c"),
-            first + failed + ["raised:c"])
+            first + caught + [2])
 
         log = []
         fail = []
         gen = self.mod.nested(log, fail)
         self.assertEqual(await gen.__anext__(), 1)
         fail.append("c")
+        del log[:]
+        self.assertEqual(await outcome(gen.__anext__()), ("value", 2))
+        self.assertEqual(log, caught)
         del log[:]
         self.assertEqual(
             await outcome(gen.__anext__()), ("raise", "ValueError", "c"))
@@ -852,17 +863,21 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
 
     async def test_before_raising_with_one_extent_outside(self):
         first = ["a-in", "b-in", "c-in", "c-out", "b-out", "a-out", 1]
+        caught = ["a-in", "b-in", "body-caught", "a-out"]
         failed = ["a-in", "b-in", "a-out"]
 
         self.assertEqual(
             await self.mod.stepped_nested([], [], "b"),
-            first + failed + ["raised:b"])
+            first + caught + [2])
 
         log = []
         fail = []
         gen = self.mod.nested(log, fail)
         self.assertEqual(await gen.__anext__(), 1)
         fail.append("b")
+        del log[:]
+        self.assertEqual(await outcome(gen.__anext__()), ("value", 2))
+        self.assertEqual(log, caught)
         del log[:]
         self.assertEqual(
             await outcome(gen.__anext__()), ("raise", "ValueError", "b"))
@@ -1119,9 +1134,11 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
     async def test_outer_after_raising_with_a_handling_try_between(self):
         """
         The handling try between the two dyn-winds is out when the outer
-        after segment raises at a yield: that segment sees no handled
-        exception, the new exception has no context, and the step sees
-        no handled exception afterwards
+        after segment raises at a yield, and that segment sees no
+        handled exception. Its exception is raised at the yield, which
+        is inside the handler, so the handled exception is its context,
+        as it is for a throw there; the step sees no handled exception
+        afterwards
         """
 
         log = []
@@ -1132,7 +1149,7 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
             FIRST_TRY + [
                 ("outer-in", "None"), ("inner-in", HELD),
                 ("inner-out", HELD), ("outer-out", "None"),
-                ("caught", "outer-out", "c2", "None"),
+                ("caught", "outer-out", "c2", HELD),
             ] + LEFT)
         await self.finished(gen, log)
 
@@ -1176,8 +1193,10 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
     async def test_outer_before_raising_with_a_handling_try_between(self):
         """
         The outer before segment that raises at re-entry sees no handled
-        exception, the try inside it never handles its exception again,
-        the new exception has no context, and the generator is done
+        exception. Its exception is raised at the yield, which is inside
+        the handler, so the handled exception is its context, as it is
+        for a throw there; the inner segments do not run, and the
+        generator is done
         """
 
         log = []
@@ -1187,7 +1206,7 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
             await self.mod.two_steps(gen, log, fail, "outer-in"),
             FIRST_TRY + [
                 ("outer-in", "None"),
-                ("caught", "outer-in", "c2", "None"),
+                ("caught", "outer-in", "c2", HELD),
             ] + LEFT)
         await self.finished(gen, log)
 
@@ -1634,13 +1653,15 @@ class TestWindAcrossYield(unittest.IsolatedAsyncioTestCase):
         """
         A value sent at a yield whose re-entry fails in a before segment
         is never delivered, and the step lets go of it: its reference
-        count is what it was before the send
+        count is what it was before the send. The yield is past the
+        body's try, so the failure reaches the step
         """
 
         log = []
         fail = []
         gen = self.mod.nested(log, fail)
         self.assertEqual(await gen.__anext__(), 1)
+        self.assertEqual(await gen.__anext__(), 2)
         fail.append("c")
         del log[:]
         token = object()
@@ -1804,9 +1825,10 @@ class TestWindAcrossYieldSyncSteps(unittest.TestCase):
 
     def test_before_raising_at_re_entry_through_next(self):
         """
-        A before segment that raises at the re-entry of next() never
-        enters its body: the extents already entered are left again,
-        the exception comes out of next(), and the generator is done
+        A before segment that raises at the re-entry of next() is
+        raised at the yield, here one past the body's try: the extents
+        already entered are left again, the exception comes out of
+        next(), and the generator is done
         """
 
         for which, failed in (
@@ -1816,6 +1838,7 @@ class TestWindAcrossYieldSyncSteps(unittest.TestCase):
             fail = []
             it = iter(self.mod.nested(log, fail))
             self.assertEqual(next(it), 1)
+            self.assertEqual(next(it), 2)
             fail.append(which)
             del log[:]
             with self.assertRaises(ValueError) as raised:

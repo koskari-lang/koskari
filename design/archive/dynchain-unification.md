@@ -332,13 +332,20 @@ with the live `EFFECT` nodes, in chain order.
 Failures propagate by the ordinary raise walk from the level of the
 chain where they happen:
 
-- **Leave fails at a yield.** The node is still on the chain. The raise
-  walks outward from it; a handler in the generator may catch it;
-  otherwise it leaves through the GEN. No value is presented and the
-  generator is not frozen.
-- **Enter fails at re-entry.** The chain holds the extents outside the
-  failing node. The raise unwinds those. The part not yet attached
-  never entered and is freed as a transfer frees nodes.
+- **Leave fails at a yield, or enter fails at re-entry.** Revised
+  2026-11-29: the failure is the generator's, raised at the yield it
+  rests at through the one throw delivery. The part the winding goal
+  held goes back onto the failing node, the effects listed inside it go
+  back in, and the yield's registers are loaded, so a try, a finally
+  and a with inside the failing node take the raise and a frame resting
+  in a delegation takes it through its throw kind. The failing node
+  stays on the chain as one never entered, as the winders already left
+  do, since the body may catch the failure and run on to its end.
+  Nothing held is freed. A winding in that carried a throw raises the
+  failure from it. Before this revision the enter case freed the part
+  not yet attached, as a transfer frees nodes, and the leave case freed
+  the held part too, so cleanup inside the failing node never ran.
+  No value is presented and the generator is not frozen.
 - **close and throw at a yield.** Re-entry winds in, the exception is
   raised at the yield, the raise unwinds. Each thunk runs once.
 - **Finalizer close at a yield.** The same, on the generator's own

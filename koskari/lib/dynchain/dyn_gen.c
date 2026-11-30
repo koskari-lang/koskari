@@ -605,6 +605,74 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
 }
 
 
+int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
+
+  KosGenState *state = goal->gen_state;
+  KosDynNode **items = kos_dyn_effects_items(&state->effects);
+  const int out = (goal->phase == KOS_GOAL_WINDING_OUT);
+  KosXferPiece *piece;
+  KosDynNode *node;
+  KosExtent *ext;
+  KosDynFrame *below;
+  uint32_t demand;
+  size_t at;
+
+  /* no winder is current: every one is left, or entered with its rest
+     attached, and the span is whole already */
+  if (goal->piece_entered >= state->piece_count
+      || goal->piece_next >= state->wound_count)
+    return 0;
+
+  piece = out
+      ? &state->pieces[state->piece_count - 1 - goal->piece_entered]
+      : &state->pieces[goal->piece_entered];
+  node = piece->regs.top;
+  if (KosContext_DYN_TOP(ctx) != node || items[goal->piece_next] != node)
+    return 0;
+
+  /* The failing winder stays on the chain, since the body it holds may
+     go on and reach its end: a call in flight is dead, and a leave that
+     failed is a leave done. It stands as one never entered, like the
+     winders a yield left, so nothing runs for it again until a later
+     step enters it. An enter that failed outright left it so already,
+     and one whose attach failed is entered, and is left by the raise. */
+  ext = kos_dyn_node_extent(node);
+  if (kos_dyn_extent_in_flight(node)) {
+    kos_dyn_extent_abort(node);
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
+  } else if (out) {
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
+  }
+
+  /* every effect listed inside the winder is out, whichever way the
+     winding was going: they go back, outermost first, while their
+     nodes are still off the chain */
+  for (at = goal->piece_next; at; at--) {
+    if (kos_dyn_node_winder(items[at - 1]))
+      continue;
+    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+      for (; at < goal->piece_next; at++) {
+        if (! kos_dyn_node_winder(items[at]))
+          kos_dyn_effect_out(ctx, items[at]);
+      }
+      return -1;
+    }
+  }
+
+  if (piece->rest)
+    KosDynNode_PARENT(piece->rest) = node;
+  goal->target = NULL;
+
+  below = KosContext_FRAME(ctx);
+  demand = below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
+  kos_live_regs_apply(ctx, &goal->shape.top);
+  kos_dyn_gen_inherit_demand(ctx, demand);
+  return 1;
+}
+
+
 /**
    The rest of kos_dyn_gen_install for a span whose yield left
    winders, spliced onto gen with the consumer's registers still live:

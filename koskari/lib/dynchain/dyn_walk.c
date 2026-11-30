@@ -581,6 +581,23 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
 
   while (KosContext_FRAME(ctx) && KosContext_DYN_TOP(ctx) != NULL) {
 
+    /* A segment, or an __enter__ or __exit__, that a generator's
+       winding waited for raised, and the walk crossed its frame: the
+       failure is raised at the yield the generator rests at, with the
+       span whole there, before the frame under the winder is offered
+       anything. A frame resting in a delegation takes it through its
+       throw kind, staged, and the walk is over. */
+    if (unlikely(KosDynNode_FLAGS(KosContext_DYN_TOP(ctx))
+                 & KOS_DYNF_GOAL_WAIT)) {
+      int raised =
+          kos_xfer_goal_wind_thunk_failed(ctx, KosContext_DYN_TOP(ctx));
+
+      if (raised == 2)
+        return EVAL_REPROLOGUE();
+      if (raised == 1)
+        continue;
+    }
+
     /* The live frame's resume is first at every level, the frame the
        raise ingress entered with and every frame a pop or a generator
        teardown reveals: a resume is a halted instruction awaiting its
