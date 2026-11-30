@@ -2717,3 +2717,94 @@ tags:
   - cleanup
   - pragma:reader/dot-attrs
 notes: "closing a generator suspended in a yield-from closes the delegate first: GeneratorExit is raised at the delegate's yield and its finally runs, then the delegating generator's own finally runs. The closed generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append and it.aclose"
+---
+id: special-dyn-wind-yield-outer-left-012
+feature: special/compile/dyn-wind
+source: |-
+  (def outer_left [log fail]
+    (dyn-wind
+      (before: (log.append "a-in"))
+      (body:
+        (dyn-wind
+          (before:
+            (log.append "b-in")
+            (if fail (raise (ValueError "before")) None))
+          (body:
+            (try
+              (begin (yield 1) (yield 2))
+              (finally: (log.append "finally"))))
+          (after: (log.append "b-out"))))
+      (after: (log.append "a-out"))))
+  
+  (def stepped [log]
+    (var fail #[])
+    (var it (outer_left log fail))
+    (log.append (next it))
+    (fail.append "before")
+    (try
+      (next it)
+      ([e ValueError] (log.append (+ "caught:" (str e)))))
+    (log.append (next it "done"))
+    log)
+  
+  (stepped #[])
+verify:
+  eval: list:["a-in", "b-in", "b-out", "a-out", 1, "a-in", "b-in", "finally", "a-out", "caught:before", "done"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - try
+  - suspend
+  - cleanup
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "the second step enters the outer dyn-wind and then the inner one, whose before segment raises. The exception is raised at the yield: the finally inside the inner dyn-wind runs, the inner after segment does not, since that dyn-wind was never entered, and the outer dyn-wind is left through its after segment as the exception passes. The step raises it to the consumer and the generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append and fail.append"
+---
+id: special-dyn-wind-yield-after-raises-013
+feature: special/compile/dyn-wind
+source: |-
+  (def after_fails [log]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (try
+          (begin (yield 1) (yield 2))
+          (finally: (log.append "finally"))))
+      (after:
+        (log.append "out")
+        (raise (ValueError "after")))))
+  
+  (def stepped [log]
+    (var it (after_fails log))
+    (try
+      (log.append (next it))
+      ([e ValueError] (log.append (+ "caught:" (str e)))))
+    (log.append (next it "done"))
+    log)
+  
+  (stepped #[])
+verify:
+  eval: list:["in", "out", "finally", "caught:after", "done"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - try
+  - suspend
+  - cleanup
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "the after segment that the first yield runs raises. The value 1 never reaches the consumer: the exception is raised at the yield, the finally inside the dyn-wind runs, and the after segment does not run a second time for that exit. The first step raises the exception to the consumer and the generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append"

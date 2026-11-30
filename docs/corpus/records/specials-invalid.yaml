@@ -215,3 +215,27 @@ tags:
   - invalid
   - pitfall
 notes: "compile error: the handler runs in a frame of its own, not in the generator the reset is in. corrective: (list ((lambda [] (yield (reset (+ 100 (abort 1)))))))"
+---
+id: special-yield-generator-close-invalid-001
+feature: special/compile/yield
+source: |-
+  (def gen [] (yield 1) (yield 2))
+  
+  (var it (gen))
+  (next it)
+  (it.close)
+verify:
+  read: (begin (def gen [] (yield 1) (yield 2)) (var it (gen)) (next it) ((attr it close)))
+  invalid: "a function with a yield in its body makes a Koskari generator, which is an async generator: it has aclose and athrow, and no close or throw. (it.close) fails at runtime with AttributeError: 'koskari.lib.AsyncGenerator' object has no attribute 'close', and (it.throw (ValueError \"x\")) fails the same way with no attribute 'throw'. From Koskari code, call (it.aclose) or (it.athrow exc); the result is awaited in place, so no explicit await is needed."
+references:
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - yield
+  - generator
+  - invalid
+  - pitfall
+  - pragma:reader/dot-attrs
+notes: "runtime failure, not a compile error; read succeeds and next works on the generator. corrective: (it.aclose) to close it, (it.athrow exc) to throw into it. requires reader/dot-attrs (baseline on) for it.close"
