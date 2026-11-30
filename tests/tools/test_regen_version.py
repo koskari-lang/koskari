@@ -140,6 +140,8 @@ class TestVersionState(unittest.TestCase):
         self.assertIsNone(state['exact_tag'])
 
     def test_env_ignored_without_force(self):
+        # a stamped build exports the force flag to the whole job
+        os.environ.pop('KOSKARI_FORCE_VERSION_REGEN', None)
         os.environ['KOSKARI_COMMIT'] = 'deadbeef'
         os.environ['KOSKARI_DIRTY'] = '1'
         os.environ['KOSKARI_EXACT_TAG'] = 'v9.9.9'
@@ -171,7 +173,9 @@ class TestReport(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             text = regen.report_env(tmp)
 
-        self.assertIn('KOSKARI_VERSION=0.2.0+ga', text)
+        # a snapshot build stamps a dev version into setup.cfg
+        version = regen.read_version(ROOT)
+        self.assertIn(f"KOSKARI_VERSION={version}+ga\n", text)
 
     def test_full_version(self):
         info = regen.assemble_version('0.1.0', {
@@ -203,7 +207,7 @@ class TestReport(unittest.TestCase):
 
         self.assertNotIn('+', tag)
         self.assertRegex(tag, r'^[a-zA-Z0-9_.-]+$')
-        self.assertTrue(tag.startswith('0.2.0'))
+        self.assertTrue(tag.startswith(regen.read_version(ROOT)))
 
     def test_image_tag_dev_shape(self):
         state = {

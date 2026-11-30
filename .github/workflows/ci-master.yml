@@ -136,6 +136,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # The container runs as root over a workspace the runner user
+      # owns, and checkout registers the safe directory only in a
+      # temporary HOME; without this, git refuses the repository and
+      # the export stamps an empty git_ref.
+      - name: Mark the workspace as a safe git directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Install clang and lld
         run: |
           apt-get update -qq
