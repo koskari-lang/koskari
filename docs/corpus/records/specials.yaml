@@ -2437,3 +2437,283 @@ tags:
   - suspend
   - pragma:reader/dot-attrs
 notes: the exception a try handler in the generator is handling is taken out at each yield, so the consumer's loop body sees no handled exception, and put back at the next step, so the generator's handler sees it again. requires reader/dot-attrs (baseline on) for out.append
+---
+id: special-dyn-wind-yield-before-raises-caught-007
+feature: special/compile/dyn-wind
+source: |-
+  (def flaky_wind [log fail]
+    (dyn-wind
+      (before:
+        (log.append "in")
+        (if fail (raise (ValueError "before")) None))
+      (body:
+        (try
+          (begin (yield 1) (yield 2))
+          ([e ValueError]
+            (log.append (+ "caught:" (str e)))
+            (yield "recovered"))))
+      (after: (log.append "out"))))
+  
+  (def stepped [log]
+    (var fail #[])
+    (var it (flaky_wind log fail))
+    (log.append (next it))
+    (fail.append "before")
+    (log.append (next it))
+    (fail.clear)
+    (log.append (next it "done"))
+    log)
+  
+  (stepped #[])
+verify:
+  eval: list:["in","out",1,"in","caught:before","recovered","in","out","done"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - try
+  - suspend
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "a before segment that raises at a step is raised at the yield, where the try in the body catches it. The dyn-wind is left not entered: no after segment runs for the failure, and the yield of the recovery value runs none either. The next step enters the dyn-wind again and the body completes inside it, so the after segment runs once more before the generator finishes. requires reader/dot-attrs (baseline on) for log.append, fail.append and fail.clear"
+---
+id: special-dyn-wind-yield-throw-order-008
+feature: special/compile/dyn-wind
+source: |-
+  (def winder [log]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (yield 1) (yield 2))
+      (after: (log.append "out")))
+    (yield 3))
+  
+  (def thrown_into [log]
+    (var it (winder log))
+    (log.append (next it))
+    (try
+      (it.athrow (KeyError "thrown"))
+      ([e KeyError] (log.append (+ "caught:" (repr e)))))
+    (log.append (next it "done"))
+    log)
+  
+  (thrown_into #[])
+verify:
+  eval: list:["in","out",1,"in","out","caught:KeyError('thrown')","done"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - try
+  - suspend
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "a throw at a yield inside a dyn-wind runs the before segment, raises at the yield, and the exception leaves the dyn-wind through its after segment, so each segment runs once for the throw. The exception reaches the athrow call in the consumer and the generator is finished, so the next step gives the default. A Koskari generator is an async generator: Koskari code calls athrow and aclose on it, and the result is awaited in place. requires reader/dot-attrs (baseline on) for log.append and it.athrow"
+---
+id: special-dyn-wind-yield-close-009
+feature: special/compile/dyn-wind
+source: |-
+  (def winder [log]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (yield 1) (yield 2))
+      (after: (log.append "out")))
+    (yield 3))
+  
+  (def closed [log]
+    (var it (winder log))
+    (log.append (next it))
+    (it.aclose)
+    (log.append (next it "done"))
+    log)
+  
+  (closed #[])
+verify:
+  eval: list:["in","out",1,"in","out","done"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - suspend
+  - cleanup
+  - pragma:reader/dot-attrs
+notes: closing a generator suspended at a yield inside a dyn-wind enters the extent, raises GeneratorExit at the yield, and leaves the extent, so the before and after segments each run once more. The closed generator is finished, so the next step gives the default; the yield after the dyn-wind is never reached. requires reader/dot-attrs (baseline on) for log.append and it.aclose
+---
+id: special-dyn-with-yield-close-005
+feature: special/compile/dyn-with
+source: |-
+  (class Ctx []
+    (def __init__ [self log] (set-attr self log log))
+    (def __enter__ [self] (self.log.append "enter") self)
+    (def __exit__ [self typ val tb]
+      (self.log.append (+ "exit:" (if (is typ None) "none" typ.__name__)))
+      False))
+  
+  (def managed [log]
+    (dyn-with [c (Ctx log)]
+      (yield 1)
+      (yield 2)))
+  
+  (def closed [log]
+    (var it (managed log))
+    (log.append (next it))
+    (it.aclose)
+    (log.append (next it "done"))
+    log)
+  
+  (closed #[])
+verify:
+  eval: list:["enter","exit:none",1,"enter","exit:GeneratorExit","done"]
+references:
+  - reference/specials/dyn-with.md
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - with
+  - context-manager
+  - yield
+  - generator
+  - suspend
+  - cleanup
+  - pragma:reader/dot-attrs
+notes: the yield calls the manager's exit with no exception. Closing the generator at that yield calls enter again, raises GeneratorExit at the yield, and hands it to exit, which runs once for the close. requires reader/dot-attrs (baseline on) for self.log.append, typ.__name__, log.append and it.aclose
+---
+id: special-dyn-wind-yield-throw-before-raises-cause-010
+feature: special/compile/dyn-wind
+source: |-
+  (def before_fails [log fail]
+    (dyn-wind
+      (before:
+        (log.append "in")
+        (if fail (raise (ValueError "before")) None))
+      (body:
+        (try
+          (begin (yield 1) (yield 2))
+          (finally: (log.append "finally"))))
+      (after: (log.append "out"))))
+  
+  (def thrown_into [log]
+    (var fail #[])
+    (var it (before_fails log fail))
+    (log.append (next it))
+    (fail.append "before")
+    (try
+      (it.athrow (KeyError "thrown"))
+      ([e ValueError]
+        (log.append (repr e))
+        (log.append (repr e.__cause__))))
+    log)
+  
+  (thrown_into #[])
+verify:
+  eval: list:["in","out",1,"in","finally","ValueError('before')","KeyError('thrown')"]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - try
+  - suspend
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "a throw enters the dyn-wind before it raises at the yield, and here the before segment raises. Its exception is raised at the yield in place of the thrown one: the finally inside the dyn-wind runs, the after segment does not, since the dyn-wind was never entered, and the consumer catches the before segment's ValueError with the thrown KeyError as its __cause__. requires reader/dot-attrs (baseline on) for log.append, fail.append, it.athrow and e.__cause__"
+---
+id: special-dyn-wind-after-reads-exception-011
+feature: special/compile/dyn-wind
+source: |-
+  (import sys)
+  
+  (def seen []
+    (repr (item (sys.exc_info) 1)))
+  
+  (def leaves [log fail]
+    (try
+      (dyn-wind
+        (before: (log.append (+ "before:" (seen))))
+        (body: (if fail (raise (ValueError "body")) "value"))
+        (after: (log.append (+ "after:" (seen)))))
+      ([e ValueError] (log.append (+ "caught:" (repr e)))))
+    (log.append (+ "done:" (seen)))
+    log)
+  
+  #[(leaves #[] True) (leaves #[] False)]
+verify:
+  eval: list:[["before:None","after:ValueError('body')","caught:ValueError('body')","done:None"],["before:None","after:None","done:None"]]
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-try.md
+  - guide/dynamic-extents.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - try
+  - cleanup
+  - catch
+  - error-handling
+  - pragma:reader/dot-attrs
+notes: "an after segment run because an exception is leaving the body runs as a handler of that exception, as a finally block does: sys.exc_info shows it there. The segment cannot keep it from leaving: the exception goes on to the outer handler. On a normal leave the after segment sees no exception, and once the handler is done no exception is handled. requires reader/dot-attrs (baseline on) for sys.exc_info and log.append"
+---
+id: special-yield-from-close-delegate-first-001
+feature: special/compile/yield-from
+source: |-
+  (def inner [log]
+    (try
+      (begin (yield 1) (yield 2))
+      (finally: (log.append "inner finally"))))
+  
+  (def outer [log]
+    (try
+      (yield-from (inner log))
+      (finally: (log.append "outer finally"))))
+  
+  (def closed [log]
+    (var it (outer log))
+    (log.append (next it))
+    (it.aclose)
+    (log.append (next it "done"))
+    log)
+  
+  (closed #[])
+verify:
+  eval: list:[1,"inner finally","outer finally","done"]
+references:
+  - reference/specials/compile-yield-from.md
+  - reference/specials/compile-yield.md
+  - guide/dynamic-extents.md
+stability: evolving
+tags:
+  - special
+  - yield-from
+  - yield
+  - generator
+  - try
+  - suspend
+  - cleanup
+  - pragma:reader/dot-attrs
+notes: "closing a generator suspended in a yield-from closes the delegate first: GeneratorExit is raised at the delegate's yield and its finally runs, then the delegating generator's own finally runs. The closed generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append and it.aclose"
