@@ -29,9 +29,12 @@
    releases the delegate and threads to the next instruction. A
    GeneratorExit thrown at a waiting drive closes the delegate, with
    the close awaited where the delegate has one that awaits, under a
-   closing kind, and is then raised at the delegating frame. The
-   kind's clear closes the delegate on a teardown with no delivery
-   coming, and no kind clones.
+   closing kind, and is then raised at the delegating frame. That is
+   every close of the delegating generator: an explicit one, and one
+   with no caller, whose chain cannot suspend. The kind's clear closes
+   the delegate when the frame is freed with no delivery coming, which
+   is a chain freed at a boundary, with no evaluator to do the close
+   as its own work. No kind clones.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -177,15 +180,26 @@ static int yield_from_normalize(
 /**
    Close a delegate of the given KOS_YF_* kind the delegation is
    leaving while it may still be active, where nothing can await: a
-   teardown with no delivery coming, or a GeneratorExit raised at the
-   frame while the delegate is mid-step. A sync iterator or generator
-   closes through its close method, a provider through its suite. A
-   python async delegate is only released: aclose would make a
-   coroutine nothing awaits, and the delegate finalizes itself (a
-   python async generator's finalizer hook runs aclose on the event
-   loop). A close of the delegating generator while it waits at a
-   drive does not come here: the throw kind closes the delegate, and
-   awaits the close.
+   frame freed with no delivery coming, or a GeneratorExit delivered
+   to the frame as a failure. A sync iterator or generator closes
+   through its close method, a provider through its suite. A python
+   async delegate is only released: aclose would make a coroutine
+   nothing awaits, and the delegate finalizes itself (a python async
+   generator's finalizer hook runs aclose on the event loop).
+
+   A close of the delegating generator does not come here, with a
+   caller or without one: the throw kind closes the delegate, a
+   provider by a flattened throw and a python delegate by an awaited
+   aclose. Nor does a failing dyn-wind or dyn-with action at the
+   generator's yield, which the throw kind takes too. A provider at
+   rest that is closed here runs its cleanup in a drive of its own, so
+   what comes here is kept to a chain freed at a boundary and a
+   GeneratorExit delivered as a failure. Delivered to a frame waiting
+   on the provider's installed step, it finds a provider its own
+   unwind has finished. Delivered to a frame waiting at a drive, it
+   finds one at rest: that takes a yield refused after the element was
+   produced, or a continuation escaping from a winding action, and no
+   Koskari source is known to reach it.
 */
 static void yield_from_close_delegate(PyObject *delegate, int kind) {
 
@@ -207,10 +221,11 @@ static void yield_from_close_delegate(PyObject *delegate, int kind) {
 
 
 /* The clears' shared body: a teardown with no delivery coming (the
-   frame freed, cached or reused with the delegation in flight, a raise
-   walk unwinding past it) closes the delegate per its kind and
-   releases it. The pending exception, when the teardown runs under
-   one, is kept across the close. */
+   frame freed, cached or reused with the delegation in flight) closes
+   the delegate per its kind and releases it. A raise walk does not
+   come here: it offers the failure to the frame's resume, which takes
+   the delegate with the delivery. The pending exception, when the
+   teardown runs under one, is kept across the close. */
 static inline void yield_from_state_close(void *state, int kind) {
 
   PyObject *delegate = (PyObject *) state;
