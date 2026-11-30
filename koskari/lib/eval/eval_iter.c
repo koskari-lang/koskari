@@ -104,6 +104,35 @@ void kos_iter_close(PyObject *iter) {
 
 
 /**
+   Replace the refusal of a suspension, set and uncaught out of a close
+   with no caller, by the error that close owes: the body met its
+   GeneratorExit by trying to suspend. The refusal becomes the error's
+   context.
+*/
+static void close_drive_ignored_exit(void) {
+
+  PyObject *rtyp, *rval, *rtb;
+  PyObject *typ, *val, *tb;
+
+  PyErr_Fetch(&rtyp, &rval, &rtb);
+  PyErr_NormalizeException(&rtyp, &rval, &rtb);
+  if (rval && rtb)
+    PyException_SetTraceback(rval, rtb);
+
+  PyErr_SetString(PyExc_RuntimeError, "async generator ignored GeneratorExit");
+  PyErr_Fetch(&typ, &val, &tb);
+  PyErr_NormalizeException(&typ, &val, &tb);
+  if (val && rval)
+    PyException_SetContext(val, rval);  /* steals rval */
+  else
+    Py_XDECREF(rval);
+  Py_XDECREF(rtyp);
+  Py_XDECREF(rtb);
+  PyErr_Restore(typ, val, tb);
+}
+
+
+/**
    Close the chain on ctx with GeneratorExit for a close with no caller
    to raise into, holding the error the close owes for the caller to
    report or raise once the chain is freed (see eval.h)
@@ -145,6 +174,19 @@ int kos_close_drive(
     return 1;
   }
 
+  /* A close with no caller cannot suspend, and says so as every such
+     boundary does: each frame on the chain is marked, as the unwind
+     surfaces them in turn, and a generator installed under the close
+     inherits the mark. An await is then refused where it is made and
+     the refusal unwinds, so the cleanup outside it runs. */
+  {
+    KosDynNode *node;
+
+    for (node = KosContext_DYN_TOP(ctx); node; node = KosDynNode_PARENT(node))
+      if (KosDynNode_IS_FRAME(node))
+        KosDynFrame_FLAGS((KosDynFrame *) node) |= KOS_FRAME_DEMAND;
+  }
+
   res = koskari_eval(ctx, NULL, NULL, PyExc_GeneratorExit, exc);
   Py_DECREF(exc);
   Py_XDECREF(res.val);
@@ -153,9 +195,8 @@ int kos_close_drive(
     case KOS_RES_RETURN:
       break;
 
-    case KOS_RES_AWAIT:
     case KOS_RES_YIELD:
-      /* a close with no caller cannot suspend: cannot honor */
+      /* a yield under the close: cannot honor */
       PyErr_SetString(
           PyExc_RuntimeError, "async generator ignored GeneratorExit");
       left = 1;
@@ -163,11 +204,14 @@ int kos_close_drive(
 
     default:
       /* GeneratorExit or StopIteration coming back is the close
-         completing; anything else is what the cleanup raised */
+         completing; a refused suspension nothing caught is the close
+         ignored; anything else is what the cleanup raised */
       if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
           || PyErr_ExceptionMatches(PyExc_StopIteration)
           || PyErr_ExceptionMatches(PyExc_StopAsyncIteration))
         PyErr_Clear();
+      else if (kos_demand_sync_violation_set())
+        close_drive_ignored_exit();
       break;
   }
 

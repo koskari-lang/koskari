@@ -10,6 +10,16 @@ rule should be" here and answers the open questions. The text was not
 revised to match what was built: where the two differ, the code
 governs.
 
+A close with no caller (a generator dropped with no loop hook, a
+stepper abandoned mid-await, a transform's finalizer) takes the same
+one delivery, the throw kind. It is a boundary that cannot suspend and
+says so the way demand does: every frame on its chain carries the
+demand mark, an await made under it is refused by the await event
+where it is made, and the refusal unwinds through the raise ingress,
+so the cleanup outside the await runs. A refusal nothing catches is
+held by the close as the ignored-GeneratorExit RuntimeError, the
+refusal as its context (2026-11-29).
+
 A throw into a generator suspended in `yield-from` is thrown into the
 delegate: the frame's resume kind names a throw kind, the ingress sets
 it on the frame with the exception as its delivery, and the throw kind

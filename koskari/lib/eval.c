@@ -406,9 +406,11 @@ static KosEvalMode revive_yield(
   /* A frame waiting on a resume (a yield-from delegation in flight)
      took no placeholder at install and takes its delivery through the
      pending slot. A throw, an instance from every entry, goes to the
-     resume the same way, which throws it into the delegate; any other
-     frame, and GeneratorExit at a delegation, gets it raised at the
-     yield (KosContext_ThrowAtYield). */
+     resume the same way when its kind takes one: the throw kind
+     throws it into the delegate, and closes the delegate with a
+     GeneratorExit, from a close with a caller and from one with none
+     alike. Any other frame gets it raised at the yield
+     (KosContext_ThrowAtYield). */
   if (KosContext_FRAME(ctx)
       && KosDynFrame_RESUME_KIND(KosContext_FRAME(ctx))) {
     if (throw_exc != NULL) {

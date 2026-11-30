@@ -93,6 +93,11 @@ void kos_demand_refuse_suspended(PyObject *await_iter, const char *msg) {
 }
 
 
+int kos_demand_sync_violation_set(void) {
+  return PyErr_Occurred() && PyErr_ExceptionMatches(KoskariSyncViolation);
+}
+
+
 static int register_koskari_sync_exception(PyObject *mod,
     const char *full_name,
     const char *attr_name,

@@ -119,6 +119,16 @@ void kos_demand_set_sync_violation(const char *msg);
 void kos_demand_refuse_suspended(PyObject *await_iter, const char *msg);
 
 
+/**
+   Whether the exception set is a KoskariSyncViolation, the refusal of
+   a suspension. A boundary that cannot suspend reads its drive's
+   failure with this.
+
+   :return: 1 when one is set, 0 for any other exception or none
+*/
+int kos_demand_sync_violation_set(void);
+
+
 #endif /* KOSKARI_DEMAND_H */
 
 

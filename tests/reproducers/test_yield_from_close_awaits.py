@@ -21,7 +21,9 @@ finally runs. The delegate's close runs in the evaluator that is
 closing the delegating generator: a cleanup that awaits completes, and
 what a cleanup raises is raised from the close in place of being
 reported as unraisable. A delegating generator dropped with nothing to
-close it closes its delegate without awaiting
+close it closes its delegate without awaiting: a delegate cleanup that
+awaits is refused at the await, the delegating generator's own finally
+still runs, and the close is reported as an ignored GeneratorExit
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -165,6 +167,20 @@ class TestYieldFromCloseWithNoLoop(unittest.TestCase):
     A delegating generator dropped with no loop running
     """
 
+    def capture(self):
+        """
+        Install a recording unraisable hook after clearing garbage that
+        has nothing to do with the test
+        """
+
+        gc.collect()
+        seen = []
+        prior = sys.unraisablehook
+        sys.unraisablehook = lambda u: seen.append(
+            (type(u.exc_value), str(u.exc_value)))
+        self.addCleanup(setattr, sys, "unraisablehook", prior)
+        return seen
+
     def test_dropped_delegating_generator_closes_its_delegate(self):
         m = asyncio.run(load("yf_close_no_loop"))
         col = []
@@ -173,6 +189,33 @@ class TestYieldFromCloseWithNoLoop(unittest.TestCase):
         del g
         gc.collect()
         self.assertEqual(col, ["inner finally", "outer finally"])
+
+    def test_koskari_delegate_cleanup_that_awaits_is_refused(self):
+        m = asyncio.run(load("yf_close_no_loop_koskari_waits"))
+        col = []
+        delegate = m["inner_waits"](col)
+        g = iter(m["outer"](delegate, col))
+        self.assertEqual(next(g), 1)
+        seen = self.capture()
+        del g
+        gc.collect()
+        self.assertEqual(col, ["outer finally"])
+        self.assertEqual(
+            seen, [(RuntimeError, "async generator ignored GeneratorExit")])
+        with self.assertRaises(StopIteration):
+            next(iter(delegate))
+
+    def test_python_delegate_cleanup_that_awaits_is_refused(self):
+        m = asyncio.run(load("yf_close_no_loop_python_waits"))
+        col = []
+        g = iter(m["outer"](py_waits(col), col))
+        self.assertEqual(next(g), 1)
+        seen = self.capture()
+        del g
+        gc.collect()
+        self.assertEqual(col, ["outer finally"])
+        self.assertEqual(
+            seen, [(RuntimeError, "async generator ignored GeneratorExit")])
 
 
 # The end.

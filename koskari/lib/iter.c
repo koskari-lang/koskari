@@ -67,8 +67,10 @@ static void asyncgen_free_chain_on(KosContext *ctx) {
    Assumes a started span resting in the state and ctx's chain empty.
 
    This is the demand-path close: the GeneratorExit drive runs
-   synchronously to completion, and a suspend attempt during close takes
-   the fallback (cannot honor). What the close owes, an ignored
+   synchronously to completion. An await during the close is refused
+   where it is made and the refusal unwinds, so the chain still winds
+   down; a yield during the close takes the fallback (cannot honor).
+   What the close owes, an ignored
    GeneratorExit or an error the cleanup raised, is reported as
    unraisable once the chain and span are freed, as CPython's finalizer
    reports it (kos_close_drive, kos_close_report). All koskari
