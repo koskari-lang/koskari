@@ -11,8 +11,8 @@
 | `(yield K: V ...)` | yields a `values` object over the keyword pairs |
 
 **Use-case:** Yield from a generator (or coroutine). Suspends the current
-frame and returns the value to the driver; resumption is via `send(value)` or
-`throw()`. `yield` is variadic. With no argument it yields `None`; with one it
+frame and returns the value to the consumer; the consumer's next step
+resumes it. `yield` is variadic. With no argument it yields `None`; with one it
 yields that value; with two or more positional arguments it yields a `tuple`;
 and with keyword arguments it yields a multi-value `values` object.
 
@@ -40,6 +40,12 @@ The value goes to the generator's consumer: a `for-each`, a `next`, a
 delegating `yield-from`, or a Python consumer. When the generator is
 resumed, the `yield` form evaluates to the value sent in, or `None` when
 none is sent; an exception thrown in is raised at the `yield`.
+
+A function with a `yield` in its body makes an async generator. Koskari
+code steps one with `next` or `for-each`, sends a value in with
+`(it.asend VALUE)`, throws with `(it.athrow EXC)`, and closes it with
+`(it.aclose)`; each is awaited in place. The generator has no `send`,
+`throw` or `close` method, and calling one raises `AttributeError`.
 
 The body of a [`reset`](compile-reset.md) and the handler of a
 [`shift`](compile-shift.md) or an [`abort`](compile-abort.md) each run in

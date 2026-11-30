@@ -2808,3 +2808,32 @@ tags:
   - error-handling
   - pragma:reader/dot-attrs
 notes: "the after segment that the first yield runs raises. The value 1 never reaches the consumer: the exception is raised at the yield, the finally inside the dyn-wind runs, and the after segment does not run a second time for that exit. The first step raises the exception to the consumer and the generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append"
+---
+id: special-yield-asend-value-001
+feature: special/compile/yield
+source: |-
+  (def echo [log]
+    (log.append (yield 1))
+    (log.append (yield 2))
+    (yield 3))
+  
+  (def stepped [log]
+    (var it (echo log))
+    (log.append (next it))
+    (log.append (it.asend "a"))
+    (log.append (next it))
+    log)
+  
+  (stepped #[])
+verify:
+  eval: list:[1, "a", 2, null, 3]
+references:
+  - reference/specials/compile-yield.md
+stability: evolving
+tags:
+  - special
+  - yield
+  - generator
+  - suspend
+  - pragma:reader/dot-attrs
+notes: "a yield form evaluates to the value sent in by the step that resumes it: asend gives it \"a\", and a plain next gives it None. Each step returns the next value yielded. A Koskari generator is an async generator, so Koskari code sends with asend, awaited in place; it has no send method. requires reader/dot-attrs (baseline on) for log.append and it.asend"
