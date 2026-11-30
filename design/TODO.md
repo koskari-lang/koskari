@@ -377,6 +377,15 @@ open. Run the four skipped `map` throw cells of the close matrix
 against that rule, fix what is red, and document it.
 Ref: [map-and-filter.md](../docs/reference/runtime/map-and-filter.md); `tests/reproducers/test_close_matrix.py` (`skip_reason`).
 
+### Unraisable reports in CPython 3.14's form (investigate)
+
+From 3.14 CPython's generator finalizer reports a failed close with a
+message naming the generator ("Exception ignored while closing
+generator ...") and no `object`. Koskari's own reports pass the object
+and no message on every version. Match the 3.14 form behind the
+version gate and split the tests that read a report's `object`.
+Ref: `kos_close_report` (`koskari/lib/eval/eval_iter.c`); `tests/lib/test_kosmap.py` (`test_suspending_cleanup_is_reported`).
+
 ### Flattening generator methods and the native iterator (investigate)
 
 `(next it)` runs a generator on the caller's own evaluator, but a

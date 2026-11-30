@@ -289,7 +289,13 @@ class TestKosMapSourceCleanupNoLoop(unittest.TestCase):
         self.assertEqual(
             str(report.exc_value),
             "async generator ignored GeneratorExit")
-        self.assertEqual(report.object.__name__, "src")
+        if sys.version_info >= (3, 14):
+            # the finalizer names the generator in its message and
+            # passes no object
+            self.assertIsNone(report.object)
+            self.assertIn("src", report.err_msg)
+        else:
+            self.assertEqual(report.object.__name__, "src")
 
     def test_close_runs_async_source_finally_at_once(self):
         log = []
