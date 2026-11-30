@@ -294,3 +294,27 @@ tags:
   - surprising
   - pitfall
 notes: "runs without error and does nothing: events stays empty. corrective: (dyn-wind (setup) (work) (teardown))"
+---
+id: special-dyn-wind-segment-yield-invalid-003
+feature: special/compile/dyn-wind
+source: |-
+  (list ((lambda []
+    (dyn-wind
+      (before: (yield 0))
+      (body: (yield 1))
+      (after: None)))))
+verify:
+  read: "(list ((lambda [] (dyn-wind (before: (yield 0)) (body: (yield 1)) (after: None)))))"
+  error: "SpecialError: dyn-wind before cannot yield"
+references:
+  - reference/specials/compile-dyn-wind.md
+  - reference/specials/compile-yield.md
+stability: experimental
+tags:
+  - special
+  - dyn-wind
+  - yield
+  - generator
+  - invalid
+  - pitfall
+notes: "compile error: each segment runs in a frame of its own, not in the generator the dyn-wind is in. A yield in the after segment is refused the same way, as SpecialError: dyn-wind after cannot yield. A function defined inside a segment may yield. corrective: (list ((lambda [] (dyn-wind (before: None) (body: (yield 0) (yield 1)) (after: None)))))"
