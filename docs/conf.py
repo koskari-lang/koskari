@@ -68,6 +68,7 @@ extensions = [
     'sphinx.ext.intersphinx',
     'sphinx.ext.napoleon',
     'sphinx_design',
+    'sphinx_sitemap',
     'sphinxcontrib.mermaid',
 ]
 
@@ -96,8 +97,21 @@ html_favicon = '../koskari/assets/koskari-icon.svg'
 html_logo = '../koskari/assets/koskari-lockup-64.png'
 
 # The docs are published at the root of docs.koskari.org. This drives
-# canonical URLs.
+# canonical URLs and the sitemap.
 html_baseurl = 'https://docs.koskari.org/'
+
+# Files copied to the root of the site as they are.
+html_extra_path = ['robots.txt']
+
+# The site has no language or version prefix, so a sitemap URL is the
+# base URL and the page's own path. The generated index and search
+# pages are left out.
+sitemap_url_scheme = '{link}'
+sitemap_excludes = [
+    'genindex/',
+    'py-modindex/',
+    'search/',
+]
 
 source_suffix = {
     '.rst': 'restructuredtext',
