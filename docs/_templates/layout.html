@@ -11,10 +11,15 @@
 {
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
+  "@id": "https://koskari.org/#koskari",
   "name": "Koskari",
   "description": "A Lisp dialect for Python",
-  "url": "https://koskari.org",
+  "url": "https://koskari.org/",
   "codeRepository": "https://github.com/koskari-lang/koskari",
+  "programmingLanguage": [
+    {"@type": "ComputerLanguage", "name": "C"},
+    {"@type": "ComputerLanguage", "name": "Python"}
+  ],
   "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
   "author": {"@type": "Person", "name": "Christopher O'Brien"},
   "sameAs": [
@@ -22,11 +27,13 @@
     "https://pypi.org/project/koskari/"
   ],
   "subjectOf": [
-    {"@type": "WebSite", "name": "Koskari documentation",
-     "url": "https://docs.koskari.org/"},
-    {"@type": "WebSite", "name": "Koskari Corpus MCP",
-     "url": "https://corpus.koskari.org/"},
-    {"@type": "Dataset", "name": "Koskari language corpus",
+    {"@type": "WebSite", "@id": "https://docs.koskari.org/",
+     "name": "Koskari documentation", "url": "https://docs.koskari.org/"},
+    {"@type": "WebSite", "@id": "https://corpus.koskari.org/",
+     "name": "Koskari Corpus MCP", "url": "https://corpus.koskari.org/"},
+    {"@type": "Dataset",
+     "@id": "https://huggingface.co/datasets/koskari/koskari",
+     "name": "Koskari language corpus",
      "url": "https://huggingface.co/datasets/koskari/koskari"}
   ]
 }
