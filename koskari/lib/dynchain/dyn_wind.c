@@ -166,12 +166,27 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    The leave call: the after segment, when the wind has one. The body
    result is not delivered here; the unlink does that after the node
    is gone.
+
+   An exception in flight is stored on the node before the segment is
+   run, so the segment runs with none pending, as a with's __exit__
+   call stores it: the unlink raises it again once the segment is
+   done, or chains it under whatever the segment, or the attempt to
+   run it, raised. A wind with no after segment runs nothing, and the
+   exception stays pending.
 */
 static KosOpResult kos_dyn_wind_call_leave(KosContext *ctx, KosDynWind *node) {
 
   if (! KosDynWind_AFTER(node)) {
     KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
     return EVAL_NORMAL();
+  }
+
+  if (PyErr_Occurred()) {
+    PyObject *typ = NULL, *val = NULL, *tb = NULL;
+
+    PyErr_Fetch(&typ, &val, &tb);
+    if (kos_dyn_ob_store_exception((KosDynNode *) node, typ, val, tb) < 0)
+      return EVAL_RAISE();
   }
 
   KosDynWind_PHASE(node) = KOS_EXTENT_LEAVING;

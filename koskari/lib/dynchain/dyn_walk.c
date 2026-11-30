@@ -580,10 +580,6 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
 
   #endif
 
-  PyObject *saved_exc_typ = NULL;
-  PyObject *saved_exc_val = NULL;
-  PyObject *saved_exc_tb = NULL;
-
   while (KosContext_FRAME(ctx) && KosContext_DYN_TOP(ctx) != NULL) {
 
     /* The live frame's resume is first at every level, the frame the
@@ -772,7 +768,6 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
          here: a pop that completes unlinks and frees it. */
       int top_may_swallow = (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_CATCH));
       KosOp *catch_resume_pc = kos_dynnode_catch_resume_pc(top);
-      int top_is_wind = (top && KosDynNode_IS_WIND(top));
       int top_is_barrier =
           (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_BARRIER));
       /* A goal waits on this node for a thunk that sat above it: the
@@ -780,49 +775,15 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
          is told. Its id is read now, as the unlink frees the node. */
       uint32_t waited_id = (KosDynNode_FLAGS(top) & KOS_DYNF_GOAL_WAIT)
           ? kos_dynnode_id(top) : 0;
-      /* A wind about to fire its after-thunk runs it clean: the
-         exception in flight is held here and stored on the node once
-         the thunk has started. A wind (or with) whose thunk is dead is
-         aborted by the unlink and never fires, so the exception stays
-         pending for the unlink to chain what the node was holding. A
-         with fires __exit__ with the exception as its argument and
-         stores it itself. */
-      int needs_preserve =
-          (top_is_wind && ! kos_dyn_extent_in_flight(top));
-      if (needs_preserve && PyErr_Occurred())
-        PyErr_Fetch(&saved_exc_typ, &saved_exc_val, &saved_exc_tb);
-
-      /* A barrier is crossed here in one unlink: a raise walks through
-         a prompt, which runs no leave and holds no obligation. */
+      /* A leave that runs code takes the exception in flight onto its
+         node first and the unlink raises it again or chains it; one
+         whose call is dead is aborted by the unlink, with the
+         exception still pending for the unlink to chain what the node
+         was holding. A barrier is crossed here in one unlink: a raise
+         walks through a prompt, which runs no leave and holds no
+         obligation. */
       KosOpResult pop_res =
           kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, top_is_barrier);
-      if (saved_exc_typ != NULL) {
-        if (top_is_wind
-            && (pop_res.kind == KOS_RES_REPROLOGUE
-                || pop_res.kind == KOS_RES_AWAIT)) {
-          /* After-thunk started: store the exception on the wind so the
-             thunk runs with no pending error; the unlink re-raises it
-             once the thunk completes. */
-          if (kos_dyn_ob_store_exception(top, saved_exc_typ, saved_exc_val,
-                                        saved_exc_tb) < 0) {
-            Py_XDECREF(pop_res.val);
-            return EVAL_FATAL();
-          }
-        } else if (PyErr_Occurred()) {
-          /* The pop ran user teardown and it raised; the new exception
-             supersedes the one in flight, which chains in as __context__
-             (never clobbered). */
-          PyObject *ntyp = NULL, *nval = NULL, *ntb = NULL;
-          PyErr_Fetch(&ntyp, &nval, &ntb);
-          kos_exc_supersede_chain(&ntyp, &nval, &ntb,
-                                  saved_exc_typ, saved_exc_val,
-                                  saved_exc_tb);
-          PyErr_Restore(ntyp, nval, ntb);
-        } else {
-          PyErr_Restore(saved_exc_typ, saved_exc_val, saved_exc_tb);
-        }
-        saved_exc_typ = saved_exc_val = saved_exc_tb = NULL;
-      }
       /* unlinked: dyn_top moved off the node, and no leave of its own
          started a call above it */
       if (waited_id && KosContext_DYN_TOP(ctx) != top
