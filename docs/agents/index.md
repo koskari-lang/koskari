@@ -33,9 +33,14 @@ from Python or Scheme priors.
 - Python and Scheme reflexes that misbehave in Koskari, as reflex /
   result / fix tables: the native `map`, `filter`, and `partial`, when
   `demand` wrapping applies, `koskari.itertools` rather than
-  `itertools`, pair chains, special forms in head position, and which
-  exception class to catch:
+  `itertools`, pair chains, special forms in head position, which
+  exception class to catch, and `with` versus `dyn-with` around a
+  `yield`:
   [Python reflexes versus Koskari behaviour](native-builtins.md)
+- What a `yield`, a throw, a close or a continuation transfer runs
+  in the `dyn-wind`, `dyn-with`, `with`, `try` and `parameterize`
+  forms around it:
+  [Dynamic extents](../guide/dynamic-extents.md)
 - Exception names at the read, compile, and run phases:
   [Error guide](../reference/error-codes.md)
 

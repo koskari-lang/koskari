@@ -176,6 +176,14 @@ differ from calling the same name as a value.
 | awaiting one `defer` twice | the second await raises `RuntimeError`: a defer is single-shot | `(create-task (defer ...))` for a handle awaited more than once |
 | `(await (create-task ...))` on the demand path | with no running loop `create-task` itself raises `RuntimeError` before anything suspends; inside a running loop the await raises `KoskariSyncViolation`, since the demand path cannot suspend | await it from async-hosted code |
 
+## Extents in generators
+
+| Reflex | Fact | Write |
+|---|---|---|
+| `dyn-with` around a `yield`, read as Python's `with` | a `yield` calls the manager's `__exit__` before the consumer has the value, and the next step calls `__enter__` again; a plain `with` stays entered across every `yield` | `with` to hold the manager while the consumer runs; `dyn-with` to give the resource back at each `yield` |
+
+Reference: [Dynamic extents](../guide/dynamic-extents.md).
+
 Reference: [Functions](../reference/runtime/functions.md),
 [Types and type predicates](../reference/runtime/types-and-predicates.md),
 [Operators](../reference/runtime/operators.md),
