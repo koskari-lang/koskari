@@ -146,6 +146,16 @@ with `(var [a b] x)` or `(define-values [a b] x)`. Idiomatic Koskari
 binds functions with `def` and values with `var`; see
 [compile/define](../reference/specials/compile-define.md).
 
+**`dyn-wind` takes bodies, not thunks.** Scheme's `dynamic-wind` is
+called with three procedures; `(dyn-wind BEFORE BODY AFTER)` is a
+special form over three expressions. A `lambda` or a function name in
+a segment's place is evaluated and never called: no error is raised
+and nothing runs on entry or exit. Write the work itself,
+`(dyn-wind (setup) (work) (teardown))`, or the keyword form
+`(dyn-wind (before: ...) (body: ...) (after: ...))` for segments of
+more than one expression; see
+[compile/dyn-wind](../reference/specials/compile-dyn-wind.md).
+
 **Brackets are not vectors.** `[ ]` and `( )` read identically and
 compare equal; `[ ]` is a readability convention, covered in
 [Brackets and the call convention](../guide/brackets-and-call-convention.md).
