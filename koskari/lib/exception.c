@@ -28,6 +28,9 @@
 #include "lib.h"
 
 
+/* Derived from CPython 3.12 Objects/genobject.c _gen_throw (PSF
+   License): its typ and val normalisation and messages, with the
+   traceback dropped and the pair returned instead of raised. */
 int KosExc_NormalizeThrow(
     PyObject *typ,
     PyObject *val,

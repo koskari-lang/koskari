@@ -64,7 +64,10 @@ static inline PyObject *PyFrame_GetGlobals(PyFrameObject *frame) {
    CPython's eval breaker on 3.10: an aggregate int on the interpreter's
    ceval state, with the GIL drop request beside it. Replicated under
    our own name (no internal header, no unexported symbol); compat.h
-   builds the probes on these.
+   builds the probes on these. Derived from CPython 3.10
+   Include/internal/pycore_interp.h, struct _pending_calls, struct
+   _ceval_state and struct _is (PSF License). Koskari keeps only the
+   prefix through ceval.pending.async_exc.
 */
 
 
@@ -111,8 +114,9 @@ typedef struct {
 
 
 /* Count one level on tstate: 0 on success, -1 with an error set. The
-   count and its test are _Py_EnterRecursiveCall's; a count past the
-   limit is taken back and Py_EnterRecursiveCall repeats it, raising:
+   count and its test are _Py_EnterRecursiveCall's (PSF License); a
+   count past the limit is taken back and Py_EnterRecursiveCall repeats
+   it, raising:
    https://github.com/python/cpython/blob/v3.10.0/Include/internal/pycore_ceval.h */
 static inline int kos_recursion_enter(
     PyThreadState *tstate,
@@ -128,7 +132,7 @@ static inline int kos_recursion_enter(
 
 
 /* Take back one level counted by kos_recursion_enter, as
-   _Py_LeaveRecursiveCall does:
+   _Py_LeaveRecursiveCall (PSF License) does:
    https://github.com/python/cpython/blob/v3.10.0/Include/internal/pycore_ceval.h */
 static inline void kos_recursion_leave(PyThreadState *tstate) {
   tstate->recursion_depth--;
@@ -142,7 +146,10 @@ static inline void kos_recursion_leave(PyThreadState *tstate) {
    list. The same read as CPython's _PyObject_GC_IS_TRACKED, whose inline
    is not in any public header on this version; the head has been two
    link words ahead of the object since 3.8. Precondition: op's type is a
-   GC type, as every caller here guarantees by construction. */
+   GC type, as every caller here guarantees by construction. This
+   section is derived from CPython 3.10 Include/internal/pycore_gc.h,
+   _PyObject_GC_IS_TRACKED and _PyGC_PREV_MASK_FINALIZED (PSF License);
+   Koskari reads the PyGC_Head words by offset. */
 static inline int kos_gc_is_tracked(PyObject *op) {
   return ((const uintptr_t *) op)[-2] != 0;
 }

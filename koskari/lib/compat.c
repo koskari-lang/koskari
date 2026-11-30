@@ -469,7 +469,10 @@ PyObject *kos_await_first_step(PyObject *o, PyObject **iter, PyObject **yielded)
    Replace _PyErr_FormatFromCause (moved to Python's internal-only header
    in 3.13+).  Fetches the current exception, formats a new one, chains
    the old exception as __cause__ and __context__, and restores the new
-   one as current.  Used via macro in compat_313/314.h.
+   one as current.  Used via macro in compat_313/314.h.  Derived from
+   CPython 3.13 Python/errors.c _PyErr_FormatFromCause and
+   _PyErr_FormatVFromCause (PSF License), on public API and without the
+   asserts.
 */
 PyObject *koskari_Err_FormatFromCause(PyObject *exception,
                                        const char *format, ...) {

@@ -601,7 +601,8 @@ static int demand_wrap_namespace(PyObject *ns_dict) {
    for the bases as written, as CPython's __build_class__ does before
    it calculates the metaclass (Generic[T], NamedTuple, TypedDict).
    Returns a new reference to bases itself when nothing changed, so the
-   caller can tell whether to record __orig_bases__.
+   caller can tell whether to record __orig_bases__. Derived from
+   CPython 3.12 Python/bltinmodule.c update_bases (PSF License).
 */
 static PyObject *resolve_mro_entries(PyObject *bases) {
 
@@ -686,7 +687,9 @@ static PyObject *resolve_mro_entries(PyObject *bases) {
    from the explicit metaclass (or type), then take the most derived of
    it and every base's metaclass. An explicit non-type callable is used
    as given. Returns a new reference, or NULL with PyErr set on a
-   metaclass conflict.
+   metaclass conflict. The loop is derived from CPython 3.12
+   Objects/typeobject.c _PyType_CalculateMetaclass (PSF License);
+   Koskari skips bases that are not types and starts from type.
 */
 static PyObject *resolve_metaclass(
     PyObject *bases,

@@ -506,7 +506,7 @@ KOS_LONG_FAST_OBJECT_FORM(power)
    cores. The arithmetic is what floatobject.c computes: add, subtract,
    multiply, and true division are the IEEE operation (a zero divisor
    declines, so the generic path raises), remainder and floor division
-   are ports of float_rem and float_divmod, so their signs and their
+   are derived from float_rem and _float_div_mod, so their signs and their
    handling of infinities and NaN match. Power has no float fast path:
    its special cases (a negative base with a fractional exponent gives
    a complex, a zero base with a negative exponent raises) stay with
@@ -570,7 +570,9 @@ KOS_OP_INLINE int kos_d_true_divide(double a, double b, double *res) {
 
 
 /* Python's float remainder: the sign of the divisor, a zero result
-   carrying the divisor's sign. */
+   carrying the divisor's sign. Derived from CPython 3.14
+   Objects/floatobject.c float_rem (PSF License); a zero divisor
+   declines so the generic path raises. */
 KOS_OP_INLINE int kos_d_modulo(double a, double b, double *res) {
   double mod;
 
@@ -588,10 +590,12 @@ KOS_OP_INLINE int kos_d_modulo(double a, double b, double *res) {
 }
 
 
-/* Python's float floor division, the floordiv half of float_divmod:
+/* Python's float floor division, the floordiv half of _float_div_mod:
    the quotient of the divisor-signed remainder, floored, nudged up
    where the division rounded it down past a half, and a zero result
-   carrying the quotient's sign. */
+   carrying the quotient's sign. Derived from CPython 3.14
+   Objects/floatobject.c _float_div_mod (PSF License), keeping only the
+   quotient. */
 KOS_OP_INLINE int kos_d_floor_divide(double a, double b, double *res) {
   double mod, div, floordiv;
 

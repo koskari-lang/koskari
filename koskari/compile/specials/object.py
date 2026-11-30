@@ -76,8 +76,11 @@ _STR_PATTERNS = [
 ]
 
 
-# caps on a folded constant, after CPython's AST optimizer: a result
-# past these is left to the runtime operator rather than pooled
+# Derived from CPython 3.13 Python/ast_opt.c, MAX_INT_SIZE,
+# MAX_COLLECTION_SIZE, MAX_STR_SIZE and safe_multiply (PSF License).
+# A folded result past these caps is left to the runtime operator;
+# Koskari also caps every fold's result, has no nested-item guard, and
+# folds no power or shift, so it needs no guard for them.
 FOLD_MAX_INT_BITS = 128
 FOLD_MAX_STR_SIZE = 4096
 FOLD_MAX_SEQ_SIZE = 256

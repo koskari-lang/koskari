@@ -125,7 +125,9 @@ static KosOpResult kospartial_kos_vinstall(
 /**
    KosPartial(func, *args, **keywords). func must be callable. A KosPartial
    func is flattened: its bound args/keywords are folded in and its own func is
-   used, so the result never nests.
+   used, so the result never nests. Derived from CPython 3.13
+   Modules/_functoolsmodule.c partial_new (PSF License); Koskari flattens
+   a nested KosPartial even when it has a __dict__.
 */
 static PyObject *kospartial_new(
     PyTypeObject *type,
@@ -203,6 +205,8 @@ static PyObject *kospartial_new(
 /* === repr === */
 
 
+/* The recursion guard and the fields held at entry follow CPython's
+   partial_repr. */
 static PyObject *kospartial_repr(PyObject *self) {
 
   KosPartialObject *p = (KosPartialObject *) self;
@@ -392,6 +396,8 @@ done:
 /* === pickle === */
 
 
+/* Derived from CPython 3.13 Modules/_functoolsmodule.c partial_reduce
+   (PSF License). */
 static PyObject *kospartial_reduce(PyObject *self, PyObject *unused) {
 
   KosPartialObject *p = (KosPartialObject *) self;
@@ -404,6 +410,8 @@ static PyObject *kospartial_reduce(PyObject *self, PyObject *unused) {
 }
 
 
+/* Derived from CPython 3.13 Modules/_functoolsmodule.c partial_setstate
+   (PSF License). Koskari always copies args and keywords. */
 static PyObject *kospartial_setstate(PyObject *self, PyObject *state) {
 
   KosPartialObject *p = (KosPartialObject *) self;
@@ -497,6 +505,8 @@ static void kospartial_dealloc(PyObject *self) {
 /* === KosPartial type === */
 
 
+/* Docstrings from CPython 3.13 Modules/_functoolsmodule.c
+   partial_memberlist (PSF License). */
 static PyMemberDef kospartial_members[] = {
   {"func", T_OBJECT, offsetof(KosPartialObject, func), READONLY,
    "function object to use in future partial calls"},

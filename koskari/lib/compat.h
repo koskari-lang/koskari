@@ -299,6 +299,9 @@ static inline PyObject *kos_raise_stop_iteration(PyObject *value) {
    through 3.14; the free-threaded mutex only appears under Py_GIL_DISABLED.
    3.9 / 3.10 predate the managed dict (split dicts, opaque keys) and stay on
    the generic path. See eval/eval_cache.c (KOS_FIELD_INSTANCE_VALUE).
+   Derived from CPython 3.13 Include/internal/pycore_dict.h, struct
+   _dictkeysobject, PyDictUnicodeEntry and _DK_ENTRIES (PSF License).
+   Koskari keeps the prefix through dk_indices.
 */
 
 

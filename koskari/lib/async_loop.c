@@ -97,6 +97,12 @@ static int kos_loop_run_until_complete(PyObject *loop, PyObject *awaitable) {
 }
 
 
+/* The shutdown helpers below, through kos_asyncio_shutdown_loop, are
+   derived from CPython 3.10 Lib/asyncio/runners.py run and
+   _cancel_all_tasks (PSF License), written in C. Koskari gathers a
+   fresh all_tasks list where asyncio reuses the cancelled set, and
+   raises the first shutdown failure where asyncio raises the last with
+   the earlier ones chained as its context. */
 static int kos_asyncio_cancel_all_tasks(PyObject *loop) {
 
   PyObject *all_tasks = KOS_ASYNCIO_ALL_TASKS(loop);

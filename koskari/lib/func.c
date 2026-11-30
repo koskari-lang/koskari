@@ -1021,6 +1021,8 @@ static Py_hash_t boundmethod_hash(PyObject *self) {
    Every entry is borrowed, as in CPython's own bound method: the
    caller holds the arguments and this bound method, which holds func
    and self, for the duration of the call.
+
+   The approach follows CPython's method_vectorcall.
 */
 static PyObject *boundmethod_vectorcall(
     PyObject *self,

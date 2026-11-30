@@ -49,6 +49,9 @@ PyObject *koskari_Err_FormatFromCause(PyObject *exception,
    shared name -> index scan and the field-cache logic live in compat.h and
    eval/eval_cache.c; here we only expose the two hooks the resolver calls.
    Replicated under our own name (no internal header, no unexported symbol).
+   Derived from CPython 3.13 Include/internal/pycore_dict.h struct
+   _dictvalues and Include/internal/pycore_object.h _PyObject_InlineValues
+   (PSF License).
 */
 
 
@@ -127,7 +130,10 @@ static inline PyObject *kos_managed_dict_peek(PyObject *obj) {
    CPython's eval breaker on 3.13: a bit set on the thread state
    (pycore_ceval.h names the bits). Replicated under our own name (no
    internal header, no unexported symbol); compat.h builds the probes
-   on these.
+   on these. Derived from CPython 3.13 Include/cpython/pystate.h struct
+   _ts and Include/internal/pycore_ceval.h _PY_GIL_DROP_REQUEST_BIT
+   through _PY_GC_SCHEDULED_BIT (PSF License). Koskari keeps only the
+   prefix through eval_breaker.
 */
 
 
@@ -159,9 +165,9 @@ typedef struct {
 
 
 /* Count one level on tstate: 0 on success, -1 with an error set. The
-   count and its test are _Py_MakeRecCheck's, which on this version
-   trips below zero; a count past the limit is taken back and
-   Py_EnterRecursiveCall repeats it, raising:
+   count and its test are _Py_MakeRecCheck's (PSF License), which on
+   this version trips below zero; a count past the limit is taken back
+   and Py_EnterRecursiveCall repeats it, raising:
    https://github.com/python/cpython/blob/v3.13.0/Include/internal/pycore_ceval.h */
 static inline int kos_recursion_enter(
     PyThreadState *tstate,
@@ -176,7 +182,7 @@ static inline int kos_recursion_enter(
 
 
 /* Take back one level counted by kos_recursion_enter, as
-   _Py_LeaveRecursiveCallTstate does:
+   _Py_LeaveRecursiveCallTstate (PSF License) does:
    https://github.com/python/cpython/blob/v3.13.0/Include/internal/pycore_ceval.h */
 static inline void kos_recursion_leave(PyThreadState *tstate) {
   tstate->c_recursion_remaining++;
@@ -192,7 +198,11 @@ static inline void kos_recursion_leave(PyThreadState *tstate) {
    CPython's _PyObject_GC_IS_TRACKED, whose inline is internal on this
    version; the head has been two link words ahead of the object since
    3.8. Precondition: op's type is a GC type, as every caller here
-   guarantees by construction. */
+   guarantees by construction. This section is derived from CPython
+   3.13 Include/internal/pycore_gc.h, _PyObject_GC_IS_TRACKED,
+   _PyGC_CLEAR_FINALIZED, _PyGC_PREV_MASK_FINALIZED and the
+   _PyGC_BITS_TRACKED and _PyGC_BITS_FINALIZED bits (PSF License);
+   in the default build Koskari reads the PyGC_Head words by offset. */
 static inline int kos_gc_is_tracked(PyObject *op) {
 #ifdef Py_GIL_DISABLED
   return (op->ob_gc_bits & 1u) != 0;   /* _PyGC_BITS_TRACKED */

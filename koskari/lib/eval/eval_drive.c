@@ -93,7 +93,9 @@ int kos_eval_nesting_error(void) {
 
 /* Exactly need items from an iterable into a new tuple. One pull past
    need refuses an over-long iterable at its extra item instead of
-   draining it. */
+   draining it. Derived from CPython 3.14 Python/ceval.c unpack_iterable
+   (PSF License), the path with no starred target; the items go into a
+   tuple, and KosContext_PopUnpackSequence below raises its messages. */
 static PyObject *unpack_exact_pull(PyObject *raw, Py_ssize_t need) {
 
   PyObject *it = PyObject_GetIter(raw);

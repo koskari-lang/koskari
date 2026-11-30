@@ -549,6 +549,9 @@ static int traceback_ends_with_frame(PyObject *tb, KosDynFrame *frame) {
 
    Called with the triple fetched and no error set; a failure to build
    the entry leaves the triple as it was.
+
+   The technique is the one Cython's __Pyx_AddTraceback uses for its
+   own frames; the code is Koskari's.
 */
 static void trace_frame(
     KosDynFrame *frame,
@@ -1888,11 +1891,10 @@ KOS_PRESERVE_NONE KosOpResult kos_yield_deliver(
 }
 
 
-/* The poll itself: what Python's own loop does at a cooperation point,
-   in the order it does it. Another thread waiting on the GIL has
-   already outlasted the interpreter's switch interval, so yield it
-   now; then take any pending signal and pending call.
-   Py_MakePendingCalls is the public entry that runs the interpreter's
+/* The poll itself: what Python's own loop does at a cooperation point.
+   Another thread waiting on the GIL has already outlasted the
+   interpreter's switch interval, so yield it now; then take any
+   pending signal and pending call. Py_MakePendingCalls is the public entry that runs the interpreter's
    own signal handling, which is what clears the breaker's signal
    input: PyErr_CheckSignals alone would leave it up and every later
    cooperation point polling. A signal it raises is left set for the
