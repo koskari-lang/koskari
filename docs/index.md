@@ -72,3 +72,14 @@ project/provenance
 project/release-and-versioning
 changelog
 ```
+
+```{toctree}
+:maxdepth: 1
+:caption: Links
+
+Koskari home <https://koskari.org>
+Source on GitHub <https://github.com/koskari-lang/koskari>
+Package on PyPI <https://pypi.org/project/koskari/>
+Corpus MCP server <https://corpus.koskari.org/>
+Dataset on Hugging Face <https://huggingface.co/datasets/koskari/koskari>
+```

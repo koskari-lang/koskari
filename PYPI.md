@@ -49,8 +49,12 @@ through 3.14 and ships wheels for Linux and macOS, plus an
 
 ## Links
 
+- Home: <https://koskari.org>
 - Documentation: <https://docs.koskari.org/>
 - Quickstart: <https://docs.koskari.org/quickstart.html>
 - Changelog: <https://docs.koskari.org/changelog.html>
 - Source: <https://github.com/koskari-lang/koskari>
+- Package: <https://pypi.org/project/koskari/>
+- Corpus MCP server: <https://corpus.koskari.org/>
+- Dataset: <https://huggingface.co/datasets/koskari/koskari>
 - License: GNU General Public License v3 or later

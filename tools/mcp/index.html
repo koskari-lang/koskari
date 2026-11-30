@@ -16,6 +16,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Koskari Corpus MCP</title>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Koskari",
+  "description": "A Lisp dialect for Python",
+  "url": "https://koskari.org",
+  "codeRepository": "https://github.com/koskari-lang/koskari",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
+  "author": {"@type": "Person", "name": "Christopher O'Brien"},
+  "sameAs": [
+    "https://github.com/koskari-lang/koskari",
+    "https://pypi.org/project/koskari/"
+  ],
+  "subjectOf": [
+    {"@type": "WebSite", "name": "Koskari documentation",
+     "url": "https://docs.koskari.org/"},
+    {"@type": "WebSite", "name": "Koskari Corpus MCP",
+     "url": "https://corpus.koskari.org/"},
+    {"@type": "Dataset", "name": "Koskari language corpus",
+     "url": "https://huggingface.co/datasets/koskari/koskari"}
+  ]
+}
+</script>
 <style>
   :root {
     --bg: #12141a;
@@ -381,6 +405,11 @@
 <footer>
   Served by <code>mcp_server.ki</code>, a simple MCP server written in Koskari.
   <a href="https://github.com/koskari-lang/koskari">github.com/koskari-lang/koskari</a>
+  <br>
+  <a href="https://koskari.org">koskari.org</a>
+  <a href="https://docs.koskari.org/">docs.koskari.org</a>
+  <a href="https://pypi.org/project/koskari/">PyPI</a>
+  <a href="https://huggingface.co/datasets/koskari/koskari">Hugging Face dataset</a>
 </footer>
 
 <script>

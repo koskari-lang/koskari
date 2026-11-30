@@ -22,7 +22,11 @@ Verified Koskari language examples exported from the Koskari conformance
 corpus. Each row traces to a corpus record with machine-checked expectations
 at one or more language phases (read, expand, eval, error, invalid).
 
-Source repository: [github.com/koskari-lang/koskari](https://github.com/koskari-lang/koskari)
+- Home: <https://koskari.org>
+- Documentation: <https://docs.koskari.org/>
+- Source: <https://github.com/koskari-lang/koskari>
+- Package: <https://pypi.org/project/koskari/>
+- Corpus MCP server: <https://corpus.koskari.org/>
 
 ## Configurations
 

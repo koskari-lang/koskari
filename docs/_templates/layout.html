@@ -1,0 +1,35 @@
+{#
+  Adds the project's structured data to every page: one description of
+  Koskari naming its other sites, so the sites read as one project.
+#}
+{% extends "!layout.html" %}
+
+{% block extrahead %}
+{{ super() }}
+{% raw %}
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "Koskari",
+  "description": "A Lisp dialect for Python",
+  "url": "https://koskari.org",
+  "codeRepository": "https://github.com/koskari-lang/koskari",
+  "license": "https://spdx.org/licenses/GPL-3.0-or-later.html",
+  "author": {"@type": "Person", "name": "Christopher O'Brien"},
+  "sameAs": [
+    "https://github.com/koskari-lang/koskari",
+    "https://pypi.org/project/koskari/"
+  ],
+  "subjectOf": [
+    {"@type": "WebSite", "name": "Koskari documentation",
+     "url": "https://docs.koskari.org/"},
+    {"@type": "WebSite", "name": "Koskari Corpus MCP",
+     "url": "https://corpus.koskari.org/"},
+    {"@type": "Dataset", "name": "Koskari language corpus",
+     "url": "https://huggingface.co/datasets/koskari/koskari"}
+  ]
+}
+</script>
+{% endraw %}
+{% endblock %}

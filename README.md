@@ -75,6 +75,16 @@ optional extras: `lsp`, `pygments`, `sphinx`.
 See the [quickstart](docs/quickstart.md) for the full first-session walkthrough.
 
 
+## Links
+
+- Home: <https://koskari.org>
+- Documentation: <https://docs.koskari.org/>
+- Source: <https://github.com/koskari-lang/koskari>
+- Package: <https://pypi.org/project/koskari/>
+- Corpus MCP server: <https://corpus.koskari.org/>
+- Dataset: <https://huggingface.co/datasets/koskari/koskari>
+
+
 ## Documentation
 
 User documentation is published at [docs.koskari.org](https://docs.koskari.org/)

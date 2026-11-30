@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use Koskari, please cite it using these metadata."
+type: software
+title: Koskari
+abstract: "Koskari is a Lisp dialect for Python."
+authors:
+  - family-names: "O'Brien"
+    given-names: Christopher
+    email: obriencj@gmail.com
+license: GPL-3.0-or-later
+url: "https://koskari.org"
+repository-code: "https://github.com/koskari-lang/koskari"
+repository-artifact: "https://pypi.org/project/koskari/"
+identifiers:
+  - type: url
+    value: "https://docs.koskari.org/"
+    description: "Documentation"
+  - type: url
+    value: "https://corpus.koskari.org/"
+    description: "Corpus MCP server"
+  - type: url
+    value: "https://huggingface.co/datasets/koskari/koskari"
+    description: "Corpus dataset"
+keywords:
+  - lisp
+  - python
+  - programming language
+  - bytecode interpreter
+  - continuations
+  - macros
