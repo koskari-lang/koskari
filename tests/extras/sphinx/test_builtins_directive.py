@@ -44,7 +44,7 @@ pytestmark = pytest.mark.phase_extras
 def _make_syntax():
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/pick-test', patterns=pat, unpack='match')
+    @special('pick-test', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Pick test

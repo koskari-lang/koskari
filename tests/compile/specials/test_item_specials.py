@@ -355,7 +355,7 @@ class TestItemKeyCompiledOnce(SpecialsTestCase):
         counts = []
         patterns = [MATCH(CALLEDBY("called_by"))]
 
-        @special("compile/count-key", patterns=patterns, unpack="kwargs")
+        @special("count-key", patterns=patterns, unpack="kwargs")
         def special_count_key(compiler, called_by):
             # a computed key: neither a lone constant nor a lone name,
             # so the store takes its stack path

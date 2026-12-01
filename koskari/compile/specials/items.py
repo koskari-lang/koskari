@@ -39,7 +39,7 @@ _SET_ITEM_PATTERNS = [
 
 
 @builtin("compile/item")
-@special("compile/item", patterns=_ITEM_PATTERNS, unpack="kwargs")
+@special("item", patterns=_ITEM_PATTERNS, unpack="kwargs")
 def special_item(compiler, called_by, obj, key):
     """
     Compile (compile/item OBJ KEY). Load item at KEY from OBJ
@@ -50,7 +50,7 @@ def special_item(compiler, called_by, obj, key):
 
 
 @builtin("compile/del-item")
-@special("compile/del-item", patterns=_ITEM_PATTERNS, unpack="kwargs")
+@special("del-item", patterns=_ITEM_PATTERNS, unpack="kwargs")
 def special_del_item(compiler, called_by, obj, key):
     """
     Compile (compile/del-item OBJ KEY). Delete item at KEY from OBJ
@@ -63,7 +63,7 @@ def special_del_item(compiler, called_by, obj, key):
 
 
 @builtin("compile/take-item")
-@special("compile/take-item", patterns=_ITEM_PATTERNS, unpack="kwargs")
+@special("take-item", patterns=_ITEM_PATTERNS, unpack="kwargs")
 def special_take_item(compiler, called_by, obj, key):
     """
     Compile (compile/take-item OBJ KEY). Get item at KEY from OBJ, delete it,
@@ -75,7 +75,7 @@ def special_take_item(compiler, called_by, obj, key):
 
 
 @builtin("compile/set-item")
-@special("compile/set-item", patterns=_SET_ITEM_PATTERNS, unpack="kwargs")
+@special("set-item", patterns=_SET_ITEM_PATTERNS, unpack="kwargs")
 def special_set_item(compiler, called_by, obj, key, val):
     """
     Compile (compile/set-item OBJ KEY VAL). Store VAL at item KEY in OBJ

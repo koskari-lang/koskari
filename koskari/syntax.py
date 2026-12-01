@@ -69,7 +69,8 @@ class Syntax(Compiled):
     outside the ordered ``transforms``. That arm expands the syntax name
     when it appears as a lone atom rather than at the head of a call form
 
-    :param name: primary compile-time symbol for this form
+    :param name: the form's head as source writes it, without the
+        compile/ prefix it is bound under
     :param transforms: ordered transforms tried on each expansion
     :param bare: lone-atom arm, or None
     """
@@ -104,8 +105,7 @@ class Syntax(Compiled):
 
 
     def __repr__(self):
-        name = str(self.name).removeprefix('compile/')
-        return f"<koskari syntax {name}>"
+        return f"<koskari syntax {self.name}>"
 
 
     @property
@@ -668,7 +668,8 @@ def special(form_symbol, *, patterns, unpack=None):
     wrapping the decorated function. ``unpack`` selects one of three fixed
     invoke shapes at decoration time (no per-call unpack dispatch)
 
-    :param form_symbol: primary compile-time head symbol for this form
+    :param form_symbol: the form's head as source writes it, without
+        the compile/ prefix it is bound under
     :param patterns: one ``matcher.Pattern`` or an iterable (try-order)
     :param unpack: only for this decorator: ``None`` (receive
         ``compiler, source_obj``), ``match`` (receive

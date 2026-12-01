@@ -387,7 +387,7 @@ _FORMAT_PATTERNS = [
 
 
 @builtin("compile/format")
-@special("compile/format", patterns=_FORMAT_PATTERNS, unpack="match")
+@special("format", patterns=_FORMAT_PATTERNS, unpack="match")
 def special_format(compiler, caps):
     """
     Compile (compile/format OBJ [RULES]). Rules may be dynamic, constant str,
@@ -489,7 +489,7 @@ def emit_chain_compare(compiler, caps, sel):
 
 
 @builtin("compile/==", "compile/equal?")
-@special("compile/==", patterns=_COMPARE_PATTERNS, unpack="match")
+@special("==", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_eq(compiler, caps):
     """
     Compile (compile/== A B). Test equality via __eq__
@@ -499,7 +499,7 @@ def special_eq(compiler, caps):
 
 
 @builtin("compile/!=", "compile/not-equal?")
-@special("compile/!=", patterns=_COMPARE_PATTERNS, unpack="match")
+@special("!=", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_ne(compiler, caps):
     """
     Compile (compile/!= A B). Test inequality via __ne__
@@ -509,7 +509,7 @@ def special_ne(compiler, caps):
 
 
 @builtin("compile/<", "compile/lt?")
-@special("compile/<", patterns=_COMPARE_PATTERNS, unpack="match")
+@special("<", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_lt(compiler, caps):
     """
     Compile (compile/< A B). Test less-than via __lt__
@@ -519,7 +519,7 @@ def special_lt(compiler, caps):
 
 
 @builtin("compile/<=", "compile/le?")
-@special("compile/<=", patterns=_COMPARE_PATTERNS, unpack="match")
+@special("<=", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_le(compiler, caps):
     """
     Compile (compile/<= A B). Test less-than-or-equal via __le__
@@ -529,7 +529,7 @@ def special_le(compiler, caps):
 
 
 @builtin("compile/>", "compile/gt?")
-@special("compile/>", patterns=_COMPARE_PATTERNS, unpack="match")
+@special(">", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_gt(compiler, caps):
     """
     Compile (compile/> A B). Test greater-than via __gt__
@@ -539,7 +539,7 @@ def special_gt(compiler, caps):
 
 
 @builtin("compile/>=", "compile/ge?")
-@special("compile/>=", patterns=_COMPARE_PATTERNS, unpack="match")
+@special(">=", patterns=_COMPARE_PATTERNS, unpack="match")
 def special_ge(compiler, caps):
     """
     Compile (compile/>= A B). Test greater-than-or-equal via __ge__
@@ -553,7 +553,7 @@ def special_ge(compiler, caps):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/in", "compile/in?")
-@special("compile/in", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("in", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_in(compiler, called_by, a, b):
     """
     Compile (compile/in ITEM COLLECTION). Membership test via __contains__
@@ -565,7 +565,7 @@ def special_in(compiler, called_by, a, b):
 
 
 @builtin("compile/not-in", "compile/not-in?")
-@special("compile/not-in", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("not-in", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_not_in(compiler, called_by, a, b):
     """
     Compile (compile/not-in ITEM COLLECTION). Negated membership test
@@ -577,7 +577,7 @@ def special_not_in(compiler, called_by, a, b):
 
 
 @builtin("compile/is", "compile/is?")
-@special("compile/is", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("is", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_is(compiler, called_by, a, b):
     """
     Compile (compile/is A B). Identity test
@@ -589,7 +589,7 @@ def special_is(compiler, called_by, a, b):
 
 
 @builtin("compile/is-not", "compile/is-not?")
-@special("compile/is-not", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("is-not", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_is_not(compiler, called_by, a, b):
     """
     Compile (compile/is-not A B). Negated identity test
@@ -647,7 +647,7 @@ def _tuple_literal_elements(expr):
 
 
 @builtin("compile/instance?")
-@special("compile/instance?", patterns=_TYPE_CHECK_PATTERNS,
+@special("instance?", patterns=_TYPE_CHECK_PATTERNS,
          unpack="kwargs")
 def special_isinstance(compiler, called_by, subject, types):
     """
@@ -660,7 +660,7 @@ def special_isinstance(compiler, called_by, subject, types):
 
 
 @builtin("compile/subclass?")
-@special("compile/subclass?", patterns=_TYPE_CHECK_PATTERNS,
+@special("subclass?", patterns=_TYPE_CHECK_PATTERNS,
          unpack="kwargs")
 def special_issubclass(compiler, called_by, subject, types):
     """
@@ -677,7 +677,7 @@ def special_issubclass(compiler, called_by, subject, types):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/+")
-@special("compile/+", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("+", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_add(compiler, called_by, args):
     """
     Compile (compile/+ A B ...). Variadic addition via __add__
@@ -689,7 +689,7 @@ def special_add(compiler, called_by, args):
 
 
 @builtin("compile/-")
-@special("compile/-", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("-", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_subtract(compiler, called_by, args):
     """
     Compile (compile/- A B ...). Variadic subtraction via __sub__
@@ -701,7 +701,7 @@ def special_subtract(compiler, called_by, args):
 
 
 @builtin("compile/*")
-@special("compile/*", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("*", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_multiply(compiler, called_by, args):
     """
     Compile (compile/* A B ...). Variadic multiplication via __mul__
@@ -713,7 +713,7 @@ def special_multiply(compiler, called_by, args):
 
 
 @builtin("compile/**")
-@special("compile/**", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("**", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_power(compiler, called_by, args):
     """
     Compile (compile/** BASE EXP [MOD]). Exponentiation via __pow__
@@ -725,7 +725,7 @@ def special_power(compiler, called_by, args):
 
 
 @builtin("compile/&")
-@special("compile/&", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("&", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_bit_and(compiler, called_by, args):
     """
     Compile (compile/& A B ...). Variadic bitwise AND via __and__
@@ -737,7 +737,7 @@ def special_bit_and(compiler, called_by, args):
 
 
 @builtin("compile/|")
-@special("compile/|", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("|", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_bit_or(compiler, called_by, args):
     """
     Compile (compile/| A B ...). Variadic bitwise OR via __or__
@@ -749,7 +749,7 @@ def special_bit_or(compiler, called_by, args):
 
 
 @builtin("compile/^")
-@special("compile/^", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("^", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_bit_xor(compiler, called_by, args):
     """
     Compile (compile/^ A B ...). Variadic bitwise XOR via __xor__
@@ -761,7 +761,7 @@ def special_bit_xor(compiler, called_by, args):
 
 
 @builtin("compile///")
-@special("compile///", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("//", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_floor_divide(compiler, called_by, args):
     """
     Compile (compile/// A B ...). Variadic floor division via __floordiv__
@@ -773,7 +773,7 @@ def special_floor_divide(compiler, called_by, args):
 
 
 @builtin("compile/@")
-@special("compile/@", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("@", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_matrix_multiply(compiler, called_by, args):
     """
     Compile (compile/@ A B ...). Variadic matrix multiplication via __matmul__
@@ -785,7 +785,7 @@ def special_matrix_multiply(compiler, called_by, args):
 
 
 @builtin("compile//")
-@special("compile//", patterns=_REDUCE_PATTERNS, unpack="kwargs")
+@special("/", patterns=_REDUCE_PATTERNS, unpack="kwargs")
 def special_true_divide(compiler, called_by, args):
     """
     Compile (compile// A B ...). True division via __truediv__
@@ -801,7 +801,7 @@ def special_true_divide(compiler, called_by, args):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/%")
-@special("compile/%", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("%", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_modulo(compiler, called_by, a, b):
     """
     Compile (compile/% A B). Modulo via __mod__
@@ -812,7 +812,7 @@ def special_modulo(compiler, called_by, a, b):
 
 
 @builtin("compile/<<")
-@special("compile/<<", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("<<", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_bit_left(compiler, called_by, a, b):
     """
     Compile (compile/<< A B). Left bit-shift via __lshift__
@@ -823,7 +823,7 @@ def special_bit_left(compiler, called_by, a, b):
 
 
 @builtin("compile/>>")
-@special("compile/>>", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special(">>", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_bit_right(compiler, called_by, a, b):
     """
     Compile (compile/>> A B). Right bit-shift via __rshift__
@@ -834,7 +834,7 @@ def special_bit_right(compiler, called_by, a, b):
 
 
 @builtin("compile/divmod")
-@special("compile/divmod", patterns=_BINARY_PATTERNS, unpack="kwargs")
+@special("divmod", patterns=_BINARY_PATTERNS, unpack="kwargs")
 def special_divmod(compiler, called_by, a, b):
     """
     Compile (compile/divmod A B). Combined quotient and remainder
@@ -849,7 +849,7 @@ def special_divmod(compiler, called_by, a, b):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/not")
-@special("compile/not", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("not", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_not(compiler, called_by, obj):
     """
     Compile (compile/not OBJ). Boolean negation via __bool__ then invert
@@ -859,7 +859,7 @@ def special_not(compiler, called_by, obj):
 
 
 @builtin("compile/nil?")
-@special("compile/nil?", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("nil?", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_nilp(compiler, called_by, obj):
     """
     Compile (nil? OBJ). True if OBJ is an empty-list singleton, either
@@ -871,7 +871,7 @@ def special_nilp(compiler, called_by, obj):
 
 
 @builtin("compile/repr")
-@special("compile/repr", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("repr", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_repr(compiler, called_by, obj):
     """
     Compile (compile/repr OBJ). String representation via __repr__
@@ -881,7 +881,7 @@ def special_repr(compiler, called_by, obj):
 
 
 @builtin("compile/truth")
-@special("compile/truth", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("truth", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_truth(compiler, called_by, obj):
     """
     Compile (compile/truth OBJ). Boolean coercion via __bool__
@@ -891,7 +891,7 @@ def special_truth(compiler, called_by, obj):
 
 
 @builtin("compile/iter")
-@special("compile/iter", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("iter", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_iter(compiler, called_by, obj):
     """
     Compile (compile/iter OBJ). Iterator acquisition uniform over both
@@ -911,7 +911,7 @@ _NEXT_PATTERNS = [
 
 
 @builtin("compile/next")
-@special("compile/next", patterns=_NEXT_PATTERNS, unpack="match")
+@special("next", patterns=_NEXT_PATTERNS, unpack="match")
 def special_next(compiler, caps):
     """
     Compile (compile/next IT [DEFAULT]). One step of either iteration
@@ -936,7 +936,7 @@ def special_next(compiler, caps):
 
 
 @builtin("compile/~")
-@special("compile/~", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("~", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_bit_invert(compiler, called_by, obj):
     """
     Compile (compile/~ OBJ). Bitwise inversion via __invert__
@@ -946,7 +946,7 @@ def special_bit_invert(compiler, called_by, obj):
 
 
 @builtin("compile/#str")
-@special("compile/#str", patterns=_STR_PATTERNS, unpack="kwargs")
+@special("#str", patterns=_STR_PATTERNS, unpack="kwargs")
 def special_str(compiler, called_by, args):
     """
     Compile (compile/#str OBJ ...). String conversion via __str__, variadic
@@ -975,7 +975,7 @@ def special_str(compiler, called_by, args):
 
 
 @builtin("compile/len")
-@special("compile/len", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("len", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_len(compiler, called_by, obj):
     """
     Compile (compile/len OBJ). Length query via __len__
@@ -985,7 +985,7 @@ def special_len(compiler, called_by, obj):
 
 
 @builtin("compile/type")
-@special("compile/type", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("type", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_type(compiler, called_by, obj):
     """
     Compile (compile/type OBJ). Type introspection via type()
@@ -995,7 +995,7 @@ def special_type(compiler, called_by, obj):
 
 
 @builtin("compile/dir")
-@special("compile/dir", patterns=_UNARY_PATTERNS, unpack="kwargs")
+@special("dir", patterns=_UNARY_PATTERNS, unpack="kwargs")
 def special_dir(compiler, called_by, obj):
     """
     Compile (compile/dir OBJ). Attribute listing via __dir__
@@ -1011,7 +1011,7 @@ _VARS_PATTERNS = [
 
 
 @builtin("compile/vars")
-@special("compile/vars", patterns=_VARS_PATTERNS, unpack="kwargs")
+@special("vars", patterns=_VARS_PATTERNS, unpack="kwargs")
 def special_vars(compiler, called_by, obj=None):
     """
     Compile (compile/vars) or (compile/vars OBJ). With no operand,
@@ -1095,7 +1095,7 @@ def inplace_operand(op):
 
 
 @builtin("compile/inplace")
-@special("compile/inplace", patterns=_INPLACE_PATTERNS, unpack="kwargs")
+@special("inplace", patterns=_INPLACE_PATTERNS, unpack="kwargs")
 def special_inplace(compiler, called_by, op, var, value):
     """
     Compile (compile/inplace OP VAR VALUE). In-place update: VAR OP= VALUE.
@@ -1125,7 +1125,7 @@ def special_inplace(compiler, called_by, op, var, value):
 
 
 @builtin("compile/inplace-item")
-@special("compile/inplace-item", patterns=_INPLACE_ITEM_PATTERNS,
+@special("inplace-item", patterns=_INPLACE_ITEM_PATTERNS,
          unpack="kwargs")
 def special_inplace_item(compiler, called_by, op, obj, key, values):
     """
@@ -1171,7 +1171,7 @@ def special_inplace_item(compiler, called_by, op, obj, key, values):
 
 
 @builtin("compile/inplace-attr")
-@special("compile/inplace-attr", patterns=_INPLACE_ATTR_PATTERNS,
+@special("inplace-attr", patterns=_INPLACE_ATTR_PATTERNS,
          unpack="kwargs")
 def special_inplace_attr(compiler, called_by, op, obj, attr, values):
     """

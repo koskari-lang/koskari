@@ -40,7 +40,7 @@ pytestmark = pytest.mark.phase_extras
 def _make_syntax():
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/partition-test', patterns=pat, unpack='match')
+    @special('partition-test', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Partition test syntax
@@ -118,7 +118,7 @@ class TestBuiltinsPartition(unittest.TestCase):
         syn = _make_syntax()
         self.assertEqual(
             member_display_name('handler', syn),
-            'compile/partition-test')
+            'partition-test')
 
 
 # The end.

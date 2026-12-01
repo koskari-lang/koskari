@@ -92,7 +92,7 @@ def _finally_body(compiler, fragment, body):
 
 
 @builtin("compile/check-exception")
-@special("compile/check-exception", patterns=_CHECKS_PATTERNS,
+@special("check-exception", patterns=_CHECKS_PATTERNS,
          unpack="kwargs")
 def special_check_exception(compiler, called_by, checks):
     fragment = compiler.fragment(called_by.datum)
@@ -108,7 +108,7 @@ def special_check_exception(compiler, called_by, checks):
 
 
 @builtin("compile/clear-exception")
-@special("compile/clear-exception", patterns=_NOARG_PATTERNS,
+@special("clear-exception", patterns=_NOARG_PATTERNS,
          unpack="kwargs")
 def special_clear_exception(compiler, called_by):
     fragment = compiler.fragment(called_by.datum)
@@ -118,7 +118,7 @@ def special_clear_exception(compiler, called_by):
 
 
 @builtin("compile/load-exception")
-@special("compile/load-exception", patterns=_NOARG_PATTERNS,
+@special("load-exception", patterns=_NOARG_PATTERNS,
          unpack="kwargs")
 def special_load_exception(compiler, called_by):
     fragment = compiler.fragment(called_by.datum)
@@ -158,7 +158,7 @@ def _catch_rows(catches):
 
 
 @builtin("compile/try")
-@special("compile/try", patterns=_TRY_PATTERNS, unpack="kwargs")
+@special("try", patterns=_TRY_PATTERNS, unpack="kwargs")
 def special_try(
         compiler,
         called_by,
@@ -345,7 +345,7 @@ def _except(compiler, catches):
 
 
 @builtin("compile/raise")
-@special("compile/raise", patterns=_RAISE_PATTERNS, unpack="kwargs")
+@special("raise", patterns=_RAISE_PATTERNS, unpack="kwargs")
 def special_raise(compiler, called_by, expr=None):
     fragment = compiler.fragment(called_by.datum)
     if expr is None:

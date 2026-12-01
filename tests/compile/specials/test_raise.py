@@ -42,7 +42,7 @@ class TestRaiseSpecial(SpecialsTestCase):
         self.assertNotIsInstance(exc, UncaughtCompilerError)
         self.assertIn("no matching syntax rule", str(exc))
         self.assertIn(
-            "SyntaxMatchError: no matching syntax rule for compile/raise",
+            "SyntaxMatchError: no matching syntax rule for raise",
             exc.explain())
         self.assertEqual((exc.line, exc.column), (1, 0))
 

@@ -54,7 +54,7 @@ _MATCH_PATTERNS = [
 
 
 @builtin("compile/match")
-@special("compile/match", patterns=_MATCH_PATTERNS, unpack="match")
+@special("match", patterns=_MATCH_PATTERNS, unpack="match")
 def special_match(compiler, caps):
     """
     Compile (compile/match SUBJECT [[PATTERN] BODY...] ... [else: BODY...]).

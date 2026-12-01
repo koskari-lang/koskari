@@ -187,7 +187,7 @@ _CALL_PATTERNS = [
 
 
 @builtin("compile/call")
-@special("compile/call", patterns=_CALL_PATTERNS, unpack="match")
+@special("call", patterns=_CALL_PATTERNS, unpack="match")
 def special_call(
         compiler: Compiler,
         caps: dict) -> ByteCodeFragment:
@@ -259,7 +259,7 @@ _CALL_ATTR_PATTERNS = [
 
 
 @builtin("compile/call-attr")
-@special("compile/call-attr", patterns=_CALL_ATTR_PATTERNS, unpack="match")
+@special("call-attr", patterns=_CALL_ATTR_PATTERNS, unpack="match")
 def special_call_attr(
         compiler: Compiler,
         caps: dict) -> ByteCodeFragment:

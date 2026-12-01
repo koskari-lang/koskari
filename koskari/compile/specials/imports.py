@@ -295,7 +295,7 @@ def _parse_member(elem, source, what, position=None):
 
 
 @builtin("compile/import")
-@special("compile/import", patterns=_MODULE_PATTERNS, unpack="kwargs")
+@special("import", patterns=_MODULE_PATTERNS, unpack="kwargs")
 def special_import(compiler, called_by, module):
     """
     Compile (import MODULE) and (import [MODULE as: BIND]).
@@ -345,7 +345,7 @@ def special_import(compiler, called_by, module):
 
 
 @builtin("compile/import-from")
-@special("compile/import-from", patterns=_IMPORT_FROM_PATTERNS,
+@special("import-from", patterns=_IMPORT_FROM_PATTERNS,
          unpack="kwargs")
 def special_import_from(compiler, called_by, module, members):
     """
@@ -396,7 +396,7 @@ def special_import_from(compiler, called_by, module, members):
 
 
 @builtin("compile/import-all-from")
-@special("compile/import-all-from", patterns=_MODULE_PATTERNS,
+@special("import-all-from", patterns=_MODULE_PATTERNS,
          unpack="kwargs")
 def special_import_all_from(compiler, called_by, module):
     """
@@ -429,7 +429,7 @@ _USE_FACET_PREFIXES = ("compile/", "layout/")
 
 
 @builtin("compile/use")
-@special("compile/use", patterns=_USE_PATTERNS, unpack="match")
+@special("use", patterns=_USE_PATTERNS, unpack="match")
 def special_use(compiler, caps):
     """
     Compile (use MODULE) and (use MODULE STEM...), where each STEM is a

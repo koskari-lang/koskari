@@ -401,10 +401,10 @@ class TestSpecialDecorator(unittest.TestCase):
         p = parse_syntax_rules_pattern(
             build_proper(u, symbol("v")), frozenset({u}), None)
         with self.assertRaises(ValueError):
-            special(symbol("compile/bad-unpack"), patterns=p, unpack="what")
+            special(symbol("bad-unpack"), patterns=p, unpack="what")
 
         with self.assertRaises(ValueError):
-            special(symbol("compile/bad-unpack2"), patterns=p, unpack="what")(
+            special(symbol("bad-unpack2"), patterns=p, unpack="what")(
                 lambda c, s: nil)
 
 

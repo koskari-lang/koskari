@@ -48,7 +48,7 @@ _REFQ_PATTERNS = [
 
 
 @builtin("compile/deref")
-@special("compile/deref", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("deref", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_deref(compiler, called_by, arg):
     """
     Compile (compile/deref EXPR). Compile EXPR (produces ref on stack),
@@ -64,7 +64,7 @@ def special_deref(compiler, called_by, arg):
 
 
 @builtin("compile/ref-attr")
-@special("compile/ref-attr", patterns=_REF_ATTR_PATTERNS, unpack="kwargs")
+@special("ref-attr", patterns=_REF_ATTR_PATTERNS, unpack="kwargs")
 def special_ref_attr(compiler, called_by, obj, sym):
     """
     Compile (compile/ref-attr OBJ SYM). Produce a mutable reference to attribute SYM on OBJ
@@ -79,7 +79,7 @@ def special_ref_attr(compiler, called_by, obj, sym):
 
 
 @builtin("compile/ref-item")
-@special("compile/ref-item", patterns=_REF_ITEM_PATTERNS, unpack="kwargs")
+@special("ref-item", patterns=_REF_ITEM_PATTERNS, unpack="kwargs")
 def special_ref_item(compiler, called_by, obj, key):
     """
     Compile (compile/ref-item OBJ KEY). Produce a mutable reference to item at KEY in OBJ
@@ -90,7 +90,7 @@ def special_ref_item(compiler, called_by, obj, key):
 
 
 @builtin("compile/refq")
-@special("compile/refq", patterns=_REFQ_PATTERNS, unpack="kwargs")
+@special("refq", patterns=_REFQ_PATTERNS, unpack="kwargs")
 def special_refq(compiler, called_by, sym):
     """
     Compile (compile/refq SYM). Load the value of the binding named SYM
@@ -110,7 +110,7 @@ _BINDQ_PATTERNS = [
 
 
 @builtin("compile/bindq")
-@special("compile/bindq", patterns=_BINDQ_PATTERNS, unpack="match")
+@special("bindq", patterns=_BINDQ_PATTERNS, unpack="match")
 def special_bindq(compiler, caps):
     """
     Compile (compile/bindq SYM EXPR). Declare a new binding SYM and initialize

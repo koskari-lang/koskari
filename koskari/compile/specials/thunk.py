@@ -137,7 +137,7 @@ def _build_formals(pos_map, source):
 
 
 @builtin("compile/gensym-thunk")
-@special("compile/gensym-thunk", patterns=_GENSYM_THUNK_PATTERNS,
+@special("gensym-thunk", patterns=_GENSYM_THUNK_PATTERNS,
          unpack="kwargs")
 def special_gensym_thunk(
         compiler: Compiler,

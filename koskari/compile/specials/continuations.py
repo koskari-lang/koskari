@@ -68,7 +68,7 @@ _OPTIONAL_ONE_PATTERNS = [
 
 
 @builtin("compile/call/cc")
-@special("compile/call/cc", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("call/cc", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_call_cc(compiler, called_by, expr):
     """
     Compile (compile/call/cc FN). Captures continuation, invokes FN with the
@@ -89,7 +89,7 @@ def special_call_cc(compiler, called_by, expr):
 
 
 @builtin("compile/let/cc")
-@special("compile/let/cc", patterns=_K_BODY_PATTERNS, unpack="kwargs")
+@special("let/cc", patterns=_K_BODY_PATTERNS, unpack="kwargs")
 def special_let_cc(compiler, called_by, k, body):
     """
     Compile (compile/let/cc K BODY...). Pushes new namespace to hold K,
@@ -113,7 +113,7 @@ def special_let_cc(compiler, called_by, k, body):
 
 
 @builtin("compile/capture/cc")
-@special("compile/capture/cc", patterns=_K_BODY_PATTERNS, unpack="kwargs")
+@special("capture/cc", patterns=_K_BODY_PATTERNS, unpack="kwargs")
 def special_capture_cc(compiler, called_by, k, body):
     """
     Compile (compile/capture/cc K BODY...). Captures continuation, declare
@@ -142,7 +142,7 @@ def special_capture_cc(compiler, called_by, k, body):
 
 
 @builtin("compile/reset")
-@special("compile/reset", patterns=_BODY_PATTERNS, unpack="kwargs")
+@special("reset", patterns=_BODY_PATTERNS, unpack="kwargs")
 def special_reset(compiler, called_by, body):
     """
     Compile (compile/reset EXPR...). The body runs in a frame of its
@@ -244,7 +244,7 @@ def helper_reset_body(compiler, called_by, body, fragment, tag_count):
 
 
 @builtin("compile/shift")
-@special("compile/shift", patterns=_K_BODY_PATTERNS, unpack="kwargs")
+@special("shift", patterns=_K_BODY_PATTERNS, unpack="kwargs")
 def special_shift(compiler, called_by, k, body):
     """
     Compile (compile/shift K EXPR...). Captures the continuation up to
@@ -262,7 +262,7 @@ def special_shift(compiler, called_by, k, body):
 
 
 @builtin("compile/reset-at")
-@special("compile/reset-at", patterns=_TAG_BODY_PATTERNS, unpack="kwargs")
+@special("reset-at", patterns=_TAG_BODY_PATTERNS, unpack="kwargs")
 def special_reset_at(compiler, called_by, tag, body):
     """
     Compile (compile/reset-at TAG EXPR...). Evaluates TAG, then runs
@@ -281,7 +281,7 @@ def special_reset_at(compiler, called_by, tag, body):
 
 
 @builtin("compile/shift-at")
-@special("compile/shift-at", patterns=_TAG_K_BODY_PATTERNS, unpack="kwargs")
+@special("shift-at", patterns=_TAG_K_BODY_PATTERNS, unpack="kwargs")
 def special_shift_at(compiler, called_by, tag, k, body):
     """
     Compile (compile/shift-at TAG K EXPR...). Evaluates TAG, captures the
@@ -301,7 +301,7 @@ def special_shift_at(compiler, called_by, tag, k, body):
 
 
 @builtin("compile/abort")
-@special("compile/abort", patterns=_BODY_PATTERNS, unpack="kwargs")
+@special("abort", patterns=_BODY_PATTERNS, unpack="kwargs")
 def special_abort(compiler, called_by, body):
     """
     Compile (compile/abort EXPR...). Aborts to the nearest prompt of
@@ -318,7 +318,7 @@ def special_abort(compiler, called_by, body):
 
 
 @builtin("compile/abort-at")
-@special("compile/abort-at", patterns=_TAG_BODY_PATTERNS, unpack="kwargs")
+@special("abort-at", patterns=_TAG_BODY_PATTERNS, unpack="kwargs")
 def special_abort_at(compiler, called_by, tag, body):
     """
     Compile (compile/abort-at TAG EXPR...). Evaluates TAG, aborts to
@@ -373,7 +373,7 @@ def emit_values_form(compiler, source, opcode):
 
 
 @builtin("compile/return")
-@special("compile/return", patterns=_VALUES_PATTERNS)
+@special("return", patterns=_VALUES_PATTERNS)
 def special_return(compiler, source):
     """
     Returns from function.
@@ -388,7 +388,7 @@ def special_return(compiler, source):
 
 
 @builtin("compile/yield")
-@special("compile/yield", patterns=_VALUES_PATTERNS)
+@special("yield", patterns=_VALUES_PATTERNS)
 def special_yield(compiler, source):
     """
     Yields from function.
@@ -403,7 +403,7 @@ def special_yield(compiler, source):
 
 
 @builtin("compile/await")
-@special("compile/await", patterns=_OPTIONAL_ONE_PATTERNS, unpack="match")
+@special("await", patterns=_OPTIONAL_ONE_PATTERNS, unpack="match")
 def special_await(compiler, caps):
     """
     Compile (compile/await) or (compile/await EXPR). Zero-arg: bare AWAIT
@@ -423,7 +423,7 @@ def special_await(compiler, caps):
 
 
 @builtin("compile/yield-from")
-@special("compile/yield-from", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("yield-from", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_yield_from(compiler, called_by, expr):
     """
     Compile (compile/yield-from EXPR). Evaluates EXPR, then yields from TOS via

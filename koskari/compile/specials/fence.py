@@ -62,7 +62,7 @@ def _is_source(value):
 
 
 @builtin("compile/apply-fence")
-@special("compile/apply-fence", patterns=_APPLY_FENCE_PATTERNS,
+@special("apply-fence", patterns=_APPLY_FENCE_PATTERNS,
          unpack="match")
 def special_apply_fence(compiler, caps):
     """

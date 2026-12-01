@@ -95,7 +95,7 @@ def inserting(name, form):
     expansion places a value the reader never produces
     """
 
-    return special(symbol(f"compile/{name}"), patterns=MATCH(CALLEDBY()))(
+    return special(symbol(name), patterns=MATCH(CALLEDBY()))(
         lambda compiler, source: form)
 
 

@@ -47,7 +47,7 @@ pytestmark = pytest.mark.phase_extras
 def _make_syntax():
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/foo', patterns=pat, unpack='match')
+    @special('foo', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Doc for compile/foo
@@ -137,7 +137,7 @@ class TestAutodocDocumenters(unittest.TestCase):
         doc = KosSyntaxDocumenter(self._documenter_bridge(), 'handler')
         doc.object = syn
         doc.objpath = ['handler']
-        self.assertEqual(doc.format_name(), 'compile/foo')
+        self.assertEqual(doc.format_name(), 'foo')
 
 
     def test_layout_format_name_prefers_head(self):

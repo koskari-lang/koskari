@@ -62,7 +62,7 @@ def _make_foo_syntax():
 
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/foo', patterns=pat, unpack='match')
+    @special('foo', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Doc line for compile/foo

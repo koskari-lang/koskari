@@ -53,7 +53,7 @@ _EXPRS_PATTERNS = [
 
 
 @builtin("compile/cond")
-@special("compile/cond", patterns=_COND_PATTERNS, unpack="kwargs")
+@special("cond", patterns=_COND_PATTERNS, unpack="kwargs")
 def special_cond(compiler, called_by, clauses):
     """
     Compile (compile/cond (TEST BODY...) (TEST BODY...) ... (else: BODY...)).
@@ -103,7 +103,7 @@ def special_cond(compiler, called_by, clauses):
 
 
 @builtin("compile/switch")
-@special("compile/switch", patterns=_SWITCH_PATTERNS, unpack="kwargs")
+@special("switch", patterns=_SWITCH_PATTERNS, unpack="kwargs")
 def special_switch(compiler, called_by, value, clauses):
     """
     Compile (compile/switch VALUE (COMPARE BODY...) (COMPARE BODY...) ... (else: BODY...)).
@@ -206,7 +206,7 @@ def emit_shortcut(compiler, called_by, exprs, empty_value, jump_op):
 
 
 @builtin("compile/and")
-@special("compile/and", patterns=_EXPRS_PATTERNS, unpack="kwargs")
+@special("and", patterns=_EXPRS_PATTERNS, unpack="kwargs")
 def special_and(compiler, called_by, exprs):
     """
     Compile (compile/and EXPR ...). Short-circuit conjunction. Evaluates
@@ -220,7 +220,7 @@ def special_and(compiler, called_by, exprs):
 
 
 @builtin("compile/or")
-@special("compile/or", patterns=_EXPRS_PATTERNS, unpack="kwargs")
+@special("or", patterns=_EXPRS_PATTERNS, unpack="kwargs")
 def special_or(compiler, called_by, exprs):
     """
     Compile (compile/or EXPR ...). Short-circuit disjunction. Evaluates
