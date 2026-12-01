@@ -36,12 +36,14 @@ def layout_block(reader, source, peers):
     the default block layout handler. Folds each body entry and splices
     the forms onto the header.
 
-    eg.
-    foo x:
-      bar
+    Example::
 
-    becomes
-    (foo x bar)
+      foo x:
+        bar
+
+    becomes::
+
+      (foo x bar)
 
     A keyword names a call argument. A line that opens with one splices
     as the keyword followed by the fold of the rest of the line, and a
@@ -49,16 +51,18 @@ def layout_block(reader, source, peers):
     by the block's value: a begin over the body for a bare keyword header,
     and the lowering of the block the rest of the header heads otherwise.
 
-    eg.
-    foo x:
-      bar
-      file: stderr
-      sep: 1 2
-      end::
-        "eol"
+    Example::
 
-    becomes
-    (foo x bar file: stderr sep: (1 2) end: (begin "eol"))
+      foo x:
+        bar
+        file: stderr
+        sep: 1 2
+        end::
+          "eol"
+
+    becomes::
+
+      (foo x bar file: stderr sep: (1 2) end: (begin "eol"))
 
     Reached as the handler of a keyword-headed block itself, it returns
     the pair of the keyword and the value, which is what any other layout
@@ -143,12 +147,14 @@ def layout_global(reader, source, peers):
     class block would, and a word with no layout of its own, or a bare
     global header, reads through the default block layout
 
-    eg.
-    global class C:
-      x
+    Example::
 
-    becomes
-    (global class C () (begin x))
+      global class C:
+        x
+
+    becomes::
+
+      (global class C () (begin x))
     """
 
     from . import apply_layout
@@ -175,12 +181,14 @@ def layout_block_begin(reader, source, peers):
     """
     block layout handler that wraps the folded body in compile/begin
 
-    eg.
-    foo x:
-      bar
+    Example::
 
-    becomes
-    (foo x (compile/begin bar))
+      foo x:
+        bar
+
+    becomes::
+
+      (foo x (compile/begin bar))
     """
 
     header, body = source
@@ -205,14 +213,16 @@ def layout_inline_block(reader, source, peers):
     header opens with a keyword splices as the keyword and its value,
     as under layout/block.
 
-    eg.
-    X foo:
-      bar (baz)
-      qux
-      alpha: beta
+    Example::
 
-    becomes
-    (X foo bar (baz) qux alpha: beta)
+      X foo:
+        bar (baz)
+        qux
+        alpha: beta
+
+    becomes::
+
+      (X foo bar (baz) qux alpha: beta)
     """
 
     header, body = source
