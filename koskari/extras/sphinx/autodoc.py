@@ -47,6 +47,18 @@ def _binding_name(obj):
     return None
 
 
+def facet_binding(documenter):
+    """
+    The name a documented object is bound under, when it is being
+    documented as one facet of a name by bind_module_member
+
+    :param documenter: Documenter instance
+    :return: the binding name, or None for any other use
+    """
+
+    return getattr(documenter, 'kos_binding', None)
+
+
 class KosFunctionDocumenter(FunctionDocumenter):
     """
     Document koskari.lib.Function like a Python function
@@ -63,7 +75,7 @@ class KosFunctionDocumenter(FunctionDocumenter):
         return False
 
     def format_name(self):
-        kos_name = _binding_name(self.object)
+        kos_name = facet_binding(self) or _binding_name(self.object)
         if kos_name is not None:
             return kos_name
         return super().format_name()
@@ -90,8 +102,20 @@ class KosHeadingDocumenter(DataDocumenter):
         sourcename = self.get_sourcename()
         name = self.format_name()
         self.add_line('', sourcename)
-        self.add_line(name, sourcename)
-        self.add_line('~' * len(name), sourcename)
+
+        if facet_binding(self) is None:
+            self.add_line(name, sourcename)
+            self.add_line('~' * len(name), sourcename)
+            return
+
+        # one facet of a name that already has its heading: label the
+        # facet with its binding, and write the content flush beneath.
+        # The empty comment ends the rubric, so a docstring that opens
+        # indented is not read as the rubric's own content
+        self.add_line(f'.. rubric:: ``{name}``', sourcename)
+        self.add_line('', sourcename)
+        self.add_line('..', sourcename)
+        self.content_indent = ''
 
 
 class KosSyntaxDocumenter(KosHeadingDocumenter):
@@ -112,7 +136,7 @@ class KosSyntaxDocumenter(KosHeadingDocumenter):
         return False
 
     def format_name(self):
-        kos_name = _binding_name(self.object)
+        kos_name = facet_binding(self) or _binding_name(self.object)
         if kos_name is not None:
             return kos_name
         return super().format_name()
@@ -141,6 +165,10 @@ class KosLayoutDocumenter(KosHeadingDocumenter):
         return False
 
     def format_name(self):
+        binding = facet_binding(self)
+        if binding is not None:
+            return binding
+
         head = getattr(self.object, 'head', None)
         if head is not None:
             text = str(head)
@@ -184,24 +212,26 @@ def member_documenter_classes(registry):
     return classes
 
 
-def bind_builtin_member(documenter, name, value, builtins_module):
+def bind_module_member(documenter, name, value, module):
     """
-    Attach a koskari.builtins binding without parse_name/import_object
+    Attach a module binding without parse_name/import_object, as one
+    facet of the name it belongs to
 
     :param documenter: legacy Documenter instance
     :param name: module attribute name
     :param value: bound object
-    :param builtins_module: loaded koskari.builtins module
+    :param module: the loaded module that holds the binding
     """
 
-    full_name = f'koskari.builtins.{name}'
-    documenter.modname = 'koskari.builtins'
+    full_name = f'{module.__name__}.{name}'
+    documenter.modname = module.__name__
     documenter.objpath = [name]
     documenter.fullname = full_name
     documenter.object = value
     documenter.object_name = name
-    documenter.parent = builtins_module
-    documenter.module = builtins_module
+    documenter.kos_binding = name
+    documenter.parent = module
+    documenter.module = module
 
     if isinstance(documenter, ClassDocumenter):
         if isinstance(value, type) and hasattr(value, '__name__'):

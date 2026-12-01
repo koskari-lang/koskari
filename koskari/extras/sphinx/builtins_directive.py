@@ -15,12 +15,19 @@
 """
 koskari.extras.sphinx.builtins_directive
 
-Sphinx directive for partitioned koskari.builtins API documentation
+Sphinx directives that document a Koskari module grouped by name: every
+binding of a name, its runtime value and its compile, layout, match and
+fence forms, is shown together under that name as its facets.
+
+kos-module takes the module to document; kos-builtins is the same
+directive applied to koskari.builtins.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
 """
 
+
+from importlib import import_module
 
 from docutils import nodes
 from sphinx.ext.autodoc import ModuleDocumenter
@@ -28,33 +35,58 @@ from sphinx.ext.autodoc.directive import (
     DocumenterBridge, parse_generated_content, process_documenter_options)
 from sphinx.util.docutils import SphinxDirective
 
-from .autodoc import bind_builtin_member, pick_documenter
+from .autodoc import bind_module_member, pick_documenter
 from .partition import (
-    collect_builtins_members, member_display_name, partition_builtins)
+    collect_builtins_members, collect_module_members, partition_members)
 
 
-_BUILTINS_MODULE = 'koskari.builtins'
-
-
-class KosBuiltinsDirective(SphinxDirective):
+class KosModuleDirective(SphinxDirective):
     """
-    Document all koskari.builtins bindings in Runtime, Compile, and Reader sections
+    Document a Koskari module by name, each name gathering its runtime,
+    compile, layout, match and fence bindings as facets. The argument is
+    the module's dotted name. A module that declares its exports is
+    documented by them
     """
 
     has_content = False
+    required_arguments = 1
+    optional_arguments = 0
+
+
+    def find_module(self):
+        """
+        Import the module the directive names
+
+        :return: the module object
+        :raises: a directive error when the import fails
+        """
+
+        modname = self.arguments[0]
+        try:
+            return import_module(modname)
+        except Exception as exc:
+            raise self.error(
+                f"{self.name}: cannot import {modname}: {exc}") from exc
+
+
+    def find_members(self, module):
+        """
+        The (name, value) pairs to document from the module
+        """
+
+        return collect_module_members(module)
+
 
     def run(self):
         """
-        Build docutils nodes for the partitioned builtins reference
+        Build docutils nodes for the module's reference
         """
 
         _, lineno = self.get_source_info()
         reporter = self.state.document.reporter
 
-        import koskari.builtins as builtins_module
-
-        members = collect_builtins_members(builtins_module)
-        sections = partition_builtins(members)
+        module = self.find_module()
+        sections = partition_members(self.find_members(module))
 
         options = process_documenter_options(
             ModuleDocumenter,
@@ -68,108 +100,125 @@ class KosBuiltinsDirective(SphinxDirective):
             lineno,
             self.state)
 
-        parent = ModuleDocumenter(bridge, _BUILTINS_MODULE)
-
-        # A binding is documented under its Koskari name, so aliases that share
-        # one object (e.g. first .. fifth reuse the car / cadr .. caddddr
-        # functions) resolve to the same display name. Document each name once;
-        # skipping the repeat avoids duplicate object-description warnings.
-        seen_names = set()
+        parent = ModuleDocumenter(bridge, module.__name__)
 
         out = []
-        for title, payload in sections:
+        for title, stems in sections:
             section = nodes.section()
-            section['ids'].append(nodes.make_id(title))
             section += nodes.title(text=title)
 
-            if title == 'Runtime features':
-                for rubric_title, member_pairs in payload:
-                    if not member_pairs:
-                        continue
-                    section += nodes.rubric(text=rubric_title)
-                    for child in self._member_nodes(
-                            member_pairs,
-                            bridge,
-                            parent,
-                            builtins_module,
-                            seen_names):
-                        section += child
-            else:
-                if not payload:
-                    continue
-                for child in self._member_nodes(
-                        payload,
-                        bridge,
-                        parent,
-                        builtins_module,
-                        seen_names):
-                    section += child
+            for stem, facets in stems:
+                entry = self.stem_node(stem, facets, bridge, parent, module)
+                if entry is not None:
+                    section += entry
 
             if len(section) > 1:
+                self.note_section(section, title)
                 out.append(section)
 
         return out
 
 
-    def _member_nodes(
-            self, member_pairs, bridge, parent, builtins_module, seen_names):
+    def note_section(self, section, title):
         """
-        Document each (name, value) pair via legacy autodoc documenters
+        Give a section built here its name and a document-unique id
+        """
+
+        section['names'].append(nodes.fully_normalize_name(title))
+        self.state.document.note_implicit_target(section, section)
+
+
+    def stem_node(self, stem, facets, bridge, parent, module):
+        """
+        The section for one name: its heading, then each of its facets
+
+        :param stem: the unprefixed name
+        :param facets: list of (facet, name, value) in documented order
+        :param bridge: shared DocumenterBridge template for options
+        :param parent: ModuleDocumenter for the module
+        :param module: the loaded module
+        :return: a section node, or None when no facet produced content
+        """
+
+        entry = nodes.section()
+        entry += nodes.title(text=stem)
+
+        for _facet, name, value in facets:
+            for child in self.facet_nodes(name, value, bridge, parent, module):
+                entry += child
+
+        if len(entry) == 1:
+            return None
+
+        self.note_section(entry, stem)
+        return entry
+
+
+    def facet_nodes(self, name, value, bridge, parent, module):
+        """
+        Document one binding via legacy autodoc documenters
 
         Names like compile/set! do not match py_ext_sig_re, so the object is
         bound directly and _generate is invoked without parse_name/import_object
 
-        :param member_pairs: list of (name, value)
+        :param name: the binding name as the module delivers it
+        :param value: bound object
         :param bridge: shared DocumenterBridge template for options
-        :param parent: ModuleDocumenter for koskari.builtins
-        :param builtins_module: loaded koskari.builtins module
-        :param seen_names: run-scoped set of already-documented display names;
-            aliases resolving to a repeat display name are skipped
+        :param parent: ModuleDocumenter for the module
+        :param module: the loaded module
         :return: list of docutils nodes
         """
 
-        nodes_out = []
-        for name, value in member_pairs:
-            display_name = member_display_name(name, value)
-            if display_name in seen_names:
-                continue
-            seen_names.add(display_name)
-
+        doccls = pick_documenter(
+            value, name, False, parent, self.env._registry)
+        if doccls is None:
             doccls = pick_documenter(
-                value, name, False, parent, self.env._registry)
-            if doccls is None:
-                doccls = pick_documenter(
-                    value, name, True, parent, self.env._registry)
-            if doccls is None:
-                continue
+                value, name, True, parent, self.env._registry)
+        if doccls is None:
+            return []
 
-            full_name = f'{_BUILTINS_MODULE}.{name}'
-            member_bridge = DocumenterBridge(
-                self.env,
-                bridge._reporter,
-                bridge.genopt,
-                bridge.lineno,
-                bridge.state)
-            documenter = doccls(member_bridge, full_name)
-            bind_builtin_member(documenter, name, value, builtins_module)
-            documenter._generate(
-                more_content=None,
-                real_modname=_BUILTINS_MODULE,
-                check_module=False,
-                all_members=False)
-            if not member_bridge.result:
-                continue
+        full_name = f'{module.__name__}.{name}'
+        member_bridge = DocumenterBridge(
+            self.env,
+            bridge._reporter,
+            bridge.genopt,
+            bridge.lineno,
+            bridge.state)
+        documenter = doccls(member_bridge, full_name)
+        bind_module_member(documenter, name, value, module)
+        documenter._generate(
+            more_content=None,
+            real_modname=module.__name__,
+            check_module=False,
+            all_members=False)
+        if not member_bridge.result:
+            return []
 
-            parsed = parse_generated_content(
-                self.state,
-                member_bridge.result,
-                documenter)
-            nodes_out.extend(parsed)
+        for fn in member_bridge.record_dependencies:
+            self.state.document.settings.record_dependencies.add(fn)
 
-            for fn in member_bridge.record_dependencies:
-                self.state.document.settings.record_dependencies.add(fn)
+        return parse_generated_content(
+            self.state,
+            member_bridge.result,
+            documenter)
 
-        return nodes_out
+
+class KosBuiltinsDirective(KosModuleDirective):
+    """
+    Document all koskari.builtins bindings by name. Takes no argument;
+    every binding is documented, whatever module defined it
+    """
+
+    required_arguments = 0
+
+
+    def find_module(self):
+        import koskari.builtins as builtins_module
+        return builtins_module
+
+
+    def find_members(self, module):
+        return collect_builtins_members(module)
 
 
 # The end.

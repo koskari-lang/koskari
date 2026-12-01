@@ -42,6 +42,7 @@ one whose topic has come up in your code.
 | [Demand, async, and defer](demand-async-and-defer.md) | Ambient await, the demand path, `defer`, and which construct to reach for |
 | [Hosting Koskari from Python](hosting-from-python.md) | The import hook, running a file into a namespace, awaiting Koskari functions from Python |
 | [Packaging an installed command](packaging.md) | `koskari_scripts` entry points and the setuptools plugin |
+| [Documenting a Koskari project with Sphinx](documenting-with-sphinx.md) | The Sphinx extension, the `kos-module` directive, names and their facets, what a page includes |
 | [Runtime tuning](runtime-tuning.md) | The per-site attribute cache and read-only code storage, and their pragmas |
 
 ## Syntax extension
@@ -76,6 +77,7 @@ io-and-effects
 demand-async-and-defer
 hosting-from-python
 packaging
+documenting-with-sphinx
 runtime-tuning
 macros-and-hygiene
 hygiene

@@ -15,7 +15,11 @@
 """
 koskari.extras.sphinx.partition
 
-Partition koskari.builtins members for structured API documentation
+Group a module's members for structured API documentation. A
+name can be bound in more than one way: bare as a runtime value, and
+under a prefix as a compile-time form, a layout, a matcher or a fence.
+The bindings that share an unprefixed name are documented together
+under it, each as one facet of that name.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
@@ -25,8 +29,18 @@ Partition koskari.builtins members for structured API documentation
 import inspect
 from types import BuiltinFunctionType, FunctionType
 
-from .autodoc import _binding_name
 
+# the facets of a name in the order they are documented, each with the
+# prefix its binding carries
+FACET_PREFIXES = (
+    ('runtime', ''),
+    ('compile', 'compile/'),
+    ('layout', 'layout/'),
+    ('match', 'match/'),
+    ('fence', 'fence/'),
+)
+
+SECTION_TITLES = ('Forms and functions', 'Types', 'Exceptions')
 
 OMIT_MEMBER_NAMES = frozenset({
     'True',
@@ -69,26 +83,53 @@ def collect_builtins_members(builtins_module=None):
     return out
 
 
-def member_display_name(name, value):
+def collect_module_members(module):
     """
-    Sortable documentation title for a builtins binding
+    Return the (name, value) pairs a module offers for documentation
 
-    :param name: module attribute name
-    :param value: bound object
-    :return: str
+    A module that declares its exports is documented by its __all__,
+    which for a Koskari module holds every binding of each exported
+    name. Any other module is documented by the bindings it holds that
+    are not dunder names, leaving out a function or class that says it
+    was defined in another module.
+
+    :param module: module object
+    :return: list of (str, object) tuples
     """
 
-    kos_name = _binding_name(value)
-    if kos_name is not None:
-        return kos_name
+    exported = getattr(module, '__all__', None)
+    if exported is not None:
+        names = [str(name) for name in exported]
+    else:
+        names = [name for name in dir(module) if not name.startswith('__')]
 
-    head = getattr(value, 'head', None)
-    if head is not None:
-        text = str(head)
-        if text:
-            return text
+    out = []
+    for name in names:
+        try:
+            value = getattr(module, name)
+        except AttributeError:
+            continue
+        if exported is None and _defined_elsewhere(value, module):
+            continue
+        out.append((name, value))
+    return out
 
-    return name
+
+def _defined_elsewhere(value, module):
+    """
+    True when a function or class names a module other than this one as
+    where it was defined. A value of any other kind cannot say, and is
+    taken as the module's own
+    """
+
+    from koskari.lib import Function
+
+    if not isinstance(
+            value, (type, Function, FunctionType, BuiltinFunctionType)):
+        return False
+
+    origin = getattr(value, '__module__', None)
+    return origin is not None and origin != module.__name__
 
 
 def _nil_type():
@@ -213,53 +254,84 @@ def _classify_member(name, value):
     return None
 
 
-def _sort_members(pairs):
+def binding_stem(name):
     """
-    Sort (name, value) pairs by display name
+    Split a binding name into its unprefixed name and its facet
+
+    :param name: module attribute name, such as cond or compile/cond
+    :return: (stem, facet), the facet one of the FACET_PREFIXES keys
     """
 
-    return sorted(
-        pairs,
-        key=lambda item: (member_display_name(item[0], item[1]), item[0]))
+    for facet, prefix in FACET_PREFIXES:
+        if prefix and name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix):], facet
+    return name, 'runtime'
 
 
-def partition_builtins(members):
+def group_by_stem(members):
     """
-    Partition builtins members into documentation sections
+    Gather the documented bindings that share an unprefixed name
+
+    A binding that is a constant fallback, or of a kind that is not
+    documented, is left out, and so is a name left with no facet.
 
     :param members: iterable of (name, value) pairs
-    :return: list of (section_title, subsections) where subsections is either
-        a list of (rubric_title, member_pairs) for runtime, or member_pairs
-        for compile/reader
+    :return: dict of stem -> list of (facet, name, value), the list in
+        FACET_PREFIXES order
     """
 
-    buckets = {
-        'runtime_callables': [],
-        'runtime_types': [],
-        'runtime_exceptions': [],
-        'compile': [],
-        'reader': [],
-    }
+    order = {facet: at for at, (facet, _prefix) in enumerate(FACET_PREFIXES)}
+    stems = {}
 
     for name, value in members:
         if should_omit_member(name, value):
             continue
-        bucket = _classify_member(name, value)
-        if bucket is None:
+        if _classify_member(name, value) is None:
             continue
-        buckets[bucket].append((name, value))
+        stem, facet = binding_stem(name)
+        stems.setdefault(stem, []).append((facet, name, value))
 
-    runtime_subsections = (
-        ('Callables and predicates', _sort_members(buckets['runtime_callables'])),
-        ('Types', _sort_members(buckets['runtime_types'])),
-        ('Exceptions', _sort_members(buckets['runtime_exceptions'])),
-    )
+    for facets in stems.values():
+        facets.sort(key=lambda found: order[found[0]])
+    return stems
 
-    return (
-        ('Runtime features', runtime_subsections),
-        ('Compile features', _sort_members(buckets['compile'])),
-        ('Reader features', _sort_members(buckets['reader'])),
-    )
+
+def stem_section(facets):
+    """
+    The section a name is documented in, taken from its runtime facet: a
+    type goes under Types, an exception under Exceptions, and anything
+    else, a name with no runtime facet included, under Forms and
+    functions
+
+    :param facets: list of (facet, name, value) for one stem
+    :return: one of SECTION_TITLES
+    """
+
+    for facet, name, value in facets:
+        if facet != 'runtime':
+            continue
+        bucket = _classify_member(name, value)
+        if bucket == 'runtime_types':
+            return 'Types'
+        if bucket == 'runtime_exceptions':
+            return 'Exceptions'
+    return 'Forms and functions'
+
+
+def partition_members(members):
+    """
+    Partition a module's members into documentation sections of names
+
+    :param members: iterable of (name, value) pairs
+    :return: list of (section_title, stems), the stems a sorted list of
+        (stem, facets) and facets a list of (facet, name, value)
+    """
+
+    sections = {title: [] for title in SECTION_TITLES}
+    for stem, facets in sorted(group_by_stem(members).items()):
+        sections[stem_section(facets)].append((stem, facets))
+
+    return [(title, sections[title]) for title in SECTION_TITLES]
 
 
 # The end.
