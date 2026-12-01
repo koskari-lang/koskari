@@ -260,7 +260,7 @@ for
 
 `LayoutReader.read()` calls `apply_layout` (one block) or
 `apply_layouts` (primary plus peers on a spine) from
-`koskari.reader.layouts`, passing itself. Each lookup resolves
+`koskari.layout`, passing itself. Each lookup resolves
 `layout/<head>` in the module namespace, then builtins. Handlers are
 invoked as `read(reader, source, peers)`, where `reader` is the
 `LayoutReader` expanding the source and `source` is

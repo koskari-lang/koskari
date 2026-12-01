@@ -46,9 +46,9 @@ def syntax_accepts_lines(syntax_obj):
 
 def layout_peers_lines(layout_obj):
     """
-    Build reST lines for a LayoutHandler's peer heads
+    Build reST lines for a Layout's peer heads
 
-    :param layout_obj: LayoutHandler instance
+    :param layout_obj: Layout instance
     :return: list of str (may be empty)
     """
 

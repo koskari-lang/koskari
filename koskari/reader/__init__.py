@@ -14,7 +14,8 @@
 """
 koskari.reader
 
-Koskari s-expression reader and layout block parsing.
+Koskari s-expression reader. The layout reader built over it is in
+koskari.layout.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
@@ -23,11 +24,9 @@ Koskari s-expression reader and layout block parsing.
 
 from ..exceptions import FormatStringSyntaxError, ReaderEOF, ReaderSyntaxError
 from . import pragma as _pragma  # noqa: F401
-from .layout import LayoutReader
 from .parser import (
     DEFER, LINE, LINE_END, READ_EOF, Atom, Reader, default_reader)
-from .stream import (
-    IndentAwareStream, SourceStream, source_open, source_str, source_stream)
+from .stream import SourceStream, source_open, source_str, source_stream
 
 
 __all__ = (
@@ -39,12 +38,10 @@ __all__ = (
     "ReaderEOF",
     "FormatStringSyntaxError",
     "SourceStream",
-    "IndentAwareStream",
     "source_open",
     "source_str",
     "source_stream",
     "Reader",
-    "LayoutReader",
     "default_reader",
     "READ_EOF",
 )

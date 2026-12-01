@@ -5,7 +5,7 @@ normative syntax: [docs/reference/reader-layout.md](../../docs/reference/reader-
 
 ## Default handler
 
-**`layout/block`** (`koskari/reader/layouts/basics.layout_block`) is the
+**`layout/block`** (`koskari/layout/handlers/basics.layout_block`) is the
 fallback when **`apply_layout`** / **`apply_layouts`** finds no
 **`layout/<head>`** for a block's head symbol.
 
@@ -42,4 +42,4 @@ rewrites them.
 - [LAYOUTS.md](../LAYOUTS.md) — handler rollup
 - [docs/reference/layouts/layout-block-default.md](../../docs/reference/layouts/layout-block-default.md)
 - [docs/reference/layouts/layout-block-begin.md](../../docs/reference/layouts/layout-block-begin.md)
-- **`koskari/reader/layouts/basics.py`**
+- **`koskari/layout/handlers/basics.py`**

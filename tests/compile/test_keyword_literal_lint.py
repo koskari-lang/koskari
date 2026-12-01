@@ -27,7 +27,8 @@ from koskari.compile.pragma import KeywordLiterals
 from koskari.exceptions import CompilerError
 from koskari.lib import Module, ModuleNamespace
 from koskari.module import build_module_load_facets
-from koskari.reader import IndentAwareStream, source_str
+from koskari.layout import IndentAwareStream
+from koskari.reader import source_str
 
 
 pytestmark = pytest.mark.phase_compile

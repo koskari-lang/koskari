@@ -15,7 +15,7 @@ scoped symbols (`koskari.lib.gensym`) that carry macro hygiene, and the
 `koskari/lib/matcher/step.c`, `koskari/lib/eval/eval_match.c`,
 `koskari/lib/opcode/MATCH_*.c`; runtime match/case:
 `koskari/compile/specials/match.py`,
-`koskari/reader/layouts/conditionals.py`
+`koskari/layout/handlers/conditionals.py`
 
 **Related design (deeper or historical):**
 
@@ -660,7 +660,7 @@ from koskari.types import strip_mark, strip_marks
 | The compiled function's capture shapes | `tests/matcher/test_match_function.py` |
 | The `Syntax` first match | `tests/syntax/test_syntax_dispatch.py` |
 | `compile/match` (incl. guards, layout eval) | `tests/compile/specials/test_match.py` |
-| `layout/match` structure | `tests/reader/layouts/test_match_layout.py` |
+| `layout/match` structure | `tests/layout/handlers/test_match_layout.py` |
 
 ---
 

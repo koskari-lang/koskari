@@ -25,7 +25,7 @@ import unittest
 import pytest
 
 from koskari.matcher import CALLEDBY, MATCH, VALUE
-from koskari.reader.layouts import layout_if
+from koskari.layout import layout_if
 from koskari.syntax import special
 
 

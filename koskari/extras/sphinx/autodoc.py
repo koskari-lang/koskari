@@ -125,7 +125,7 @@ class KosSyntaxDocumenter(KosHeadingDocumenter):
 
 class KosLayoutDocumenter(KosHeadingDocumenter):
     """
-    Document reader LayoutHandler instances with peer heads
+    Document reader Layout instances with peer heads
     """
 
     objtype = 'kolayout'
@@ -134,9 +134,9 @@ class KosLayoutDocumenter(KosHeadingDocumenter):
 
     @classmethod
     def can_document_member(cls, member, membername, isattr, parent):
-        from koskari.reader.layouts.helpers import LayoutHandler
+        from koskari.layout import Layout
 
-        if isinstance(member, LayoutHandler):
+        if isinstance(member, Layout):
             return True
         return False
 

@@ -40,8 +40,8 @@ from koskari.lib import (
     bracket_cons, bracket_nil, car, cdr, cons, demand_call, nil, symbol)
 from koskari.module import new_module, public_vars
 from koskari.pragma import ModulePragma
-from koskari.reader import (
-    READ_EOF, IndentAwareStream, LayoutReader, Reader, source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import READ_EOF, Reader, source_str
 from koskari.syntax import MacroTransform, Syntax, SyntaxTransform
 from koskari.types import is_pair, is_proper, is_symbol, strip_marks, unpack
 

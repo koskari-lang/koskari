@@ -70,7 +70,7 @@ stored into the enclosing function's locals as the pattern walks.
 See [MATCHER.md](MATCHER.md) § Runtime match/case and
 [archive/matcher-bytecode.md](archive/matcher-bytecode.md);
 `koskari/compile/specials/match.py`, `koskari/matcher/emitter.py`,
-`koskari/reader/layouts/conditionals.py`.
+`koskari/layout/handlers/conditionals.py`.
 
 ### Slices
 

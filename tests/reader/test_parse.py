@@ -28,8 +28,8 @@ import pytest
 from koskari.exceptions import ReaderSyntaxError
 from koskari.lib import BaseSourceStream, car, cdr, cons, keyword, nil, symbol
 from koskari.types import is_pair
-from koskari.reader import (
-    READ_EOF, IndentAwareStream, LayoutReader, default_reader, source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import READ_EOF, default_reader, source_str
 
 
 pytestmark = pytest.mark.phase_infra

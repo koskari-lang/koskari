@@ -233,7 +233,7 @@ detached to be installed again). Reference: EVALUATOR.md §6.
 ## layout
 
 The indentation-based surface syntax that the reader converts into
-s-expression forms (`koskari/reader/layouts/`). A layout block is the
+s-expression forms (`koskari/layout/handlers/`). A layout block is the
 indented body under a form such as `if:`, `try:`, or `define`.
 
 ## native program (historical)

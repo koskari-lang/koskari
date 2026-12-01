@@ -29,7 +29,8 @@ from koskari.compile.pragma import (
 from koskari.lib import Module, ModuleNamespace
 from koskari.module import build_module_load_facets
 from koskari.pragma import ModulePragma
-from koskari.reader import IndentAwareStream, default_reader, source_str
+from koskari.layout import IndentAwareStream
+from koskari.reader import default_reader, source_str
 
 
 pytestmark = pytest.mark.phase_basics

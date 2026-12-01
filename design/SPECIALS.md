@@ -38,7 +38,7 @@ invoked with **`compiler`**, **`tc`**, and keyword arguments from the match
 
 **Marks and hygiene** — **`koskari.syntax`** and **`koskari.hygiene`** own
 template transcription and expansion finalize; macro output runs
-**`koskari.reader.layouts.apply_layout`** (module namespace), a procedural
+**`koskari.layout.apply_layout`** (module namespace), a procedural
 arm's output is scoped, and the `Datum` boxes are peeled. A symbol a
 template introduced reaches the compiler as a **`gensym`**, a symbol
 subtype, and is declared and resolved under its derived spelling; a keyword
@@ -509,7 +509,7 @@ the sequencing.
 ```
 
 **Tests:** `tests/compile/specials/test_switch.py`,
-`tests/reader/layouts/test_switch_layout.py`
+`tests/layout/handlers/test_switch_layout.py`
 
 ## compile/match
 
@@ -615,7 +615,7 @@ s-expression forms produce identical clauses.
 ```
 
 **Tests:** `tests/compile/specials/test_match.py`,
-`tests/reader/layouts/test_match_layout.py`,
+`tests/layout/handlers/test_match_layout.py`,
 `tests/lib/opcode/test_match_case.py`
 
 ## compile/and

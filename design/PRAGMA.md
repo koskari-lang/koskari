@@ -120,7 +120,7 @@ way with one predicate; the operand is read as a whole form, so a suffix binds
 tighter than the prefix and `-foo["a"]` is `(- (item foo "a"))`.
 
 `reader/indent` is the one reader setting with a policy domain rather than a
-switch. It is an `IndentMismatch` enum in `koskari.reader.pragma`, the same
+switch. It is an `IndentMismatch` enum in `koskari.layout.pragma`, the same
 shape as the compiler's `StrayColon`, and the layout reader carries it as
 `layout_indent` beside the other layout switches.
 

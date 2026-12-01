@@ -531,7 +531,7 @@ tags:
   - decorate
   - surface:block
   - define-type
-notes: "block form with the supers elided reads as (class Point () (begin ...)); @dataclass above it decorates the class before Point is bound. koskari/reader/layouts/classes.py"
+notes: "block form with the supers elided reads as (class Point () (begin ...)); @dataclass above it decorates the class before Point is bound. koskari/layout/handlers/classes.py"
 ---
 id: class-property-getter-eval-001
 feature: special/compile/decorate

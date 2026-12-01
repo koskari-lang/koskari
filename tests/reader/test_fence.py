@@ -30,9 +30,8 @@ from koskari.compile.helpers import pycons
 from koskari.exceptions import ReaderEOF, ReaderSyntaxError
 from koskari.lib import keyword, symbol
 from koskari.pragma import ModulePragma
-from koskari.reader import (
-    READ_EOF, IndentAwareStream, LayoutReader, Reader, default_reader,
-    source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import READ_EOF, Reader, default_reader, source_str
 from koskari.types import get_position
 
 

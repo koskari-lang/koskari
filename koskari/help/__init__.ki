@@ -25,7 +25,7 @@ Koskari help formatting and builtins
 (import-from .tools HelpFormatter help_into help_register help_registry_clear
   help_registry_snapshot help_unregister kos_help kos_help_text)
 
-; importing these registers the Syntax and LayoutHandler renderers
+; importing these registers the Syntax and Layout renderers
 import-from .syntax format_accept_pattern help_for_syntax
 import-from .layout format_layout_peer help_for_layout_handler
 

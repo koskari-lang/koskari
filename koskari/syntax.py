@@ -36,7 +36,7 @@ from koskari.matcher import (
     Pattern,
     check_pattern_arg, first_match, parse_explicit_rule_pattern,
     repeat_capture)
-from koskari.reader.layouts import apply_layout
+from koskari.layout import apply_layout
 from koskari.types import (
     fill_position, get_position, is_nil, is_pair, is_proper, is_symbol,
     strip_mark, unpack)

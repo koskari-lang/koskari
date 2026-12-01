@@ -29,13 +29,13 @@ import unittest
 import pytest
 
 import koskari.compile.specials as _koskari_compile_specials  # noqa: F401
-import koskari.reader.layouts as _koskari_reader_layouts  # noqa: F401
+import koskari.layout as _koskari_layout  # noqa: F401
 from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.lib import kos_repr
 from koskari.pragma import ModulePragma
+from koskari.layout import IndentAwareStream, LayoutReader
 from koskari.reader import (
-    DEFER, READ_EOF, IndentAwareStream, LayoutReader, Reader, ReaderEOF,
-    ReaderSyntaxError, source_str)
+    DEFER, READ_EOF, Reader, ReaderEOF, ReaderSyntaxError, source_str)
 
 
 pytestmark = pytest.mark.phase_infra

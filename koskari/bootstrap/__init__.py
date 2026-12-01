@@ -162,8 +162,8 @@ def make_bootstrap():
     from .. import exceptions as _koskari_exceptions  # noqa: F401
     from .. import fences as _koskari_fences  # noqa: F401
     from .. import syntax as _koskari_syntax  # noqa: F401
+    from .. import layout as _koskari_layout  # noqa: F401
     from ..compile import specials as _koskari_compile_specials  # noqa: F401
-    from ..reader import layouts as _koskari_reader_layouts  # noqa: F401
 
 
     bltns = {}

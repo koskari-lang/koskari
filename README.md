@@ -168,7 +168,7 @@ make docs
 
 Downstream Sphinx projects should enable
 `extensions = ['koskari.extras.sphinx']` so autodoc renders `Function`, `Syntax`,
-and `LayoutHandler` bindings with signatures and pattern/peer sections.
+and `Layout` bindings with signatures and pattern/peer sections.
 
 
 ## Project Structure

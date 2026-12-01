@@ -8,7 +8,7 @@ dispatch), see [SPECIALS.md](SPECIALS.md).
 Layouts are registered via the `layout` decorator and bound as `layout/<head>`
 builtins; there is no separate collector.
 The `LayoutReader` resolves layout heads from a namespace (`layout/<head>`);
-handlers live in `koskari/reader/layouts/`. A **`.ki`** module can reuse an
+handlers live in `koskari/layout/handlers/`. A **`.ki`** module can reuse an
 existing handler by binding **`layout/<head>`** to another layout name (for
 example **`var layout/foo layout/block-begin`**) instead of adding Python
 code.
@@ -96,7 +96,7 @@ handler, and the compiler judges that form like any other.
 ## `:#block:` expansion
 
 **`LayoutReader.read()`** expands block conses through
-**`koskari.reader.layouts`**, passing itself:
+**`koskari.layout`**, passing itself:
 
 - **`apply_layout(block, reader)`** — one **`:#block:`** cons
 - **`apply_layouts(spine, reader)`** — proper list spine of forms; declared
@@ -155,7 +155,7 @@ begin:
 ;; → (begin (bar) (baz))
 ```
 
-**Implementation:** `koskari/reader/layouts/basics.layout_block`
+**Implementation:** `koskari/layout/handlers/basics.layout_block`
 
 
 ## layout/block-begin
@@ -167,7 +167,7 @@ begin:
 
 **Behaviour:** **`(HEAD ARG … (compile/begin BODY …))`**. No peers.
 
-**Implementation:** `koskari/reader/layouts/basics.layout_block_begin`
+**Implementation:** `koskari/layout/handlers/basics.layout_block_begin`
 
 
 ## layout/inline-block
@@ -190,7 +190,7 @@ X foo:
 ;; → (X foo bar (baz) qux alpha: beta)
 ```
 
-**Implementation:** `koskari/reader/layouts/basics.layout_inline_block`
+**Implementation:** `koskari/layout/handlers/basics.layout_inline_block`
 
 
 ## layout/import-from
@@ -209,7 +209,7 @@ import-from itertools:
   groupby tee
 ```
 
-**Implementation:** `koskari/reader/layouts/basics.layout_import_from`
+**Implementation:** `koskari/layout/handlers/basics.layout_import_from`
 
 
 ## layout/quote, layout/quasiquote, and their syntax forms
@@ -229,11 +229,11 @@ INNER-BLOCK)`**, or **`(compile/quasiquote-syntax INNER-BLOCK)`**, where
 INNER-BLOCK is the raw `:#block:` cons, not layout-expanded. The syntax forms
 keep the hygiene marks on the block's symbols. No peers.
 
-**Implementation:** `koskari/reader/layouts/basics.layout_quote`,
-`koskari/reader/layouts/basics.layout_quasiquote`,
-`koskari/reader/layouts/basics.layout_quote_syntax`,
-`koskari/reader/layouts/basics.layout_quasiquote_syntax`;
-reader side `koskari/reader/layout.LayoutReader._read_quote_block` and
+**Implementation:** `koskari/layout/handlers/basics.layout_quote`,
+`koskari/layout/handlers/basics.layout_quasiquote`,
+`koskari/layout/handlers/basics.layout_quote_syntax`,
+`koskari/layout/handlers/basics.layout_quasiquote_syntax`;
+reader side `koskari/layout/reader.LayoutReader._read_quote_block` and
 `_read_quasiquote_block`, reached through the `#` event macro for the
 syntax forms
 
@@ -284,7 +284,7 @@ class C ():
 ;; → (class C () (begin x))
 ```
 
-**Implementation:** `koskari/reader/layouts/classes.layout_class`
+**Implementation:** `koskari/layout/handlers/classes.layout_class`
 
 
 ## layout/build-class
@@ -313,7 +313,7 @@ var C:
 ;; → (var C (build-class C (Base) (begin x)))
 ```
 
-**Implementation:** `koskari/reader/layouts/classes.layout_build_class`
+**Implementation:** `koskari/layout/handlers/classes.layout_build_class`
 
 
 ## layout/if
@@ -355,7 +355,7 @@ else:
 ;; → (compile/cond (x a) (y b) (else: c))
 ```
 
-**Implementation:** `koskari/reader/layouts/conditionals.layout_if`
+**Implementation:** `koskari/layout/handlers/conditionals.layout_if`
 
 
 ## layout/while and layout/for-each
@@ -407,7 +407,7 @@ else:
 ;; → (for-each [i items] (compile/call append result i) (else: "finished"))
 ```
 
-**Implementation:** `koskari/reader/layouts/loops.layout_for_each` and
+**Implementation:** `koskari/layout/handlers/loops.layout_for_each` and
 `loops.layout_while`, each registered with `@builtin` and `@layout` over the
 shared body `_layout_loop`
 
@@ -467,9 +467,9 @@ switch x:
 ;; -> (switch x ([1] "one"))
 ```
 
-**Implementation:** `koskari/reader/layouts/conditionals.layout_switch`
+**Implementation:** `koskari/layout/handlers/conditionals.layout_switch`
 
-**Tests:** `tests/reader/layouts/test_switch_layout.py`
+**Tests:** `tests/layout/handlers/test_switch_layout.py`
 
 
 ## layout/match
@@ -539,9 +539,9 @@ match (get-value):
 ;;      [else: (other)])
 ```
 
-**Implementation:** `koskari/reader/layouts/conditionals.layout_match`
+**Implementation:** `koskari/layout/handlers/conditionals.layout_match`
 
-**Tests:** `tests/reader/layouts/test_match_layout.py`
+**Tests:** `tests/layout/handlers/test_match_layout.py`
 
 
 ## layout/try
@@ -634,9 +634,9 @@ finally:
 ;; → (try (compile/begin x) [[Exception] y] [else: a] [finally: z])
 ```
 
-**Implementation:** `koskari/reader/layouts/exceptions.layout_try`
+**Implementation:** `koskari/layout/handlers/exceptions.layout_try`
 
-**Tests:** `tests/reader/layouts/test_try.py`
+**Tests:** `tests/layout/handlers/test_try.py`
 
 
 ## layout/dyn-wind
@@ -660,7 +660,7 @@ after:
   after-exprs ...
 ```
 
-**Implementation:** `koskari/reader/layouts/dyn_wind.layout_dyn_wind`
+**Implementation:** `koskari/layout/handlers/dyn_wind.layout_dyn_wind`
 
 
 ## layout/syntax-rules
@@ -715,7 +715,7 @@ syntax-rules [item]:
 ;; → same as ref (item obj name): ... ; use case when pattern has keywords
 ```
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_syntax_rules`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_syntax_rules`
 
 
 ## layout/macro-rules
@@ -739,7 +739,7 @@ macro-rules [LIT ...]:
     BODY2...
 ```
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_macro_rules`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_macro_rules`
 
 
 ## layout/syntax-match
@@ -763,7 +763,7 @@ syntax-match:
     TEMPLATE...
 ```
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_syntax_match`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_syntax_match`
 
 
 ## layout/macro-match
@@ -789,7 +789,7 @@ macro-match:
 A rule header must start with a symbol; a parenthesized header is not a
 block and is rejected.
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_macro_match`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_macro_match`
 
 
 ## layout/special-rules
@@ -803,7 +803,7 @@ block and is rejected.
 **Behaviour:** Same as `layout/macro-rules` except for the emitted head. Does
 not accept peers.
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_special_rules`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_special_rules`
 
 
 ## layout/special-match
@@ -817,7 +817,7 @@ not accept peers.
 **Behaviour:** Same as `layout/macro-match` except for the emitted head. Does
 not accept peers.
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_special_match`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_special_match`
 
 
 ## layout/bare-syntax
@@ -839,7 +839,7 @@ bare-syntax SLOT:
   TEMPLATE-FORM...
 ```
 
-**Implementation:** `koskari/reader/layouts/define_syntax.layout_bare_syntax`
+**Implementation:** `koskari/layout/handlers/define_syntax.layout_bare_syntax`
 
 
 ## Peers
@@ -865,7 +865,7 @@ Layouts without peers receive an empty list.
 2. **`compile/begin`** wrap: **`var layout/<head> layout/block-begin`** in
    **`.ki`**, or implement a custom handler.
 3. Otherwise implement **`read(reader, source, peers)`** under
-   `koskari/reader/layouts/`, decorate with `@layout(symbol('layout/head'),
+   `koskari/layout/handlers/`, decorate with `@layout(symbol('layout/head'),
    peers=(...))` when peer blocks are needed, and register in the layout
    namespace.
 4. Add a section to this document and a page under `docs/reference/layouts/`.

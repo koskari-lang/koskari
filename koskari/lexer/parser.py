@@ -25,7 +25,8 @@ into s-expressions without compilation or evaluation.
 
 from koskari.lib import symbol, values
 from koskari.pragma import ModulePragma, lookup
-from koskari.reader import IndentAwareStream, source_str
+from koskari.layout import IndentAwareStream
+from koskari.reader import source_str
 from koskari.reader.parser import READ_EOF
 from koskari.types import is_nil, is_pair, is_proper, is_symbol, unpack
 
@@ -49,9 +50,9 @@ def make_layout_reader():
     """
 
     import koskari.compile.specials as _koskari_compile_specials  # noqa: F401
-    import koskari.reader.layouts as _koskari_reader_layouts  # noqa: F401
+    import koskari.layout as _koskari_layout  # noqa: F401
     from koskari.bootstrap import _BUILTIN_REGISTRY
-    from koskari.reader import LayoutReader
+    from koskari.layout import LayoutReader
     ns = dict(_BUILTIN_REGISTRY)
 
     # pragma-built, not raw: token classification should see the same

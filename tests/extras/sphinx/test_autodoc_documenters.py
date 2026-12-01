@@ -34,8 +34,8 @@ from koskari.extras.sphinx.autodoc import (
     pick_documenter)
 from koskari.lib import FormalsSpec
 from koskari.matcher import CALLEDBY, MATCH, VALUE
-from koskari.reader.layouts import layout_if
-from koskari.reader.layouts.helpers import layout
+from koskari.layout import layout_if
+from koskari.layout import layout
 from koskari.syntax import special
 from tests import make_callable
 from tests.lib.opcode import build_expr

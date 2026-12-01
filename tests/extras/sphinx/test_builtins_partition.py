@@ -27,7 +27,7 @@ from koskari.extras.sphinx.partition import (
     partition_builtins, should_omit_member, should_skip_type_documentation)
 from koskari.lib import FormalsSpec, nil, pair
 from koskari.matcher import CALLEDBY, MATCH, VALUE
-from koskari.reader.layouts import layout_if
+from koskari.layout import layout_if
 from koskari.syntax import special
 from koskari.types import TypePredicate
 from tests import make_callable

@@ -559,8 +559,9 @@ from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile import Compiler
 from koskari.lib import Module, ModuleNamespace
 from koskari.lib import keyword as _kw_type
-from koskari.reader import IndentAwareStream, LayoutReader, source_str
-from koskari.reader.layouts import apply_layout as _apply_layout_macro
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import source_str
+from koskari.layout import apply_layout as _apply_layout_macro
 from koskari.types import is_pair
 
 
@@ -611,7 +612,7 @@ class QuasiquoteBlockTestCase(unittest.IsolatedAsyncioTestCase):
     cons. When compiled and run, it produces a :#block: cons with all unquote
     slots filled in — the same shape the reader uses for blocks, without an
     embedded layout wrapper in the datum. Macro expansion applies
-    koskari.reader.layouts.apply_layout to such output; these tests mirror
+    koskari.layout.apply_layout to such output; these tests mirror
     that for the second compile+run phase.
     """
 
@@ -763,7 +764,7 @@ class TestQuasiquoteBlockTwoPhase(QuasiquoteBlockTestCase):
     Type-2 tests: two-phase compile of quasiquote-block forms.
 
     Phase 1 compiles and runs the quasiquote-block, producing a :#block: cons
-    with slots filled. Phase 2 runs koskari.reader.layouts.apply_layout,
+    with slots filled. Phase 2 runs koskari.layout.apply_layout,
     then compiles and runs to obtain the final value.
     """
 

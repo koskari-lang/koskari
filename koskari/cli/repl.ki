@@ -36,7 +36,8 @@ import sys
   format_code_boundary_exception format_exception_with_koskari_trace
   apply_sys_last_exc CompilerError UncaughtCompilerError
   ReaderEOF ReaderError)
-import-from ..reader IndentAwareStream source_str READ_EOF
+import-from ..layout IndentAwareStream
+import-from ..reader source_str READ_EOF
 import-from ..module init_module build_module_load_facets find_module_reader
 import-from ..lib kos_repr
 

@@ -45,12 +45,12 @@ koskari/
 
 **`default_layout_reader()`**
 
-Returns a `LayoutReader` instance configured with default atoms, reader macros, and layouts. No module, no execution. Uses a static namespace built from `koskari.reader.layouts.LAYOUTS` (or `koskari.importer.bootstrap.make_builtins()` if layout set should match runtime exactly).
+Returns a `LayoutReader` instance configured with default atoms, reader macros, and layouts. No module, no execution. Uses a static namespace built from `koskari.layout.LAYOUTS` (or `koskari.importer.bootstrap.make_builtins()` if layout set should match runtime exactly).
 
 ```python
 def default_layout_reader():
     """Reader with default atoms, macros, and layouts. Read-only; no execution."""
-    from koskari.reader.layouts import LAYOUTS
+    from koskari.layout import LAYOUTS
     from koskari.reader import LayoutReader
     ns = {str(k): v for k, v in LAYOUTS.items()}
     return LayoutReader(ns)
@@ -78,7 +78,7 @@ Initial implementation may use parse-and-walk. A dedicated tokenizer can be adde
 **Name sets (for highlighting and completion)**
 
 - **`SPECIAL_NAMES`**: from `koskari.lexer.tokens` (frozenset of compile-time special names derived from `koskari.stdlib.BUILTINS`)
-- **`LAYOUT_NAMES`**: `frozenset(str(s) for s in koskari.reader.layouts.LAYOUTS)` (layout heads like `layout/if`, `layout/block`)
+- **`LAYOUT_NAMES`**: `frozenset(str(s) for s in koskari.layout.LAYOUTS)` (layout heads like `layout/if`, `layout/block`)
 
 These provide names only; no expansion or execution.
 

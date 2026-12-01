@@ -41,9 +41,9 @@ from .compile import Compiler, CompilerMode
 from .lib import (
     CodeAllocator, Module, ModuleNamespace, cons, demand_call, nil, symbol,
     values)
+from .layout import IndentAwareStream, LayoutReader
 from .pragma import ModulePragma
-from .reader import (
-    READ_EOF, IndentAwareStream, LayoutReader, source_open, source_str)
+from .reader import READ_EOF, source_open, source_str
 
 
 __all__ = (

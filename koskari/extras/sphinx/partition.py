@@ -185,13 +185,13 @@ def _classify_member(name, value):
     :return: str bucket key or None
     """
 
-    from koskari.reader.layouts.helpers import LayoutHandler
+    from koskari.layout import Layout
     from koskari.syntax import Syntax
 
     if isinstance(value, Syntax):
         return 'compile'
 
-    if isinstance(value, LayoutHandler):
+    if isinstance(value, Layout):
         return 'reader'
 
     if _is_predicate(value):
