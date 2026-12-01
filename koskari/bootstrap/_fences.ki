@@ -5,8 +5,8 @@ syntax define-fence:
     case (define-fence name [source-str options] body ...):
       var name:
         let []:
-          import-from koskari.fences FenceHandler
-          (FenceHandler (str 'name)
+          import-from koskari.fences Fence
+          (Fence (str 'name)
             (demand (function name [source-str options]
                      body ...)))
 

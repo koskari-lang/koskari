@@ -35,11 +35,11 @@ The built-in fence handlers are defined in koskari, in
 """
 
 
-from .helpers import FenceHandler, find_fence, meta_plist_to_dict
+from .helpers import Fence, find_fence, meta_plist_to_dict
 
 
 __all__ = (
-    "FenceHandler",
+    "Fence",
     "find_fence",
     "meta_plist_to_dict",
 )

@@ -27,7 +27,7 @@ fenced source and metadata, and compiles the returned source in place.
 
 from ...bootstrap import builtin
 from ...exceptions import SpecialError
-from ...fences import FenceHandler, find_fence, meta_plist_to_dict
+from ...fences import Fence, find_fence, meta_plist_to_dict
 from ...lib import demand_call, nil
 from ...matcher import CALLEDBY, CAPTURE, MATCH, PAIR, SYMBOL, TYPE
 from ...reader.layouts import apply_layout
@@ -98,7 +98,7 @@ def special_apply_fence(compiler, caps):
             f"unknown fence: fence/{name}", position=pos,
             filename=compiler.filename)
 
-    if isinstance(handler, FenceHandler):
+    if isinstance(handler, Fence):
         result = handler.read(raw, meta_dict)
     else:
         result = demand_call(handler, raw, meta_dict)
