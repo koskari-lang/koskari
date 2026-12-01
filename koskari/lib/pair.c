@@ -2341,8 +2341,8 @@ static PyMethodDef pair_mod_methods[] = {
     "cons(head, *tail) -> new pair\n"
     "Build a pair chain from the given sequence. No tail implies nil." },
 
-  { "bracket_cons", (PyCFunction) m_bracket_cons, METH_VARARGS,
-    "bracket_cons(head, *tail) -> new bracket-pair\n"
+  { "bracket-cons", (PyCFunction) m_bracket_cons, METH_VARARGS,
+    "bracket-cons(head, *tail) -> new bracket-pair\n"
     "Like cons, but builds bracket-pair cells. No args implies "
     "bracket-nil." },
 
@@ -2366,12 +2366,12 @@ static PyMethodDef pair_mod_methods[] = {
     "nilp(value) -> bool\n"
     "True if value is an empty-list singleton (nil or bracket-nil)." },
 
-  { "setcar", m_setcar, METH_VARARGS,
-    "setcar(P, obj) -> None\n"
+  { "set-car", m_setcar, METH_VARARGS,
+    "set-car(P, obj) -> None\n"
     "Assigns the head element of a koskari pair instance P to obj." },
 
-  { "setcdr", m_setcdr, METH_VARARGS,
-    "setcdr(P, obj) -> None\n"
+  { "set-cdr", m_setcdr, METH_VARARGS,
+    "set-cdr(P, obj) -> None\n"
     "Assigns the tail element of a koskari pair instance P to obj." },
 
   { NULL, NULL, 0, NULL },
@@ -2458,6 +2458,10 @@ int koskari_pair_init(PyObject *mod) {
   /* add module functions */
   if (PyModule_AddFunctions(mod, pair_mod_methods))
     return -1;
+
+  ALIAS_FN(mod, "bracket-cons", "bracket_cons");
+  ALIAS_FN(mod, "set-car", "setcar");
+  ALIAS_FN(mod, "set-cdr", "setcdr");
 
   return 0;
 }

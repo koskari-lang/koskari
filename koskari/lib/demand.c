@@ -808,7 +808,7 @@ static PyObject *demand_apply_kw(
 
 
 static PyMethodDef demand_call_methoddef = {
-  "demand_call",
+  "demand-call",
   (PyCFunction) demand_call_kw,
   METH_VARARGS | METH_KEYWORDS,
   "Invoke Koskari callable synchronously without suspension"
@@ -816,7 +816,7 @@ static PyMethodDef demand_call_methoddef = {
 
 
 static PyMethodDef demand_apply_methoddef = {
-  "demand_apply",
+  "demand-apply",
   (PyCFunction) demand_apply_kw,
   METH_VARARGS | METH_KEYWORDS,
   "Invoke Koskari callable on the demand path with tuple and optional dict args"
@@ -846,20 +846,22 @@ int koskari_demand_init(PyObject *mod) {
   demand_call_func = PyCFunction_New(&demand_call_methoddef, mod);
   if (! demand_call_func)
     return -1;
-  if (PyDict_SetItemString(dict, "demand_call", demand_call_func) < 0) {
+  if (PyDict_SetItemString(dict, "demand-call", demand_call_func) < 0) {
     Py_DECREF(demand_call_func);
     return -1;
   }
   Py_DECREF(demand_call_func);
+  ALIAS_FN(mod, "demand-call", "demand_call");
 
   demand_apply_func = PyCFunction_New(&demand_apply_methoddef, mod);
   if (! demand_apply_func)
     return -1;
-  if (PyDict_SetItemString(dict, "demand_apply", demand_apply_func) < 0) {
+  if (PyDict_SetItemString(dict, "demand-apply", demand_apply_func) < 0) {
     Py_DECREF(demand_apply_func);
     return -1;
   }
   Py_DECREF(demand_apply_func);
+  ALIAS_FN(mod, "demand-apply", "demand_apply");
 
   if (PyDict_SetItemString(dict, "demand",
                           (PyObject *) KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0)

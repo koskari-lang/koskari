@@ -1423,8 +1423,8 @@ static PyMethodDef utils_methods[] = {
     "identity(value) -> value\n"
     "Returns its argument unchanged." },
 
-  { "kos_repr", (PyCFunction) m_kos_repr, METH_O,
-    "kos_repr(obj) -> str\n"
+  { "repr", (PyCFunction) m_kos_repr, METH_O,
+    "repr(obj) -> str\n"
     "Koskari-style string: str uses double quotes; then type registry;\n"
     "then __kos_repr__; otherwise repr(obj)." },
 
@@ -1451,47 +1451,47 @@ static PyMethodDef utils_methods[] = {
     "_pass(*args, **kwargs) -> None\n"
     "Accepts any arguments, returns None." },
 
-  { "build_tuple", (PyCFunction) m_BuildTuple, FASTCALL_METHOD_TYPE,
-    "build_tuple(*args) -> tuple\n"
+  { "#tuple", (PyCFunction) m_BuildTuple, FASTCALL_METHOD_TYPE,
+    "#tuple(*args) -> tuple\n"
     "Build a tuple from arguments." },
 
-  { "build_list", (PyCFunction) m_BuildList, FASTCALL_METHOD_TYPE,
-    "build_list(*args) -> list\n"
+  { "#list", (PyCFunction) m_BuildList, FASTCALL_METHOD_TYPE,
+    "#list(*args) -> list\n"
     "Build a list from arguments." },
 
-  { "list_append", (PyCFunction) m_ListAppend,
+  { "#list-append", (PyCFunction) m_ListAppend,
     METH_FASTCALL,
-    "list_append(list, item) -> None\n"
+    "#list-append(list, item) -> None\n"
     "Append item to list; TypeError when list is not a list." },
 
-  { "build_set", (PyCFunction) m_BuildSet, FASTCALL_METHOD_TYPE,
-    "build_set(*args) -> set\n"
+  { "#set", (PyCFunction) m_BuildSet, FASTCALL_METHOD_TYPE,
+    "#set(*args) -> set\n"
     "Build a set from arguments." },
 
-  { "build_str", (PyCFunction) m_BuildStr, FASTCALL_METHOD_TYPE,
-    "build_str(*args) -> str\n"
+  { "#str", (PyCFunction) m_BuildStr, FASTCALL_METHOD_TYPE,
+    "#str(*args) -> str\n"
     "Join the str of each argument; an exact str is taken as it is." },
 
-  { "getattr_star", (PyCFunction) m_getattr_star, METH_VARARGS,
-    "getattr_star(obj, attrlist[, default]) -> value\n"
+  { "getattr*", (PyCFunction) m_getattr_star, METH_VARARGS,
+    "getattr*(obj, attrlist[, default]) -> value\n"
     "Chained attribute access through attrlist; optional default on\n"
     "AttributeError." },
 
-  { "hasattr_star", (PyCFunction) m_hasattr_star, METH_VARARGS,
-    "hasattr_star(obj, attrlist) -> bool\n"
+  { "hasattr*", (PyCFunction) m_hasattr_star, METH_VARARGS,
+    "hasattr*(obj, attrlist) -> bool\n"
     "Chained attribute presence test; false on first failed step." },
 
-  { "getitem_star", (PyCFunction) m_getitem_star, METH_VARARGS,
-    "getitem_star(obj, keylist[, default]) -> value\n"
+  { "getitem*", (PyCFunction) m_getitem_star, METH_VARARGS,
+    "getitem*(obj, keylist[, default]) -> value\n"
     "Chained item access through keylist; optional default on\n"
     "LookupError." },
 
-  { "hasitem_star", (PyCFunction) m_hasitem_star, METH_VARARGS,
-    "hasitem_star(obj, keylist) -> bool\n"
+  { "hasitem*", (PyCFunction) m_hasitem_star, METH_VARARGS,
+    "hasitem*(obj, keylist) -> bool\n"
     "Chained item presence test; false on first failed step." },
 
-  { "build_dict", (PyCFunction) m_build_dict, METH_VARARGS | METH_KEYWORDS,
-    "build_dict(*pairs, **kwargs) -> dict\n"
+  { "#dict", (PyCFunction) m_build_dict, METH_VARARGS | METH_KEYWORDS,
+    "#dict(*pairs, **kwargs) -> dict\n"
     "Build a dict from (key, value) pairs and keyword arguments." },
 
   { "build_class", (PyCFunction) m_build_class, METH_VARARGS | METH_KEYWORDS,
@@ -1557,6 +1557,18 @@ int koskari_utils_init(PyObject *mod) {
     if (res < 0)
       return -1;
   }
+
+  ALIAS_FN(mod, "repr", "kos_repr");
+  ALIAS_FN(mod, "#tuple", "build_tuple");
+  ALIAS_FN(mod, "#list", "build_list");
+  ALIAS_FN(mod, "#list-append", "list_append");
+  ALIAS_FN(mod, "#set", "build_set");
+  ALIAS_FN(mod, "#str", "build_str");
+  ALIAS_FN(mod, "#dict", "build_dict");
+  ALIAS_FN(mod, "getattr*", "getattr_star");
+  ALIAS_FN(mod, "hasattr*", "hasattr_star");
+  ALIAS_FN(mod, "getitem*", "getitem_star");
+  ALIAS_FN(mod, "hasitem*", "hasitem_star");
 
   Py_CLEAR(KosApplyObject);
   KosApplyObject = PyObject_CallNoArgs((PyObject *) KOS_EVALUATED_PYTYPE(KosApplyType));

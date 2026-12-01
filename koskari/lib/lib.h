@@ -149,6 +149,20 @@ int koskari_lib_clear(PyObject *mod);
       (which) = PyUnicode_InternFromString(val); \
   }
 
+
+/* Attach the function mod holds as name to mod again as alias: the
+   same object, so its repr and __name__ stay name. For use in a module
+   init, which it leaves with -1 and an error set on failure. */
+#define ALIAS_FN(mod, name, alias) {                                    \
+    PyObject *alias_fn = PyObject_GetAttrString((mod), (name));         \
+    if (! alias_fn)                                                     \
+      return -1;                                                        \
+    int alias_res = PyObject_SetAttrString((mod), (alias), alias_fn);   \
+    Py_DECREF(alias_fn);                                                \
+    if (alias_res < 0)                                                  \
+      return -1;                                                        \
+  }
+
 static inline PyObject *kos_key_to_str(PyObject *key) {
   if (PyUnicode_Check(key)) {
     Py_INCREF(key);
