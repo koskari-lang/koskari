@@ -2,7 +2,18 @@
 
 ## Status
 
-Design settled in discussion 2026-11-30. Not implemented.
+Implemented, archived 2026-12-01. What was built differs from the
+text below in four places:
+
+- `print` is a demand defined in `koskari/bootstrap/basics.ki`. Python
+  code can call it or take it as a callback; a file whose `write`
+  waits is refused with `KoskariSyncViolation`.
+- `print` is bound only once `basics.ki` loads; the earlier bootstrap
+  sources have `py-print` alone.
+- `(print (cons "a" 1 nil))` writes `("a" 1)`; a pair's own `str`
+  quotes its strings.
+- Classes are not renamed. `Syntax` and `LayoutHandler` gained a repr
+  instead: `<koskari syntax cond>`, `<koskari layout if>`.
 
 ## Problem
 
@@ -108,5 +119,5 @@ containers of Koskari values change with it, in its own commit.
 
 ## Related
 
-[repr-detail.md](repr-detail.md) -- identity and detail levels of
+[repr-detail.md](../api/repr-detail.md) -- identity and detail levels of
 `kos_repr`.
