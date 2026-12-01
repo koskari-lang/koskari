@@ -442,6 +442,7 @@ Each type `NAME` is bound with its type predicate `NAME?`.
 - [`partial`](../reference/runtime/functions.md#calling)
 - [`print`](../reference/runtime/functions.md#input-and-output)
 - [`proper?`](../reference/runtime/functions.md#predicates)
+- [`py-print`](../reference/runtime/functions.md#input-and-output)
 - [`py-repr`](../reference/runtime/functions.md#conversion-and-display)
 - [`recursive?`](../reference/runtime/functions.md#predicates)
 - [`repr`](../reference/runtime/functions.md#conversion-and-display)

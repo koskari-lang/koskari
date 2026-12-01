@@ -307,6 +307,7 @@ list_head_specials:
   - property
   - property?
   - py-help
+  - py-print
   - py-repr
   - quasiquote
   - quasiquote-syntax

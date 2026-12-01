@@ -34,7 +34,7 @@ reports them:
 
 ```koskari
 import inspect
-(print double.__annotations__)        ;; {'n': <class 'int'>, 'return': <class 'int'>}
+(print double.__annotations__)        ;; #{"n": <class 'int'> "return": <class 'int'>}
 (print (inspect.signature double))    ;; (n: int) -> int
 ```
 

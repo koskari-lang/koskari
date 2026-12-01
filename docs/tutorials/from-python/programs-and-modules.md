@@ -209,7 +209,7 @@ def main []:
 ```
 
 ```text
-[0, 1, 4, 9, 16, 25]
+#[0 1 4 9 16 25]
 ```
 
 To ship a `.ki` program as a pip-installed command, see

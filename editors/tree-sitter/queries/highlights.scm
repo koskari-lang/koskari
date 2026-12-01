@@ -95,6 +95,7 @@
    "quasiquote-syntax"
    "quasiquote"
    "py-repr"
+   "py-print"
    "py-help"
    "property?"
    "property"
