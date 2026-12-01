@@ -111,6 +111,35 @@ _BUILTINS_SOURCES = (
 )
 
 
+class Helper:
+    """
+    The value bound to help in the builtins: shown at the prompt it says
+    how to ask for help, and called it displays help through the pager.
+
+    koskari.help is written in Koskari and cannot load while the
+    bootstrap builtins are still being assembled, so the call imports it
+    on first use.
+    """
+
+
+    def __kos_repr__(self):
+        return ("Use (help name) for help on name,"
+                " or (help) for help on help itself")
+
+
+    def __call__(self, element, namespace=None):
+        """
+        Display help for element in namespace via the system pager
+
+        :param element: the name or object to describe
+        :param namespace: where to resolve a name, if not the builtins
+        :return: the result of koskari.help.kos_help
+        """
+
+        from ..help import kos_help
+        return kos_help(element, namespace)
+
+
 def make_bootstrap():
     """
     Assemble the minimal Python-only bootstrap builtins dict.
@@ -302,18 +331,7 @@ def make_bootstrap():
     for sym, fn in _BUILTIN_REGISTRY.items():
         _bind(sym, fn)
 
-    # koskari.help is written in Koskari and cannot load while the
-    # bootstrap builtins are still being assembled; this shim defers its
-    # import to the first call.
-    def _kos_help(element, namespace=None):
-        """
-        Display help for name in namespace via the system pager
-        """
-
-        from ..help import kos_help
-        return kos_help(element, namespace)
-
-    _bind('help', _kos_help)
+    _bind('help', Helper())
 
     # Python's builtins, exceptions (all subclasses of BaseException)
     import builtins as py_builtins

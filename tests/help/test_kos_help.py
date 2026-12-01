@@ -73,6 +73,22 @@ def _make_foo_syntax():
     return handler
 
 
+class TestHelpBinding(unittest.TestCase):
+    """
+    The help builtin shown as a value, as a session shows it when help
+    is entered without a call
+    """
+
+
+    def test_kos_repr_says_how_to_call_help(self):
+        from koskari.builtins import help as kos_help_binding
+        from koskari.lib import kos_repr
+
+        text = kos_repr(kos_help_binding)
+        self.assertIn('(help name)', text)
+        self.assertNotIn(' at 0x', text)
+
+
 class TestKosHelp(unittest.IsolatedAsyncioTestCase):
     """
     kos_help_text is a plain Koskari definition, so Python callers have

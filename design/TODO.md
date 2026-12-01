@@ -478,6 +478,17 @@ Koskari functions.
 
 Ref: [language/dataclass-builder.md](language/dataclass-builder.md).
 
+### Builtin names, `help` and `print` at the prompt
+
+Bare `help` shows `<function make_bootstrap.<locals>._kos_help ...>`
+and other Python-defined builtins show their Python definition names.
+`help` becomes a callable whose `__kos_repr__` says how to use it; one
+pass over the `koskari.builtins` assembly renames owned functions to
+their bound names; a Koskari `print` renders through `kos_repr` any
+argument whose type has no `__str__` of its own.
+
+Ref: [api/builtin-reprs.md](api/builtin-reprs.md).
+
 ### Module-level `__annotations__` (proposed)
 
 `var x :: int 5` records its type on the fragment, but the only consumer
