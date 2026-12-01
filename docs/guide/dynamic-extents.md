@@ -423,7 +423,7 @@ def python-steps []:
     #[seen log]
 
 (python-steps)
-;; => [[1, 2], ["in", "out", "in", "out", "in", "out"]]
+;; => #[#[1 2] #["in" "out" "in" "out" "in" "out"]]
 ```
 
 A Python generator that steps a Koskari generator keeps its own `with`

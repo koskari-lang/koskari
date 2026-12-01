@@ -248,7 +248,7 @@ keyword. A template whose parameters callers name writes them raw:
 
 (make-pair-fn pair-of)
 (pair-of y: 2 x: 1)
-;; => (1, 2)
+;; => #(1 2)
 ```
 
 The expansion consumes the directive. A template that defines another
@@ -372,7 +372,7 @@ scoped spellings a module ended up with, look at its namespace:
 (counter)
 (counter)
 (list (filter (lambda [k] (k.startswith "hits")) (list (globals))))
-;; => ['hits', 'hits#50e3cb5e', 'hits#50e3cb60', 'hits#50e3cb62']
+;; => #["hits" "hits#50e3cb5e" "hits#50e3cb60" "hits#50e3cb62"]
 ```
 
 Each `(counter)` was its own expansion with its own mark. A `.kio` file

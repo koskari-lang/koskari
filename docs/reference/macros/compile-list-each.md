@@ -19,7 +19,7 @@ appends to the list the first shot already returned.
 ```koskari
 list-each [x (range 6)]:
   (* x x)
-;; [0, 1, 4, 9, 16, 25]
+;; #[0 1 4 9 16 25]
 
 list-each [x xs] when: (== 0 (% x 2)):
   x

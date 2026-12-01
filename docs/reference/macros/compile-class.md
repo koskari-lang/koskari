@@ -37,7 +37,7 @@ class Point []:
   def coord [self]:
     #(self.x self.y)
 
-(.coord (Point))          ;; (0, 0)
+(.coord (Point))          ;; #(0 0)
 (instance? (Point) Point) ;; True
 (instance? 3 Point)       ;; False
 ```

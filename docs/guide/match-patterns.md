@@ -59,7 +59,7 @@ also a matcher head, the alias of `PREDICATE`, so it keeps its meaning
 inside a head such as `REPEAT`. A name inside
 a `REPEAT` that is not itself captured binds the list of its values,
 one per pass: `#[(REPEAT (FORM (MATCH k v)))]` against
-`#(#(1 2) #(3 4))` binds `k` to `[1, 3]` and `v` to `[2, 4]`. In a
+`#(#(1 2) #(3 4))` binds `k` to `#[1 3]` and `v` to `#[2 4]`. In a
 pattern built with the `koskari.matcher` API, a `SAME` of that name
 after the `REPEAT` compares against the list.
 

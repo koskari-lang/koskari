@@ -22,10 +22,10 @@ the dict the first shot already returned.
 var words #["a" "bb"]
 
 dict-each [w words] key: w value: (len w)
-;; {'a': 1, 'bb': 2}
+;; #{"a": 1 "bb": 2}
 
 dict-each [w words] when: (> (len w) 1) key: w value: (w.upper)
-;; {'bb': 'BB'}
+;; #{"bb": "BB"}
 ```
 
 **See also:** [`each`](compile-each.md),

@@ -54,7 +54,7 @@ Without a value, `(var [a b])` declares each name and stores nothing.
 
 ;; Unpacking, with a nested pattern and a rest collector
 (var [a [b c] *: d] (values 1 (values 2 3) 4 5))
-d     ;; (4, 5)
+d     ;; #(4 5)
 ```
 
 In block form:
