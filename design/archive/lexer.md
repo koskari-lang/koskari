@@ -1,5 +1,19 @@
 # Lexer Subpackage
 
+**Status:** Implemented, archived 2026-12-01. The text below is the
+design as written before the work; what was built differs in three
+places:
+
+- The reader comes from `make_layout_reader`, which copies the
+  bootstrap's builtin registry and builds through
+  `LayoutReader.from_pragma`; `default_layout_reader` caches one. There
+  is no `LAYOUTS` mapping.
+- The name sets are derived lazily from the live builtins, by testing
+  each binding for `Layout`, and served through a `LexerNames` tuple.
+  There is no `koskari.stdlib`.
+- `LayoutReader` and `Layout` are in `koskari.layout`, not
+  `koskari.reader`.
+
 This document designs the `koskari.lexer` subpackage, which provides lexical and structural analysis of Koskari source without compilation or evaluation. It supports syntax highlighting, completion, and Language Server Protocol (LSP) features for editor integration.
 
 ## Goals
