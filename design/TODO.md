@@ -396,6 +396,17 @@ await in the generator raises KoskariSyncViolation under an async
 caller. Investigate flattening these calls like any other.
 Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
 
+### `iter-close`, `iter-send`, `iter-throw` (design)
+
+A special form and a runtime function for each, beside `next`: one
+way to close, send into, or throw into an iterator whether it is a
+sync Python iterator, an async one, or a Koskari generator. The forms
+abstract the three interactions, so a program does not pick between
+`close` and `aclose` by the kind of iterator it holds. Depends on the
+flattening of generator methods in the entry above.
+
+Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
+
 ---
 
 ## Recorded proposals (evaluate / implement)
