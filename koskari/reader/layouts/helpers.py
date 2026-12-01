@@ -129,6 +129,11 @@ class LayoutHandler:
         self.raw = raw
 
 
+    def __repr__(self):
+        head = str(self.head).removeprefix('layout/')
+        return f"<koskari layout {head}>"
+
+
 def layout(head_symbol, peers=(), raw=False):
     """
     Decorator that wraps a layout handler function in ``LayoutHandler``.

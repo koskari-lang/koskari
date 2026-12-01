@@ -28,6 +28,7 @@ import operator as _op
 from decimal import Decimal as decimal
 from fractions import Fraction as fraction
 from os.path import dirname, join
+from types import FunctionType
 from typing import Any, Dict
 
 from ..lib import (
@@ -36,8 +37,9 @@ from ..lib import (
     ParamRef, Ref, apply, bracket_cons, bracket_nil, build_dict, build_list,
     build_set, build_str, build_tuple, car, cdr, cons, defer, demand,
     demand_apply, demand_call, deref, gensym, getattr_star, getitem_star,
-    hasattr_star, hasitem_star, keyword, kos_repr, list_append, nil, pair,
-    parameter, setcar, setcdr, symbol, values, identity, constantly)
+    function, hasattr_star, hasitem_star, keyword, kos_repr, list_append,
+    nil, pair, parameter, setcar, setcdr, symbol, values, identity,
+    constantly)
 from ..types import (
     TypePredicate, bracket_splice, build_proper, is_nil, is_None, is_proper,
     is_recursive, unpack)
@@ -360,6 +362,40 @@ def _init_ns():
     return ns
 
 
+def process_builtin_names(ns):
+    """
+    Rename the functions Koskari owns in a builtins namespace to the
+    names they are bound under, in place, and give them koskari.builtins
+    as their module.
+
+    Python functions defined under the koskari package and Koskari
+    functions are renamed. A function that already carries one of its
+    bound names keeps it; any other takes the first name it is bound
+    under. Builtin functions, classes and objects from outside the
+    package are left as they are.
+
+    :param ns: the builtins namespace, fully loaded
+    """
+
+    owned = {}
+    for name, val in ns.items():
+        if name.startswith('__'):
+            continue
+        if isinstance(val, FunctionType):
+            mod = val.__module__ or ''
+            if mod != 'koskari' and not mod.startswith('koskari.'):
+                continue
+        elif not isinstance(val, function):
+            continue
+        owned.setdefault(id(val), (val, []))[1].append(name)
+
+    for val, names in owned.values():
+        if val.__name__ not in names:
+            val.__name__ = names[0]
+        val.__qualname__ = val.__name__
+        val.__module__ = 'koskari.builtins'
+
+
 async def make_builtins():
     """
     Assemble the full builtins module (bootstrap registry plus basics.ki)
@@ -382,6 +418,8 @@ async def make_builtins():
     for src in _BUILTINS_SOURCES:
         ns['__file__'] = join(dirname(__file__), src)
         await load_module_async(module, seal=False, detach=False)
+
+    process_builtin_names(ns)
 
     # one seal for the whole assembly: the shared compiler's allocator
     # stays open across every file, so the builtins' function code
@@ -415,6 +453,8 @@ def make_builtins_demand():
     for src in _BUILTINS_SOURCES:
         ns['__file__'] = join(dirname(__file__), src)
         load_module_demand(module, seal=False, detach=False)
+
+    process_builtin_names(ns)
 
     ns['__compiler__'].seal()
     detach_module_load_facets(module)

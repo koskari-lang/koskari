@@ -103,6 +103,11 @@ class Syntax(Compiled):
         self.matchers = tuple(t.matcher for t in self.transforms)
 
 
+    def __repr__(self):
+        name = str(self.name).removeprefix('compile/')
+        return f"<koskari syntax {name}>"
+
+
     @property
     def patterns(self):
         return tuple(t.pattern for t in self.transforms)
