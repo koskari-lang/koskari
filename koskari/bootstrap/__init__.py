@@ -108,7 +108,7 @@ _BUILTINS_SOURCES = (
     '_fences.ki',
 
     # runtime reflection API (get-compiler, macroexpand, compile,
-    # evaluate, inline-macro), loaded last
+    # evaluate, inline-macro) and print, loaded last
     'basics.ki',
 )
 
@@ -297,7 +297,7 @@ def make_bootstrap():
     _bind('oct', oct)
     _bind('open', open)
     _bind('ord', ord)
-    _bind('print', print)
+    _bind('py-print', print)
     # _bind('py-help', help)  # help comes from site; absent under python -S
     _bind('py-repr', repr)
     _bind('reversed', reversed)
