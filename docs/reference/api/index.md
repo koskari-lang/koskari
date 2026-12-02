@@ -21,7 +21,7 @@ layout handler, or driven by tooling.
 
 | Module | Holds |
 |--------|-------|
-| [`koskari.builtins`](koskari-builtins.md) | Every name bound in a fresh module, partitioned into runtime, compile-time, and reader sections |
+| [`koskari.builtins`](koskari-builtins.md) | Every name bound in a fresh module, one entry per name with its function, special form, and layout, under forms and functions, types, and exceptions |
 | [`koskari.lib`](koskari-lib.md) | The native extension: symbols, pairs, refs, namespaces, functions, the evaluator |
 | [`koskari.types`](koskari-types.md) | Type predicates and helpers |
 | [`koskari.reader`](koskari-reader.md) | The s-expression reader |
