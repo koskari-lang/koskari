@@ -34,12 +34,9 @@ from typing import Any, Dict
 from ..lib import (
     AttributeRef, ConstantRef, Datum, DynamicRef, ItemRef, KosFilter, KosMap,
     KosPartial, KosProperty, KosZip, MemoizedRef, Module, ModuleNamespace,
-    ParamRef, Ref, apply, bracket_cons, bracket_nil, build_dict, build_list,
-    build_set, build_str, build_tuple, car, cdr, cons, defer, demand,
-    demand_apply, demand_call, deref, gensym, getattr_star, getitem_star,
-    function, hasattr_star, hasitem_star, keyword, kos_repr, list_append,
-    nil, pair, parameter, setcar, setcdr, symbol, values, identity,
-    constantly)
+    ParamRef, Ref, bracket_nil, constantly, defer, demand, function,
+    getattr_star, getitem_star, hasattr_star, hasitem_star, keyword, nil,
+    pair, symbol, values)
 from ..types import (
     TypePredicate, bracket_splice, build_proper, is_nil, is_None, is_proper,
     is_recursive, unpack)
@@ -171,6 +168,9 @@ def make_bootstrap():
     def _bind(name, val):
         bltns[name] = val
 
+    def _bindattr(name, source, origin=None):
+        _bind(name, getattr(source, origin or name))
+
     def _ty(name, typeobj):
         _bind(name, typeobj)
         _bind(name + '?', TypePredicate(name + '?', typeobj))
@@ -198,31 +198,33 @@ def make_bootstrap():
     _ty('values', values)
     _ty('datum', Datum)
 
-    # functions from koskari.lib
-    _bind('apply', apply)
-    _bind('car', car)
-    _bind('cdr', cdr)
-    _bind('cons', cons)
-    _bind('bracket-cons', bracket_cons)
-    _bind('demand-apply', demand_apply)
-    _bind('demand-call', demand_call)
-    _bind('deref', deref)
-    _bind('gensym', gensym)
-    _bind('identity', identity)
+    # functions from koskari.lib, which holds each under the name it is
+    # bound as here
+    import koskari.lib as kl
+    _bindattr('apply', kl)
+    _bindattr('car', kl)
+    _bindattr('cdr', kl)
+    _bindattr('cons', kl)
+    _bindattr('bracket-cons', kl)
+    _bindattr('demand-apply', kl)
+    _bindattr('demand-call', kl)
+    _bindattr('deref', kl)
+    _bindattr('gensym', kl)
+    _bindattr('identity', kl)
+    _bindattr('parameter', kl)
+    _bindattr('repr', kl)
+    _bindattr('set-car', kl)
+    _bindattr('set-cdr', kl)
     _bind('nil', nil)
     _bind('bracket-nil', bracket_nil)
-    _bind('parameter', parameter)
-    _bind('repr', kos_repr)
-    _bind('set-car', setcar)
-    _bind('set-cdr', setcdr)
 
     # builders
-    _bind('#dict', build_dict)
-    _bind('#list', build_list)
-    _bind('#list-append', list_append)
-    _bind('#set', build_set)
-    _bind('#str', build_str)
-    _bind('#tuple', build_tuple)
+    _bindattr('#dict', kl)
+    _bindattr('#list', kl)
+    _bindattr('#list-append', kl)
+    _bindattr('#set', kl)
+    _bindattr('#str', kl)
+    _bindattr('#tuple', kl)
 
     # Python standard types available by default
     _ty('bool', bool)
@@ -309,19 +311,37 @@ def make_bootstrap():
     _bind('vars', vars)
     _ty('py-zip', zip)
 
-    import koskari.lib as kl
     _bind('koskari-vars', kl.koskari_vars)
-    for name in ('*', '+', '-', '/', '//', '@', '**', '&', '|', '^'):
-        _bind(name, getattr(kl, name))
-    for (name, alias) in (('==', 'equal?'), ('!=', 'not-equal?'),
-                          ('<', 'lt?'), ('<=', 'le?'),
-                          ('>', 'gt?'), ('>=', 'ge?'),
-                          ('in', 'in?'), ('not-in', 'not-in?')):
-        val = getattr(kl, name)
-        _bind(name, val)
-        _bind(alias, val)
-    for name in ('instance?', 'subclass?'):
-        _bind(name, getattr(kl, name))
+
+    # operators, each comparison also under its predicate name
+    _bindattr('*', kl)
+    _bindattr('+', kl)
+    _bindattr('-', kl)
+    _bindattr('/', kl)
+    _bindattr('//', kl)
+    _bindattr('@', kl)
+    _bindattr('**', kl)
+    _bindattr('&', kl)
+    _bindattr('|', kl)
+    _bindattr('^', kl)
+    _bindattr('==', kl)
+    _bindattr('equal?', kl, '==')
+    _bindattr('!=', kl)
+    _bindattr('not-equal?', kl, '!=')
+    _bindattr('<', kl)
+    _bindattr('lt?', kl, '<')
+    _bindattr('<=', kl)
+    _bindattr('le?', kl, '<=')
+    _bindattr('>', kl)
+    _bindattr('gt?', kl, '>')
+    _bindattr('>=', kl)
+    _bindattr('ge?', kl, '>=')
+    _bindattr('in', kl)
+    _bindattr('in?', kl, 'in')
+    _bindattr('not-in', kl)
+    _bindattr('not-in?', kl, 'not-in')
+    _bindattr('instance?', kl)
+    _bindattr('subclass?', kl)
 
     _bind("is?", _op.is_)
     _bind("is-not?", _op.is_not)
