@@ -82,5 +82,5 @@ def order []:
                   (abort (log.append "handler"))
                   (log.append "after"))
     log
-;; (order) => ["before", "after", "handler"]
+;; (order) => #["before" "after" "handler"]
 ```

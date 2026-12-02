@@ -53,7 +53,7 @@ def local-exit []:
     log
 
 (local-exit)
-;; => ["before", "body", "after", "caught"]
+;; => #["before" "body" "after" "caught"]
 ```
 
 An after segment run because an exception is leaving the body runs as a
@@ -97,7 +97,7 @@ def escape []:
     log
 
 (escape)
-;; => ["outer before", "inner before", "inner after", "outer after"]
+;; => #["outer before" "inner before" "inner after" "outer after"]
 ```
 
 A delimited continuation can be called more than once, and each call
@@ -119,7 +119,7 @@ def twice []:
     #[r log]
 
 (twice)
-;; => [30, ["before", "after", "before", "after", "before", "after"]]
+;; => #[30 #["before" "after" "before" "after" "before" "after"]]
 ```
 
 When an entering action raises during a transfer, its body was never
@@ -171,7 +171,7 @@ def escape-mixed []:
     log
 
 (escape-mixed)
-;; => ["dyn-with enter", "with enter", "dyn-with exit"]
+;; => #["dyn-with enter" "with enter" "dyn-with exit"]
 ```
 
 A region that is entered again through its continuation holds copies of
@@ -201,8 +201,8 @@ def resume-mixed []:
     log
 
 (resume-mixed)
-;; => ["before", "with enter", "after", "handler",
-;;     "before", "finally", "with exit", "after"]
+;; => #["before" "with enter" "after" "handler"
+;;      "before" "finally" "with exit" "after"]
 ```
 
 `__enter__` ran once and `__exit__` ran once, but not around the same
@@ -251,7 +251,7 @@ def not-demanded []:
     log
 
 (not-demanded)
-;; => ["python enter", "python finally", "body"]
+;; => #["python enter" "python finally" "body"]
 ```
 
 Wrapping the function in
@@ -288,7 +288,7 @@ def through-python []:
     log
 
 (through-python)
-;; => ["python enter", "before", "after", "python finally"]
+;; => #["python enter" "before" "after" "python finally"]
 ```
 
 The transfer crosses the Python frames as an exception that is not an
@@ -333,7 +333,7 @@ def steps []:
     log
 
 (steps)
-;; => ["in", "out", 1, "in", "out", 2, "in", "out"]
+;; => #["in" "out" 1 "in" "out" 2 "in" "out"]
 ```
 
 The before segment runs three times: when the body first reaches the
@@ -362,9 +362,9 @@ def mixed-steps []:
     log
 
 (mixed-steps)
-;; => ["dyn-with enter", "with enter", "dyn-with exit", 1,
-;;     "dyn-with enter", "dyn-with exit", 2,
-;;     "dyn-with enter", "finally", "with exit", "dyn-with exit"]
+;; => #["dyn-with enter" "with enter" "dyn-with exit" 1
+;;      "dyn-with enter" "dyn-with exit" 2
+;;      "dyn-with enter" "finally" "with exit" "dyn-with exit"]
 ```
 
 A plain `with` in a generator is Python's behaviour: the manager is held
@@ -390,8 +390,8 @@ def nested []:
     log
 
 (nested)
-;; => ["consumer in", "in", "out", 1, "in", "out", 2,
-;;     "in", "out", "consumer out"]
+;; => #["consumer in" "in" "out" 1 "in" "out" 2
+;;      "in" "out" "consumer out"]
 ```
 
 A `parameterize` in a generator is in effect for the generator's body
@@ -456,7 +456,7 @@ def closed []:
     log
 
 (closed)
-;; => ["in", "out", 1, "in", "out"]
+;; => #["in" "out" 1 "in" "out"]
 ```
 
 A throw enters the extents and then raises at the `yield`. A generator

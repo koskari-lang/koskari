@@ -63,5 +63,5 @@ def f []:
     var r (reset (log.append "in") (return 7) (log.append "unreached"))
     (log.append r)
     log
-;; (f) => ["in", 7]
+;; (f) => #["in" 7]
 ```

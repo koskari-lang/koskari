@@ -63,5 +63,5 @@ def dyn_with_resumes [log]:
     #[r log]
 
 (dyn_with_resumes #[])
-;; => [2, ["enter", "exit", "handler", "enter", "exit"]]
+;; => #[2 #["enter" "exit" "handler" "enter" "exit"]]
 ```
