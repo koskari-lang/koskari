@@ -14,7 +14,20 @@
 """
 koskari.types
 
-Koskari native types, predicates, and helper functions
+Helpers over koskari.lib values that every layer of the package uses.
+The module imports nothing but koskari.lib, so the reader, the layout
+handlers, the matcher and the compiler can all import it without a
+cycle. That is why these groups share one module:
+
+- predicates: TypePredicate and BuiltinPredicate, and the pair, nil,
+  symbol, keyword and None tests built from them
+- pair helpers: unpack, is_proper, is_recursive, build_proper,
+  bracket_splice
+- source positions: get_position, set_position, fill_position
+- hygiene marks: strip_mark, strip_marks
+- constant classification: is_const
+- demand detection: is_on_demand
+- parameterize: the Python-side counterpart of the special
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
@@ -47,27 +60,9 @@ __all__ = (
 )
 
 
-def parameterize(mapping=None, /, **bindings):
-    """
-    Bind parameters for the extent of a Python block.
-
-    The Python-side counterpart of the koskari parameterize special.
-    Inside the block a read of each named parameter, from Python or
-    from koskari code called within it, sees the bound value; at exit
-    the prior binding answers again. A koskari context, coroutine or
-    asyncio task created inside the block keeps the bindings applied
-    at its creation. Blocks belong to the running stack: a thread's
-    synchronous stack, or one asyncio task.
-
-    :param mapping: parameter names (str or symbol) to values, for
-        names that are not Python identifiers
-    :param bindings: parameter names to values
-    :return: the context manager
-    """
-
-    if mapping:
-        bindings = {**mapping, **bindings}
-    return Parameterize(bindings)
+# ===========================================================================
+# Predicates
+# ===========================================================================
 
 
 class TypePredicate(partial):
@@ -114,73 +109,9 @@ is_nil = BuiltinPredicate("nil?", nilp)
 is_None = BuiltinPredicate("None?", operator.is_, None)
 
 
-def strip_mark(value):
-    """
-    The base symbol of a gensym, or value unchanged. Use where an atom
-    is read as a tag, a label, or a literal: hygiene renames only the
-    names a form binds and resolves
-    """
-
-    return value.base if type(value) is gensym else value
-
-
-def strip_marks(form):
-    """
-    A copy of a form with every gensym replaced by its base symbol.
-    Pair cells are rebuilt with their positions and delimiter style;
-    atoms other than gensyms are returned as they are
-    """
-
-    if type(form) is gensym:
-        return form.base
-
-    if not isinstance(form, pair) or nilp(form):
-        return form
-
-    cells = []
-    tail = form
-    while isinstance(tail, pair) and not nilp(tail):
-        cells.append(tail)
-        tail = tail.cdr
-
-    out = strip_marks(tail)
-    for cell in reversed(cells):
-        car = strip_marks(cell.car)
-        if isinstance(cell, bracket_pair):
-            out = bracket_pair(car, out)
-        else:
-            out = cons(car, out)
-        pos = get_position(cell)
-        if pos:
-            out.set_position(pos)
-    return out
-
-
-CONST_TYPES = (
-    str, bytes,
-    bool, int, float, complex,
-    slice,
-    type(None), type(...),
-    symbol, gensym, keyword, type(nil), type(bracket_nil),
-    FunctionSpec,
-    NamespaceSpec,
-)
-
-CONST_CONTAINER_TYPES = (tuple, frozenset)
-
-
-def is_const(value):
-    """
-    Returns True if value is constant-pool material: exactly one of the
-    CONST_TYPES, or exactly a tuple or frozenset of such values. A
-    subclass is refused, since the pool keeps only its builtin kind
-    """
-
-    kind = type(value)
-    if kind in CONST_TYPES:
-        return True
-    return (kind in CONST_CONTAINER_TYPES
-            and all(is_const(x) for x in value))
+# ===========================================================================
+# Pair helpers
+# ===========================================================================
 
 
 def is_proper(value):
@@ -252,34 +183,9 @@ def unpack(value):
     return value.unpack() if is_pair(value) else iter(value)
 
 
-class _DemandProbe:
-    """
-    Minimal awaitable used by is_on_demand to probe the execution context.
-    """
-
-    def __await__(self):
-        yield
-
-
-async def is_on_demand():
-    """
-    Return True if the current execution context is a demand context.
-
-    Probes by attempting a single suspension. If running under demand_call
-    or demand(fn), KoskariSyncViolation is thrown into the coroutine at the
-    yield point and caught here, returning True. If running normally (event
-    loop or top-level async), the suspension succeeds and the function
-    returns False.
-
-    Intended for Python library code that needs to choose a code path based
-    on whether it is being called from a demand context.
-    """
-
-    try:
-        await _DemandProbe()
-        return False
-    except KoskariSyncViolation:
-        return True
+# ===========================================================================
+# Source positions
+# ===========================================================================
 
 
 def get_position(value, default=None):
@@ -325,6 +231,148 @@ def fill_position(value, position, follow=True):
 
     if position and is_pair(value):
         value.fill_position(position, follow)
+
+
+# ===========================================================================
+# Hygiene marks
+# ===========================================================================
+
+
+def strip_mark(value):
+    """
+    The base symbol of a gensym, or value unchanged. Use where an atom
+    is read as a tag, a label, or a literal: hygiene renames only the
+    names a form binds and resolves
+    """
+
+    return value.base if type(value) is gensym else value
+
+
+def strip_marks(form):
+    """
+    A copy of a form with every gensym replaced by its base symbol.
+    Pair cells are rebuilt with their positions and delimiter style;
+    atoms other than gensyms are returned as they are
+    """
+
+    if type(form) is gensym:
+        return form.base
+
+    if not isinstance(form, pair) or nilp(form):
+        return form
+
+    cells = []
+    tail = form
+    while isinstance(tail, pair) and not nilp(tail):
+        cells.append(tail)
+        tail = tail.cdr
+
+    out = strip_marks(tail)
+    for cell in reversed(cells):
+        car = strip_marks(cell.car)
+        if isinstance(cell, bracket_pair):
+            out = bracket_pair(car, out)
+        else:
+            out = cons(car, out)
+        pos = get_position(cell)
+        if pos:
+            out.set_position(pos)
+    return out
+
+
+# ===========================================================================
+# Constant classification
+# ===========================================================================
+
+
+CONST_TYPES = (
+    str, bytes,
+    bool, int, float, complex,
+    slice,
+    type(None), type(...),
+    symbol, gensym, keyword, type(nil), type(bracket_nil),
+    FunctionSpec,
+    NamespaceSpec,
+)
+
+CONST_CONTAINER_TYPES = (tuple, frozenset)
+
+
+def is_const(value):
+    """
+    Returns True if value is constant-pool material: exactly one of the
+    CONST_TYPES, or exactly a tuple or frozenset of such values. A
+    subclass is refused, since the pool keeps only its builtin kind
+    """
+
+    kind = type(value)
+    if kind in CONST_TYPES:
+        return True
+    return (kind in CONST_CONTAINER_TYPES
+            and all(is_const(x) for x in value))
+
+
+# ===========================================================================
+# Demand detection
+# ===========================================================================
+
+
+class _DemandProbe:
+    """
+    Minimal awaitable used by is_on_demand to probe the execution context.
+    """
+
+    def __await__(self):
+        yield
+
+
+async def is_on_demand():
+    """
+    Return True if the current execution context is a demand context.
+
+    Probes by attempting a single suspension. If running under demand_call
+    or demand(fn), KoskariSyncViolation is thrown into the coroutine at the
+    yield point and caught here, returning True. If running normally (event
+    loop or top-level async), the suspension succeeds and the function
+    returns False.
+
+    Intended for Python library code that needs to choose a code path based
+    on whether it is being called from a demand context.
+    """
+
+    try:
+        await _DemandProbe()
+        return False
+    except KoskariSyncViolation:
+        return True
+
+
+# ===========================================================================
+# Parameterize
+# ===========================================================================
+
+
+def parameterize(mapping=None, /, **bindings):
+    """
+    Bind parameters for the extent of a Python block.
+
+    The Python-side counterpart of the koskari parameterize special.
+    Inside the block a read of each named parameter, from Python or
+    from koskari code called within it, sees the bound value; at exit
+    the prior binding answers again. A koskari context, coroutine or
+    asyncio task created inside the block keeps the bindings applied
+    at its creation. Blocks belong to the running stack: a thread's
+    synchronous stack, or one asyncio task.
+
+    :param mapping: parameter names (str or symbol) to values, for
+        names that are not Python identifiers
+    :param bindings: parameter names to values
+    :return: the context manager
+    """
+
+    if mapping:
+        bindings = {**mapping, **bindings}
+    return Parameterize(bindings)
 
 
 # The end.
