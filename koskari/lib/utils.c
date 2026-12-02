@@ -59,6 +59,15 @@ PyObject *KosUtils_QuoteStr(PyObject *u) {
 }
 
 
+PyObject *KosUtils_QuoteName(PyObject *name) {
+
+  if (name && PyUnicode_Check(name))
+    return KosUtils_QuoteStr(name);
+
+  return KosUtils_Repr(name ? name : Py_None);
+}
+
+
 /* === Constantly callable type === */
 
 

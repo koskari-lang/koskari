@@ -601,6 +601,7 @@ static PyGetSetDef demand_getset[] = {
 static PyObject *demand_repr(PyObject *self) {
   KosDemandObject *d = (KosDemandObject *) self;
   PyObject *name = NULL;
+  PyObject *quoted = NULL;
   PyObject *result = NULL;
 
   if (! d->wrapped)
@@ -612,8 +613,13 @@ static PyObject *demand_repr(PyObject *self) {
     return PyUnicode_FromString("<koskari demand <lambda>>");
   }
 
-  result = PyUnicode_FromFormat("<koskari demand %R>", name);
+  quoted = KosUtils_QuoteName(name);
   Py_DECREF(name);
+  if (! quoted)
+    return NULL;
+
+  result = PyUnicode_FromFormat("<koskari demand %U>", quoted);
+  Py_DECREF(quoted);
   return result;
 }
 

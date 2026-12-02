@@ -295,10 +295,16 @@ static PyObject *ref_generic_repr(PyObject *self) {
 
   const char *tn = Py_TYPE(self)->tp_name;
   const char *dot = strrchr(tn, '.');
+  PyObject *quoted = KosUtils_QuoteName(KosRef_NAME(self));
+  PyObject *result;
 
-  return PyUnicode_FromFormat("<koskari %s %R at %p>",
-                              dot ? dot + 1 : tn,
-                              KosRef_NAME(self), self);
+  if (! quoted)
+    return NULL;
+
+  result = PyUnicode_FromFormat(
+      "<koskari %s %U at %p>", dot ? dot + 1 : tn, quoted, self);
+  Py_DECREF(quoted);
+  return result;
 }
 
 

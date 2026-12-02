@@ -3556,8 +3556,15 @@ static void code_dealloc(PyObject *self) {
 
 static PyObject *code_repr(PyObject *self) {
 
-  return PyUnicode_FromFormat("<Code %R at %p>",
-                              KosCode_NAME(self), self);
+  PyObject *quoted = KosUtils_QuoteName(KosCode_NAME(self));
+  PyObject *result;
+
+  if (! quoted)
+    return NULL;
+
+  result = PyUnicode_FromFormat("<koskari code %U at %p>", quoted, self);
+  Py_DECREF(quoted);
+  return result;
 }
 
 

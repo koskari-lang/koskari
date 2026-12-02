@@ -107,6 +107,18 @@ PyObject *KosUtils_QuoteStr(PyObject *u);
 
 
 /**
+   A name as a repr shows it: a str in double quotes, as
+   KosUtils_QuoteStr writes it, and any other object as KosUtils_Repr
+   does. A repr formats the result with ``%U``, never the name itself
+   with ``%R``, which would quote it Python's way.
+
+   :param name: the name, or NULL for None
+   :return: new unicode string, or NULL with an exception set
+*/
+PyObject *KosUtils_QuoteName(PyObject *name);
+
+
+/**
    Register a ``type`` to ``handler`` for KosUtils_Repr.
 
    ``type`` must be a type object. ``handler`` must be callable and must

@@ -88,7 +88,7 @@ class TypePredicate(partial):
 
 
     def __repr__(self):
-        return f"<builtin type predicate {self.__name__}>"
+        return f"<koskari predicate {self.__name__}>"
 
 
 class BuiltinPredicate(partial):
@@ -103,7 +103,7 @@ class BuiltinPredicate(partial):
 
 
     def __repr__(self):
-        return f"<builtin predicate {self.__name__}>"
+        return f"<koskari predicate {self.__name__}>"
 
 
 is_symbol = TypePredicate("symbol?", symbol)

@@ -181,16 +181,22 @@ static PyObject *procedure_repr(PyObject *self) {
   PyObject *wrapped = KosDemand_GetWrapped(self);
 
   if (! wrapped)
-    return PyUnicode_FromString("<Procedure ?>");
+    return PyUnicode_FromString("<koskari procedure ?>");
 
   PyObject *name = PyObject_GetAttrString(wrapped, "__name__");
   if (! name) {
     PyErr_Clear();
-    return PyUnicode_FromString("<Procedure <lambda>>");
+    return PyUnicode_FromString("<koskari procedure <lambda>>");
   }
 
-  PyObject *result = PyUnicode_FromFormat("<Procedure %R>", name);
+  PyObject *quoted = KosUtils_QuoteName(name);
+
   Py_DECREF(name);
+  if (! quoted)
+    return NULL;
+
+  PyObject *result = PyUnicode_FromFormat("<koskari procedure %U>", quoted);
+  Py_DECREF(quoted);
   return result;
 }
 
@@ -328,16 +334,22 @@ static PyObject *iterfunction_repr(PyObject *self) {
   PyObject *wrapped = KosDemand_GetWrapped(self);
 
   if (! wrapped)
-    return PyUnicode_FromString("<IterFunction ?>");
+    return PyUnicode_FromString("<koskari iter function ?>");
 
   PyObject *name = PyObject_GetAttrString(wrapped, "__name__");
   if (! name) {
     PyErr_Clear();
-    return PyUnicode_FromString("<IterFunction <lambda>>");
+    return PyUnicode_FromString("<koskari iter function <lambda>>");
   }
 
-  PyObject *result = PyUnicode_FromFormat("<IterFunction %R>", name);
+  PyObject *quoted = KosUtils_QuoteName(name);
+
   Py_DECREF(name);
+  if (! quoted)
+    return NULL;
+
+  PyObject *result = PyUnicode_FromFormat("<koskari iter function %U>", quoted);
+  Py_DECREF(quoted);
   return result;
 }
 

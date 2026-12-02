@@ -946,6 +946,7 @@ static PyObject *boundmethod_repr(PyObject *self) {
   PyObject *func = KosBoundMethod_FUNC(self);
   PyObject *resolved = boundmethod_resolve_function(func);
   PyObject *name = NULL;
+  PyObject *quoted = NULL;
   PyObject *result = NULL;
 
   if (resolved) {
@@ -954,10 +955,12 @@ static PyObject *boundmethod_repr(PyObject *self) {
       name = KosCode_NAME(KosFunction_CODE(resolved));
   }
 
-  result = PyUnicode_FromFormat(
-      "<bound method %R of %R>",
-      name ? name : (PyObject *) Py_None,
-      KosBoundMethod_SELF(self));
+  quoted = KosUtils_QuoteName(name);
+  if (quoted) {
+    result = PyUnicode_FromFormat(
+        "<bound method %U of %R>", quoted, KosBoundMethod_SELF(self));
+    Py_DECREF(quoted);
+  }
   Py_XDECREF(resolved);
   return result;
 }
@@ -1571,14 +1574,23 @@ static PyObject *function_descr_get(
 static PyObject *function_repr(PyObject *self) {
   KosFunction *fn = (KosFunction *) self;
   PyObject *name;
+  PyObject *quoted;
+  PyObject *result;
 
   /* display follows a __name__ override (wraps); `name` does not */
   name = fn->name_override ? fn->name_override : KosFunction_NAME(fn);
-  if (name == NULL)
+  if (! name)
     name = KosCode_NAME(KosFunction_CODE(fn));
-  if (name != NULL)
-    return PyUnicode_FromFormat("<koskari function %R at %p>", name, self);
-  return PyUnicode_FromFormat("<koskari function <lambda> at %p>", self);
+  if (! name)
+    return PyUnicode_FromFormat("<koskari function <lambda> at %p>", self);
+
+  quoted = KosUtils_QuoteName(name);
+  if (! quoted)
+    return NULL;
+
+  result = PyUnicode_FromFormat("<koskari function %U at %p>", quoted, self);
+  Py_DECREF(quoted);
+  return result;
 }
 
 
