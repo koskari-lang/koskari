@@ -23,7 +23,7 @@ import unittest
 import pytest
 
 from koskari.lib import (
-    KosPartial, cons, keyword, kos_repr, kos_repr_register,
+    KosPartial, cons, demand, keyword, kos_repr, kos_repr_register,
     kos_repr_registry_clear, kos_repr_registry_snapshot, kos_repr_unregister,
     nil, pair, setcdr, symbol)
 from tests import needs_native_stack
@@ -437,6 +437,28 @@ class TestKosReprRegistry(unittest.TestCase):
 
         kos_repr_register(Reggie, handler)
         self.assertEqual(kos_repr(Reggie()), "reggie-out")
+
+
+    def test_handler_must_return_str(self):
+        """
+        A handler that returns anything but a str raises TypeError, and
+        so does the repr of an object named by such a value
+        """
+
+        class Label(object):
+            pass
+
+        class Named(object):
+            __name__ = Label()
+
+            def __call__(self):
+                return None
+
+        kos_repr_register(Label, lambda obj: 42)
+        with self.assertRaises(TypeError):
+            kos_repr(Label())
+        with self.assertRaises(TypeError):
+            repr(demand(Named()))
 
 
     def test_bound_builtin_handler_is_called_not_rebound(self):

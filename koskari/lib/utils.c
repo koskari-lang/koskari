@@ -532,7 +532,15 @@ static int kos_utils_repr_registry_dispatch(
 
     *out = Koskari_DemandSync(handler, args, NULL);
     Py_DECREF(args);
-    return *out ? 0 : -1;
+    if (! *out)
+      return -1;
+    if (! PyUnicode_CheckExact(*out)) {
+      Py_DECREF(*out);
+      *out = NULL;
+      PyErr_SetString(PyExc_TypeError, "kos_repr handler must return str");
+      return -1;
+    }
+    return 0;
   }
 
   return 1;
