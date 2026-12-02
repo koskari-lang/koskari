@@ -24,15 +24,12 @@ koskari.layout.
 
 from ..exceptions import FormatStringSyntaxError, ReaderEOF, ReaderSyntaxError
 from . import pragma as _pragma  # noqa: F401
-from .parser import (
-    DEFER, LINE, LINE_END, READ_EOF, Atom, Reader, default_reader)
+from .parser import DEFER, READ_EOF, Atom, Reader, default_reader
 from .stream import SourceStream, source_open, source_str, source_stream
 
 
 __all__ = (
     "DEFER",
-    "LINE_END",
-    "LINE",
     "Atom",
     "ReaderSyntaxError",
     "ReaderEOF",

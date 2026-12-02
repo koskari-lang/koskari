@@ -29,8 +29,8 @@ from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile.helpers import pycons
 from koskari.exceptions import LayoutError, ReaderSyntaxError
 from koskari.lib import cons, keyword, kos_repr, nil, symbol
-from koskari.layout import IndentAwareStream, LayoutReader
-from koskari.reader import LINE_END, READ_EOF, source_str
+from koskari.layout import LINE_END, IndentAwareStream, LayoutReader
+from koskari.reader import READ_EOF, source_str
 
 
 pytestmark = pytest.mark.phase_infra

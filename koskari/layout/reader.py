@@ -36,24 +36,39 @@ from contextlib import contextmanager
 from functools import partial
 
 from ..exceptions import LayoutError, ReaderError
-from ..lib import Module, cons, nil, symbol
+from ..lib import Module, cons, keyword, nil, symbol
 from ..reader.parser import (
-    BLOCK, BLOCKS, COLON, DOT, EOF, LINE, LINE_END, READ_EOF, VALUE, Reader,
-    _keyword_block, _keyword_line, _keyword_splice, _symbol_decorate,
-    _symbol_quasiquote,
+    DOT, EOF, READ_EOF, VALUE, Reader, _symbol_quasiquote,
     _symbol_quasiquote_syntax, _symbol_quote, _symbol_quote_syntax,
     _symbol_unquote_splicing)
 from ..reader.stream import SourceStream
 from ..types import get_position, is_nil, is_pair
 from .handlers import (
-    apply_layout, apply_layouts, find_layout, is_block, is_line)
+    _keyword_block, _keyword_line, _keyword_splice, apply_layout,
+    apply_layouts, find_layout, is_block, is_line)
 from .pragma import IndentMismatch
 
 
 __all__ = (
     "IndentAwareStream",
     "LayoutReader",
+    "BLOCK",
+    "BLOCKS",
+    "COLON",
+    "LINE",
+    "LINE_END",
 )
+
+
+# the reader events only a layout read produces, beside the VALUE, DOT
+# and EOF events it shares with the s-expression reader
+BLOCK = keyword("block")
+BLOCKS = keyword("blocks")
+COLON = keyword("colon")
+LINE_END = keyword("line-end")
+LINE = keyword("line")
+
+_symbol_decorate = symbol("decorate")
 
 
 # ===========================================================================

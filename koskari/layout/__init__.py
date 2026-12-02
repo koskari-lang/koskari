@@ -44,7 +44,8 @@ from .handlers.dyn_wind import layout_dyn_wind
 from .handlers.exceptions import layout_try
 from .handlers.loops import layout_for_each, layout_while
 from .pragma import IndentMismatch
-from .reader import IndentAwareStream, LayoutReader
+from .reader import (
+    BLOCK, BLOCKS, COLON, LINE, LINE_END, IndentAwareStream, LayoutReader)
 
 
 __all__ = (
@@ -54,6 +55,12 @@ __all__ = (
     "LayoutReader",
     "IndentAwareStream",
     "IndentMismatch",
+
+    "BLOCK",
+    "BLOCKS",
+    "COLON",
+    "LINE",
+    "LINE_END",
 
     "layout_block",
     "layout_block_begin",
