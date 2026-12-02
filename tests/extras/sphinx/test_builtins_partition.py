@@ -181,7 +181,7 @@ class TestBuiltinsPartition(unittest.TestCase):
 
 FORMS_SOURCE = """
 (import-from os.path join)
-(def greet [name] (str "hello " name))
+(def greet [name] f"hello {name}")
 (def shout [text] (text.upper))
 (syntax shout (syntax-rules [] [(shout text) (call shout text)]))
 (def unlisted [] None)

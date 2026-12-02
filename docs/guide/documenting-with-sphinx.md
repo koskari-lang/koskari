@@ -69,7 +69,7 @@ def greet [name punctuation: "!"]:
   :param punctuation: what to end with
   """
 
-  (str "hello " name punctuation)
+  f"hello {name}{punctuation}"
 
 
 def shout [text]:
@@ -82,8 +82,7 @@ def shout [text]:
 
 syntax shout:
   """
-  At a call head, shout its argument without evaluating a call to the
-  function when the argument is a string literal
+  At a call head, expand to a call of the function shout
   """
 
   syntax-rules []:
@@ -109,7 +108,7 @@ Forms and functions
         sampleforms.shout(text)
             Return text in upper case
         compile/shout
-            At a call head, shout its argument ...
+            At a call head, expand to a call of the function shout
             Accepts: (shout text)
 Types
     Greeting
