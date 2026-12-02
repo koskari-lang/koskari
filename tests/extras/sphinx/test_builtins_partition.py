@@ -95,6 +95,19 @@ class TestBuiltinsPartition(unittest.TestCase):
         self.assertEqual(_classify_member('fn', fn), 'runtime_callables')
 
 
+    def test_classify_callable_instance(self):
+        """
+        A builtin that is an instance called like a function is
+        documented among the callables
+        """
+
+        members = dict(collect_builtins_members())
+        for name in ('help', 'apply', 'koskari-vars'):
+            self.assertEqual(
+                _classify_member(name, members[name]),
+                'runtime_callables')
+
+
     def test_binding_stem_splits_prefix_from_name(self):
         self.assertEqual(binding_stem('cond'), ('cond', 'runtime'))
         self.assertEqual(binding_stem('compile/cond'), ('cond', 'compile'))

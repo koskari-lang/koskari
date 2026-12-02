@@ -24,6 +24,7 @@ the assembly of the builtins from the Python registry and the bootstrap
 """
 
 
+import inspect
 import operator as _op
 from decimal import Decimal as decimal
 from fractions import Fraction as fraction
@@ -112,18 +113,34 @@ _BUILTINS_SOURCES = (
 
 class Helper:
     """
-    The value bound to help in the builtins: shown at the prompt it says
-    how to ask for help, and called it displays help through the pager.
+    Display help for a name or an object through the system pager.
 
-    koskari.help is written in Koskari and cannot load while the
-    bootstrap builtins are still being assembled, so the call imports it
-    on first use.
+    Given a name, shows every form bound under it: the function, the
+    special form or macro, the layout and the fence. Called with no
+    argument inside a form, as (help), it shows help on help itself.
+    Shown bare at the prompt, it says how to ask.
+
+    :param element: the name or object to describe
+    :param namespace: where to resolve a name, if not the builtins
     """
+
+    # koskari.help is written in Koskari and cannot load while the
+    # bootstrap builtins are still being assembled, so the call imports
+    # it on first use
 
 
     def __kos_repr__(self):
         return ("Use (help name) for help on name,"
                 " or (help) for help on help itself")
+
+
+    def __kos_help__(self, formatter):
+        # an instance has no function help of its own, so the signature
+        # and the docstring are laid out as a function's are
+        doc = inspect.getdoc(self)
+        body = "\n".join(
+            f"    {line}" if line else "" for line in doc.splitlines())
+        formatter.raw(f"help{inspect.signature(self)}\n{body}")
 
 
     def __call__(self, element, namespace=None):

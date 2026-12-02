@@ -214,7 +214,30 @@ def _is_callable_member(value):
     if isinstance(value, (FunctionType, BuiltinFunctionType)):
         return True
 
-    return False
+    return is_callable_instance(value)
+
+
+def is_callable_instance(value):
+    """
+    True for an object that is called like a function but is neither
+    one nor a type: an instance of a class with a __call__, such as
+    the help binding. Syntax, Layout and predicate objects have
+    documentation of their own and are refused
+
+    :param value: bound object
+    :return: bool
+    """
+
+    from koskari.layout import Layout
+    from koskari.syntax import Syntax
+
+    if isinstance(value, (type, Syntax, Layout)) or _is_predicate(value):
+        return False
+
+    if inspect.isroutine(value):
+        return False
+
+    return callable(value)
 
 
 def _classify_member(name, value):

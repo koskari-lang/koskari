@@ -27,6 +27,7 @@ from sphinx.ext.autodoc import (
     ExceptionDocumenter, FunctionDocumenter, MethodDocumenter,
     PropertyDocumenter)
 
+from .partition import is_callable_instance
 from .rst import layout_peers_lines, syntax_accepts_lines
 
 
@@ -61,7 +62,8 @@ def facet_binding(documenter):
 
 class KosFunctionDocumenter(FunctionDocumenter):
     """
-    Document koskari.lib.Function like a Python function
+    Document koskari.lib.Function, or an instance that is called like
+    a function, as a Python function
     """
 
     priority = _KOS_PRIORITY
@@ -72,7 +74,7 @@ class KosFunctionDocumenter(FunctionDocumenter):
 
         if isinstance(member, Function):
             return True
-        return False
+        return is_callable_instance(member)
 
     def format_name(self):
         kos_name = facet_binding(self) or _binding_name(self.object)
