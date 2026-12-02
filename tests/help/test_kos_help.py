@@ -104,6 +104,14 @@ class TestKosHelp(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Doc line for compile/foo', text)
 
 
+    async def test_kos_help_finds_fence_prefixed_binding(self):
+        from koskari.fences import Fence
+
+        ns = {'fence/json': Fence('json', lambda raw, meta: raw)}
+        text = _plain_help(await kos_help_text('json', ns))
+        self.assertIn('fence/json', text)
+
+
     async def test_kos_help_uses_syntax_help(self):
         syn = _make_foo_syntax()
         ns = {'compile/foo': syn}
