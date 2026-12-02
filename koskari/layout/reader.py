@@ -953,7 +953,7 @@ class LayoutReader(Reader):
         :param stream: IndentAwareStream after the primary block body
         :param outer_indent: column of the enclosing block head
         :param layout_obj: Layout whose peers attribute lists allowed
-            peer head symbols
+            peer head names
         :return: list of (:#block: ...) conses, one per peer block
         """
 
@@ -961,7 +961,7 @@ class LayoutReader(Reader):
         if not declared:
             return []
 
-        declared_set = {str(sym) for sym in declared}
+        declared_set = set(declared)
         peers = []
 
         while True:

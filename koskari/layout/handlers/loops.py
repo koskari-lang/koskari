@@ -23,12 +23,11 @@ Layout handlers for for-each and while blocks.
 
 from ...bootstrap import builtin
 from ...exceptions import LayoutError
-from ...lib import cons, keyword, symbol
+from ...lib import cons, keyword
 from ...types import fill_position, get_position
 from . import layout
 
 
-_symbol_else = symbol('else')
 _keyword_else = keyword('else')
 
 
@@ -59,7 +58,7 @@ def _layout_loop(reader, source, peers):
 
 
 @builtin("layout/for-each")
-@layout(symbol("layout/for-each"), peers=(_symbol_else,))
+@layout("for-each", peers=("else",))
 def layout_for_each(reader, source, peers):
     """
     Layout handler for for-each blocks
@@ -76,7 +75,7 @@ def layout_for_each(reader, source, peers):
 
 
 @builtin("layout/while")
-@layout(symbol("layout/while"), peers=(_symbol_else,))
+@layout("while", peers=("else",))
 def layout_while(reader, source, peers):
     """
     Layout handler for while blocks

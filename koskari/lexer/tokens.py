@@ -85,7 +85,7 @@ def _make_layout_peer_names():
         if not isinstance(v, Layout):
             continue
         for peer in v.peers:
-            result.append(str(peer))
+            result.append(peer)
     return frozenset(result)
 
 

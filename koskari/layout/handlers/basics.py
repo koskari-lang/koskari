@@ -30,7 +30,7 @@ _symbol_begin = symbol('begin')
 
 
 @builtin('layout/block')
-@layout(symbol('layout/block'))
+@layout('block')
 def layout_block(reader, source, peers):
     """
     the default block layout handler. Folds each body entry and splices
@@ -139,7 +139,7 @@ def keyword_block_value(reader, header, body):
 
 
 @builtin('layout/global')
-@layout(symbol('layout/global'))
+@layout('global')
 def layout_global(reader, source, peers):
     """
     Lower a global block through the layout of the word after global,
@@ -176,7 +176,7 @@ def layout_global(reader, source, peers):
 
 
 @builtin('layout/block-begin')
-@layout(symbol('layout/block-begin'))
+@layout('block-begin')
 def layout_block_begin(reader, source, peers):
     """
     block layout handler that wraps the folded body in compile/begin
@@ -203,7 +203,7 @@ def layout_block_begin(reader, source, peers):
 
 
 @builtin('layout/inline-block')
-@layout(symbol('layout/inline-block'))
+@layout('inline-block')
 def layout_inline_block(reader, source, peers):
     """
     inlining layout handler which splices the elements of every body
@@ -274,7 +274,7 @@ def _unbox_compile_layout(source, peers, compile_sym, label):
 
 
 @builtin('layout/quote')
-@layout(symbol('layout/quote'), raw=True)
+@layout('quote', raw=True)
 def layout_quote(reader, source, peers):
     """
     Unbox a synthetic quote layout block to ``(compile/quote INNER-BLOCK)``
@@ -287,7 +287,7 @@ def layout_quote(reader, source, peers):
 
 
 @builtin('layout/quasiquote')
-@layout(symbol('layout/quasiquote'), raw=True)
+@layout('quasiquote', raw=True)
 def layout_quasiquote(reader, source, peers):
     """
     Unbox a synthetic quasiquote layout block to
@@ -301,7 +301,7 @@ def layout_quasiquote(reader, source, peers):
 
 
 @builtin('layout/quote-syntax')
-@layout(symbol('layout/quote-syntax'), raw=True)
+@layout('quote-syntax', raw=True)
 def layout_quote_syntax(reader, source, peers):
     """
     Unbox a synthetic quote-syntax layout block, read from a ``#'``
@@ -313,7 +313,7 @@ def layout_quote_syntax(reader, source, peers):
 
 
 @builtin('layout/quasiquote-syntax')
-@layout(symbol('layout/quasiquote-syntax'), raw=True)
+@layout('quasiquote-syntax', raw=True)
 def layout_quasiquote_syntax(reader, source, peers):
     """
     Unbox a synthetic quasiquote-syntax layout block, read from a ``#```

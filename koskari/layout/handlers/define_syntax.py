@@ -201,7 +201,7 @@ def _lower_rules(reader, source, peers, head_sym, head_matchers,
 
 
 @builtin('layout/syntax-rules')
-@layout(symbol('layout/syntax-rules'), raw=True)
+@layout('syntax-rules', raw=True)
 def layout_syntax_rules(reader, source, peers):
     """
     Lower syntax-rules block to ``(syntax-rules (LIT ...) (PATTERN . TMPL...) ...)``.
@@ -216,7 +216,7 @@ def layout_syntax_rules(reader, source, peers):
 
 
 @builtin('layout/bare-syntax')
-@layout(symbol('layout/bare-syntax'), raw=True)
+@layout('bare-syntax', raw=True)
 def layout_bare_syntax(reader, source, peers):
     """
     Lower bare-syntax block to ``(bare-syntax SLOT TMPL)``, or with a
@@ -262,7 +262,7 @@ def layout_bare_syntax(reader, source, peers):
 
 
 @builtin('layout/macro-rules')
-@layout(symbol('layout/macro-rules'), raw=True)
+@layout('macro-rules', raw=True)
 def layout_macro_rules(reader, source, peers):
     """
     Lower macro-rules block to ``(macro-rules (LIT ...) (PATTERN . BODY...) ...)``.
@@ -276,7 +276,7 @@ def layout_macro_rules(reader, source, peers):
 
 
 @builtin('layout/special-rules')
-@layout(symbol('layout/special-rules'), raw=True)
+@layout('special-rules', raw=True)
 def layout_special_rules(reader, source, peers):
     """
     Lower special-rules block to ``(special-rules (LIT ...) (PATTERN . BODY...) ...)``.
@@ -290,7 +290,7 @@ def layout_special_rules(reader, source, peers):
 
 
 @builtin('layout/syntax-match')
-@layout(symbol('layout/syntax-match'), raw=True)
+@layout('syntax-match', raw=True)
 def layout_syntax_match(reader, source, peers):
     """
     Lower syntax-match block to ``(syntax-match (PATTERN . TMPL...) ...)``.
@@ -304,7 +304,7 @@ def layout_syntax_match(reader, source, peers):
 
 
 @builtin('layout/macro-match')
-@layout(symbol('layout/macro-match'), raw=True)
+@layout('macro-match', raw=True)
 def layout_macro_match(reader, source, peers):
     """
     Lower macro-match block to ``(macro-match (PATTERN . BODY...) ...)``.
@@ -318,7 +318,7 @@ def layout_macro_match(reader, source, peers):
 
 
 @builtin('layout/special-match')
-@layout(symbol('layout/special-match'), raw=True)
+@layout('special-match', raw=True)
 def layout_special_match(reader, source, peers):
     """
     Lower special-match block to ``(special-match (PATTERN . BODY...) ...)``.

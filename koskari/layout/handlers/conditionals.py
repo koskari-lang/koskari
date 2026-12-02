@@ -38,7 +38,7 @@ _keyword_unless = keyword('unless')
 
 
 @builtin('layout/if')
-@layout(symbol('layout/if'), peers=(_symbol_elif, _symbol_else))
+@layout('if', peers=('elif', 'else'))
 def layout_if(reader, source, peers):
     """
     Lower if/elif/else block sources to compile/cond for compilation.
@@ -109,7 +109,7 @@ def layout_if(reader, source, peers):
 
 
 @builtin('layout/switch')
-@layout(symbol('layout/switch'), raw=True)
+@layout('switch', raw=True)
 def layout_switch(reader, source, peers):
     """
     Lower a switch block source into a flat switch form for compilation
@@ -253,7 +253,7 @@ def _split_case_guard(cargs, child):
 
 
 @builtin('layout/match')
-@layout(symbol('layout/match'), raw=True)
+@layout('match', raw=True)
 def layout_match(reader, source, peers):
     """
     Lower a match block source into a flat match form for compilation

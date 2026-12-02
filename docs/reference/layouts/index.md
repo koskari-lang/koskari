@@ -76,16 +76,16 @@ that only breaks a long line binds `layout/inline-block` the same way.
 Anything else is a `Layout` bound to `layout/<head>`. The handler wraps a
 function of `(reader, source, peers)`: `source` is the block cons's cdr,
 `((HEAD . ARGS) . ENTRIES)`; `peers` holds the gathered peer blocks; the return
-value is the form the block reads to. `Layout` takes the head symbol,
-the function, and optional `peers:` and `raw:` arguments. Only a
-`Layout` is recognised -- a bare function bound to `layout/<head>` is
-ignored.
+value is the form the block reads to. `Layout` takes the head as a string,
+without the `layout/` prefix it is bound under, the function, and
+optional `peers:` and `raw:` arguments. Only a `Layout` is recognised --
+a bare function bound to `layout/<head>` is ignored.
 
 ```koskari
 >>> import-from koskari.layout Layout
 >>> def report-read [reader source peers]:
 ...   (cons (symbol "#list") (reader.fold_lines source.cdr))
->>> var layout/report (Layout (symbol "layout/report") (demand report-read))
+>>> var layout/report (Layout "report" (demand report-read))
 >>> var vals:
 ...   report:
 ...     1

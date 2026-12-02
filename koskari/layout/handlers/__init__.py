@@ -149,32 +149,35 @@ class Layout:
     apply the line rule wherever a form is wanted.
     """
 
-    def __init__(self, head_symbol, read_fn, peers=(), raw=False):
-        self.head = head_symbol
+    def __init__(self, head, read_fn, peers=(), raw=False):
+        self.head = head
         self.read = read_fn
         self.peers = peers
         self.raw = raw
 
 
     def __repr__(self):
-        head = str(self.head).removeprefix('layout/')
-        return f"<koskari layout {head}>"
+        return f"<koskari layout {self.head}>"
 
 
-def layout(head_symbol, peers=(), raw=False):
+def layout(head, peers=(), raw=False):
     """
     Decorator that wraps a layout handler function in ``Layout``.
 
+    ``head`` is the block head the handler serves, as a string and
+    without the layout/ prefix it is bound under.
+
     The handler must have signature (reader, source, peers) and return
-    the parsed form. Optional ``peers`` declares peer block head symbols
-    that the parser should gather contiguously after this block.
+    the parsed form. Optional ``peers`` names, as strings, the heads of
+    the peer blocks that the parser should gather contiguously after
+    this block.
 
     When ``raw`` is true, the reader passes child blocks through without
     eager layout expansion; the handler receives pure block source forms.
     """
 
     def decorator(fn):
-        handler = Layout(head_symbol, fn, peers=peers, raw=raw)
+        handler = Layout(head, fn, peers=peers, raw=raw)
         doc = fn.__doc__
         if doc:
             handler.__doc__ = doc
@@ -274,7 +277,7 @@ def _lower_block(form, tail, reader):
         raise RuntimeError(
             "layout/block handler not found in module namespace")
 
-    declared = {str(sym) for sym in layout_obj.peers}
+    declared = set(layout_obj.peers)
     peers = []
     if declared:
         peers, tail = _gather_peers(tail, declared)

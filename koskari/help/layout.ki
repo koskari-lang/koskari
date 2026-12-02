@@ -32,7 +32,7 @@ import-from .tools help_for
 @demand
 def format_layout_peer [peer]:
   """
-  Render one peer head symbol for help text
+  Render one peer head name for help text
   """
 
   (str peer)

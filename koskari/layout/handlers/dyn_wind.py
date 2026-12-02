@@ -30,7 +30,7 @@ _symbol_begin = symbol('begin')
 
 
 @builtin('layout/dyn-wind')
-@layout(symbol('layout/dyn-wind'), peers=(_symbol_before, _symbol_after))
+@layout('dyn-wind', peers=('before', 'after'))
 def layout_dyn_wind(reader, source, peers):
     """
     Lower layout/dyn-wind block with before/body/after peers to

@@ -59,7 +59,7 @@ def _make_syntax():
 
 
 def _make_layout():
-    @layout('layout/test', peers=('layout/peer',))
+    @layout('test', peers=('peer',))
     def read_layout(source, peers):
         """
         Layout doc

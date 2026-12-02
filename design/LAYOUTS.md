@@ -865,7 +865,7 @@ Layouts without peers receive an empty list.
 2. **`compile/begin`** wrap: **`var layout/<head> layout/block-begin`** in
    **`.ki`**, or implement a custom handler.
 3. Otherwise implement **`read(reader, source, peers)`** under
-   `koskari/layout/handlers/`, decorate with `@layout(symbol('layout/head'),
+   `koskari/layout/handlers/`, decorate with `@layout('head',
    peers=(...))` when peer blocks are needed, and register in the layout
    namespace.
 4. Add a section to this document and a page under `docs/reference/layouts/`.

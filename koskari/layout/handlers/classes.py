@@ -61,7 +61,7 @@ def _class_block(reader, source, peers, head):
 
 
 @builtin('layout/class')
-@layout(symbol('layout/class'))
+@layout('class')
 def layout_class(reader, source, peers):
     """
     Lower class block to (class NAME SUPERS (begin BODY)).
@@ -72,7 +72,7 @@ def layout_class(reader, source, peers):
 
 
 @builtin('layout/build-class')
-@layout(symbol('layout/build-class'))
+@layout('build-class')
 def layout_build_class(reader, source, peers):
     """
     Lower build-class block to (build-class NAME SUPERS (begin BODY)).
