@@ -21,10 +21,6 @@
 /* type -> handler for KosUtils_Repr (see KosUtils_ReprRegister) */
 static PyObject *kos_utils_repr_registry = NULL;
 
-
-/* double-quote escape for KosUtils_QuoteStr */
-static PyObject *_str_dq = NULL;
-static PyObject *_str_esc_dq = NULL;
 static PyObject *_str_kos_repr = NULL;
 
 static PyObject *_str_colon_space = NULL;
@@ -44,17 +40,92 @@ static PyObject *_str_space = NULL;
 static PyObject *_str_tuple_close = NULL;
 
 
+/**
+   The count of characters ch takes inside a quoted string: 1 as
+   itself, 2 as a backslash pair, or 4, 6 or 10 as a \x, \u or \U
+   escape. The rule is Python's repr, with the double quote as the one
+   quote that needs an escape.
+*/
+static Py_ssize_t quote_width(Py_UCS4 ch) {
+
+  if (ch == '"' || ch == '\\' || ch == '\n' || ch == '\r' || ch == '\t')
+    return 2;
+  if (ch < ' ' || ch == 0x7f)
+    return 4;
+  if (ch < 0x7f || Py_UNICODE_ISPRINTABLE(ch))
+    return 1;
+  if (ch <= 0xff)
+    return 4;
+
+  return (ch <= 0xffff) ? 6 : 10;
+}
+
+
+/**
+   Write ch at p as quote_width counted it; returns the position after
+   what was written.
+*/
+static Py_UCS4 *quote_write(Py_UCS4 *p, Py_UCS4 ch) {
+
+  static const char hex[] = "0123456789abcdef";
+  Py_ssize_t width = quote_width(ch);
+  int shift;
+
+  if (width == 1) {
+    *p++ = ch;
+    return p;
+  }
+
+  *p++ = '\\';
+  if (width == 2) {
+    *p++ = (ch == '\n') ? 'n' : (ch == '\r') ? 'r' : (ch == '\t') ? 't' : ch;
+    return p;
+  }
+
+  *p++ = (width == 4) ? 'x' : (width == 6) ? 'u' : 'U';
+  for (shift = (int) (width - 3) * 4; shift >= 0; shift -= 4)
+    *p++ = hex[(ch >> shift) & 0xf];
+
+  return p;
+}
+
+
 PyObject *KosUtils_QuoteStr(PyObject *u) {
 
-  PyObject *escaped = NULL;
   PyObject *result = NULL;
+  Py_UCS4 *buf, *p;
+  Py_ssize_t len, total = 0, i;
+  const void *data;
+  int kind;
 
-  escaped = PyUnicode_Replace(u, _str_dq, _str_esc_dq, -1);
-  if (! escaped)
+#if PY_MINOR_VERSION < 12
+  if (PyUnicode_READY(u) < 0)
     return NULL;
+#endif
 
-  result = PyUnicode_FromFormat("\"%U\"", escaped);
-  Py_DECREF(escaped);
+  len = PyUnicode_GET_LENGTH(u);
+  kind = PyUnicode_KIND(u);
+  data = PyUnicode_DATA(u);
+
+  for (i = 0; i < len; i++)
+    total += quote_width(PyUnicode_READ(kind, data, i));
+
+  /* nothing to escape, which is nearly every string */
+  if (total == len)
+    return PyUnicode_FromFormat("\"%U\"", u);
+
+  buf = PyMem_New(Py_UCS4, total + 2);
+  if (! buf)
+    return PyErr_NoMemory();
+
+  p = buf;
+  *p++ = '"';
+  for (i = 0; i < len; i++)
+    p = quote_write(p, PyUnicode_READ(kind, data, i));
+  *p++ = '"';
+
+  result = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, buf, p - buf);
+  PyMem_Free(buf);
   return result;
 }
 
@@ -1537,8 +1608,6 @@ int koskari_utils_init(PyObject *mod) {
   if (! mod)
     return -1;
 
-  STR_CONST(_str_dq, "\"");
-  STR_CONST(_str_esc_dq, "\\\"");
   STR_CONST(_str_kos_repr, "__kos_repr__");
 
   STR_CONST(_str_colon_space, ": ");
@@ -1703,8 +1772,6 @@ int koskari_utils_clear(PyObject *mod) {
   Py_CLEAR(_str_space);
   Py_CLEAR(_str_tuple_close);
   Py_CLEAR(_str_kos_repr);
-  Py_CLEAR(_str_dq);
-  Py_CLEAR(_str_esc_dq);
   return 0;
 }
 

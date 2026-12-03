@@ -657,7 +657,7 @@ class TestStringSegments(SegmentReaderMixin, unittest.TestCase):
         """
 
         self.assertEqual(kos_repr(self.read('"head"-\nr"\\d+"')),
-                         '(#str "head" "\\d+")')
+                         r'(#str "head" "\\d+")')
 
     def test_format_segment_splices(self):
         """

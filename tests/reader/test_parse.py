@@ -26,7 +26,8 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 import pytest
 
 from koskari.exceptions import ReaderSyntaxError
-from koskari.lib import BaseSourceStream, car, cdr, cons, keyword, nil, symbol
+from koskari.lib import (
+    BaseSourceStream, car, cdr, cons, keyword, kos_repr, nil, symbol)
 from koskari.types import is_pair
 from koskari.layout import IndentAwareStream, LayoutReader
 from koskari.reader import READ_EOF, default_reader, source_str
@@ -278,6 +279,18 @@ class TestStrings(IsolatedAsyncioTestCase):
         src = ' "hello\n \tworld" '
         col = parse_source(src)
         self.assertEqual(col, "hello\n \tworld")
+
+    async def test_kos_repr_reads_back(self):
+        """
+        The kos_repr of a string reads back as that string
+        """
+
+        cases = (
+            "plain", "say \"hi\"", "a\\b", "\\", "a\nb\tc\r",
+            "\x00\x1b\x7f\x85", "caf\u00e9 \u2028 \U000e0001 \U0001f600",
+            "it's {braced}")
+        for text in cases:
+            self.assertEqual(parse_source(kos_repr(text)), text, text)
 
     async def test_malformed_escape_names_the_escape(self):
         cases = (

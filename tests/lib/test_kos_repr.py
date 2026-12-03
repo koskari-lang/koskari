@@ -71,6 +71,28 @@ class TestKosRepr(unittest.TestCase):
         self.assertEqual(kos_repr('say "hi"'), '"say \\"hi\\""')
 
 
+    def test_str_escapes_backslash_and_control_characters(self):
+        """
+        a backslash and the control characters are written as escapes
+        """
+
+        self.assertEqual(kos_repr("a\\b"), '"a\\\\b"')
+        self.assertEqual(kos_repr("a\nb\tc\r"), '"a\\nb\\tc\\r"')
+        self.assertEqual(kos_repr("\x00\x1b\x7f"), '"\\x00\\x1b\\x7f"')
+
+
+    def test_str_escapes_unprintable_and_keeps_printable_text(self):
+        """
+        code points that do not print are written as escapes, and text
+        that prints is left as written
+        """
+
+        self.assertEqual(kos_repr("caf\u00e9"), '"caf\u00e9"')
+        self.assertEqual(kos_repr("\x85"), '"\\x85"')
+        self.assertEqual(kos_repr("\u2028"), '"\\u2028"')
+        self.assertEqual(kos_repr("\U000e0001"), '"\\U000e0001"')
+
+
     def test_list_contains_str_kos_form(self):
         """
         pair spine uses KosUtils_Repr for str elements
