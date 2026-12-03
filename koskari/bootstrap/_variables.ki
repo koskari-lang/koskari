@@ -434,6 +434,57 @@ extend-syntax var:
       `(define-values ,pattern)
 
 
+syntax lazy:
+  """
+  A prefix over an import form, deferring the import to the first read
+  of a name it binds.
+  """
+
+  macro-match:
+    case (lazy import (BIND module)):
+      var form module.datum
+      var bound form
+      if (pair? form):
+        if (== (str (first form)) "attr"):
+          ;; a dotted name binds its root
+          while (pair? bound):
+            set! bound (second bound)
+        else:
+          ;; [TARGET as: BIND] binds BIND
+          set! bound (item (list (unpack form)) -1)
+
+      else:
+        var name (str form)
+        when (.startswith name "."):
+          ;; a relative name binds its leaf, under the name's marks
+          var leaf (symbol (item (.rsplit name "." 1) -1))
+          set! bound:
+            if (is (type form) gensym):
+              (gensym leaf marks: form.marks)
+            else:
+              leaf
+
+      set! bound (datum bound)
+      `(begin
+         (var ,bound)
+         (bind! ,bound (memoized (lambda [] (import ,module) ,bound))))
+
+    case (lazy import-from (BIND module) (REST members)):
+      var binds:
+        list-each [member members]:
+          var form member.datum
+          var bound form
+          when (pair? form):
+            set! bound (item (list (unpack form)) -1)
+          set! bound (datum bound)
+          `(begin
+             (var ,bound)
+             (bind! ,bound
+               (memoized (lambda [] (import-from ,module ,member) ,bound))))
+
+      `(begin ,@binds)
+
+
 syntax declare-exports:
   """
   Declare the module's exported features

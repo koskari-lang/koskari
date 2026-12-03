@@ -54,6 +54,9 @@ the value, and `(class NAME SUPERS body ...)` as an expression now binds
   block form the word after `global` decides how the block reads, so
   `global class NAME:` may omit the superclass list. `local` is
   removed. See [global](reference/macros/compile-global.md).
+- `lazy` is a prefix over `import` and `import-from` that binds the
+  names at once and runs the import the first time one of them is
+  read. See [lazy](reference/macros/compile-lazy.md).
 - `define` takes Scheme's shape, `(define [f x] body...)` for a
   function and `(define x value)` for a value; the old
   `(define f [x] body...)` no longer matches. A return type bundles

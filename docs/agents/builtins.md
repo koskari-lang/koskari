@@ -235,6 +235,7 @@ Expand to special forms when the name heads a form.
 - [`item*`](../reference/macros/compile-itemstar-and-compile-attrstar.md)
 - [`item-slice`](../reference/macros/compile-slice-and-compile-item-slice.md)
 - [`labels`](../reference/macros/compile-labels.md)
+- [`lazy`](../reference/macros/compile-lazy.md)
 - [`let*`](../reference/macros/compile-letstar.md)
 - [`let-syntax`](../reference/macros/compile-let-syntax.md)
 - [`let-values`](../reference/macros/compile-let-values.md)

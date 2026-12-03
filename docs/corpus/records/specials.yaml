@@ -2847,3 +2847,39 @@ tags:
   - suspend
   - pragma:reader/dot-attrs
 notes: "a yield form evaluates to the value sent in by the step that resumes it: asend gives it \"a\", and a plain next gives it None. Each step returns the next value yielded. A Koskari generator is an async generator, so Koskari code sends with asend, awaited in place; it has no send method. requires reader/dot-attrs (baseline on) for log.append and it.asend"
+---
+id: macro-lazy-import-module-001
+feature: macro/compile/lazy
+source: |-
+  (lazy import json)
+  (json.dumps #[1 2])
+verify:
+  read: (begin (lazy import json) ((attr json dumps) (#list 1 2)))
+  eval: '"[1, 2]"'
+references:
+  - reference/macros/compile-lazy.md
+  - reference/specials/import.md
+stability: evolving
+tags:
+  - macro
+  - lazy
+  - import
+notes: lazy binds json at once and runs the import at the first read of the name, here the json.dumps call; later reads reuse the module. like (var json) (bind! json (memoized (lambda [] (import json) json)))
+---
+id: macro-lazy-import-from-rename-002
+feature: macro/compile/lazy
+source: |-
+  (lazy import-from collections OrderedDict [namedtuple as: nt])
+  (nt "P" "x y")._fields
+verify:
+  read: "(begin (lazy import-from collections OrderedDict [namedtuple as: nt]) (attr (nt \"P\" \"x y\") _fields))"
+  eval: tuple:("x","y")
+references:
+  - reference/macros/compile-lazy.md
+  - reference/specials/import-from.md
+stability: evolving
+tags:
+  - macro
+  - lazy
+  - import
+notes: "each member is deferred on its own under the name import-from would bind, so nt is the as: name; OrderedDict is never read here and is never resolved"

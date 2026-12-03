@@ -203,6 +203,7 @@ lists each of those with all its pages.
 |-------|------|
 | [`def`](macros/compile-def.md) | Define a function and bind it in the current scope |
 | [`global`](macros/compile-global.md) | Prefix over `var`, `def`, `class` and `syntax` that binds the form at the module |
+| [`lazy`](macros/compile-lazy.md) | Prefix over `import` and `import-from` that defers the import to the first read of a name it binds |
 | [`class`](macros/compile-class.md) | Define a class and bind it in the current scope |
 | [`super`](macros/compile-super.md) | The superclass proxy inside a method |
 | [`decorate`](macros/compile-decorate.md), [`decorate-subject`](macros/compile-decorate-subject.md) | What `@` lines lower to, and the per-decorator dispatch |

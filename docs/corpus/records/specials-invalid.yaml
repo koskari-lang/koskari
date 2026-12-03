@@ -318,3 +318,18 @@ tags:
   - invalid
   - pitfall
 notes: "compile error: each segment runs in a frame of its own, not in the generator the dyn-wind is in. A yield in the after segment is refused the same way, as SpecialError: dyn-wind after cannot yield. A function defined inside a segment may yield. corrective: (list ((lambda [] (dyn-wind (before: None) (body: (yield 0) (yield 1)) (after: None)))))"
+---
+id: macro-lazy-import-all-from-invalid-003
+feature: macro/compile/lazy
+source: (lazy import-all-from os)
+verify:
+  error: "SyntaxMatchError: no matching syntax rule"
+references:
+  - reference/macros/compile-lazy.md
+stability: evolving
+tags:
+  - macro
+  - lazy
+  - import
+  - invalid
+notes: "corrective: (lazy import-from os path sep) naming the members, or a plain (import-all-from os). a star import cannot be lazy: the names it binds are not known until it runs"
