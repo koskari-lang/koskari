@@ -1,7 +1,7 @@
 # compile/bind!
 
 **Syntax:** `(bind! NAME REF)`, or one of the typed forms:
-`(bind! NAME (item OBJ KEY))`, `(bind! NAME (attr OBJ ATTR))`,
+`(bind! NAME (item OBJ KEY ...))`, `(bind! NAME (attr OBJ ATTR))`,
 `(bind! NAME (dynamic GETTER SETTER))`, `(bind! NAME (constant VALUE))`,
 `(bind! NAME (memoized GETTER))`, `(bind! NAME (parameter PARAM))`,
 `(bind! NAME (environ KEY [DEFAULT]))`.

@@ -791,6 +791,26 @@ tags:
   - index
 notes: requires reader/index-brackets (baseline on). groups chain left to right, so grid[1][0] nests as (item (item grid 1) 0) rather than taking two keys
 ---
+id: reader-index-bracket-several-keys-003
+feature: reader/index-bracket
+source: |-
+  (var d (dict))
+  (set! d[1 2] "x")
+  #(d[1 2] d[#(1 2)])
+
+verify:
+  read: "(begin (var d (dict)) (set! (item d 1 2) \"x\") (#tuple (item d 1 2) (item d (#tuple 1 2))))"
+  eval: "tuple:(\"x\",\"x\")"
+references:
+  - reference/grammar.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - "pragma:reader/index-brackets"
+  - index
+notes: requires reader/index-brackets (baseline on). several keys in one group read as (item d 1 2), which item takes as the single tuple key #(1 2), as Python does for d[1, 2]. the same holds where the access is a place, in set!, inplace, del!, take!, ref and bind!
+---
 id: reader-dot-attr-literal-receiver-001
 feature: reader/dot-attr
 source: |-

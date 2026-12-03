@@ -228,6 +228,7 @@ other:
 |---|---|
 | `foo[0]` | `(item foo 0)` |
 | `grid[y][x]` | `(item (item grid y) x)` |
+| `grid[y x]` | `(item grid y x)` |
 | `obj.value` | `(attr obj value)` |
 | `(get-fn x).baz` | `(attr (get-fn x) baz)` |
 | `("hello".upper)` | a method call on a literal |
@@ -239,8 +240,9 @@ space between them. A space ends the value instead, which is what keeps
 `foo [a]` two separate forms and leaves the leading-dot method call
 `(.baz obj)` alone.
 
-Index brackets (`foo[k]`) read an item access, and a group may carry
-several keys (`foo[1 2]`). An empty group is an error.
+Index brackets (`foo[k]`) read an item access. A group may carry several
+keys (`foo[1 2]`), which [`item`](specials/compile-item.md) takes as one
+tuple key, as Python does for `foo[1, 2]`. An empty group is an error.
 
 Dots read an attribute. This is the same expansion whether the dot sits
 inside a single name (`obj.value`) or attaches to a form or literal

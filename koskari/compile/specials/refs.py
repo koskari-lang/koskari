@@ -86,7 +86,7 @@ def special_ref_item(compiler, called_by, obj, key):
     """
 
     return emit_item_access(
-        compiler, called_by, obj, key, OpCode.ITEM_REF, OpCode.VAR_ITEM_REF)
+        compiler, called_by, obj, key.datum, OpCode.ITEM_REF, OpCode.VAR_ITEM_REF)
 
 
 @builtin("compile/refq")

@@ -1,6 +1,6 @@
 # compile/set!
 
-**Syntax:** `(set! SYM EXPR)`, `(set! (item OBJ KEY) EXPR)`,
+**Syntax:** `(set! SYM EXPR)`, `(set! (item OBJ KEY ...) EXPR)`,
 `(set! (attr OBJ NAME) EXPR)`, `(set! (deref REF) EXPR)`,
 `(set! (values PATTERN ...) EXPR)`
 

@@ -1,9 +1,12 @@
 # compile/item
 **Symbol:** `compile/item`
 
-**Syntax:** `(item OBJ KEY)`
+**Syntax:** `(item OBJ KEY ...)`
 
-**Use-case:** Load the item at key KEY from OBJ (subscript/getitem).
+**Use-case:** Load the item at key KEY from OBJ (subscript/getitem). Two
+or more keys are one tuple key: `(item OBJ A B)` is `(item OBJ #(A B))`,
+as Python reads `obj[a, b]`. The same holds where the access is a place,
+in `set!`, `inplace`, `del!`, `take!`, `ref` and `bind!`.
 
 **Behaviour:** Compiles OBJ, then KEY, then emits ITEM, and the compress
 pipeline folds a symbol OBJ and a constant or symbol KEY into the row
@@ -19,4 +22,6 @@ when the row runs.
 ```koskari
 (item vec 0)
 (item tbl (compute-key))
+(item grid row column)
+(set! (item grid row column) 0)
 ```

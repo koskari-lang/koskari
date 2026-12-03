@@ -34,6 +34,8 @@ extend-syntax set!:
 
     case (set! (item obj name) value):
       (set-item obj name value)
+    case (set! (item obj key1 key2 rest ...) value):
+      (set-item obj #(key1 key2 rest ...) value)
 
     case (set! (attr obj name) value):
       (set-attr obj name value)
@@ -87,6 +89,8 @@ extend-syntax inplace:
   syntax-rules [item attr]:
     case (inplace op (item obj name) value):
       (inplace-item op obj name value)
+    case (inplace op (item obj key1 key2 rest ...) value):
+      (inplace-item op obj #(key1 key2 rest ...) value)
 
     case (inplace op (attr obj name) value):
       (inplace-attr op obj name value)
@@ -122,6 +126,8 @@ syntax del!:
   syntax-rules [item attr]:
     case (del! (item obj name)):
       (del-item obj name)
+    case (del! (item obj key1 key2 rest ...)):
+      (del-item obj #(key1 key2 rest ...))
     case (del! (attr obj name)):
       (del-attr obj name)
 
@@ -137,6 +143,8 @@ syntax take!:
   syntax-rules [item attr]:
     case (take! (item obj name)):
       (take-item obj name)
+    case (take! (item obj key1 key2 rest ...)):
+      (take-item obj #(key1 key2 rest ...))
     case (take! (attr obj name)):
       (take-attr obj name)
 
@@ -182,6 +190,8 @@ syntax ref:
 
     case (ref (item obj name)):
       (ref-item obj name)
+    case (ref (item obj key1 key2 rest ...)):
+      (ref-item obj #(key1 key2 rest ...))
 
     case (ref (attr obj name)):
       (ref-attr obj name)
@@ -223,6 +233,8 @@ syntax bind!:
 
     case (bind! name (item obj key)):
       (bindq name (ref-item obj key))
+    case (bind! name (item obj key1 key2 rest ...)):
+      (bindq name (ref-item obj #(key1 key2 rest ...)))
 
     case (bind! name (attr obj key)):
       (bindq name (ref-attr obj key))

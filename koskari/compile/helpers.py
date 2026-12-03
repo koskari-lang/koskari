@@ -365,7 +365,7 @@ def emit_item_access(compiler, called_by, obj, key, stack_op, named_op):
     :param compiler: the Compiler
     :param called_by: the special's called-by match
     :param obj: the object match
-    :param key: the key match
+    :param key: the key form
     :param stack_op: the verb's row over a stack object and key
     :param named_op: the verb's row over a named object and stack key
     :return: the fragment
@@ -374,7 +374,7 @@ def emit_item_access(compiler, called_by, obj, key, stack_op, named_op):
     frag = compiler.fragment(called_by.datum)
     frag.position(obj.position)
     objfrag = compiler.full_compile(obj.datum)
-    keyfrag = compiler.full_compile(key.datum)
+    keyfrag = compiler.full_compile(key)
     obj_kind, obj_name = feeder_expr(objfrag)
     key_kind, _ = feeder_expr(keyfrag)
 

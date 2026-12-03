@@ -1153,7 +1153,7 @@ class Reader:
 
         When ``reader/index-brackets`` is enabled, an ``[ ... ]`` group
         attached directly to a just-read value (no intervening whitespace)
-        desugars into ``(item VALUE KEY)``. Consumes exactly one group; the
+        desugars into ``(item VALUE KEY ...)``. Consumes exactly one group; the
         suffix driver re-enters for chains, so ``foo[a][b]`` reads as
         ``(item (item foo a) b)``. A space breaks the attachment:
         ``foo [a]`` reads as two forms.

@@ -1,7 +1,7 @@
 # compile/ref
 
 **Syntax:** `(ref SYM)`, or one of the typed forms:
-`(ref (item OBJ KEY))`, `(ref (attr OBJ NAME))`,
+`(ref (item OBJ KEY ...))`, `(ref (attr OBJ NAME))`,
 `(ref (dynamic GETFN [SETFN DELFN EMPTYFN]))`,
 `(ref (constant VALUE))`, `(ref (memoized GETTER))`,
 `(ref (parameter NAME [DEFAULT]))`, `(ref (environ KEY [DEFAULT]))`.

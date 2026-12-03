@@ -1,6 +1,6 @@
 # compile/del!
 
-**Syntax:** `(del! NAME)`, `(del! (item OBJ KEY))`, `(del! (attr OBJ NAME))`
+**Syntax:** `(del! NAME)`, `(del! (item OBJ KEY ...))`, `(del! (attr OBJ NAME))`
 
 **Behaviour:** Deletes the target as [`delq`](../specials/compile-delq.md),
 [`del-item`](../specials/compile-del-item.md), or

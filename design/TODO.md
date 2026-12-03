@@ -233,15 +233,6 @@ binding the cdr whatever its shape, used by the rule tail and a dotted
 
 Ref: [language/improper-list-patterns.md](language/improper-list-patterns.md).
 
-### Item specials with several keys
-
-`item`, `set-item` and `del-item` take one key. Accept several, as in
-`a[foo bar baz]` or `x[(slice None) (slice 0 5)]`, and gather them
-into a single tuple key, as Python does for `a[foo, bar, baz]`. One
-key stays as it is.
-
-Ref: `koskari/compile/specials/items.py`.
-
 ### Dict literal compression (review)
 
 A theoretical `compile/#dict` form could compress `(#dict ...)` calls

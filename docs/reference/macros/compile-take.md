@@ -1,6 +1,6 @@
 # compile/take!
 
-**Syntax:** `(take! NAME)`, `(take! (item OBJ KEY))`, `(take! (attr OBJ NAME))`
+**Syntax:** `(take! NAME)`, `(take! (item OBJ KEY ...))`, `(take! (attr OBJ NAME))`
 
 **Behaviour:** Reads the target's value, clears the target, and returns
 the value, through [`takeq`](../specials/compile-takeq.md),
