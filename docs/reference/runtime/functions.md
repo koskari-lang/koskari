@@ -452,10 +452,43 @@ types; `py-repr` is Python's `repr`.
 
 ## Input and output
 
-**Syntax:** `(print VALUE ...)`, `(input [PROMPT])`, `(open PATH [MODE])`
+**Syntax:** `(print VALUE ... [sep: SEP] [end: END] [file: FILE] [flush: FLUSH])`
 
-Write the values to standard output; read a line from standard input;
-open a file.
+Write the values to **`FILE`**, standard output when not given, with
+**`SEP`** between them (a space) and **`END`** after the last (a
+newline). **`FLUSH`** true flushes the file afterwards.
+
+A value whose type defines its own `__str__` is written through it: a
+string is written bare, an exception as its message. Any other value is
+written as [`repr`](#conversion-and-display) writes it, so a list, a
+tuple or a dict shows its elements in Koskari form.
+
+```koskari
+(print "a" 'b 3)               ; a b 3
+(print #["a" 'b])              ; #["a" b]
+(print #("a" 1))               ; #("a" 1)
+(print #{"k": 1})              ; #{"k": 1}
+(print (ValueError "boom"))    ; boom
+(print "x" "y" sep: "-")       ; x-y
+```
+
+`print` completes within the call, so Python code can call it or take
+it as a callback with no `demand` around it. A **`FILE`** whose `write`
+has to wait is refused with `KoskariSyncViolation`.
+
+**Syntax:** `(py-print VALUE ...)`
+
+Python's `print`, with the same keyword arguments. A container shows
+its elements as Python's `repr` writes them.
+
+```koskari
+(py-print #["a" 'b])           ; ['a', <symbol 'b'>]
+(py-print #{"k": 1})           ; {'k': 1}
+```
+
+**Syntax:** `(input [PROMPT])`, `(open PATH [MODE])`
+
+Read a line from standard input; open a file.
 
 ## Attributes and items
 

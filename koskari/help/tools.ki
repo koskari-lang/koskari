@@ -36,7 +36,7 @@ import-from ..lib symbol
 var _registry #{}
 
 
-var _HELP_PREFIXES #("compile/" "layout/" "match/")
+var _HELP_PREFIXES #("compile/" "layout/" "match/" "fence/")
 
 
 class HelpFormatter []:
@@ -267,7 +267,7 @@ def _help_lookup_keys [name]:
   if (n.startswith _HELP_PREFIXES):
     #(n)
   else:
-    #(n f"compile/{n}" f"layout/{n}" f"match/{n}")
+    #(n f"compile/{n}" f"layout/{n}" f"match/{n}" f"fence/{n}")
 
 
 def _namespace_get [namespace key]:

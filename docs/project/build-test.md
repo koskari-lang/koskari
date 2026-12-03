@@ -42,7 +42,7 @@ tox -qe test
 Run a single file:
 
 ```bash
-tox -qe py -- tests/reader/test_layout.py
+tox -qe py -- tests/layout/test_layout.py
 ```
 
 Tests are ordered by **phase markers** (lib, infra, compile, specials,

@@ -34,9 +34,17 @@ load_setup()
 sys.path.insert(0, os.path.abspath('..'))
 
 
-def skip_bootstrap(app, what, name, obj, skip, options):
+# koskari.lib registers some functions under their Koskari names, which
+# the Python domain cannot represent. Its page shows the Python-valid
+# names only; koskari.builtins documents every name as it is delivered.
+def skip_member(app, what, name, obj, skip, options):
     if name and name.startswith('koskari.bootstrap'):
         return True
+
+    module = app.env.current_document.autodoc_module
+    if module == 'koskari.lib' and name and not name.isidentifier():
+        return True
+
     return skip
 
 
@@ -56,7 +64,7 @@ def strip_header_fields(app, what, name, obj, options, lines):
 
 
 def setup(app):
-    app.connect('autodoc-skip-member', skip_bootstrap)
+    app.connect('autodoc-skip-member', skip_member)
     app.connect('autodoc-process-docstring', strip_header_fields)
 
 

@@ -31,8 +31,8 @@ from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile.helpers import pycons
 from koskari.lib import symbol
 from koskari.pragma import ModulePragma
-from koskari.reader import (
-    IndentAwareStream, LayoutReader, Reader, source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import Reader, source_str
 
 
 pytestmark = pytest.mark.phase_infra

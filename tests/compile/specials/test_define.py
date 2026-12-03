@@ -22,7 +22,8 @@ from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile import Compiler
 from koskari.exceptions import SpecialError, SyntaxMatchError
 from koskari.lib import Module, symbol
-from koskari.reader import IndentAwareStream, LayoutReader, source_str
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import source_str
 
 from . import SpecialsTestCase
 

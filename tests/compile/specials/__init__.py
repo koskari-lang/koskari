@@ -30,8 +30,8 @@ from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile import Compiler, CompilerMode
 from koskari.lib import (
     FunctionSpec, Module, ModuleNamespace, OpCode, bracket_cons, build_dict)
-from koskari.reader import (
-    IndentAwareStream, LayoutReader, default_reader, source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import default_reader, source_str
 from koskari.types import bracket_splice
 
 

@@ -135,7 +135,7 @@ _DYN_WIND_PATTERNS_FULL = tuple(
 
 
 @builtin("compile/dyn-wind")
-@special("compile/dyn-wind", patterns=_DYN_WIND_PATTERNS_FULL,
+@special("dyn-wind", patterns=_DYN_WIND_PATTERNS_FULL,
          unpack="match")
 def special_dyn_wind(
         compiler: Compiler,

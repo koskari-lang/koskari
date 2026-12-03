@@ -102,7 +102,7 @@ static PyObject *delimited_continuation_call(
 
 static PyObject *delimited_continuation_repr(PyObject *self) {
 
-  return PyUnicode_FromFormat("<DelimitedContinuation at %p>", self);
+  return PyUnicode_FromFormat("<koskari delimited continuation at %p>", self);
 }
 
 
@@ -395,7 +395,7 @@ static PyObject *continuation_call(
 
 static PyObject *continuation_repr(PyObject *self) {
 
-  return PyUnicode_FromFormat("<Continuation at %p>", self);
+  return PyUnicode_FromFormat("<koskari continuation at %p>", self);
 }
 
 

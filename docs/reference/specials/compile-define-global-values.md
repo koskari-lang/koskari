@@ -34,7 +34,7 @@ bound here; the compiler raises `CompilerError`. The form's value is
   (define-global-values [first *: rest] (range 5))
   None)
 (setup)
-rest    ;; (1, 2, 3, 4)
+rest    ;; #(1 2 3 4)
 ```
 
 **See also:** [compile/define-values](compile-define-values.md),

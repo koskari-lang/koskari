@@ -72,9 +72,9 @@ class TestListEachHygiene(unittest.IsolatedAsyncioTestCase):
     async def test_colliding_loop_var_binds_loop_value(self):
         out = await self._run_script('list_each_hygiene.ki')
         # nested call body: (+ col 10) over [1 2 3]
-        self.assertIn('[11, 12, 13]', out)
+        self.assertIn('#[11 12 13]', out)
         # f-string body: f"<{col}>" over ["a" "b" "c"]
-        self.assertIn("['<a>', '<b>', '<c>']", out)
+        self.assertIn('#["<a>" "<b>" "<c>"]', out)
 
 
 # The end.

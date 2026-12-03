@@ -57,7 +57,7 @@
   (var log #[])
   (for-each [x (counted log)]
     (log.append x))
-  log)                           ; => ["in", "out", 1, "in", "out", 2, "in", "out"]
+  log)                           ; => #["in" "out" 1 "in" "out" 2 "in" "out"]
 ```
 
 **Also:** layout handler [`dyn-wind`](../layouts/layout-dyn-wind.md); guide page [Dynamic extents](../../guide/dynamic-extents.md).

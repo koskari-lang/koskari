@@ -123,7 +123,7 @@ def shared []:
                 (k None)
                 (seen.append x)
     seen
-;; (shared) => [2, 2]
+;; (shared) => #[2 2]
 ```
 
 The first handler's `(k None)` runs the rest of the loop, which binds `x`
@@ -144,7 +144,7 @@ def kept []:
                     (k None)
                     (seen.append mine)
     seen
-;; (kept) => [2, 1]
+;; (kept) => #[2 1]
 ```
 
 A `shift` written in a function of its own, as a library's helper
@@ -203,7 +203,7 @@ translate them into its own vocabulary, as `koskari.solve` does with
 (reset
   (#tuple (shift k (#tuple (k 1) (k 2)))
           (shift j (#tuple (j 10) (j 20)))))
-;; => (((1, 10), (1, 20)), ((2, 10), (2, 20)))
+;; => #(#(#(1 10) #(1 20)) #(#(2 10) #(2 20)))
 
 ;; return in the handler gives the reset its value
 def h []:

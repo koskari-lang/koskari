@@ -806,7 +806,7 @@ class TestMain(unittest.IsolatedAsyncioTestCase):
             self.assertIn("package mpkg", out)
             self.assertIn(f"path0 {os.path.realpath(tmp)}", out)
             self.assertIn("value 42", out)
-            self.assertIn("args ['one', '--two']", out)
+            self.assertIn('args #["one" "--two"]', out)
             self.assertEqual(
                 os.path.join(os.path.realpath(tmp), 'mpkg', 'app.ki'),
                 argv[0])
@@ -1086,7 +1086,7 @@ class TestMain(unittest.IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         code, out = await loop.run_in_executor(None, run)
         self.assertEqual(0, code)
-        self.assertIn("['-', 'one', 'two']", out)
+        self.assertIn('#["-" "one" "two"]', out)
 
 
     async def test_main_command_sets_sys_argv(self):

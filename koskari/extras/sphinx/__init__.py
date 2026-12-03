@@ -67,8 +67,9 @@ def setup(app):
     from .autodoc import register_autodocumenters
     register_autodocumenters(app)
 
-    from .builtins_directive import KosBuiltinsDirective
+    from .builtins_directive import KosBuiltinsDirective, KosModuleDirective
     app.add_directive('kos-builtins', KosBuiltinsDirective)
+    app.add_directive('kos-module', KosModuleDirective)
 
     from .columns import register_columns
     register_columns(app)

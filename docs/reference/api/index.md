@@ -21,11 +21,11 @@ layout handler, or driven by tooling.
 
 | Module | Holds |
 |--------|-------|
-| [`koskari.builtins`](koskari-builtins.md) | Every name bound in a fresh module, partitioned into runtime, compile-time, and reader sections |
+| [`koskari.builtins`](koskari-builtins.md) | Every name bound in a fresh module, one entry per name with its function, special form, and layout, under forms and functions, types, and exceptions |
 | [`koskari.lib`](koskari-lib.md) | The native extension: symbols, pairs, refs, namespaces, functions, the evaluator |
 | [`koskari.types`](koskari-types.md) | Type predicates and helpers |
-| [`koskari.reader`](koskari-reader.md) | The s-expression and layout readers |
-| [`koskari.reader.layouts`](koskari-reader-layouts.md) | The layout handlers |
+| [`koskari.reader`](koskari-reader.md) | The s-expression reader |
+| [`koskari.layout`](koskari-layout.md) | The layout reader and handlers |
 | [`koskari.compile`](koskari-compile.md) | The compiler |
 | [`koskari.compile.specials`](koskari-compile-specials.md) | The special forms, by family |
 | [`koskari.syntax`](koskari-syntax.md) | Syntax transformers: rules, match, and bare forms |
@@ -59,7 +59,7 @@ koskari-builtins
 koskari-lib
 koskari-types
 koskari-reader
-koskari-reader-layouts
+koskari-layout
 koskari-compile
 koskari-compile-specials
 koskari-syntax

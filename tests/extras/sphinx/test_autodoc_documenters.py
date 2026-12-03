@@ -34,8 +34,8 @@ from koskari.extras.sphinx.autodoc import (
     pick_documenter)
 from koskari.lib import FormalsSpec
 from koskari.matcher import CALLEDBY, MATCH, VALUE
-from koskari.reader.layouts import layout_if
-from koskari.reader.layouts.helpers import layout
+from koskari.layout import layout_if
+from koskari.layout import layout
 from koskari.syntax import special
 from tests import make_callable
 from tests.lib.opcode import build_expr
@@ -47,7 +47,7 @@ pytestmark = pytest.mark.phase_extras
 def _make_syntax():
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/foo', patterns=pat, unpack='match')
+    @special('foo', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Doc for compile/foo
@@ -59,7 +59,7 @@ def _make_syntax():
 
 
 def _make_layout():
-    @layout('layout/test', peers=('layout/peer',))
+    @layout('test', peers=('peer',))
     def read_layout(source, peers):
         """
         Layout doc
@@ -137,7 +137,7 @@ class TestAutodocDocumenters(unittest.TestCase):
         doc = KosSyntaxDocumenter(self._documenter_bridge(), 'handler')
         doc.object = syn
         doc.objpath = ['handler']
-        self.assertEqual(doc.format_name(), 'compile/foo')
+        self.assertEqual(doc.format_name(), 'foo')
 
 
     def test_layout_format_name_prefers_head(self):

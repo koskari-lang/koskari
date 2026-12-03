@@ -15,14 +15,14 @@
 """
 koskari.help.layout
 
-Registry help renderer for koskari.reader.layouts.LayoutHandler
+Registry help renderer for koskari.layout.Layout
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
 """
 
 
-import-from ..reader.layouts.helpers LayoutHandler
+import-from ..layout Layout
 import-from .tools help_for
 
 
@@ -32,16 +32,16 @@ import-from .tools help_for
 @demand
 def format_layout_peer [peer]:
   """
-  Render one peer head symbol for help text
+  Render one peer head name for help text
   """
 
   (str peer)
 
 
-@(help_for LayoutHandler)
+@(help_for Layout)
 def help_for_layout_handler [obj formatter]:
   """
-  Fill formatter with LayoutHandler documentation
+  Fill formatter with Layout documentation
   """
 
   var doc (getattr obj "__doc__" None)

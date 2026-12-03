@@ -37,7 +37,7 @@ _WHILE_PATTERNS = [
 
 
 @builtin("compile/while")
-@special("compile/while", patterns=_WHILE_PATTERNS, unpack="kwargs")
+@special("while", patterns=_WHILE_PATTERNS, unpack="kwargs")
 def special_while(compiler, _while, test, body):
     """
     Compile (compile/while TEST BODY... [else: ELSEBODY...]). Loop with break and continue support
@@ -88,7 +88,7 @@ _FOREACH_PATTERNS = (
 
 
 @builtin("compile/for-each")
-@special("compile/for-each", patterns=_FOREACH_PATTERNS, unpack="match")
+@special("for-each", patterns=_FOREACH_PATTERNS, unpack="match")
 def special_for_each(compiler, caps):
     """
     Compile (compile/for-each [BINDING EXPR] BODY... [else: ELSEBODY]) or
@@ -172,7 +172,7 @@ def emit_loop_jump(compiler, called_by, val, op):
 
 
 @builtin("compile/break")
-@special("compile/break", patterns=_LOOP_JUMP_PATTERNS, unpack="match")
+@special("break", patterns=_LOOP_JUMP_PATTERNS, unpack="match")
 def special_break(compiler, caps):
     """
     Compile (compile/break) or (compile/break VAL). Exits innermost loop.
@@ -183,7 +183,7 @@ def special_break(compiler, caps):
 
 
 @builtin("compile/continue")
-@special("compile/continue", patterns=_LOOP_JUMP_PATTERNS, unpack="match")
+@special("continue", patterns=_LOOP_JUMP_PATTERNS, unpack="match")
 def special_continue(compiler, caps):
     """
     Compile (compile/continue) or (compile/continue VAL). Restarts loop.

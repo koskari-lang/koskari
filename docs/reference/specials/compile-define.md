@@ -61,7 +61,7 @@ nothing named `b`:
 
 ```koskari
 (define [a b] #(1 2))
-(a "ignored")          ;; (1, 2)
+(a "ignored")          ;; #(1 2)
 ```
 
 Unpack with [`var`](compile-var.md) over a pattern, or with

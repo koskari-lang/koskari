@@ -76,9 +76,9 @@ koskari point.ki
 Expected:
 
 ```text
-Point.__annotations__: {'x': <class 'int'>, 'y': <class 'int'>}
+Point.__annotations__: #{"x": <class 'int'> "y": <class 'int'>}
 p: Point(x=3, y=5)
-p.coord: (3, 5)
+p.coord: #(3 5)
 p.neighbors:
    Point(x=2, y=4)
    Point(x=2, y=5)

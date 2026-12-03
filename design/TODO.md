@@ -233,6 +233,15 @@ binding the cdr whatever its shape, used by the rule tail and a dotted
 
 Ref: [language/improper-list-patterns.md](language/improper-list-patterns.md).
 
+### Item specials with several keys
+
+`item`, `set-item` and `del-item` take one key. Accept several, as in
+`a[foo bar baz]` or `x[(slice None) (slice 0 5)]`, and gather them
+into a single tuple key, as Python does for `a[foo, bar, baz]`. One
+key stays as it is.
+
+Ref: `koskari/compile/specials/items.py`.
+
 ### Dict literal compression (review)
 
 A theoretical `compile/#dict` form could compress `(#dict ...)` calls
@@ -394,6 +403,17 @@ step awaitable, or on the iterator `iter()` returns over one, starts a
 second evaluator. On the iterator that evaluator is synchronous, so an
 await in the generator raises KoskariSyncViolation under an async
 caller. Investigate flattening these calls like any other.
+Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
+
+### `iter-close`, `iter-send`, `iter-throw` (design)
+
+A special form and a runtime function for each, beside `next`: one
+way to close, send into, or throw into an iterator whether it is a
+sync Python iterator, an async one, or a Koskari generator. The forms
+abstract the three interactions, so a program does not pick between
+`close` and `aclose` by the kind of iterator it holds. Depends on the
+flattening of generator methods in the entry above.
+
 Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
 
 ---

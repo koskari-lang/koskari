@@ -64,9 +64,9 @@ def _make_special_names():
 def _make_layout_names():
     import koskari.builtins as builtins
 
-    from ..reader.layouts.helpers import LayoutHandler
+    from ..layout import Layout
     return frozenset(n for n, v in vars(builtins).items()
-                     if isinstance(v, LayoutHandler))
+                     if isinstance(v, Layout))
 
 
 def _make_layout_head_names(layout_names):
@@ -79,13 +79,13 @@ def _make_layout_head_names(layout_names):
 
 def _make_layout_peer_names():
     import koskari.builtins as builtins
-    from koskari.reader.layouts.helpers import LayoutHandler
+    from koskari.layout import Layout
     result = []
     for v in vars(builtins).values():
-        if not isinstance(v, LayoutHandler):
+        if not isinstance(v, Layout):
             continue
         for peer in v.peers:
-            result.append(str(peer))
+            result.append(peer)
     return frozenset(result)
 
 

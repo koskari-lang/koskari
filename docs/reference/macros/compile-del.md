@@ -13,7 +13,7 @@ bound to its ref but empty, and reading it raises `NameError`.
 
 ```koskari
 var d #{"k": 1 "j": 2}
-(del! d["k"])          ;; d is {'j': 2}
+(del! d["k"])          ;; d is #{"j": 2}
 
 var b (Box)
 (del! b.w)             ;; the attribute is gone

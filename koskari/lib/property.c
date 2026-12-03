@@ -146,8 +146,14 @@ static PyObject *kosproperty_repr(PyObject *self) {
   PyErr_Clear();
 
   if (name) {
-    out = PyUnicode_FromFormat("<koskari property %R at %p>", name, self);
+    PyObject *quoted = KosUtils_QuoteName(name);
+
     Py_DECREF(name);
+    if (! quoted)
+      return NULL;
+
+    out = PyUnicode_FromFormat("<koskari property %U at %p>", quoted, self);
+    Py_DECREF(quoted);
   } else {
     out = PyUnicode_FromFormat("<koskari property object at %p>", self);
   }

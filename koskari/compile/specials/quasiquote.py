@@ -385,7 +385,7 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
 
 
 @builtin("compile/quasiquote")
-@special("compile/quasiquote", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("quasiquote", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_quasiquote(compiler, called_by, expr):
     """
     Compile (compile/quasiquote EXPR) — the backtick quasi-quote special form.
@@ -402,7 +402,7 @@ def special_quasiquote(compiler, called_by, expr):
 
 
 @builtin("compile/quasiquote-syntax")
-@special("compile/quasiquote-syntax", patterns=_ONE_PATTERNS,
+@special("quasiquote-syntax", patterns=_ONE_PATTERNS,
          unpack="kwargs")
 def special_quasiquote_syntax(compiler, called_by, expr):
     """
@@ -422,7 +422,7 @@ def special_quasiquote_syntax(compiler, called_by, expr):
 
 
 @builtin("compile/unquote")
-@special("compile/unquote", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("unquote", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_unquote(compiler, called_by, expr):
     """
     Raise SpecialError — unquote is only valid inside quasiquote
@@ -434,7 +434,7 @@ def special_unquote(compiler, called_by, expr):
 
 
 @builtin("compile/unquote-splicing")
-@special("compile/unquote-splicing", patterns=_ONE_PATTERNS,
+@special("unquote-splicing", patterns=_ONE_PATTERNS,
          unpack="kwargs")
 def special_unquote_splicing(compiler, called_by, expr):
     """

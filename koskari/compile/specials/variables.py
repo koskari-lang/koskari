@@ -51,7 +51,7 @@ _SETQ_PATTERNS = [
 
 
 @builtin("compile/setq")
-@special("compile/setq", patterns=_SETQ_PATTERNS, unpack="match")
+@special("setq", patterns=_SETQ_PATTERNS, unpack="match")
 def special_setq(compiler, caps):
     """
     Compile (compile/setq SYM EXPR). Store the value of EXPR into the existing
@@ -84,7 +84,7 @@ _VALUES_BIND_PATTERNS = [
 
 
 @builtin("compile/setq-values")
-@special("compile/setq-values", patterns=_VALUES_BIND_PATTERNS, unpack="match")
+@special("setq-values", patterns=_VALUES_BIND_PATTERNS, unpack="match")
 def special_setq_values(compiler, caps):
     """
     Compile (compile/setq-values PATTERN VALUE). Evaluate VALUE, then store
@@ -122,7 +122,7 @@ _VALUES_DEFINE_PATTERNS = _VALUES_BIND_PATTERNS + [
 
 
 @builtin("compile/define-values")
-@special("compile/define-values", patterns=_VALUES_DEFINE_PATTERNS,
+@special("define-values", patterns=_VALUES_DEFINE_PATTERNS,
          unpack="match")
 def special_define_values(compiler, caps):
     """
@@ -158,7 +158,7 @@ def special_define_values(compiler, caps):
 
 
 @builtin("compile/define-global-values")
-@special("compile/define-global-values", patterns=_VALUES_DEFINE_PATTERNS,
+@special("define-global-values", patterns=_VALUES_DEFINE_PATTERNS,
          unpack="match")
 def special_define_global_values(compiler, caps):
     """
@@ -201,7 +201,7 @@ _DELQ_PATTERNS = [
 
 
 @builtin("compile/delq")
-@special("compile/delq", patterns=_DELQ_PATTERNS, unpack="match")
+@special("delq", patterns=_DELQ_PATTERNS, unpack="match")
 def special_delq(compiler, caps):
     """
     Compile (compile/delq SYM). Clear the binding SYM, resetting it to unset
@@ -227,7 +227,7 @@ _TAKEQ_PATTERNS = [
 
 
 @builtin("compile/takeq")
-@special("compile/takeq", patterns=_TAKEQ_PATTERNS, unpack="match")
+@special("takeq", patterns=_TAKEQ_PATTERNS, unpack="match")
 def special_takeq(compiler, caps):
     """
     Compile (compile/takeq SYM). Deref SYM, clear the binding, push value
@@ -390,7 +390,7 @@ def compile_global(compiler, caps):
 
 
 @builtin("compile/var")
-@special("compile/var", patterns=_VAR_PATTERNS, unpack="match")
+@special("var", patterns=_VAR_PATTERNS, unpack="match")
 def special_var(compiler, caps):
     """
     Compile (var X), (var X EXPR), or the typed variants with
@@ -402,7 +402,7 @@ def special_var(compiler, caps):
 
 
 @builtin("compile/define")
-@special("compile/define", patterns=_DEFINE_PATTERNS, unpack="match")
+@special("define", patterns=_DEFINE_PATTERNS, unpack="match")
 def special_define(compiler, caps):
     """
     Compile (define (F ARGS...) BODY...), the function F of ARGS bound
@@ -420,7 +420,7 @@ def special_define(compiler, caps):
 
 
 @builtin("compile/define-global")
-@special("compile/define-global", patterns=_DEFINE_PATTERNS, unpack="match")
+@special("define-global", patterns=_DEFINE_PATTERNS, unpack="match")
 def special_define_global(compiler, caps):
     """
     Compile (define-global (F ARGS...) BODY...), the function F of ARGS
@@ -443,7 +443,7 @@ _NOARG_PATTERNS = [
 
 
 @builtin("compile/globals")
-@special("compile/globals", patterns=_NOARG_PATTERNS, unpack="kwargs")
+@special("globals", patterns=_NOARG_PATTERNS, unpack="kwargs")
 def special_globals(compiler, called_by):
     """
     Compile (compile/globals). Push the outermost frame namespace (globals)

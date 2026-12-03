@@ -40,7 +40,7 @@ _BYTECODE_PATTERNS = [
 
 
 @builtin("compile/bytecode")
-@special("compile/bytecode", patterns=_BYTECODE_PATTERNS, unpack="kwargs")
+@special("bytecode", patterns=_BYTECODE_PATTERNS, unpack="kwargs")
 def special_bytecode(
         compiler: Compiler,
         called_by,

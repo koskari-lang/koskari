@@ -36,7 +36,7 @@ from koskari.matcher import (
     Pattern,
     check_pattern_arg, first_match, parse_explicit_rule_pattern,
     repeat_capture)
-from koskari.reader.layouts import apply_layout
+from koskari.layout import apply_layout
 from koskari.types import (
     fill_position, get_position, is_nil, is_pair, is_proper, is_symbol,
     strip_mark, unpack)
@@ -69,7 +69,8 @@ class Syntax(Compiled):
     outside the ordered ``transforms``. That arm expands the syntax name
     when it appears as a lone atom rather than at the head of a call form
 
-    :param name: primary compile-time symbol for this form
+    :param name: the form's head as source writes it, without the
+        compile/ prefix it is bound under
     :param transforms: ordered transforms tried on each expansion
     :param bare: lone-atom arm, or None
     """
@@ -101,6 +102,10 @@ class Syntax(Compiled):
 
         # each arm's matcher function, in try order, for FIRST_MATCH
         self.matchers = tuple(t.matcher for t in self.transforms)
+
+
+    def __repr__(self):
+        return f"<koskari syntax {self.name}>"
 
 
     @property
@@ -663,7 +668,8 @@ def special(form_symbol, *, patterns, unpack=None):
     wrapping the decorated function. ``unpack`` selects one of three fixed
     invoke shapes at decoration time (no per-call unpack dispatch)
 
-    :param form_symbol: primary compile-time head symbol for this form
+    :param form_symbol: the form's head as source writes it, without
+        the compile/ prefix it is bound under
     :param patterns: one ``matcher.Pattern`` or an iterable (try-order)
     :param unpack: only for this decorator: ``None`` (receive
         ``compiler, source_obj``), ``match`` (receive

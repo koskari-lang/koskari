@@ -282,7 +282,7 @@ Each type is bound with its `NAME?` predicate: `int` and `int?`,
 | [`defer`, `create-task`, `coroutine-fn`, `run-process`](runtime/functions.md#async) | Async |
 | [`iter`, `next`, `sorted`, `max`, `min`, `len`, `sum`, `enumerate`, `reversed`, `map`, `filter`, `zip`](runtime/functions.md#iteration) | Iteration |
 | [`repr`, `py-repr`, `format`, `abs`, `round`, `bin`, `hex`, `oct`, `chr`, `ord`, `ascii`, `hash`, `id`](runtime/functions.md#conversion-and-display) | Conversion and display |
-| [`print`, `input`, `open`](runtime/functions.md#input-and-output) | Input and output |
+| [`print`, `py-print`, `input`, `open`](runtime/functions.md#input-and-output) | Input and output |
 | [`getattr`, `setattr`, `vars`, `dir`, `itemgetter`, `attrgetter`, `super`, `getattr*`, `hasattr*`, `getitem*`, `hasitem*`, `build-slice`, `koskari-vars`](runtime/functions.md#attributes-and-items) | Attributes and items |
 | [`deref`, `parameter`, `environ-ref`](runtime/functions.md#refs-parameters-and-the-environment) | Refs, parameters, and the environment |
 | [`compile`, `evaluate`, `get-compiler`, `macroexpand`, `macroexpand-1`, `apply-layout`, `apply-layouts`, `help`, `gensym`, `active-pragma`, `help-pragma-key`, `build-syntax`, `build-macro`, `build-special`, `build-bare-syntax`](runtime/functions.md#compilation-and-expansion) | Compilation and expansion |

@@ -36,5 +36,5 @@ The returned namespace prints as described on the
 >>> (item (h 3) "n")
 3
 >>> (list (map (lambda [x] (item (koskari-vars) "x")) #[1 2 3]))
-[1, 2, 3]
+#[1 2 3]
 ```

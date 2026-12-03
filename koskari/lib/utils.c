@@ -21,10 +21,6 @@
 /* type -> handler for KosUtils_Repr (see KosUtils_ReprRegister) */
 static PyObject *kos_utils_repr_registry = NULL;
 
-
-/* double-quote escape for KosUtils_QuoteStr */
-static PyObject *_str_dq = NULL;
-static PyObject *_str_esc_dq = NULL;
 static PyObject *_str_kos_repr = NULL;
 
 static PyObject *_str_colon_space = NULL;
@@ -44,18 +40,102 @@ static PyObject *_str_space = NULL;
 static PyObject *_str_tuple_close = NULL;
 
 
+/**
+   The count of characters ch takes inside a quoted string: 1 as
+   itself, 2 as a backslash pair, or 4, 6 or 10 as a \x, \u or \U
+   escape. The rule is Python's repr, with the double quote as the one
+   quote that needs an escape.
+*/
+static Py_ssize_t quote_width(Py_UCS4 ch) {
+
+  if (ch == '"' || ch == '\\' || ch == '\n' || ch == '\r' || ch == '\t')
+    return 2;
+  if (ch < ' ' || ch == 0x7f)
+    return 4;
+  if (ch < 0x7f || Py_UNICODE_ISPRINTABLE(ch))
+    return 1;
+  if (ch <= 0xff)
+    return 4;
+
+  return (ch <= 0xffff) ? 6 : 10;
+}
+
+
+/**
+   Write ch at p as quote_width counted it; returns the position after
+   what was written.
+*/
+static Py_UCS4 *quote_write(Py_UCS4 *p, Py_UCS4 ch) {
+
+  static const char hex[] = "0123456789abcdef";
+  Py_ssize_t width = quote_width(ch);
+  int shift;
+
+  if (width == 1) {
+    *p++ = ch;
+    return p;
+  }
+
+  *p++ = '\\';
+  if (width == 2) {
+    *p++ = (ch == '\n') ? 'n' : (ch == '\r') ? 'r' : (ch == '\t') ? 't' : ch;
+    return p;
+  }
+
+  *p++ = (width == 4) ? 'x' : (width == 6) ? 'u' : 'U';
+  for (shift = (int) (width - 3) * 4; shift >= 0; shift -= 4)
+    *p++ = hex[(ch >> shift) & 0xf];
+
+  return p;
+}
+
+
 PyObject *KosUtils_QuoteStr(PyObject *u) {
 
-  PyObject *escaped = NULL;
   PyObject *result = NULL;
+  Py_UCS4 *buf, *p;
+  Py_ssize_t len, total = 0, i;
+  const void *data;
+  int kind;
 
-  escaped = PyUnicode_Replace(u, _str_dq, _str_esc_dq, -1);
-  if (! escaped)
+#if PY_MINOR_VERSION < 12
+  if (PyUnicode_READY(u) < 0)
     return NULL;
+#endif
 
-  result = PyUnicode_FromFormat("\"%U\"", escaped);
-  Py_DECREF(escaped);
+  len = PyUnicode_GET_LENGTH(u);
+  kind = PyUnicode_KIND(u);
+  data = PyUnicode_DATA(u);
+
+  for (i = 0; i < len; i++)
+    total += quote_width(PyUnicode_READ(kind, data, i));
+
+  /* nothing to escape, which is nearly every string */
+  if (total == len)
+    return PyUnicode_FromFormat("\"%U\"", u);
+
+  buf = PyMem_New(Py_UCS4, total + 2);
+  if (! buf)
+    return PyErr_NoMemory();
+
+  p = buf;
+  *p++ = '"';
+  for (i = 0; i < len; i++)
+    p = quote_write(p, PyUnicode_READ(kind, data, i));
+  *p++ = '"';
+
+  result = PyUnicode_FromKindAndData(PyUnicode_4BYTE_KIND, buf, p - buf);
+  PyMem_Free(buf);
   return result;
+}
+
+
+PyObject *KosUtils_QuoteName(PyObject *name) {
+
+  if (name && PyUnicode_Check(name))
+    return KosUtils_QuoteStr(name);
+
+  return KosUtils_Repr(name ? name : Py_None);
 }
 
 
@@ -493,6 +573,16 @@ static int kos_utils_repr_registry_dispatch(
     if (! handler)
       continue;
 
+    /* A handler inherited from a base type serves a subclass that has
+       not said how it is shown. One with a __kos_repr__ or a repr of
+       its own is left to the dispatch that follows the registry. */
+    if (ty != Py_TYPE(obj)) {
+      if (Py_TYPE(obj)->tp_repr != ty->tp_repr)
+        return 1;
+      if (PyType_Lookup(Py_TYPE(obj), _str_kos_repr))
+        return 1;
+    }
+
     /* The direct call hands the object to the C body as its self,
        which is how this module's own handlers, created with no self,
        take it. A bound builtin has a self of its own and a body that
@@ -523,7 +613,15 @@ static int kos_utils_repr_registry_dispatch(
 
     *out = Koskari_DemandSync(handler, args, NULL);
     Py_DECREF(args);
-    return *out ? 0 : -1;
+    if (! *out)
+      return -1;
+    if (! PyUnicode_CheckExact(*out)) {
+      Py_DECREF(*out);
+      *out = NULL;
+      PyErr_SetString(PyExc_TypeError, "kos_repr handler must return str");
+      return -1;
+    }
+    return 0;
   }
 
   return 1;
@@ -1423,8 +1521,8 @@ static PyMethodDef utils_methods[] = {
     "identity(value) -> value\n"
     "Returns its argument unchanged." },
 
-  { "kos_repr", (PyCFunction) m_kos_repr, METH_O,
-    "kos_repr(obj) -> str\n"
+  { "repr", (PyCFunction) m_kos_repr, METH_O,
+    "repr(obj) -> str\n"
     "Koskari-style string: str uses double quotes; then type registry;\n"
     "then __kos_repr__; otherwise repr(obj)." },
 
@@ -1451,47 +1549,47 @@ static PyMethodDef utils_methods[] = {
     "_pass(*args, **kwargs) -> None\n"
     "Accepts any arguments, returns None." },
 
-  { "build_tuple", (PyCFunction) m_BuildTuple, FASTCALL_METHOD_TYPE,
-    "build_tuple(*args) -> tuple\n"
+  { "#tuple", (PyCFunction) m_BuildTuple, FASTCALL_METHOD_TYPE,
+    "#tuple(*args) -> tuple\n"
     "Build a tuple from arguments." },
 
-  { "build_list", (PyCFunction) m_BuildList, FASTCALL_METHOD_TYPE,
-    "build_list(*args) -> list\n"
+  { "#list", (PyCFunction) m_BuildList, FASTCALL_METHOD_TYPE,
+    "#list(*args) -> list\n"
     "Build a list from arguments." },
 
-  { "list_append", (PyCFunction) m_ListAppend,
+  { "#list-append", (PyCFunction) m_ListAppend,
     METH_FASTCALL,
-    "list_append(list, item) -> None\n"
+    "#list-append(list, item) -> None\n"
     "Append item to list; TypeError when list is not a list." },
 
-  { "build_set", (PyCFunction) m_BuildSet, FASTCALL_METHOD_TYPE,
-    "build_set(*args) -> set\n"
+  { "#set", (PyCFunction) m_BuildSet, FASTCALL_METHOD_TYPE,
+    "#set(*args) -> set\n"
     "Build a set from arguments." },
 
-  { "build_str", (PyCFunction) m_BuildStr, FASTCALL_METHOD_TYPE,
-    "build_str(*args) -> str\n"
+  { "#str", (PyCFunction) m_BuildStr, FASTCALL_METHOD_TYPE,
+    "#str(*args) -> str\n"
     "Join the str of each argument; an exact str is taken as it is." },
 
-  { "getattr_star", (PyCFunction) m_getattr_star, METH_VARARGS,
-    "getattr_star(obj, attrlist[, default]) -> value\n"
+  { "getattr*", (PyCFunction) m_getattr_star, METH_VARARGS,
+    "getattr*(obj, attrlist[, default]) -> value\n"
     "Chained attribute access through attrlist; optional default on\n"
     "AttributeError." },
 
-  { "hasattr_star", (PyCFunction) m_hasattr_star, METH_VARARGS,
-    "hasattr_star(obj, attrlist) -> bool\n"
+  { "hasattr*", (PyCFunction) m_hasattr_star, METH_VARARGS,
+    "hasattr*(obj, attrlist) -> bool\n"
     "Chained attribute presence test; false on first failed step." },
 
-  { "getitem_star", (PyCFunction) m_getitem_star, METH_VARARGS,
-    "getitem_star(obj, keylist[, default]) -> value\n"
+  { "getitem*", (PyCFunction) m_getitem_star, METH_VARARGS,
+    "getitem*(obj, keylist[, default]) -> value\n"
     "Chained item access through keylist; optional default on\n"
     "LookupError." },
 
-  { "hasitem_star", (PyCFunction) m_hasitem_star, METH_VARARGS,
-    "hasitem_star(obj, keylist) -> bool\n"
+  { "hasitem*", (PyCFunction) m_hasitem_star, METH_VARARGS,
+    "hasitem*(obj, keylist) -> bool\n"
     "Chained item presence test; false on first failed step." },
 
-  { "build_dict", (PyCFunction) m_build_dict, METH_VARARGS | METH_KEYWORDS,
-    "build_dict(*pairs, **kwargs) -> dict\n"
+  { "#dict", (PyCFunction) m_build_dict, METH_VARARGS | METH_KEYWORDS,
+    "#dict(*pairs, **kwargs) -> dict\n"
     "Build a dict from (key, value) pairs and keyword arguments." },
 
   { "build_class", (PyCFunction) m_build_class, METH_VARARGS | METH_KEYWORDS,
@@ -1510,8 +1608,6 @@ int koskari_utils_init(PyObject *mod) {
   if (! mod)
     return -1;
 
-  STR_CONST(_str_dq, "\"");
-  STR_CONST(_str_esc_dq, "\\\"");
   STR_CONST(_str_kos_repr, "__kos_repr__");
 
   STR_CONST(_str_colon_space, ": ");
@@ -1557,6 +1653,18 @@ int koskari_utils_init(PyObject *mod) {
     if (res < 0)
       return -1;
   }
+
+  ALIAS_FN(mod, "repr", "kos_repr");
+  ALIAS_FN(mod, "#tuple", "build_tuple");
+  ALIAS_FN(mod, "#list", "build_list");
+  ALIAS_FN(mod, "#list-append", "list_append");
+  ALIAS_FN(mod, "#set", "build_set");
+  ALIAS_FN(mod, "#str", "build_str");
+  ALIAS_FN(mod, "#dict", "build_dict");
+  ALIAS_FN(mod, "getattr*", "getattr_star");
+  ALIAS_FN(mod, "hasattr*", "hasattr_star");
+  ALIAS_FN(mod, "getitem*", "getitem_star");
+  ALIAS_FN(mod, "hasitem*", "hasitem_star");
 
   Py_CLEAR(KosApplyObject);
   KosApplyObject = PyObject_CallNoArgs((PyObject *) KOS_EVALUATED_PYTYPE(KosApplyType));
@@ -1664,8 +1772,6 @@ int koskari_utils_clear(PyObject *mod) {
   Py_CLEAR(_str_space);
   Py_CLEAR(_str_tuple_close);
   Py_CLEAR(_str_kos_repr);
-  Py_CLEAR(_str_dq);
-  Py_CLEAR(_str_esc_dq);
   return 0;
 }
 

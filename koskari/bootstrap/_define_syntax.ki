@@ -41,7 +41,7 @@ let []:
   (define-global compile/define-syntax
     ;; the macro for defining macros
 
-    (macro-rules compile/define-syntax
+    (macro-rules define-syntax
         [syntax-rules syntax-match
           macro-rules macro-match
           special-rules special-match
@@ -86,7 +86,7 @@ let []:
     ;; overlay, so extending it fails on the read of compile/NAME when
     ;; the body runs, as any other use before definition does.
 
-    (macro-rules compile/extend-syntax
+    (macro-rules extend-syntax
         [syntax-rules syntax-match
           macro-rules macro-match
           special-rules special-match
@@ -127,7 +127,7 @@ let []:
 
   (setq compile/define-syntax
     (+ compile/define-syntax
-        (macro-rules compile/define-syntax []
+        (macro-rules define-syntax []
           [(define-syntax name docstr (form ...))
             (var bound (transformer-binding-name name.datum))
             `(begin
@@ -137,7 +137,7 @@ let []:
 
   (setq compile/extend-syntax
     (+ compile/extend-syntax
-        (macro-rules compile/extend-syntax []
+        (macro-rules extend-syntax []
           [(extend-syntax name docstr (form ...))
             (var bound (transformer-binding-name name.datum))
             `(begin

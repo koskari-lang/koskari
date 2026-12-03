@@ -37,7 +37,7 @@ _BEGIN_PATTERNS = [
 
 
 @builtin("compile/begin")
-@special("compile/begin", patterns=_BEGIN_PATTERNS, unpack="match")
+@special("begin", patterns=_BEGIN_PATTERNS, unpack="match")
 def special_begin(
         compiler: Compiler,
         caps: dict) -> ByteCodeFragment:

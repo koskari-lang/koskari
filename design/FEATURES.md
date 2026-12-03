@@ -70,7 +70,7 @@ stored into the enclosing function's locals as the pattern walks.
 See [MATCHER.md](MATCHER.md) § Runtime match/case and
 [archive/matcher-bytecode.md](archive/matcher-bytecode.md);
 `koskari/compile/specials/match.py`, `koskari/matcher/emitter.py`,
-`koskari/reader/layouts/conditionals.py`.
+`koskari/layout/handlers/conditionals.py`.
 
 ### Slices
 
@@ -114,7 +114,7 @@ reader lowers it to **`(apply-fence NAME RAW META)`**, and the
 **`apply-fence`** special resolves **`fence/<name>`** in the module
 namespace and compiles the Koskari source that handler returns. The transform
 is compile-time, parallel to layout expansion. Handlers are declared with the bootstrap
-**`define-fence`** macro, which wraps the body in a `FenceHandler`
+**`define-fence`** macro, which wraps the body in a `Fence`
 (`koskari/fences/`). **`fence/bash`** (`bootstrap/_fences.ki`) ships as the
 sole built-in handler: it lowers to a function that runs the raw text under
 `bash -c` with its arguments as `$1…`, or with `immediate: True` to an

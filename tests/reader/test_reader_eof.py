@@ -28,9 +28,8 @@ import pytest
 from koskari.exceptions import ReaderEOF, ReaderSyntaxError
 from koskari.lib import ModuleNamespace
 from koskari.pragma import ModulePragma
-from koskari.reader import (
-    READ_EOF, IndentAwareStream, LayoutReader, Reader, default_reader,
-    source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import READ_EOF, Reader, default_reader, source_str
 
 
 pytestmark = pytest.mark.phase_infra

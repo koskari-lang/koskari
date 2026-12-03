@@ -33,13 +33,13 @@ from unittest import IsolatedAsyncioTestCase
 import pytest
 
 import koskari.compile.specials as _koskari_compile_specials  # noqa: F401
-import koskari.reader.layouts as _koskari_reader_layouts  # noqa: F401
+import koskari.layout as _koskari_layout  # noqa: F401
 from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.compile.helpers import pycons
 from koskari.lib import BaseSourceStream, cons, keyword, nil, symbol
-from koskari.reader.layout import LayoutReader
+from koskari.layout import IndentAwareStream, LayoutReader
 from koskari.reader.parser import READ_EOF, Reader, default_reader
-from koskari.reader.stream import IndentAwareStream, SourceStream, source_str
+from koskari.reader.stream import SourceStream, source_str
 
 
 pytestmark = pytest.mark.phase_infra

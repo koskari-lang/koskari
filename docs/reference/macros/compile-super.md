@@ -30,7 +30,7 @@ class C (B):
     (.__init__ (super))
     (set-attr self c 3)
 
-(vars (C))   ; {'a': 1, 'b': 2, 'c': 3}
+(vars (C))   ; #{"a": 1 "b": 2 "c": 3}
 ```
 
 **Also:** function [`super`](../runtime/functions.md#attributes-and-items).

@@ -36,5 +36,5 @@ gather a:
 report "chained:":
   (list (chain #[1 2] #[3 4]))
   (list (islice (repeat "x") 2))
-;; prints: chained: [1, 2, 3, 4] ['x', 'x']
+;; prints: chained: #[1 2 3 4] #["x" "x"]
 ```

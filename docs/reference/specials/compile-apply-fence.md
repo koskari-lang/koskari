@@ -53,8 +53,8 @@ and dedent base, used to remap diagnostics into the fence body), and
 `options:` (the opener-line pairs as a nested keyword plist).
 
 **Handler resolution:** a bare-name binding resolves only when it is a
-`FenceHandler` (the wrapper used by built-in fences); a `fence/`-prefixed
-binding resolves when it is a `FenceHandler` or any callable. A module can
+`Fence` (the wrapper used by built-in fences); a `fence/`-prefixed
+binding resolves when it is a `Fence` or any callable. A module can
 therefore define its own fence by binding a two-argument function to
 `fence/NAME`. Handlers run at compile time and must not suspend; a
 suspending Koskari handler raises `KoskariSyncViolation`.

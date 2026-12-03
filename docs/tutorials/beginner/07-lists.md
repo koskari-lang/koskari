@@ -132,7 +132,7 @@ var doubled:
 print doubled
 ```
 
-That prints `[6, 8, 10]`. `prices` is unchanged.
+That prints `#[6 8 10]`. `prices` is unchanged.
 :::
 
 :::{dialogue}

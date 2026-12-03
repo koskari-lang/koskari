@@ -27,10 +27,10 @@ fenced source and metadata, and compiles the returned source in place.
 
 from ...bootstrap import builtin
 from ...exceptions import SpecialError
-from ...fences import FenceHandler, find_fence, meta_plist_to_dict
+from ...fences import Fence, find_fence, meta_plist_to_dict
 from ...lib import demand_call, nil
 from ...matcher import CALLEDBY, CAPTURE, MATCH, PAIR, SYMBOL, TYPE
-from ...reader.layouts import apply_layout
+from ...layout import apply_layout
 from ...syntax import special
 from ...types import fill_position, is_keyword, is_pair, is_symbol
 
@@ -62,7 +62,7 @@ def _is_source(value):
 
 
 @builtin("compile/apply-fence")
-@special("compile/apply-fence", patterns=_APPLY_FENCE_PATTERNS,
+@special("apply-fence", patterns=_APPLY_FENCE_PATTERNS,
          unpack="match")
 def special_apply_fence(compiler, caps):
     """
@@ -98,7 +98,7 @@ def special_apply_fence(compiler, caps):
             f"unknown fence: fence/{name}", position=pos,
             filename=compiler.filename)
 
-    if isinstance(handler, FenceHandler):
+    if isinstance(handler, Fence):
         result = handler.read(raw, meta_dict)
     else:
         result = demand_call(handler, raw, meta_dict)

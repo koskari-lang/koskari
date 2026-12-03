@@ -34,8 +34,8 @@ from koskari.exceptions import ReaderError
 from koskari.hygiene import expand_template_with_hygiene
 from koskari.lib import Datum, symbol
 from koskari.pragma import ModulePragma
-from koskari.reader import (
-    IndentAwareStream, LayoutReader, Reader, source_str)
+from koskari.layout import IndentAwareStream, LayoutReader
+from koskari.reader import Reader, source_str
 from koskari.types import get_position, unpack
 
 

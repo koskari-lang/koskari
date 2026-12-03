@@ -72,7 +72,7 @@ _LET_PATTERNS = [
 
 
 @builtin("compile/let")
-@special("compile/let", patterns=_LET_PATTERNS, unpack="match")
+@special("let", patterns=_LET_PATTERNS, unpack="match")
 def special_let(
         compiler: Compiler,
         caps):
@@ -122,7 +122,7 @@ _LETREC_PATTERNS = [
 
 
 @builtin("compile/letrec")
-@special("compile/letrec", patterns=_LETREC_PATTERNS, unpack="match")
+@special("letrec", patterns=_LETREC_PATTERNS, unpack="match")
 def special_letrec(
         compiler: Compiler,
         caps):

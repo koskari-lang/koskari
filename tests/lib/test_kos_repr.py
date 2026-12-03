@@ -19,11 +19,12 @@ Unit tests for kos_repr and __kos_repr__
 """
 
 import unittest
+from collections import OrderedDict, namedtuple
 
 import pytest
 
 from koskari.lib import (
-    KosPartial, cons, keyword, kos_repr, kos_repr_register,
+    KosPartial, cons, demand, keyword, kos_repr, kos_repr_register,
     kos_repr_registry_clear, kos_repr_registry_snapshot, kos_repr_unregister,
     nil, pair, setcdr, symbol)
 from tests import needs_native_stack
@@ -68,6 +69,28 @@ class TestKosRepr(unittest.TestCase):
         """
 
         self.assertEqual(kos_repr('say "hi"'), '"say \\"hi\\""')
+
+
+    def test_str_escapes_backslash_and_control_characters(self):
+        """
+        a backslash and the control characters are written as escapes
+        """
+
+        self.assertEqual(kos_repr("a\\b"), '"a\\\\b"')
+        self.assertEqual(kos_repr("a\nb\tc\r"), '"a\\nb\\tc\\r"')
+        self.assertEqual(kos_repr("\x00\x1b\x7f"), '"\\x00\\x1b\\x7f"')
+
+
+    def test_str_escapes_unprintable_and_keeps_printable_text(self):
+        """
+        code points that do not print are written as escapes, and text
+        that prints is left as written
+        """
+
+        self.assertEqual(kos_repr("caf\u00e9"), '"caf\u00e9"')
+        self.assertEqual(kos_repr("\x85"), '"\\x85"')
+        self.assertEqual(kos_repr("\u2028"), '"\\u2028"')
+        self.assertEqual(kos_repr("\U000e0001"), '"\\U000e0001"')
 
 
     def test_list_contains_str_kos_form(self):
@@ -437,6 +460,71 @@ class TestKosReprRegistry(unittest.TestCase):
 
         kos_repr_register(Reggie, handler)
         self.assertEqual(kos_repr(Reggie()), "reggie-out")
+
+
+    def test_handler_must_return_str(self):
+        """
+        A handler that returns anything but a str raises TypeError, and
+        so does the repr of an object named by such a value
+        """
+
+        class Label(object):
+            pass
+
+        class Named(object):
+            __name__ = Label()
+
+            def __call__(self):
+                return None
+
+        kos_repr_register(Label, lambda obj: 42)
+        with self.assertRaises(TypeError):
+            kos_repr(Label())
+        with self.assertRaises(TypeError):
+            repr(demand(Named()))
+
+
+    def test_subclass_inherits_handler(self):
+        """
+        A subclass that defines no repr of its own is shown by the
+        handler registered for its base
+        """
+
+        class Plain(list):
+            pass
+
+        self.assertEqual(kos_repr(Plain([1, "a"])), kos_repr([1, "a"]))
+
+
+    def test_subclass_repr_outranks_inherited_handler(self):
+        """
+        A subclass with a __repr__ of its own is shown by it, not by
+        the handler registered for its base
+        """
+
+        class Loud(list):
+            def __repr__(self):
+                return "loud"
+
+        Point = namedtuple("Point", "x y")
+
+        self.assertEqual(kos_repr(Loud([1])), "loud")
+        self.assertEqual(kos_repr(Point(1, 2)), repr(Point(1, 2)))
+        self.assertEqual(
+            kos_repr(OrderedDict(a=1)), repr(OrderedDict(a=1)))
+
+
+    def test_subclass_kos_repr_outranks_inherited_handler(self):
+        """
+        A subclass with a __kos_repr__ is shown by it, not by the
+        handler registered for its base
+        """
+
+        class Marked(list):
+            def __kos_repr__(self):
+                return "marked"
+
+        self.assertEqual(kos_repr(Marked([1])), "marked")
 
 
     def test_bound_builtin_handler_is_called_not_rebound(self):

@@ -72,7 +72,7 @@ def emit_attr(compiler, called_by, obj, sym, var_op, stack_op, before=None):
 
 
 @builtin("compile/attr")
-@special("compile/attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
+@special("attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
 def special_attr(compiler, called_by, obj, sym):
     """
     Compile (compile/attr OBJ SYM). Load attribute SYM from OBJ
@@ -83,7 +83,7 @@ def special_attr(compiler, called_by, obj, sym):
 
 
 @builtin("compile/take-attr")
-@special("compile/take-attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
+@special("take-attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
 def special_take_attr(compiler, called_by, obj, sym):
     """
     Compile (compile/take-attr OBJ SYM). Get attribute SYM from OBJ, delete
@@ -95,7 +95,7 @@ def special_take_attr(compiler, called_by, obj, sym):
 
 
 @builtin("compile/del-attr")
-@special("compile/del-attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
+@special("del-attr", patterns=_ATTR_PATTERNS, unpack="kwargs")
 def special_del_attr(compiler, called_by, obj, sym):
     """
     Compile (compile/del-attr OBJ SYM). Delete attribute SYM from OBJ
@@ -111,7 +111,7 @@ def special_del_attr(compiler, called_by, obj, sym):
 
 
 @builtin("compile/set-attr")
-@special("compile/set-attr", patterns=_SET_ATTR_PATTERNS, unpack="kwargs")
+@special("set-attr", patterns=_SET_ATTR_PATTERNS, unpack="kwargs")
 def special_set_attr(compiler, called_by, obj, sym, val):
     """
     Compile (compile/set-attr OBJ SYM VAL). Store VAL into attribute SYM on OBJ

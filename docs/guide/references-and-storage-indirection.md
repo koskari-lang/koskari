@@ -76,7 +76,7 @@ has a variable name:
 ; -> 3
 (set! (deref cell) 100)
 xs
-; -> [1, 2, 100, 4]
+; -> #[1 2 100 4]
 ```
 
 `&obj.count` is the same move on an attribute. This is where "storage
@@ -106,7 +106,7 @@ access while writing back to the original slot.
 (bind! head &(item xs 0))
 (set! head 1000)
 xs
-; -> [1000, 2, 100, 4]
+; -> #[1000 2 100 4]
 ```
 
 A by-ref formal, `[&n]`, does this `bind!` for the caller's ref
@@ -155,8 +155,8 @@ at all -- reading the name runs a function:
 
 sensor        ; -> 0        (runs the getter)
 (set! sensor 7)
-store         ; -> {'temp': 7}
-log           ; -> ['read']
+store         ; -> #{"temp": 7}
+log           ; -> #["read"]
 ```
 
 The two fences are the getter and the setter; the setter receives the new

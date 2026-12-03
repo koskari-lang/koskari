@@ -38,7 +38,7 @@ invoked with **`compiler`**, **`tc`**, and keyword arguments from the match
 
 **Marks and hygiene** — **`koskari.syntax`** and **`koskari.hygiene`** own
 template transcription and expansion finalize; macro output runs
-**`koskari.reader.layouts.apply_layout`** (module namespace), a procedural
+**`koskari.layout.apply_layout`** (module namespace), a procedural
 arm's output is scoped, and the `Datum` boxes are peeled. A symbol a
 template introduced reaches the compiler as a **`gensym`**, a symbol
 subtype, and is declared and resolved under its derived spelling; a keyword
@@ -509,7 +509,7 @@ the sequencing.
 ```
 
 **Tests:** `tests/compile/specials/test_switch.py`,
-`tests/reader/layouts/test_switch_layout.py`
+`tests/layout/handlers/test_switch_layout.py`
 
 ## compile/match
 
@@ -615,7 +615,7 @@ s-expression forms produce identical clauses.
 ```
 
 **Tests:** `tests/compile/specials/test_match.py`,
-`tests/reader/layouts/test_match_layout.py`,
+`tests/layout/handlers/test_match_layout.py`,
 `tests/lib/opcode/test_match_case.py`
 
 ## compile/and
@@ -3388,15 +3388,15 @@ emits no opcodes of its own; the bytecode comes from compiling the form the
 handler returns.
 
 1. Resolve `fence/<NAME>` with `find_fence` over `vars(compiler.module)`. A
-   bare-name binding resolves only when it is a `FenceHandler`; a
-   `fence/`-prefixed binding resolves when it is a `FenceHandler` **or any
+   bare-name binding resolves only when it is a `Fence`; a
+   `fence/`-prefixed binding resolves when it is a `Fence` **or any
    callable**, so a module may define its own fence as a plain function bound
    to `fence/<name>`. An unresolved name raises `SpecialError`
    (`unknown fence: fence/<name>`).
 2. Convert META with `meta_plist_to_dict`. The result always carries `name`,
    `filename`, `line`, `col`, and `options`; `compiler.filename` is the
    fallback filename. A malformed plist raises `SpecialError`.
-3. Invoke the handler: `handler.read(raw, meta)` for a `FenceHandler`,
+3. Invoke the handler: `handler.read(raw, meta)` for a `Fence`,
    otherwise `demand_call(handler, raw, meta)`.
 4. Require the result to be usable as source -- a pair, symbol, keyword, or one
    of `str` / `bytes` / `bool` / `int` / `float` / `complex`. Anything else

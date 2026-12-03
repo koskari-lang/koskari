@@ -190,7 +190,7 @@ _SYNTAX_RULES_PATTERNS = [
 
 
 @builtin("compile/syntax-rules")
-@special("compile/syntax-rules", patterns=_SYNTAX_RULES_PATTERNS,
+@special("syntax-rules", patterns=_SYNTAX_RULES_PATTERNS,
          unpack="kwargs")
 def special_compile_syntax_rules(compiler, called_by, name, literals, rules):
     """
@@ -236,7 +236,7 @@ _BARE_SYNTAX_PATTERNS = [
 
 
 @builtin("compile/bare-syntax")
-@special("compile/bare-syntax", patterns=_BARE_SYNTAX_PATTERNS,
+@special("bare-syntax", patterns=_BARE_SYNTAX_PATTERNS,
          unpack="kwargs")
 def special_compile_bare_syntax(compiler, called_by, name, slot, template):
     """
@@ -260,7 +260,7 @@ def special_compile_bare_syntax(compiler, called_by, name, slot, template):
 
 
 @builtin("compile/macro-rules")
-@special("compile/macro-rules", patterns=_SYNTAX_RULES_PATTERNS,
+@special("macro-rules", patterns=_SYNTAX_RULES_PATTERNS,
          unpack="kwargs")
 def special_compile_macro_rules(compiler, called_by, name, literals, rules):
     """
@@ -294,7 +294,7 @@ _SYNTAX_MATCH_PATTERNS = [
 
 
 @builtin("compile/syntax-match")
-@special("compile/syntax-match", patterns=_SYNTAX_MATCH_PATTERNS,
+@special("syntax-match", patterns=_SYNTAX_MATCH_PATTERNS,
          unpack="kwargs")
 def special_compile_syntax_match(compiler, called_by, name, rules):
     """
@@ -330,7 +330,7 @@ _MACRO_MATCH_PATTERNS = [
 
 
 @builtin("compile/macro-match")
-@special("compile/macro-match", patterns=_MACRO_MATCH_PATTERNS,
+@special("macro-match", patterns=_MACRO_MATCH_PATTERNS,
          unpack="kwargs")
 def special_compile_macro_match(compiler, called_by, name, rules):
     """
@@ -370,7 +370,7 @@ _SPECIAL_RULES_PATTERNS = [
 
 
 @builtin("compile/special-rules")
-@special("compile/special-rules", patterns=_SPECIAL_RULES_PATTERNS,
+@special("special-rules", patterns=_SPECIAL_RULES_PATTERNS,
          unpack="kwargs")
 def special_compile_special_rules(compiler, called_by, name, literals, rules):
     """
@@ -415,7 +415,7 @@ _SPECIAL_MATCH_PATTERNS = [
 
 
 @builtin("compile/special-match")
-@special("compile/special-match", patterns=_SPECIAL_MATCH_PATTERNS,
+@special("special-match", patterns=_SPECIAL_MATCH_PATTERNS,
          unpack="kwargs")
 def special_compile_special_match(compiler, called_by, name, rules):
     """

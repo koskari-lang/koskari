@@ -935,7 +935,7 @@ static PyObject *coroutine_repr(PyObject *self) {
       state_str = "unknown";
   }
 
-  return PyUnicode_FromFormat("<coroutine at %p [%s]>", self, state_str);
+  return PyUnicode_FromFormat("<koskari coroutine at %p [%s]>", self, state_str);
 }
 
 

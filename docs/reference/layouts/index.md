@@ -73,19 +73,19 @@ A block whose body should be one `begin` form binds
 `var layout/<head> layout/block-begin` in the module that uses it. A block
 that only breaks a long line binds `layout/inline-block` the same way.
 
-Anything else is a `LayoutHandler` bound to `layout/<head>`. The handler wraps a
+Anything else is a `Layout` bound to `layout/<head>`. The handler wraps a
 function of `(reader, source, peers)`: `source` is the block cons's cdr,
 `((HEAD . ARGS) . ENTRIES)`; `peers` holds the gathered peer blocks; the return
-value is the form the block reads to. `LayoutHandler` takes the head symbol,
-the function, and optional `peers:` and `raw:` arguments. Only a
-`LayoutHandler` is recognised -- a bare function bound to `layout/<head>` is
-ignored.
+value is the form the block reads to. `Layout` takes the head as a string,
+without the `layout/` prefix it is bound under, the function, and
+optional `peers:` and `raw:` arguments. Only a `Layout` is recognised --
+a bare function bound to `layout/<head>` is ignored.
 
 ```koskari
->>> import-from koskari.reader.layouts LayoutHandler
+>>> import-from koskari.layout Layout
 >>> def report-read [reader source peers]:
 ...   (cons (symbol "#list") (reader.fold_lines source.cdr))
->>> var layout/report (LayoutHandler (symbol "layout/report") (demand report-read))
+>>> var layout/report (Layout "report" (demand report-read))
 >>> var vals:
 ...   report:
 ...     1

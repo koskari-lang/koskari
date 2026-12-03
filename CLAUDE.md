@@ -62,7 +62,8 @@ Every subdirectory under `koskari/lib/` (`dynchain/`, `eval/`, `func/`, `matcher
 
 ### Python Compiler Layer
 
-- **Reader** (`koskari/reader/`): Parses s-expressions. `parser.py` contains `Reader`, `SourceStream` (wraps a C `BaseSourceStream`), and `LayoutReader` which converts indentation-based layout blocks into s-expression forms. Layout handlers for `if`, `cond`, `try`, `class`, etc. live in `koskari/reader/layouts/`.
+- **Reader** (`koskari/reader/`): Parses s-expressions and knows nothing of layout. `parser.py` contains `Reader`; `stream.py` contains `SourceStream` (wraps a C `BaseSourceStream`) and the source factories.
+- **Layout** (`koskari/layout/`): The indentation-based block syntax, built over the reader. `reader.py` contains `LayoutReader`, which converts layout blocks into s-expression forms, and `IndentAwareStream`. `handlers/__init__.py` holds `Layout`, the `layout` decorator, and the lookup and application of handlers (`find_layout`, `apply_layout`); the handlers for `if`, `cond`, `try`, `class`, etc. are the modules beside it. `pragma.py` registers the layout reader's pragmas. The package `__init__.py` only re-exports. Tests mirror this under `tests/layout/`.
 - **Compiler** (`koskari/compile/`): `compiler.py` converts source forms into bytecode `Code` objects. Special form handlers are in `compile/specials/` (one file per form family: `lambda_.py`, `let.py`, `conditionals.py`, `continuations.py`, etc.). Compile-time pragmas are in `compile/pragma/`.
 - **Lexer** (`koskari/lexer/`): Token stream used by the REPL and LSP. The prompt_toolkit REPL integration is in `koskari/lexer/prompt_toolkit/`.
 - **Serializer** (`koskari/serialize/`): Codex format for persisting compiled `Code` objects (`.kio` files).

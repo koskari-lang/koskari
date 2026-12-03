@@ -25,7 +25,7 @@ compile/apply-fence special.
 from ..types import is_keyword, is_pair
 
 
-class FenceHandler:
+class Fence:
     """
     Wrapper for fence handlers.
 
@@ -39,18 +39,22 @@ class FenceHandler:
         self.read = read_fn
 
 
+    def __repr__(self):
+        return f"<koskari fence {self.name}>"
+
+
 def find_fence(ns, name):
     """
     Resolve fence/<name> in the module namespace
 
-    A bare-name binding resolves only when it is a ``FenceHandler``; a
-    ``fence/``-prefixed binding resolves when it is a ``FenceHandler``
+    A bare-name binding resolves only when it is a ``Fence``; a
+    ``fence/``-prefixed binding resolves when it is a ``Fence``
     or any callable, so modules may define their own fences as plain
     functions bound to fence/<name>.
 
     :param ns: mapping used for fence handler lookup
     :param name: symbol or string fence format name (e.g. json, bash)
-    :return: FenceHandler instance or callable, or None
+    :return: Fence instance or callable, or None
     """
 
     name = str(name)
@@ -61,12 +65,12 @@ def find_fence(ns, name):
 
     if not name.startswith("fence/"):
         found = lookup(name, None)
-        if isinstance(found, FenceHandler):
+        if isinstance(found, Fence):
             return found
         name = "fence/" + name
 
     found = lookup(name, None)
-    if isinstance(found, FenceHandler) or callable(found):
+    if isinstance(found, Fence) or callable(found):
         return found
     return None
 

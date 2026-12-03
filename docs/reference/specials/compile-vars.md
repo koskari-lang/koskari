@@ -59,7 +59,7 @@ itself shows `<ModuleNamespace ...>` at the inner occurrence.
 ;; an instance's attribute dict
 >>> (class Point [] (def __init__ [self x] (set-attr self x x)))
 >>> (vars (Point 3))
-{'x': 3}
+#{"x": 3}
 ```
 
 **See also:** [`globals`](compile-globals.md) for the module namespace

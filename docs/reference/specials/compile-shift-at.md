@@ -54,7 +54,7 @@ def collect [choices]:
             out.append (k c)
         out
 
-;; => [2, 4, 6]
+;; => #[2 4 6]
 reset-at a:
     * 2 (collect #[1 2 3])
 ```

@@ -25,7 +25,7 @@ import unittest
 import pytest
 
 from koskari.matcher import CALLEDBY, MATCH, VALUE
-from koskari.reader.layouts import layout_if
+from koskari.layout import layout_if
 from koskari.syntax import special
 
 
@@ -62,7 +62,7 @@ def _make_foo_syntax():
 
     pat = MATCH(CALLEDBY(), VALUE('x'))
 
-    @special('compile/foo', patterns=pat, unpack='match')
+    @special('foo', patterns=pat, unpack='match')
     def handler(compiler, caps):
         """
         Doc line for compile/foo
@@ -71,6 +71,22 @@ def _make_foo_syntax():
         return None
 
     return handler
+
+
+class TestHelpBinding(unittest.TestCase):
+    """
+    The help builtin shown as a value, as a session shows it when help
+    is entered without a call
+    """
+
+
+    def test_kos_repr_says_how_to_call_help(self):
+        from koskari.builtins import help as kos_help_binding
+        from koskari.lib import kos_repr
+
+        text = kos_repr(kos_help_binding)
+        self.assertIn('(help name)', text)
+        self.assertNotIn(' at 0x', text)
 
 
 class TestKosHelp(unittest.IsolatedAsyncioTestCase):
@@ -86,6 +102,14 @@ class TestKosHelp(unittest.IsolatedAsyncioTestCase):
         text = _plain_help(await kos_help_text('foo', ns))
         self.assertIn('compile/foo', text)
         self.assertIn('Doc line for compile/foo', text)
+
+
+    async def test_kos_help_finds_fence_prefixed_binding(self):
+        from koskari.fences import Fence
+
+        ns = {'fence/json': Fence('json', lambda raw, meta: raw)}
+        text = _plain_help(await kos_help_text('json', ns))
+        self.assertIn('fence/json', text)
 
 
     async def test_kos_help_uses_syntax_help(self):

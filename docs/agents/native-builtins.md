@@ -140,6 +140,7 @@ chain and counts its elements.
 | `(cons 0 *: chain nil)` to prepend | splices the head and the tail of the first link | `(cons 0 chain)`: the last argument of `cons` is the tail |
 | `(pair? x)` to mean non-empty | `nil` passes `pair?` | test `(nil? x)` first |
 | `(list (py-filter pred xs))` with a Koskari `pred` | every element passes | `(filter pred xs)`, or `(py-filter (demand pred) xs)` |
+| `(print #[1 "a"])` expecting `[1, 'a']` | `#[1 "a"]`: `print` writes a list, tuple or dict as `repr` does | `(py-print xs)` for Python's form |
 
 ## Raises
 

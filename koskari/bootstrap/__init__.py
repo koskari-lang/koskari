@@ -24,20 +24,20 @@ the assembly of the builtins from the Python registry and the bootstrap
 """
 
 
+import inspect
 import operator as _op
 from decimal import Decimal as decimal
 from fractions import Fraction as fraction
 from os.path import dirname, join
+from types import FunctionType
 from typing import Any, Dict
 
 from ..lib import (
     AttributeRef, ConstantRef, Datum, DynamicRef, ItemRef, KosFilter, KosMap,
     KosPartial, KosProperty, KosZip, MemoizedRef, Module, ModuleNamespace,
-    ParamRef, Ref, apply, bracket_cons, bracket_nil, build_dict, build_list,
-    build_set, build_str, build_tuple, car, cdr, cons, defer, demand,
-    demand_apply, demand_call, deref, gensym, getattr_star, getitem_star,
-    hasattr_star, hasitem_star, keyword, kos_repr, list_append, nil, pair,
-    parameter, setcar, setcdr, symbol, values, identity, constantly)
+    ParamRef, Ref, bracket_nil, constantly, defer, demand, function,
+    getattr_star, getitem_star, hasattr_star, hasitem_star, keyword, nil,
+    pair, symbol, values)
 from ..types import (
     TypePredicate, bracket_splice, build_proper, is_nil, is_None, is_proper,
     is_recursive, unpack)
@@ -106,9 +106,54 @@ _BUILTINS_SOURCES = (
     '_fences.ki',
 
     # runtime reflection API (get-compiler, macroexpand, compile,
-    # evaluate, inline-macro), loaded last
+    # evaluate, inline-macro) and print, loaded last
     'basics.ki',
 )
+
+
+class Helper:
+    """
+    Display help for a name or an object through the system pager.
+
+    Given a name, shows every form bound under it: the function, the
+    special form or macro, the layout and the fence. Called with no
+    argument inside a form, as (help), it shows help on help itself.
+    Shown bare at the prompt, it says how to ask.
+
+    :param element: the name or object to describe
+    :param namespace: where to resolve a name, if not the builtins
+    """
+
+    # koskari.help is written in Koskari and cannot load while the
+    # bootstrap builtins are still being assembled, so the call imports
+    # it on first use
+
+
+    def __kos_repr__(self):
+        return ("Use (help name) for help on name,"
+                " or (help) for help on help itself")
+
+
+    def __kos_help__(self, formatter):
+        # an instance has no function help of its own, so the signature
+        # and the docstring are laid out as a function's are
+        doc = inspect.getdoc(self)
+        body = "\n".join(
+            f"    {line}" if line else "" for line in doc.splitlines())
+        formatter.raw(f"help{inspect.signature(self)}\n{body}")
+
+
+    def __call__(self, element, namespace=None):
+        """
+        Display help for element in namespace via the system pager
+
+        :param element: the name or object to describe
+        :param namespace: where to resolve a name, if not the builtins
+        :return: the result of koskari.help.kos_help
+        """
+
+        from ..help import kos_help
+        return kos_help(element, namespace)
 
 
 def make_bootstrap():
@@ -131,14 +176,17 @@ def make_bootstrap():
     from .. import exceptions as _koskari_exceptions  # noqa: F401
     from .. import fences as _koskari_fences  # noqa: F401
     from .. import syntax as _koskari_syntax  # noqa: F401
+    from .. import layout as _koskari_layout  # noqa: F401
     from ..compile import specials as _koskari_compile_specials  # noqa: F401
-    from ..reader import layouts as _koskari_reader_layouts  # noqa: F401
 
 
     bltns = {}
 
     def _bind(name, val):
         bltns[name] = val
+
+    def _bindattr(name, source, origin=None):
+        _bind(name, getattr(source, origin or name))
 
     def _ty(name, typeobj):
         _bind(name, typeobj)
@@ -167,31 +215,33 @@ def make_bootstrap():
     _ty('values', values)
     _ty('datum', Datum)
 
-    # functions from koskari.lib
-    _bind('apply', apply)
-    _bind('car', car)
-    _bind('cdr', cdr)
-    _bind('cons', cons)
-    _bind('bracket-cons', bracket_cons)
-    _bind('demand-apply', demand_apply)
-    _bind('demand-call', demand_call)
-    _bind('deref', deref)
-    _bind('gensym', gensym)
-    _bind('identity', identity)
+    # functions from koskari.lib, which holds each under the name it is
+    # bound as here
+    import koskari.lib as kl
+    _bindattr('apply', kl)
+    _bindattr('car', kl)
+    _bindattr('cdr', kl)
+    _bindattr('cons', kl)
+    _bindattr('bracket-cons', kl)
+    _bindattr('demand-apply', kl)
+    _bindattr('demand-call', kl)
+    _bindattr('deref', kl)
+    _bindattr('gensym', kl)
+    _bindattr('identity', kl)
+    _bindattr('parameter', kl)
+    _bindattr('repr', kl)
+    _bindattr('set-car', kl)
+    _bindattr('set-cdr', kl)
     _bind('nil', nil)
     _bind('bracket-nil', bracket_nil)
-    _bind('parameter', parameter)
-    _bind('repr', kos_repr)
-    _bind('set-car', setcar)
-    _bind('set-cdr', setcdr)
 
     # builders
-    _bind('#dict', build_dict)
-    _bind('#list', build_list)
-    _bind('#list-append', list_append)
-    _bind('#set', build_set)
-    _bind('#str', build_str)
-    _bind('#tuple', build_tuple)
+    _bindattr('#dict', kl)
+    _bindattr('#list', kl)
+    _bindattr('#list-append', kl)
+    _bindattr('#set', kl)
+    _bindattr('#str', kl)
+    _bindattr('#tuple', kl)
 
     # Python standard types available by default
     _ty('bool', bool)
@@ -266,7 +316,7 @@ def make_bootstrap():
     _bind('oct', oct)
     _bind('open', open)
     _bind('ord', ord)
-    _bind('print', print)
+    _bind('py-print', print)
     # _bind('py-help', help)  # help comes from site; absent under python -S
     _bind('py-repr', repr)
     _bind('reversed', reversed)
@@ -278,19 +328,37 @@ def make_bootstrap():
     _bind('vars', vars)
     _ty('py-zip', zip)
 
-    import koskari.lib as kl
     _bind('koskari-vars', kl.koskari_vars)
-    for name in ('*', '+', '-', '/', '//', '@', '**', '&', '|', '^'):
-        _bind(name, getattr(kl, name))
-    for (name, alias) in (('==', 'equal?'), ('!=', 'not-equal?'),
-                          ('<', 'lt?'), ('<=', 'le?'),
-                          ('>', 'gt?'), ('>=', 'ge?'),
-                          ('in', 'in?'), ('not-in', 'not-in?')):
-        val = getattr(kl, name)
-        _bind(name, val)
-        _bind(alias, val)
-    for name in ('instance?', 'subclass?'):
-        _bind(name, getattr(kl, name))
+
+    # operators, each comparison also under its predicate name
+    _bindattr('*', kl)
+    _bindattr('+', kl)
+    _bindattr('-', kl)
+    _bindattr('/', kl)
+    _bindattr('//', kl)
+    _bindattr('@', kl)
+    _bindattr('**', kl)
+    _bindattr('&', kl)
+    _bindattr('|', kl)
+    _bindattr('^', kl)
+    _bindattr('==', kl)
+    _bindattr('equal?', kl, '==')
+    _bindattr('!=', kl)
+    _bindattr('not-equal?', kl, '!=')
+    _bindattr('<', kl)
+    _bindattr('lt?', kl, '<')
+    _bindattr('<=', kl)
+    _bindattr('le?', kl, '<=')
+    _bindattr('>', kl)
+    _bindattr('gt?', kl, '>')
+    _bindattr('>=', kl)
+    _bindattr('ge?', kl, '>=')
+    _bindattr('in', kl)
+    _bindattr('in?', kl, 'in')
+    _bindattr('not-in', kl)
+    _bindattr('not-in?', kl, 'not-in')
+    _bindattr('instance?', kl)
+    _bindattr('subclass?', kl)
 
     _bind("is?", _op.is_)
     _bind("is-not?", _op.is_not)
@@ -302,18 +370,7 @@ def make_bootstrap():
     for sym, fn in _BUILTIN_REGISTRY.items():
         _bind(sym, fn)
 
-    # koskari.help is written in Koskari and cannot load while the
-    # bootstrap builtins are still being assembled; this shim defers its
-    # import to the first call.
-    def _kos_help(element, namespace=None):
-        """
-        Display help for name in namespace via the system pager
-        """
-
-        from ..help import kos_help
-        return kos_help(element, namespace)
-
-    _bind('help', _kos_help)
+    _bind('help', Helper())
 
     # Python's builtins, exceptions (all subclasses of BaseException)
     import builtins as py_builtins
@@ -342,6 +399,40 @@ def _init_ns():
     return ns
 
 
+def process_builtin_names(ns):
+    """
+    Rename the functions Koskari owns in a builtins namespace to the
+    names they are bound under, in place, and give them koskari.builtins
+    as their module.
+
+    Python functions defined under the koskari package and Koskari
+    functions are renamed. A function that already carries one of its
+    bound names keeps it; any other takes the first name it is bound
+    under. Builtin functions, classes and objects from outside the
+    package are left as they are.
+
+    :param ns: the builtins namespace, fully loaded
+    """
+
+    owned = {}
+    for name, val in ns.items():
+        if name.startswith('__'):
+            continue
+        if isinstance(val, FunctionType):
+            mod = val.__module__ or ''
+            if mod != 'koskari' and not mod.startswith('koskari.'):
+                continue
+        elif not isinstance(val, function):
+            continue
+        owned.setdefault(id(val), (val, []))[1].append(name)
+
+    for val, names in owned.values():
+        if val.__name__ not in names:
+            val.__name__ = names[0]
+        val.__qualname__ = val.__name__
+        val.__module__ = 'koskari.builtins'
+
+
 async def make_builtins():
     """
     Assemble the full builtins module (bootstrap registry plus basics.ki)
@@ -364,6 +455,8 @@ async def make_builtins():
     for src in _BUILTINS_SOURCES:
         ns['__file__'] = join(dirname(__file__), src)
         await load_module_async(module, seal=False, detach=False)
+
+    process_builtin_names(ns)
 
     # one seal for the whole assembly: the shared compiler's allocator
     # stays open across every file, so the builtins' function code
@@ -397,6 +490,8 @@ def make_builtins_demand():
     for src in _BUILTINS_SOURCES:
         ns['__file__'] = join(dirname(__file__), src)
         load_module_demand(module, seal=False, detach=False)
+
+    process_builtin_names(ns)
 
     ns['__compiler__'].seal()
     detach_module_load_facets(module)

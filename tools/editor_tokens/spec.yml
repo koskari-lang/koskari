@@ -87,7 +87,6 @@ list_head_specials:
   - "None?"
   - abs
   - active-pragma
-  - aiter
   - all?
   - and
   - any?
@@ -251,7 +250,6 @@ list_head_specials:
   - item-slice
   - iter
   - keyword
-  - keyword-block
   - keyword?
   - koskari-vars
   - labels
@@ -306,7 +304,7 @@ list_head_specials:
   - proper?
   - property
   - property?
-  - py-help
+  - py-print
   - py-repr
   - quasiquote
   - quasiquote-syntax
@@ -337,7 +335,6 @@ list_head_specials:
   - setq
   - setq-values
   - shift
-  - sleep
   - slice
   - slice?
   - sorted

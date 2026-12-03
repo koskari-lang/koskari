@@ -61,7 +61,7 @@ def emit_pair_part(compiler, called_by, expr, opcode):
 
 
 @builtin("compile/quote")
-@special("compile/quote", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("quote", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_quote(compiler, called_by, expr):
     """
     Compile (compile/quote FORM). A pair is rewritten as its requoted
@@ -92,7 +92,7 @@ _sym_quote_syntax = symbol("quote-syntax")
 
 
 @builtin("compile/quote-syntax")
-@special("compile/quote-syntax", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("quote-syntax", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_quote_syntax(compiler, called_by, expr):
     """
     Compile (compile/quote-syntax FORM) as ``quote`` does, keeping the
@@ -121,7 +121,7 @@ def special_quote_syntax(compiler, called_by, expr):
 
 
 @builtin("compile/car")
-@special("compile/car", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("car", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_car(compiler, called_by, expr):
     """
     Compile (compile/car EXPR). Emit code that evaluates EXPR, then pushes
@@ -133,7 +133,7 @@ def special_car(compiler, called_by, expr):
 
 
 @builtin("compile/cdr")
-@special("compile/cdr", patterns=_ONE_PATTERNS, unpack="kwargs")
+@special("cdr", patterns=_ONE_PATTERNS, unpack="kwargs")
 def special_cdr(compiler, called_by, expr):
     """
     Compile (compile/cdr EXPR). Emit code that evaluates EXPR, then pushes
@@ -145,7 +145,7 @@ def special_cdr(compiler, called_by, expr):
 
 
 @builtin("compile/cons")
-@special("compile/cons", patterns=_CONS_PATTERNS, unpack="kwargs")
+@special("cons", patterns=_CONS_PATTERNS, unpack="kwargs")
 def special_cons(compiler, called_by, exprs):
     """
     Variadic: (compile/cons EXPR1 EXPR2 ... EXPR_TAIL). Compile each
@@ -176,7 +176,7 @@ def special_cons(compiler, called_by, exprs):
 
 
 @builtin("compile/bracket-cons")
-@special("compile/bracket-cons", patterns=_CONS_PATTERNS, unpack="kwargs")
+@special("bracket-cons", patterns=_CONS_PATTERNS, unpack="kwargs")
 def special_bracket_cons(compiler, called_by, exprs):
     """
     Variadic: (compile/bracket-cons EXPR1 EXPR2 ... EXPR_TAIL), the
@@ -207,7 +207,7 @@ def special_bracket_cons(compiler, called_by, exprs):
 
 
 @builtin("compile/bracket-proper")
-@special("compile/bracket-proper", patterns=_BRACKET_PROPER_PATTERNS,
+@special("bracket-proper", patterns=_BRACKET_PROPER_PATTERNS,
          unpack="kwargs")
 def special_bracket_proper(compiler, called_by, exprs):
     """

@@ -37,7 +37,7 @@ _PARAMETERIZE_PATTERNS = [
 
 
 @builtin("compile/parameterize")
-@special("compile/parameterize", patterns=_PARAMETERIZE_PATTERNS,
+@special("parameterize", patterns=_PARAMETERIZE_PATTERNS,
          unpack="kwargs")
 def special_parameterize(compiler, called_by, bindings, body):
     """
@@ -74,7 +74,7 @@ _PARAMETER_PATTERNS = [
 
 
 @builtin("compile/parameter")
-@special("compile/parameter", patterns=_PARAMETER_PATTERNS, unpack="match")
+@special("parameter", patterns=_PARAMETER_PATTERNS, unpack="match")
 def special_parameter(compiler, caps):
     """
     Compile (compile/parameter NAME [DEFAULT]).
@@ -142,7 +142,7 @@ def emit_with(compiler, called_by, binding, body, push_op, pop_op):
 
 
 @builtin("compile/with")
-@special("compile/with", patterns=_WITH_PATTERNS, unpack="kwargs")
+@special("with", patterns=_WITH_PATTERNS, unpack="kwargs")
 def special_with(compiler, called_by, binding, body):
     """
     Compile (compile/with [name? expr] BODY...). Context manager local to
@@ -154,7 +154,7 @@ def special_with(compiler, called_by, binding, body):
 
 
 @builtin("compile/dyn-with")
-@special("compile/dyn-with", patterns=_WITH_PATTERNS, unpack="kwargs")
+@special("dyn-with", patterns=_WITH_PATTERNS, unpack="kwargs")
 def special_dyn_with(compiler, called_by, binding, body):
     """
     Compile (compile/dyn-with [name? expr] BODY...). Context manager that

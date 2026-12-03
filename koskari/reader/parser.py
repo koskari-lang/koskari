@@ -18,7 +18,7 @@ Koskari's s-expression reader. The Reader reads any SourceStream (see
 koskari.reader.stream for the stream layers) with configurable reader
 macros and atom patterns; FormatStringReader is its sub-reader for the
 interior of format strings. LayoutReader, the layout coordinator built
-on Reader, lives in koskari.reader.layout.
+on Reader, lives in koskari.layout.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
@@ -55,10 +55,6 @@ __all__ = (
     "default_reader",
     "READ_EOF",
     "DEFER",
-    "LINE_END",
-    "LINE",
-    "BLOCK",
-    "BLOCKS",
 )
 
 
@@ -86,7 +82,6 @@ _symbol_attr = symbol("attr")
 _symbol_quote = symbol("quote")
 _symbol_datumq = symbol("datumq")
 _symbol_quote_syntax = symbol("quote-syntax")
-_symbol_decorate = symbol("decorate")
 _symbol_ref = symbol("ref")
 _unary_symbols = {c: symbol(c) for c in "-+~"}
 _symbol_refq = symbol("refq")
@@ -107,25 +102,17 @@ _DICT_SPLIT_MATCHER = demand(repeat_capture("pairs", ONEOF(
     MATCH(KEYWORD("kw"), BIND("val")),
 )).build())
 
-_keyword_block = keyword("#block")
-_keyword_line = keyword("#line")
-_keyword_splice = keyword("#splice")
 _keyword_fence_filename = keyword("filename")
 _keyword_fence_line = keyword("line")
 _keyword_fence_col = keyword("col")
 _keyword_fence_options = keyword("options")
 
 VALUE = keyword("value")
-BLOCK = keyword("block")
-BLOCKS = keyword("blocks")
 ATOM = keyword("atom")
 DOT = keyword("dot")
 SKIP = keyword("skip")
 CLOSE_PAIR = keyword("close-pair")
 EOF = keyword("eof")
-COLON = keyword("colon")
-LINE_END = keyword("line-end")
-LINE = keyword("line")
 DEFER = keyword("defer")
 OPEN = keyword("open")
 PREFIX = keyword("prefix")

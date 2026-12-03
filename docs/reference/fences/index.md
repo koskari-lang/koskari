@@ -23,8 +23,8 @@ returns ordinary Koskari source, which is compiled -- and passed through
 **`apply_layout`** -- in place of the fence.
 
 Handler resolution (**`find_fence`** in **`koskari.fences`**): a bare-name
-binding resolves only when it is a **`FenceHandler`**; a **`fence/`**-prefixed
-binding resolves when it is a **`FenceHandler`** or any callable, so a module
+binding resolves only when it is a **`Fence`**; a **`fence/`**-prefixed
+binding resolves when it is a **`Fence`** or any callable, so a module
 may define its own fence by binding a two-argument function to
 **`fence/<name>`**. Handlers run at compile time and must not suspend.
 

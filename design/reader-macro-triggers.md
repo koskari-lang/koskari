@@ -14,7 +14,7 @@ and branches:
 
 - `_read_collection` in `koskari/reader/parser.py` owns `#` and peeks
   one character to choose among `#'`, `` #` ``, `#(`, `#[`, and `#{`.
-- `koskari/reader/layout.py` registers a second `#` event macro whose
+- `koskari/layout/reader.py` registers a second `#` event macro whose
   predicate peeks two characters to admit `#'head:` and `` #`head: ``
   as block prefixes, and its plain-quote sibling does the same for `'`
   and `` ` `` by another route.

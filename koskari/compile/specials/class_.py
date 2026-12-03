@@ -69,7 +69,7 @@ def _compiling_module_name(compiler):
 
 
 @builtin("compile/build-class")
-@special("compile/build-class", patterns=_CLASS_PATTERNS, unpack="kwargs")
+@special("build-class", patterns=_CLASS_PATTERNS, unpack="kwargs")
 def special_build_class(compiler, called_by, name, supers, body):
     """
     Compile (compile/build-class NAME (SUPERS) BODY...). Creates a class via

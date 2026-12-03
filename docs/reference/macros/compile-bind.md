@@ -23,7 +23,7 @@ var xs #[1 2 3]
 (set! alias 6)            ;; total is now 6
 
 (bind! second (item xs 1))
-(set! second 20)          ;; xs is now [1, 20, 3]
+(set! second 20)          ;; xs is now #[1 20 3]
 
 (bind! home (environ "HOME"))
 home                      ;; the value of $HOME
