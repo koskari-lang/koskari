@@ -502,6 +502,16 @@ static int kos_utils_repr_registry_dispatch(
     if (! handler)
       continue;
 
+    /* A handler inherited from a base type serves a subclass that has
+       not said how it is shown. One with a __kos_repr__ or a repr of
+       its own is left to the dispatch that follows the registry. */
+    if (ty != Py_TYPE(obj)) {
+      if (Py_TYPE(obj)->tp_repr != ty->tp_repr)
+        return 1;
+      if (PyType_Lookup(Py_TYPE(obj), _str_kos_repr))
+        return 1;
+    }
+
     /* The direct call hands the object to the C body as its self,
        which is how this module's own handlers, created with no self,
        take it. A bound builtin has a self of its own and a body that

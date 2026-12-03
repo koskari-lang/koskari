@@ -19,6 +19,7 @@ Unit tests for kos_repr and __kos_repr__
 """
 
 import unittest
+from collections import OrderedDict, namedtuple
 
 import pytest
 
@@ -459,6 +460,49 @@ class TestKosReprRegistry(unittest.TestCase):
             kos_repr(Label())
         with self.assertRaises(TypeError):
             repr(demand(Named()))
+
+
+    def test_subclass_inherits_handler(self):
+        """
+        A subclass that defines no repr of its own is shown by the
+        handler registered for its base
+        """
+
+        class Plain(list):
+            pass
+
+        self.assertEqual(kos_repr(Plain([1, "a"])), kos_repr([1, "a"]))
+
+
+    def test_subclass_repr_outranks_inherited_handler(self):
+        """
+        A subclass with a __repr__ of its own is shown by it, not by
+        the handler registered for its base
+        """
+
+        class Loud(list):
+            def __repr__(self):
+                return "loud"
+
+        Point = namedtuple("Point", "x y")
+
+        self.assertEqual(kos_repr(Loud([1])), "loud")
+        self.assertEqual(kos_repr(Point(1, 2)), repr(Point(1, 2)))
+        self.assertEqual(
+            kos_repr(OrderedDict(a=1)), repr(OrderedDict(a=1)))
+
+
+    def test_subclass_kos_repr_outranks_inherited_handler(self):
+        """
+        A subclass with a __kos_repr__ is shown by it, not by the
+        handler registered for its base
+        """
+
+        class Marked(list):
+            def __kos_repr__(self):
+                return "marked"
+
+        self.assertEqual(kos_repr(Marked([1])), "marked")
 
 
     def test_bound_builtin_handler_is_called_not_rebound(self):
