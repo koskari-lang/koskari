@@ -1338,6 +1338,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator, value] -> [..., element]`. One step of the iterator with the value sent in. May suspend.
 - **Semantics**: Both operands come off the stack; the iterator is bound into a request carrying the value and **`KosContext_SendResumeBound`** makes it with the next kind (`kos_next_resume_kind`), the iterator being the resume's owned state. A provider takes the value through `ki_step`; a python sync iterator through `send`, an async one through `asend`, stepped eagerly; a value of None is a fetch for every kind. The element is pushed by the resume, at once when it is in hand and on delivery otherwise. The end raises StopIteration as it arrived, carrying a generator's return value. A python iterator with no method for a value that is not None raises TypeError. A request that fails before it defers sets no resume and the handler releases the iterator.
 - **Compiler form:** `(iter-send IT VALUE)`.
+- **Cache**: one method slot. A python iterator's method (`send` or `asend`, `throw` or `athrow`, `close` or `aclose`) is resolved through it once per type and called unbound with the iterator, so a step builds no bound method. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_SEND.c`
 
 ### KOS_OP_OBJECT_THROW {#kos_op_object_throw}
@@ -1346,6 +1347,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator, exception] -> [..., element]`. The exception raised inside the iterator. May suspend.
 - **Semantics**: The exception operand, an instance or a class, is normalized to an instance (`KosExc_NormalizeThrow`) and **`KosContext_ThrowResumeBound`** throws it with the next kind. A provider takes it through `ki_throw`; a python sync iterator through `throw`, an async one through `athrow`; a python iterator with neither gets it raised at the instruction. What the iterator yields in answer is pushed; its end raises StopIteration. A provider already finished took nothing (the request answers RESUME with StopIteration pending) and the exception is raised in place of that end.
 - **Compiler form:** `(iter-throw IT EXC)`.
+- **Cache**: one method slot. A python iterator's method (`send` or `asend`, `throw` or `athrow`, `close` or `aclose`) is resolved through it once per type and called unbound with the iterator, so a step builds no bound method. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_THROW.c`
 
 ### KOS_OP_OBJECT_CLOSE {#kos_op_object_close}
@@ -1354,6 +1356,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator] -> [..., None]`. The iterator closed. May suspend.
 - **Semantics**: **`KosContext_CloseResumeBound`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back pushes None, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close and None is pushed. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which pushes None for whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
 - **Compiler form:** `(iter-close IT)`.
+- **Cache**: one method slot. A python iterator's method (`send` or `asend`, `throw` or `athrow`, `close` or `aclose`) is resolved through it once per type and called unbound with the iterator, so a step builds no bound method. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_CLOSE.c`
 
 

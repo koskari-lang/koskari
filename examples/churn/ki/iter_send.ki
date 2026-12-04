@@ -1,0 +1,23 @@
+;; churn_iter_send -- a generator stepped by iter-send, one value sent
+;; in and one taken out per step, so the send request and its delivery
+;; dominate.
+
+(var MASK32 0xffffffff)
+
+
+def accumulate []:
+    var total 0
+    while True:
+        set! total (& (+ (* total 31) (yield total)) MASK32)
+
+
+def churn_iter_send [n]:
+    var it (accumulate)
+    (iter-next it)
+    var acc 0
+    for-each [i (range n)]:
+        set! acc (iter-send it i)
+    acc
+
+
+;; The end.

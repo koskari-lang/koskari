@@ -1,0 +1,22 @@
+;; churn_iter_next -- a generator stepped by next, one element per
+;; step, so the next request and its delivery dominate.
+
+(var MASK32 0xffffffff)
+
+
+def count-up []:
+    var i 0
+    while True:
+        yield i
+        set! i (+ i 1)
+
+
+def churn_iter_next [n]:
+    var it (count-up)
+    var acc 0
+    for-each [_ (range n)]:
+        set! acc (& (+ (* acc 31) (next it)) MASK32)
+    acc
+
+
+;; The end.

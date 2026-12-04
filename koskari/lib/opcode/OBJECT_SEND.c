@@ -43,7 +43,8 @@ KOS_OP_HANDLER(OBJECT_SEND) {
 
   kos_iter_request_bind_next(&req, iter);
   req.send = value;
-  r = KosContext_SendResumeBound(ctx, &req, &kos_next_resume_kind, iter);
+  r = KosContext_SendResumeBound(ctx, &req, KosOp_SLOT(insn),
+                                 &kos_next_resume_kind, iter);
   Py_DECREF(value);
   if (unlikely(r.kind == KOS_RES_RAISE))
     Py_DECREF(iter);

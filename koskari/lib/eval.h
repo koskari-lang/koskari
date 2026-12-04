@@ -712,11 +712,14 @@ KosOpResult KosContext_NextResume(
    of None, is a next. A python iterator with no method to take a value
    that is not None raises TypeError at the caller. A python sync
    generator's end carries its return value in the StopIteration that
-   reaches resume.
+   reaches resume. slot, when given, is the calling instruction's
+   method cache, through which a python iterator's method is resolved
+   once per type; NULL resolves it on every call.
 */
 KosOpResult KosContext_SendResumeBound(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     const KosResumeKind *resume,
     void *state);
 
@@ -738,6 +741,18 @@ KosOpResult KosContext_ThrowResumeBound(
     void *state);
 
 
+/* KosContext_ThrowResumeBound with the calling instruction's method
+   cache, as KosContext_SendResumeBound takes it. */
+KosOpResult KosContext_ThrowResumeCached(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    PyObject *throw_typ,
+    PyObject *throw_exc,
+    const KosResumeKind *resume,
+    void *state);
+
+
 /**
    Close the bound iterator req describes. A provider takes a
    GeneratorExit through KosContext_ThrowResumeBound with closing as
@@ -747,11 +762,13 @@ KosOpResult KosContext_ThrowResumeBound(
    with neither method is left as it is. A provider that refuses the
    throw before it defers with the GeneratorExit thrown has nothing
    left to close, and None is answered in hand for closed. *used is
-   the kind the answer belongs to, for the caller's RESULT_ENTRY.
+   the kind the answer belongs to, for the caller's RESULT_ENTRY. slot
+   is the method cache, as KosContext_SendResumeBound takes it.
 */
 KosOpResult KosContext_CloseResumeBound(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     const KosResumeKind *closing,
     const KosResumeKind *closed,
     void *state,

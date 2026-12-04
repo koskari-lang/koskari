@@ -2305,12 +2305,26 @@ KosOpResult KosContext_ThrowResumeBound(
     const KosResumeKind *resume,
     void *state) {
 
+  return KosContext_ThrowResumeCached(ctx, req, NULL, throw_typ, throw_exc,
+                                      resume, state);
+}
+
+
+KosOpResult KosContext_ThrowResumeCached(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    PyObject *throw_typ,
+    PyObject *throw_exc,
+    const KosResumeKind *resume,
+    void *state) {
+
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out = NULL;
   KosIterRequestStatus status;
 
   if (req->kind != KOS_IREQ_KIND_PROVIDER) {
-    status = iter_throw_python(ctx, req, throw_exc, &out);
+    status = iter_throw_python(ctx, req, slot, throw_exc, &out);
     return kos_iter_route_status(ctx, frame, status, out, resume, state);
   }
 
@@ -2348,6 +2362,7 @@ KosOpResult KosContext_ThrowResumeBound(
 KosOpResult KosContext_SendResumeBound(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     const KosResumeKind *resume,
     void *state) {
 
@@ -2360,7 +2375,7 @@ KosOpResult KosContext_SendResumeBound(
   if ((req->kind == KOS_IREQ_KIND_PY_SYNC
        || req->kind == KOS_IREQ_KIND_PY_ASYNC)
       && req->send && req->send != Py_None)
-    status = iter_send_python(ctx, req, &out);
+    status = iter_send_python(ctx, req, slot, &out);
   else
     status = kos_iter_fetch(ctx, req, &out);
 
@@ -2371,6 +2386,7 @@ KosOpResult KosContext_SendResumeBound(
 KosOpResult KosContext_CloseResumeBound(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     const KosResumeKind *closing,
     const KosResumeKind *closed,
     void *state,
@@ -2404,7 +2420,7 @@ KosOpResult KosContext_CloseResumeBound(
   }
 
   *used = closed;
-  status = iter_close_python(ctx, req, &out);
+  status = iter_close_python(ctx, req, slot, &out);
   return kos_iter_route_status(ctx, frame, status, out, closed, state);
 }
 
