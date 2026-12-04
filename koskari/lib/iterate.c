@@ -1826,12 +1826,200 @@ PyObject *KosIterAdapt_PyIter(PyObject *self) {
 }
 
 
+/* === The iteration verbs called from Python ===
+
+   iter-next, iter-send, iter-throw and iter-close are native functions
+   (callable.h): called from Koskari each makes its request on the
+   calling evaluator through its entry kind. These are their Python
+   sides, the sync protocol on demand: a provider is stepped through
+   the Python iterator over it, and a python iterator through its own
+   methods. */
+
+
+/* The Python iterator over a provider, or it itself: a new reference,
+   with *is_provider saying which. */
+static PyObject *verb_py_subject(PyObject *it, int *is_provider) {
+
+  *is_provider = KosIter_Check(it);
+  if (*is_provider && Py_TYPE(it) != KOS_EVALUATED_PYTYPE(KosPyIterType))
+    return KosIterAdapt_PyIter(it);
+  return Py_NewRef(it);
+}
+
+
+static PyObject *verb_py_next(PyObject *self, PyObject *args) {
+
+  PyObject *it, *dflt = NULL, *subject, *res;
+  int is_provider;
+
+  (void) self;
+  if (! PyArg_ParseTuple(args, "O|O:iter-next", &it, &dflt))
+    return NULL;
+
+  subject = verb_py_subject(it, &is_provider);
+  if (! subject)
+    return NULL;
+
+  if (! Py_TYPE(subject)->tp_iternext) {
+    PyErr_Format(PyExc_TypeError, "\"%s\" object is not an iterator",
+                 Py_TYPE(it)->tp_name);
+    Py_DECREF(subject);
+    return NULL;
+  }
+
+  res = Py_TYPE(subject)->tp_iternext(subject);
+  Py_DECREF(subject);
+  if (res)
+    return res;
+
+  if (! PyErr_Occurred()) {
+    if (dflt)
+      return Py_NewRef(dflt);
+    PyErr_SetNone(PyExc_StopIteration);
+    return NULL;
+  }
+  if (dflt && PyErr_ExceptionMatches(PyExc_StopIteration)) {
+    PyErr_Clear();
+    return Py_NewRef(dflt);
+  }
+  return NULL;
+}
+
+
+static PyObject *verb_py_send(PyObject *self, PyObject *args) {
+
+  PyObject *it, *value, *subject, *res;
+  int is_provider;
+
+  (void) self;
+  if (! PyArg_ParseTuple(args, "OO:iter-send", &it, &value))
+    return NULL;
+
+  subject = verb_py_subject(it, &is_provider);
+  if (! subject)
+    return NULL;
+
+  if (is_provider) {
+    res = pyiter_send(subject, value);
+  } else if (value == Py_None && Py_TYPE(subject)->tp_iternext) {
+    res = Py_TYPE(subject)->tp_iternext(subject);
+    if (! res && ! PyErr_Occurred())
+      PyErr_SetNone(PyExc_StopIteration);
+  } else {
+    res = PyObject_CallMethod(subject, "send", "O", value);
+    if (! res && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+      PyErr_Clear();
+      PyErr_Format(PyExc_TypeError,
+                   "iter-send: a \"%s\" iterator takes no sent value",
+                   Py_TYPE(it)->tp_name);
+    }
+  }
+  Py_DECREF(subject);
+  return res;
+}
+
+
+static PyObject *verb_py_throw(PyObject *self, PyObject *args) {
+
+  PyObject *it, *raised, *subject, *res;
+  PyObject *typ = NULL, *exc = NULL;
+  int is_provider;
+
+  (void) self;
+  if (! PyArg_ParseTuple(args, "OO:iter-throw", &it, &raised))
+    return NULL;
+  if (KosExc_NormalizeThrow(raised, NULL, NULL, &typ, &exc) < 0)
+    return NULL;
+  Py_DECREF(typ);
+
+  subject = verb_py_subject(it, &is_provider);
+  if (! subject) {
+    Py_DECREF(exc);
+    return NULL;
+  }
+
+  res = PyObject_CallMethod(subject, "throw", "O", exc);
+  if (! res && ! is_provider
+      && PyErr_ExceptionMatches(PyExc_AttributeError)) {
+    PyErr_Clear();
+    PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
+  }
+  Py_DECREF(subject);
+  Py_DECREF(exc);
+  return res;
+}
+
+
+static PyObject *verb_py_close(PyObject *self, PyObject *args) {
+
+  PyObject *it, *subject, *res;
+  int is_provider;
+
+  (void) self;
+  if (! PyArg_ParseTuple(args, "O:iter-close", &it))
+    return NULL;
+
+  subject = verb_py_subject(it, &is_provider);
+  if (! subject)
+    return NULL;
+
+  res = PyObject_CallMethod(subject, "close", NULL);
+  Py_DECREF(subject);
+  if (! res) {
+    if (is_provider || ! PyErr_ExceptionMatches(PyExc_AttributeError))
+      return NULL;
+    PyErr_Clear();
+  } else {
+    Py_DECREF(res);
+  }
+  Py_RETURN_NONE;
+}
+
+
+static PyMethodDef verb_next_def = {
+  "iter-next", verb_py_next, METH_VARARGS,
+  "iter-next(iterator[, default])\n\n"
+  "The next element of iterator, or default at its end" };
+
+static PyMethodDef verb_send_def = {
+  "iter-send", verb_py_send, METH_VARARGS,
+  "iter-send(iterator, value)\n\n"
+  "Send value into iterator and return its next element" };
+
+static PyMethodDef verb_throw_def = {
+  "iter-throw", verb_py_throw, METH_VARARGS,
+  "iter-throw(iterator, exception)\n\n"
+  "Raise exception inside iterator and return its next element" };
+
+static PyMethodDef verb_close_def = {
+  "iter-close", verb_py_close, METH_VARARGS,
+  "iter-close(iterator)\n\n"
+  "Close iterator" };
+
+
+/* Make one verb and store it in the module under attr. */
+static int verb_export(
+    PyObject *mod,
+    const char *attr,
+    PyMethodDef *def,
+    const KosResumeKind *entry,
+    KosNativeMethodArg arg) {
+
+  PyObject *fn = KosNativeFunction_New(def, entry, arg);
+  int failed;
+
+  if (! fn)
+    return -1;
+  failed = PyObject_SetAttrString(mod, attr, fn);
+  Py_DECREF(fn);
+  return failed;
+}
+
+
 /* === Unit lifecycle === */
 
 
 int koskari_iterate_init(PyObject *mod) {
-
-  (void) mod;
 
   STR_CONST(iterate_str_name, "__name__");
 
@@ -1859,6 +2047,16 @@ int koskari_iterate_init(PyObject *mod) {
                              KOS_NATIVE_METHOD_NOARG))
       return -1;
   }
+
+  if (verb_export(mod, "iter_next", &verb_next_def,
+                  &kos_iter_next_entry_kind, KOS_NATIVE_METHOD_OPTIONAL) ||
+      verb_export(mod, "iter_send", &verb_send_def,
+                  &kos_iter_send_entry_kind, KOS_NATIVE_METHOD_VALUE) ||
+      verb_export(mod, "iter_throw", &verb_throw_def,
+                  &kos_iter_throw_entry_kind, KOS_NATIVE_METHOD_RAISE) ||
+      verb_export(mod, "iter_close", &verb_close_def,
+                  &kos_iter_close_entry_kind, KOS_NATIVE_METHOD_NOARG))
+    return -1;
 
   return 0;
 }

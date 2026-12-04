@@ -705,10 +705,29 @@ KosOpResult KosContext_NextResume(
 
 
 /**
-   KosContext_NextResumeBound's twin for a throw: the bound provider
-   takes throw_typ and throw_exc through its suite's throw, and what
-   comes back is routed to resume the same way. req must be bound to a
-   provider. The pair is borrowed.
+   KosContext_NextResumeBound with req->send honoured for every kind:
+   a provider takes the value through its suite, a python sync
+   iterator through send and an async one through asend, whose
+   awaitable is stepped as the __anext__ one is. A send of nothing, or
+   of None, is a next. A python iterator with no method to take a value
+   that is not None raises TypeError at the caller. A python sync
+   generator's end carries its return value in the StopIteration that
+   reaches resume.
+*/
+KosOpResult KosContext_SendResumeBound(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *resume,
+    void *state);
+
+
+/**
+   KosContext_NextResumeBound's twin for a throw: a provider takes
+   throw_typ and throw_exc through its suite's throw, a python sync
+   iterator through throw and an async one through athrow, and what
+   comes back is routed to resume the same way. A python iterator with
+   no such method gets the exception raised at the caller. The pair is
+   borrowed.
 */
 KosOpResult KosContext_ThrowResumeBound(
     KosContext *ctx,
@@ -717,6 +736,26 @@ KosOpResult KosContext_ThrowResumeBound(
     PyObject *throw_exc,
     const KosResumeKind *resume,
     void *state);
+
+
+/**
+   Close the bound iterator req describes. A provider takes a
+   GeneratorExit through KosContext_ThrowResumeBound with closing as
+   the resume, which reads an element as a refused close. A python
+   iterator is closed through close or aclose, and what that returns
+   is routed to closed, which reads any value as the close done; one
+   with neither method is left as it is. A provider that refuses the
+   throw before it defers with the GeneratorExit thrown has nothing
+   left to close, and None is answered in hand for closed. *used is
+   the kind the answer belongs to, for the caller's RESULT_ENTRY.
+*/
+KosOpResult KosContext_CloseResumeBound(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *closing,
+    const KosResumeKind *closed,
+    void *state,
+    const KosResumeKind **used);
 
 
 /**
@@ -733,14 +772,17 @@ extern const KosResumeKind kos_aclose_resume_kind;
 
 
 /**
-   The entry kinds of send, throw and close called by name on a
-   provider (eval/eval_iter.c): the first resume of a native method's
-   frame, the receiver its owned state. kos_iter_send_entry_kind steps
-   the receiver with its delivery as the value sent, and serves
-   __next__ with None; kos_iter_throw_entry_kind throws its delivery,
-   an exception instance, into the receiver; kos_iter_close_entry_kind
-   throws GeneratorExit and returns None when the receiver ends.
+   The entry kinds of the iteration verbs called as native functions
+   and methods (eval/eval_iter.c): the first resume of the call's
+   native frame, the iterator its owned state. kos_iter_next_entry_kind
+   steps the iterator, its delivery the default to return at the end
+   or NULL for none; kos_iter_send_entry_kind steps it with its
+   delivery as the value sent, and serves __next__ with None;
+   kos_iter_throw_entry_kind throws its delivery, an exception
+   instance, into it; kos_iter_close_entry_kind closes it and returns
+   None.
 */
+extern const KosResumeKind kos_iter_next_entry_kind;
 extern const KosResumeKind kos_iter_send_entry_kind;
 extern const KosResumeKind kos_iter_throw_entry_kind;
 extern const KosResumeKind kos_iter_close_entry_kind;

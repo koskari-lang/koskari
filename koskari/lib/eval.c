@@ -79,6 +79,9 @@
 static PyObject *str_aclose = NULL;
 static PyObject *str_asend = NULL;
 static PyObject *str_athrow = NULL;
+static PyObject *str_close = NULL;
+static PyObject *str_send = NULL;
+static PyObject *str_throw = NULL;
 static PyObject *str_enter = NULL;
 static PyObject *str_exit = NULL;
 static PyObject *str_aenter = NULL;
@@ -2261,8 +2264,10 @@ static KosOpResult kos_iter_route_status(
       /* Exhaustion reaches the resume the way any failed delivery
          does: set on the frame with StopIteration pending, answered
          as RESUME with NULL, which the caller's RESULT_ENTRY relays to
-         the resume by tail call. */
-      PyErr_SetNone(PyExc_StopIteration);
+         the resume by tail call. out is the end's payload when the
+         step kept one, a python generator's return value, and is
+         carried by the StopIteration. */
+      (void) kos_raise_stop_iteration(out);
       KosDynFrame_RESUME_KIND(frame) = resume;
       KosDynFrame_RESUME_STATE(frame) = state;
       return EVAL_RESUME(NULL);
@@ -2305,8 +2310,8 @@ KosOpResult KosContext_ThrowResumeBound(
   KosIterRequestStatus status;
 
   if (req->kind != KOS_IREQ_KIND_PROVIDER) {
-    PyErr_SetString(PyExc_TypeError, "throw into a non-provider iterator");
-    return EVAL_RAISE();
+    status = iter_throw_python(ctx, req, throw_exc, &out);
+    return kos_iter_route_status(ctx, frame, status, out, resume, state);
   }
 
   switch (kos_iter_throw_provider(ctx, req->iter, req->islots, throw_typ,
@@ -2337,6 +2342,70 @@ KosOpResult KosContext_ThrowResumeBound(
       break;
   }
   return kos_iter_route_status(ctx, frame, status, out, resume, state);
+}
+
+
+KosOpResult KosContext_SendResumeBound(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *out;
+  KosIterRequestStatus status;
+
+  /* a provider's suite takes the value itself, and a send of nothing
+     is a next for any iterator */
+  if ((req->kind == KOS_IREQ_KIND_PY_SYNC
+       || req->kind == KOS_IREQ_KIND_PY_ASYNC)
+      && req->send && req->send != Py_None)
+    status = iter_send_python(ctx, req, &out);
+  else
+    status = kos_iter_fetch(ctx, req, &out);
+
+  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+}
+
+
+KosOpResult KosContext_CloseResumeBound(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    const KosResumeKind *closing,
+    const KosResumeKind *closed,
+    void *state,
+    const KosResumeKind **used) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *out;
+  KosIterRequestStatus status;
+
+  if (req->kind == KOS_IREQ_KIND_PROVIDER) {
+    PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+    KosOpResult r;
+
+    if (! exc)
+      return EVAL_RAISE();
+
+    *used = closing;
+    r = KosContext_ThrowResumeBound(ctx, req, PyExc_GeneratorExit, exc,
+                                    closing, state);
+    Py_DECREF(exc);
+
+    /* refused before it deferred with the GeneratorExit thrown: the
+       provider has nothing left to close */
+    if (r.kind == KOS_RES_RAISE
+        && PyErr_ExceptionMatches(PyExc_GeneratorExit)) {
+      PyErr_Clear();
+      *used = closed;
+      return EVAL_RETURN(Py_NewRef(Py_None));
+    }
+    return r;
+  }
+
+  *used = closed;
+  status = iter_close_python(ctx, req, &out);
+  return kos_iter_route_status(ctx, frame, status, out, closed, state);
 }
 
 
@@ -4124,6 +4193,9 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_asend, "asend");
   STR_CONST(str_asyncio_future_blocking, "_asyncio_future_blocking");
   STR_CONST(str_athrow, "athrow");
+  STR_CONST(str_close, "close");
+  STR_CONST(str_send, "send");
+  STR_CONST(str_throw, "throw");
   STR_CONST(str_continuation, "continuation");
   STR_CONST(str_enter, "__enter__");
   STR_CONST(str_exit, "__exit__");
@@ -4199,6 +4271,9 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_asend);
   Py_CLEAR(str_asyncio_future_blocking);
   Py_CLEAR(str_athrow);
+  Py_CLEAR(str_close);
+  Py_CLEAR(str_send);
+  Py_CLEAR(str_throw);
   Py_CLEAR(str_continuation);
   Py_CLEAR(str_enter);
   Py_CLEAR(str_exit);
