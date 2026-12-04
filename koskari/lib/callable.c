@@ -411,12 +411,305 @@ KosCallSlots kos_call_override_suites[2] = {
 };
 
 
+/* === KosNativeMethod === */
+
+
+typedef struct {
+  PyObject_HEAD
+  vectorcallfunc vectorcall;
+  PyObject *name;                /* interned str */
+  PyObject *pydescr;             /* CPython's descriptor over the C
+                                    function: the Python side */
+  PyTypeObject *owner;           /* borrowed: a static type */
+  const KosResumeKind *entry;    /* the first resume of the chain */
+  uint8_t arg;                   /* KosNativeMethodArg */
+} KosNativeMethod;
+
+
+static KosEvaluatedTypeObject KosNativeMethodType;
+
+
+int KosNativeMethod_Check(PyObject *obj) {
+  return obj && Py_TYPE(obj) == KOS_EVALUATED_PYTYPE(KosNativeMethodType);
+}
+
+
+PyObject *KosNativeMethod_Name(PyObject *method) {
+  return ((KosNativeMethod *) method)->name;
+}
+
+
+/* The call's argument count is wrong for the method. */
+static KosOpResult native_method_bad_arity(
+    KosNativeMethod *nm,
+    const char *takes,
+    Py_ssize_t given) {
+
+  PyErr_Format(PyExc_TypeError, "%s.%U() takes %s (%zd given)",
+               nm->owner->tp_name, nm->name, takes, given);
+  return EVAL_RAISE();
+}
+
+
+/**
+   The install every native method shares: the receiver becomes the
+   state of the entry resume on a native frame, and what the call
+   carries is staged as that resume's delivery. A tail call's frame is
+   the caller's own, reset.
+*/
+static KosOpResult kos_vinstall_native_method(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  KosNativeMethod *nm = (KosNativeMethod *) callable;
+  const KosResumeKind *entry = nm->entry;
+  PyObject *self;
+  PyObject *value;
+
+  if (kwnames && PyTuple_GET_SIZE(kwnames)) {
+    PyErr_Format(PyExc_TypeError, "%s.%U() takes no keyword arguments",
+                 nm->owner->tp_name, nm->name);
+    return EVAL_RAISE();
+  }
+
+  if (nargs < 1) {
+    PyErr_Format(PyExc_TypeError,
+                 "unbound method %s.%U() needs an argument",
+                 nm->owner->tp_name, nm->name);
+    return EVAL_RAISE();
+  }
+
+  self = args[0];
+  if (! PyObject_TypeCheck(self, nm->owner)) {
+    PyErr_Format(PyExc_TypeError,
+                 "descriptor \"%U\" for \"%s\" objects does not apply to"
+                 " a \"%s\" object",
+                 nm->name, nm->owner->tp_name, Py_TYPE(self)->tp_name);
+    return EVAL_RAISE();
+  }
+
+  switch ((KosNativeMethodArg) nm->arg) {
+    case KOS_NATIVE_METHOD_NOARG:
+      if (nargs != 1)
+        return native_method_bad_arity(nm, "no arguments", nargs - 1);
+      value = Py_NewRef(Py_None);
+      break;
+
+    case KOS_NATIVE_METHOD_VALUE:
+      if (nargs != 2)
+        return native_method_bad_arity(nm, "exactly one argument",
+                                       nargs - 1);
+      value = Py_NewRef(args[1]);
+      break;
+
+    case KOS_NATIVE_METHOD_THROW:
+    default: {
+      PyObject *typ = NULL;
+
+      if (nargs < 2 || nargs > 4)
+        return native_method_bad_arity(nm, "one to three arguments",
+                                       nargs - 1);
+      if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
+                                nargs > 3 ? args[3] : NULL, &typ,
+                                &value) < 0)
+        return EVAL_RAISE();
+      Py_DECREF(typ);
+      break;
+    }
+  }
+
+  /* the references are taken before the install: a tail call resets
+     the frame the arguments were borrowed from */
+  Py_INCREF(self);
+  if (! KosContext_InstallNativeFrame(ctx, entry, self, 0, NULL,
+                                      tail_call)) {
+    Py_DECREF(self);
+    Py_DECREF(value);
+    return EVAL_RAISE();
+  }
+
+  KosContext_StageDelivery(ctx, value);
+  return EVAL_REPROLOGUE();
+}
+
+
+/* The Python side: CPython's descriptor over the C function, which
+   checks the receiver and the arguments as it does for any method. */
+static PyObject *native_method_vectorcall(
+    PyObject *self,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  return PyObject_Vectorcall(((KosNativeMethod *) self)->pydescr, args,
+                             nargsf & ~PY_VECTORCALL_ARGUMENTS_OFFSET,
+                             kwnames);
+}
+
+
+static void native_method_dealloc(PyObject *self) {
+
+  KosNativeMethod *nm = (KosNativeMethod *) self;
+
+  PyObject_GC_UnTrack(self);
+  Py_CLEAR(nm->name);
+  Py_CLEAR(nm->pydescr);
+  Py_TYPE(self)->tp_free(self);
+}
+
+
+static int native_method_traverse(
+    PyObject *self,
+    visitproc visit,
+    void *arg) {
+
+  Py_VISIT(((KosNativeMethod *) self)->pydescr);
+  return 0;
+}
+
+
+static PyObject *native_method_descr_get(
+    PyObject *self,
+    PyObject *obj,
+    PyObject *owner) {
+
+  (void) owner;
+
+  if (! obj)
+    return Py_NewRef(self);
+  return KosBoundMethod_New(self, obj);
+}
+
+
+static PyObject *native_method_repr(PyObject *self) {
+
+  KosNativeMethod *nm = (KosNativeMethod *) self;
+
+  return PyUnicode_FromFormat("<method \"%U\" of \"%s\" objects>",
+                              nm->name, nm->owner->tp_name);
+}
+
+
+static PyObject *native_method_get_qualname(PyObject *self, void *closure) {
+
+  KosNativeMethod *nm = (KosNativeMethod *) self;
+  const char *owner = strrchr(nm->owner->tp_name, '.');
+
+  (void) closure;
+  return PyUnicode_FromFormat("%s.%U",
+                              owner ? owner + 1 : nm->owner->tp_name,
+                              nm->name);
+}
+
+
+static PyObject *native_method_get_doc(PyObject *self, void *closure) {
+
+  (void) closure;
+  return PyObject_GetAttrString(((KosNativeMethod *) self)->pydescr,
+                                "__doc__");
+}
+
+
+static PyMemberDef native_method_members[] = {
+  { "__name__", T_OBJECT, offsetof(KosNativeMethod, name), READONLY, NULL },
+  { NULL, 0, 0, 0, NULL },
+};
+
+
+static PyGetSetDef native_method_getsets[] = {
+  { "__qualname__", native_method_get_qualname, NULL, NULL, NULL },
+  { "__doc__", native_method_get_doc, NULL, NULL, NULL },
+  { NULL, NULL, NULL, NULL, NULL },
+};
+
+
+static KosEvaluatedTypeObject KosNativeMethodType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "koskari.lib.NativeMethod",
+    .tp_basicsize = sizeof(KosNativeMethod),
+    .tp_dealloc = native_method_dealloc,
+    .tp_vectorcall_offset = offsetof(KosNativeMethod, vectorcall),
+    .tp_repr = native_method_repr,
+    .tp_call = PyVectorcall_Call,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC
+        | Py_TPFLAGS_HAVE_VECTORCALL | Py_TPFLAGS_METHOD_DESCRIPTOR,
+    .tp_doc = "A method of a native type, run on the calling evaluator"
+              " when called from Koskari",
+    .tp_traverse = native_method_traverse,
+    .tp_members = native_method_members,
+    .tp_getset = native_method_getsets,
+    .tp_descr_get = native_method_descr_get,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
+  },
+  .kos_call = {
+    .kc_vinstall = kos_vinstall_native_method,
+    .kc_pycall = NULL,
+    .kc_pyvectorcall = native_method_vectorcall,
+  },
+};
+
+
+PyObject *KosNativeMethod_New(
+    PyTypeObject *owner,
+    PyMethodDef *def,
+    const KosResumeKind *entry,
+    KosNativeMethodArg arg) {
+
+  KosNativeMethod *nm = PyObject_GC_New(
+      KosNativeMethod, KOS_EVALUATED_PYTYPE(KosNativeMethodType));
+
+  if (! nm)
+    return NULL;
+
+  nm->vectorcall = native_method_vectorcall;
+  nm->owner = owner;
+  nm->entry = entry;
+  nm->arg = (uint8_t) arg;
+  nm->name = PyUnicode_InternFromString(def->ml_name);
+  nm->pydescr = PyDescr_NewMethod(owner, def);
+  PyObject_GC_Track((PyObject *) nm);
+
+  if (! nm->name || ! nm->pydescr) {
+    Py_DECREF(nm);
+    return NULL;
+  }
+  return (PyObject *) nm;
+}
+
+
+int KosNativeMethod_Bind(
+    PyTypeObject *owner,
+    PyMethodDef *def,
+    const KosResumeKind *entry,
+    KosNativeMethodArg arg) {
+
+  PyObject *nm = KosNativeMethod_New(owner, def, entry, arg);
+  int failed;
+
+  if (! nm)
+    return -1;
+
+  failed = PyDict_SetItem(owner->tp_dict, KosNativeMethod_Name(nm), nm);
+  Py_DECREF(nm);
+  if (failed)
+    return -1;
+
+  PyType_Modified(owner);
+  return 0;
+}
+
+
 /* === Unit lifecycle === */
 
 
 int koskari_callable_init(PyObject *mod) {
   (void) mod;
-  return 0;
+  return PyType_Ready(KOS_EVALUATED_PYTYPE(KosNativeMethodType));
 }
 
 

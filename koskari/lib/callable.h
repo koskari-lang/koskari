@@ -212,6 +212,64 @@ PyObject *Koskari_AsyncCall(
 PyObject *KosCallAdapt_CallAsync(
     PyObject *self, PyObject *args, PyObject *kwds);
 
+
+/* === KosNativeMethod: a method written as a chain of resumes === */
+
+
+struct KosResumeKind;
+
+
+/** What a native method's call carries beside its receiver. */
+typedef enum KosNativeMethodArg {
+  KOS_NATIVE_METHOD_NOARG = 0,  /* nothing: None is delivered */
+  KOS_NATIVE_METHOD_VALUE,      /* one value, delivered as it is */
+  KOS_NATIVE_METHOD_THROW,      /* a throw's one to three arguments,
+                                   delivered as the exception instance */
+} KosNativeMethodArg;
+
+
+/**
+   A method descriptor for a static type whose body is a chain of
+   resumes. Called from Koskari, its install puts a native frame on the
+   calling chain with entry as the frame's resume and the receiver as
+   the resume's owned state, and stages what the call carries as that
+   resume's delivery: the entry makes its request from there, and the
+   frame's return is the call's result. Called from Python it is def's
+   C function, through CPython's own method descriptor.
+
+   :param owner: the static type the method belongs to
+   :param def: the Python side; must outlive the descriptor
+   :param entry: the first resume of the chain; takes its delivery as
+     it is and owns the receiver
+   :param arg: what a call carries
+   :return: a new reference, or NULL with the error set
+*/
+PyObject *KosNativeMethod_New(
+    PyTypeObject *owner,
+    PyMethodDef *def,
+    const struct KosResumeKind *entry,
+    KosNativeMethodArg arg);
+
+
+/**
+   Make a native method and place it in owner's dict under def's name,
+   in place of whatever the type's own setup put there. owner must be
+   ready. Returns 0, or -1 with the error set.
+*/
+int KosNativeMethod_Bind(
+    PyTypeObject *owner,
+    PyMethodDef *def,
+    const struct KosResumeKind *entry,
+    KosNativeMethodArg arg);
+
+
+int KosNativeMethod_Check(PyObject *obj);
+
+
+/** The method's name, borrowed. */
+PyObject *KosNativeMethod_Name(PyObject *method);
+
+
 int koskari_callable_init(PyObject *mod);
 int koskari_callable_clear(PyObject *mod);
 
