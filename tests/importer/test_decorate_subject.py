@@ -381,6 +381,125 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(inspect.iscoroutinefunction(pl))
 
 
+    async def test_coroutine_fn_refuses_call_when_made(self):
+        """
+        A coroutine-fn function is a Python function and a coroutine
+        function, and a call its parameters do not admit raises
+        TypeError when it is made, with no coroutine returned
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def app [scope receive send] (+ scope receive send)))
+          app)
+        """
+        expr, _mod = self.compile_expr(src)
+        app = await expr()
+        self.assertTrue(inspect.isfunction(app))
+        self.assertTrue(inspect.iscoroutinefunction(app))
+
+        with self.assertRaises(TypeError):
+            app()
+        with self.assertRaises(TypeError):
+            app(1, 2)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, 4)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, extra=4)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, scope=4)
+
+        self.assertEqual(6, await app(1, 2, 3))
+        self.assertEqual(6, await app(1, 2, send=3))
+
+
+    async def test_coroutine_fn_passes_every_parameter_kind(self):
+        """
+        Defaulted, rest, keyword-only and extra-keyword parameters all
+        reach the function through a coroutine-fn wrapper, and a missing
+        required keyword-only argument raises when the call is made
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def opt [a (b 10) flag: True *: rest only: 5 need **: kw]
+              #[a b flag rest only need kw]))
+          opt)
+        """
+        expr, _mod = self.compile_expr(src)
+        opt = await expr()
+
+        with self.assertRaises(TypeError):
+            opt()
+        with self.assertRaises(TypeError):
+            opt(1)
+
+        self.assertEqual(
+            [1, 10, True, (), 5, 2, {}],
+            await opt(1, need=2))
+        self.assertEqual(
+            [1, 7, True, (), 8, 2, {}],
+            await opt(1, need=2, b=7, only=8))
+        self.assertEqual(
+            [1, 2, 3, (4, 5), 5, 6, {"z": 9}],
+            await opt(1, 2, 3, 4, 5, need=6, z=9))
+
+
+    async def test_coroutine_fn_parameter_name_not_an_identifier(self):
+        """
+        A parameter whose name is no Python identifier keeps that name
+        through a coroutine-fn wrapper, and is passed by it as a keyword
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def dash [left-side right-side: 2] #[left-side right-side]))
+          dash)
+        """
+        expr, _mod = self.compile_expr(src)
+        dash = await expr()
+
+        with self.assertRaises(TypeError):
+            dash()
+
+        self.assertEqual([1, 2], await dash(1))
+        self.assertEqual(
+            [1, 3], await dash(**{"left-side": 1, "right-side": 3}))
+
+
+    async def test_call_with_wrapper_refuses_call_when_made(self):
+        """
+        call-with over a coroutine function delivers a function taking
+        that function's parameters: a call they do not admit raises
+        TypeError when it is made, and the extent is never entered
+        """
+
+        log = []
+        made = []
+        src = """
+        (begin
+          (decorate [(call-with [(cm)]) coroutine-fn]
+            (def co [n (scale 2)] (* n scale)))
+          co)
+        """
+        expr, _mod = self.compile_expr(
+            src, cm=ContextRecorder(log, made), log=log)
+        co = await expr()
+
+        with self.assertRaises(TypeError):
+            co()
+        with self.assertRaises(TypeError):
+            co(1, 2, 3)
+        self.assertEqual([], log)
+
+        self.assertEqual(8, await co(4))
+        self.assertEqual(12, await co(4, scale=3))
+        self.assertEqual(["enter", "exit", "enter", "exit"], log)
+
+
     async def test_call_with_wrapper_answers_for_original(self):
         """
         The delivered wrapper carries the original's identity metadata

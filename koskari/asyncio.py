@@ -22,7 +22,7 @@ asyncio loops which specifically check for the Python coroutine type.
 """
 
 
-from functools import wraps
+from functools import update_wrapper
 from json import loads as _json_loads
 
 from koskari.bootstrap import add_builtin_type, builtin
@@ -65,18 +65,134 @@ async def as_coroutine(awaitable):
     return await awaitable
 
 
+def coroutine_fn_like(fn, model):
+    """
+    A Python coroutine function that awaits a call of fn, with the
+    parameters of model. The function is compiled from a Python syntax
+    tree built for that parameter list, so a call the parameters do not
+    admit raises TypeError when it is made, before any coroutine
+    exists, and an admitted call passes each parameter on by its own
+    name. A model that reports no signature gets variadic parameters.
+
+    A defaulted parameter is passed on with its default, as a supplied
+    argument. A Koskari by-ref formal that has a default therefore
+    cannot be left out through the result: fn is handed the default
+    where it requires a Ref.
+
+    :param fn: the callable the result awaits a call of
+    :param model: the callable whose signature the result takes
+    :return: a coroutine function carrying the metadata of fn
+    """
+
+    import ast
+    from inspect import Parameter, signature
+
+    try:
+        params = list(signature(model).parameters.values())
+    except (TypeError, ValueError):
+        params = [
+            Parameter("args", Parameter.VAR_POSITIONAL),
+            Parameter("kwargs", Parameter.VAR_KEYWORD),
+        ]
+
+    # the name fn is bound under in the compiled source, kept clear of
+    # every parameter name so that no parameter shadows it
+    target = "fn"
+    while any(p.name == target for p in params):
+        target += "_"
+
+    # A parameter name need not be a Python identifier: a syntax tree
+    # is compiled without that check, where source text would not
+    # parse. The defaults are placeholders in the tree, which admits
+    # only literal constants; the real values are set on the function
+    # once it exists.
+    formals = ast.arguments(
+        posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
+        kw_defaults=[], kwarg=None, defaults=[])
+    passed = []
+    keywords = []
+    defaults = []
+    kwdefaults = {}
+
+    for p in params:
+        value = ast.Name(id=p.name, ctx=ast.Load())
+        positional = False
+
+        if p.kind is Parameter.POSITIONAL_ONLY:
+            positional = True
+            formals.posonlyargs.append(ast.arg(arg=p.name))
+            passed.append(value)
+
+        elif p.kind is Parameter.POSITIONAL_OR_KEYWORD:
+            positional = True
+            formals.args.append(ast.arg(arg=p.name))
+            passed.append(value)
+
+        elif p.kind is Parameter.VAR_POSITIONAL:
+            formals.vararg = ast.arg(arg=p.name)
+            passed.append(ast.Starred(value=value, ctx=ast.Load()))
+
+        elif p.kind is Parameter.KEYWORD_ONLY:
+            formals.kwonlyargs.append(ast.arg(arg=p.name))
+            keywords.append(ast.keyword(arg=p.name, value=value))
+            if p.default is Parameter.empty:
+                formals.kw_defaults.append(None)
+            else:
+                formals.kw_defaults.append(ast.Constant(value=None))
+                kwdefaults[p.name] = p.default
+
+        else:
+            formals.kwarg = ast.arg(arg=p.name)
+            keywords.append(ast.keyword(arg=None, value=value))
+
+        if positional and p.default is not Parameter.empty:
+            formals.defaults.append(ast.Constant(value=None))
+            defaults.append(p.default)
+
+    # def factory(fn):
+    #     async def name(...):
+    #         return await fn(...)
+    #     return name
+    name = getattr(model, "__name__", "coroutine_fn")
+    call = ast.Call(
+        func=ast.Name(id=target, ctx=ast.Load()),
+        args=passed, keywords=keywords)
+    wrapper = ast.AsyncFunctionDef(
+        name=name, args=formals,
+        body=[ast.Return(value=ast.Await(value=call))],
+        decorator_list=[], returns=None, type_comment=None)
+    factory = ast.FunctionDef(
+        name="factory",
+        args=ast.arguments(
+            posonlyargs=[], args=[ast.arg(arg=target)], vararg=None,
+            kwonlyargs=[], kw_defaults=[], kwarg=None, defaults=[]),
+        body=[wrapper, ast.Return(value=ast.Name(id=name, ctx=ast.Load()))],
+        decorator_list=[], returns=None, type_comment=None)
+    if "type_params" in ast.FunctionDef._fields:
+        wrapper.type_params = []
+        factory.type_params = []
+    module = ast.Module(body=[factory], type_ignores=[])
+    ast.fix_missing_locations(module)
+
+    scope = {}
+    exec(compile(module, "<coroutine-fn>", "exec"), scope)
+    result = scope["factory"](fn)
+    result.__defaults__ = tuple(defaults) or None
+    result.__kwdefaults__ = kwdefaults or None
+    return update_wrapper(result, fn)
+
+
 @builtin("coroutine-fn")
 def coroutine_fn(fn):
     """
-    Convert an async function into a Python coroutine function. This is
-    a compatibility layer for asyncio loops which specifically check
-    for the coroutine type.
+    Convert an async function into a Python coroutine function with the
+    same parameters. This is a compatibility layer for asyncio loops
+    which specifically check for the coroutine type. A call the
+    parameters do not admit raises TypeError when it is made, as a call
+    of fn itself does.
     """
 
-    @wraps(fn)
-    async def wrapper(*args, **kwargs):
-        return await fn(*args, **kwargs)
-    return wrapper
+    return coroutine_fn_like(fn, fn)
 
 
 @builtin("create-task")
