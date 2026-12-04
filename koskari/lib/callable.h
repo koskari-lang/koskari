@@ -223,8 +223,12 @@ struct KosResumeKind;
 typedef enum KosNativeMethodArg {
   KOS_NATIVE_METHOD_NOARG = 0,  /* nothing: None is delivered */
   KOS_NATIVE_METHOD_VALUE,      /* one value, delivered as it is */
+  KOS_NATIVE_METHOD_OPTIONAL,   /* one value or none: NULL is delivered
+                                   for none */
   KOS_NATIVE_METHOD_THROW,      /* a throw's one to three arguments,
                                    delivered as the exception instance */
+  KOS_NATIVE_METHOD_RAISE,      /* one exception, an instance or a class,
+                                   delivered as the instance */
 } KosNativeMethodArg;
 
 
@@ -258,6 +262,18 @@ PyObject *KosNativeMethod_New(
 */
 int KosNativeMethod_Bind(
     PyTypeObject *owner,
+    PyMethodDef *def,
+    const struct KosResumeKind *entry,
+    KosNativeMethodArg arg);
+
+
+/**
+   A native function: KosNativeMethod_New with no owner type. Its
+   first argument is the entry's owned state, whatever its type, and
+   the rest is what arg says. def is the Python side, a function
+   taking the same arguments.
+*/
+PyObject *KosNativeFunction_New(
     PyMethodDef *def,
     const struct KosResumeKind *entry,
     KosNativeMethodArg arg);
