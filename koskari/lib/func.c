@@ -953,6 +953,8 @@ static PyObject *boundmethod_repr(PyObject *self) {
     name = KosFunction_NAME((KosFunction *) resolved);
     if (! name)
       name = KosCode_NAME(KosFunction_CODE(resolved));
+  } else if (KosNativeMethod_Check(func)) {
+    name = KosNativeMethod_Name(func);
   }
 
   quoted = KosUtils_QuoteName(name);
@@ -1101,9 +1103,11 @@ KosEvaluatedTypeObject KosBoundMethodType = {
 
 PyObject *KosBoundMethod_New(PyObject *func, PyObject *self) {
 
-  if (! KosFunction_CheckExact(func) && ! KosDemand_Check(func)) {
+  if (! KosFunction_CheckExact(func) && ! KosDemand_Check(func)
+      && ! KosNativeMethod_Check(func)) {
     PyErr_Format(PyExc_TypeError,
-                 "KosBoundMethod requires Function or Demand, got %R",
+                 "KosBoundMethod requires Function, Demand or"
+                 " NativeMethod, got %R",
                  func);
     return NULL;
   }

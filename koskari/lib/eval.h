@@ -732,6 +732,20 @@ extern const KosResumeKind kos_astep_resume_kind;
 extern const KosResumeKind kos_aclose_resume_kind;
 
 
+/**
+   The entry kinds of send, throw and close called by name on a
+   provider (eval/eval_iter.c): the first resume of a native method's
+   frame, the receiver its owned state. kos_iter_send_entry_kind steps
+   the receiver with its delivery as the value sent, and serves
+   __next__ with None; kos_iter_throw_entry_kind throws its delivery,
+   an exception instance, into the receiver; kos_iter_close_entry_kind
+   throws GeneratorExit and returns None when the receiver ends.
+*/
+extern const KosResumeKind kos_iter_send_entry_kind;
+extern const KosResumeKind kos_iter_throw_entry_kind;
+extern const KosResumeKind kos_iter_close_entry_kind;
+
+
 /* === KosContext: VM execution context === */
 
 /**

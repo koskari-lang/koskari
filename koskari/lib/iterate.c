@@ -1608,24 +1608,52 @@ static PyObject *pyiter_repr(PyObject *self) {
 }
 
 
-static PyMethodDef pyiter_methods[] = {
-  { "send", (PyCFunction) pyiter_send, METH_O,
-    "Send a value into the generator" },
+/* __next__ as a method: the Python side of its native method. */
+static PyObject *pyiter_next(PyObject *self, PyObject *ignored) {
 
-  { "throw", (PyCFunction) pyiter_throw, METH_VARARGS,
-    "Throw an exception into the generator" },
+  (void) ignored;
+  return pyiter_iternext(self);
+}
 
-  { "close", (PyCFunction) pyiter_close, METH_NOARGS,
-    "Close the generator" },
 
-  { NULL, NULL, 0, NULL },
-};
+/* The Python side of the four native methods, bound into the type's
+   dict at init with their entry kinds (koskari_iterate_init). */
+static PyMethodDef pyiter_send_def = {
+  "send", (PyCFunction) pyiter_send, METH_O,
+  "Send a value into the generator" };
+
+static PyMethodDef pyiter_throw_def = {
+  "throw", (PyCFunction) pyiter_throw, METH_VARARGS,
+  "Throw an exception into the generator" };
+
+static PyMethodDef pyiter_close_def = {
+  "close", (PyCFunction) pyiter_close, METH_NOARGS,
+  "Close the generator" };
+
+static PyMethodDef pyiter_next_def = {
+  "__next__", (PyCFunction) pyiter_next, METH_NOARGS,
+  "Implement next(self)" };
 
 
 /* The iter suite: the adapter is its provider to the evaluator. Each
    entry forwards to the provider's suite and adds nothing -- a
    Koskari drive through the adapter carries whatever demand state its
    own invoking frame carries, as a drive of the bare provider does. */
+
+
+/**
+   A request reaching the adapter while one of its Python methods has
+   a step of it on the C stack, the body stepping its own iterator, is
+   refused as CPython refuses a running generator: the provider and
+   the context are that step's. Returns 1 with the error set.
+*/
+static int pyiter_ki_running(KosPyIter *gen) {
+
+  if (! gen->running)
+    return 0;
+  PyErr_SetString(PyExc_ValueError, "generator already executing");
+  return 1;
+}
 
 
 static KosIterStepResult pyiter_ki_step(
@@ -1635,6 +1663,9 @@ static KosIterStepResult pyiter_ki_step(
     PyObject **out) {
 
   KosPyIter *gen = (KosPyIter *) self;
+
+  if (pyiter_ki_running(gen))
+    return KOS_ITER_ERROR;
 
   if (! gen->provider) {
     *out = NULL;
@@ -1652,6 +1683,9 @@ static KosIterStepResult pyiter_ki_throw(
     PyObject **out) {
 
   KosPyIter *gen = (KosPyIter *) self;
+
+  if (pyiter_ki_running(gen))
+    return KOS_ITER_ERROR;
 
   if (! gen->provider) {
     PyErr_SetObject(throw_typ, throw_exc);
@@ -1709,7 +1743,6 @@ static KosEvaluatedTypeObject KosPyIterType = {
     .tp_clear = pyiter_clear,
     .tp_iter = pyiter_iter,
     .tp_iternext = pyiter_iternext,
-    .tp_methods = pyiter_methods,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
   },
   .kos_iter = {
@@ -1805,6 +1838,27 @@ int koskari_iterate_init(PyObject *mod) {
   if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosIterStepperType)) ||
       PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyIterType)))
     return -1;
+
+  /* send, throw, close and __next__ called from Koskari step the
+     adapter on the calling evaluator; from Python they are the C
+     functions, and tp_iternext is untouched */
+  {
+    PyTypeObject *pyiter = KOS_EVALUATED_PYTYPE(KosPyIterType);
+
+    if (KosNativeMethod_Bind(pyiter, &pyiter_send_def,
+                             &kos_iter_send_entry_kind,
+                             KOS_NATIVE_METHOD_VALUE) ||
+        KosNativeMethod_Bind(pyiter, &pyiter_throw_def,
+                             &kos_iter_throw_entry_kind,
+                             KOS_NATIVE_METHOD_THROW) ||
+        KosNativeMethod_Bind(pyiter, &pyiter_close_def,
+                             &kos_iter_close_entry_kind,
+                             KOS_NATIVE_METHOD_NOARG) ||
+        KosNativeMethod_Bind(pyiter, &pyiter_next_def,
+                             &kos_iter_send_entry_kind,
+                             KOS_NATIVE_METHOD_NOARG))
+      return -1;
+  }
 
   return 0;
 }

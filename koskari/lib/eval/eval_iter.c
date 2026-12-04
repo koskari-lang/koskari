@@ -831,6 +831,83 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_next_default_resume_kind, "next",
 
 
 /**
+   A step taken from a native frame is over: tell the provider and
+   release the state's reference to it. Returns 1 when the step was
+   the provider's end, StopIteration or StopAsyncIteration pending; 0
+   for an element or any other failure; -1 for a delivery with neither
+   a value nor an error, raised as a SystemError naming what.
+*/
+static inline int iter_frame_step_end(
+    PyObject *iter,
+    PyObject *value,
+    const char *what) {
+
+  KosIterSlots *islots;
+  int ended = 0;
+
+  if (! value) {
+    if (unlikely(! PyErr_Occurred())) {
+      Py_DECREF(iter);
+      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
+      return -1;
+    }
+    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
+        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
+  }
+
+  if (KosIter_CheckSlots(iter, &islots))
+    kos_iter_finish(iter, islots, ended);
+  Py_DECREF(iter);
+  return ended;
+}
+
+
+/**
+   A close taken from a native frame is over: the provider is finished
+   as exhausted and the state's reference to it released. Returns 1
+   when the close succeeded, the end or the GeneratorExit having come
+   back, with the error cleared; 0 with the error to raise otherwise.
+   An element means the body yielded under GeneratorExit, which the
+   protocol refuses with ignored as the message.
+*/
+static inline int iter_frame_close_end(
+    PyObject *iter,
+    PyObject *value,
+    const char *what,
+    const char *ignored) {
+
+  KosIterSlots *islots;
+  int ended = 0;
+
+  if (! value) {
+    if (unlikely(! PyErr_Occurred())) {
+      Py_DECREF(iter);
+      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
+      return 0;
+    }
+    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
+        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)
+        || PyErr_ExceptionMatches(PyExc_GeneratorExit);
+  }
+
+  if (KosIter_CheckSlots(iter, &islots))
+    kos_iter_finish(iter, islots, 1);
+  Py_DECREF(iter);
+
+  if (value) {
+    Py_DECREF(value);
+    PyErr_SetString(PyExc_RuntimeError, ignored);
+    return 0;
+  }
+  if (! ended)
+    return 0;
+
+  PyErr_Clear();
+  return 1;
+}
+
+
+/**
    The anext, asend and athrow kinds' resume: an element is returned
    from the frame; the end, StopIteration or StopAsyncIteration
    pending, raises StopAsyncIteration carrying the payload, as the
@@ -841,27 +918,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult astep_resume(
     void *state,
     PyObject *value) {
 
-  PyObject *iter = (PyObject *) state;
-  KosIterSlots *islots;
-  int ended = 0;
-
-  if (! value) {
-    if (unlikely(! PyErr_Occurred())) {
-      Py_DECREF(iter);
-      PyErr_SetString(PyExc_SystemError, "awaited step with no delivery");
-      return EVAL_RAISE();
-    }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
-  }
-
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, ended);
-  Py_DECREF(iter);
+  int ended = iter_frame_step_end((PyObject *) state, value, "awaited step");
 
   if (value)
     RESULT_FRAME_RETURN(ctx, value, NULL);
-  if (! ended)
+  if (ended <= 0)
     return EVAL_RAISE();
 
   if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
@@ -900,35 +961,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult aclose_resume(
     void *state,
     PyObject *value) {
 
-  PyObject *iter = (PyObject *) state;
-  KosIterSlots *islots;
-  int ended = 0;
-
-  if (! value) {
-    if (unlikely(! PyErr_Occurred())) {
-      Py_DECREF(iter);
-      PyErr_SetString(PyExc_SystemError, "awaited close with no delivery");
-      return EVAL_RAISE();
-    }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)
-        || PyErr_ExceptionMatches(PyExc_GeneratorExit);
-  }
-
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, 1);
-  Py_DECREF(iter);
-
-  if (value) {
-    Py_DECREF(value);
-    PyErr_SetString(PyExc_RuntimeError,
-                    "async generator ignored GeneratorExit");
-    return EVAL_RAISE();
-  }
-  if (! ended)
+  if (! iter_frame_close_end((PyObject *) state, value, "awaited close",
+                             "async generator ignored GeneratorExit"))
     return EVAL_RAISE();
 
-  PyErr_Clear();
   RESULT_FRAME_RETURN(ctx, Py_NewRef(Py_None), NULL);
 }
 
@@ -940,6 +976,211 @@ const KosResumeKind kos_astep_resume_kind = {
 const KosResumeKind kos_aclose_resume_kind = {
   "aclose", aclose_resume, kos_next_state_clear, kos_resume_clone_object,
   NULL, 0, kos_next_state_traverse };
+
+
+/* === The called step: send, throw, close, __next__ by name ===
+
+   A native method's install (callable.c) puts a native frame on the
+   calling chain with one of the entry kinds as its resume, the
+   receiver as the resume's owned state, and what the call carries
+   staged as its delivery. The entry makes a next or throw request on
+   the receiver, any provider, from that frame, with one of the two
+   finishing kinds as the request's resume. The element or the end
+   reaches that resume on the frame and it completes the frame in the
+   sync iterator protocol, so the frame's return is the call's result.
+   The provider's body runs above the frame, under the caller's own
+   demand state. */
+
+
+/**
+   The send and __next__ finishing kind's resume: an element is
+   returned from the frame; the end raises StopIteration as it
+   arrived, carrying the provider's return value when the end came
+   through the chain, an async source's StopAsyncIteration rendered as
+   StopIteration; any other failure declines.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_step_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  int ended = iter_frame_step_end((PyObject *) state, value, "called step");
+
+  if (value)
+    RESULT_FRAME_RETURN(ctx, value, NULL);
+
+  if (ended > 0 && PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+    PyErr_Clear();
+    PyErr_SetNone(PyExc_StopIteration);
+  }
+  return EVAL_RAISE();
+}
+
+
+/* The close finishing kind's resume: as the aclose kind's, in the
+   sync protocol's words. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_close_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  if (! iter_frame_close_end((PyObject *) state, value, "called close",
+                             "generator ignored GeneratorExit"))
+    return EVAL_RAISE();
+
+  RESULT_FRAME_RETURN(ctx, Py_NewRef(Py_None), NULL);
+}
+
+
+KOS_RESUME_KIND_AS_IS_OWNING(kos_called_step_resume_kind, "send",
+                             called_step_resume, kos_next_state_clear,
+                             kos_resume_clone_object,
+                             kos_next_state_traverse);
+
+KOS_RESUME_KIND_AS_IS_OWNING(kos_called_close_resume_kind, "close",
+                             called_close_resume, kos_next_state_clear,
+                             kos_resume_clone_object,
+                             kos_next_state_traverse);
+
+
+/* An entry kind's clear: no step is in flight until the entry has
+   made its request, so the receiver is only released. */
+static void kos_iter_entry_state_clear(void *state) {
+  Py_XDECREF((PyObject *) state);
+}
+
+
+/**
+   The send and __next__ entry: one step of the receiver with the
+   delivery as the value sent.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_send_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  PyObject *iter = (PyObject *) state;
+  KosIterRequest req;
+  KosOpResult r;
+
+  /* a failure taken before the request was made is not the caller's
+     to send */
+  if (! value) {
+    Py_DECREF(iter);
+    return EVAL_RAISE();
+  }
+
+  kos_iter_request_bind_next(&req, iter);
+  req.send = value;
+  r = KosContext_NextResumeBound(ctx, &req, &kos_called_step_resume_kind,
+                                 iter);
+  Py_DECREF(value);
+
+  /* a request that failed before it deferred set no resume, so the
+     receiver has no owner but this frame */
+  if (r.kind == KOS_RES_RAISE)
+    Py_DECREF(iter);
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, &kos_called_step_resume_kind, iter);
+}
+
+
+/**
+   The throw entry: the delivery, an exception instance, thrown into
+   the receiver. A receiver already finished took nothing, and what
+   was thrown is raised in place of its end.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_throw_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  PyObject *iter = (PyObject *) state;
+  KosIterRequest req;
+  KosOpResult r;
+
+  if (! value) {
+    Py_DECREF(iter);
+    return EVAL_RAISE();
+  }
+
+  kos_iter_request_bind_next(&req, iter);
+  r = KosContext_ThrowResumeBound(ctx, &req, (PyObject *) Py_TYPE(value),
+                                  value, &kos_called_step_resume_kind,
+                                  iter);
+  if (r.kind == KOS_RES_RESUME && ! r.val
+      && PyErr_ExceptionMatches(PyExc_StopIteration)) {
+    PyErr_Clear();
+    PyErr_SetObject((PyObject *) Py_TYPE(value), value);
+  }
+  Py_DECREF(value);
+
+  if (r.kind == KOS_RES_RAISE)
+    Py_DECREF(iter);
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, &kos_called_step_resume_kind, iter);
+}
+
+
+/**
+   The close entry: GeneratorExit thrown into the receiver. A receiver
+   that refuses the throw with that same GeneratorExit before it
+   defers, having nothing left to close, is closed: None is returned
+   from the frame.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_close_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  PyObject *iter = (PyObject *) state;
+  KosIterRequest req;
+  PyObject *exc;
+  KosOpResult r;
+
+  if (! value) {
+    Py_DECREF(iter);
+    return EVAL_RAISE();
+  }
+  Py_DECREF(value);
+
+  exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+  if (! exc) {
+    Py_DECREF(iter);
+    return EVAL_RAISE();
+  }
+
+  kos_iter_request_bind_next(&req, iter);
+  r = KosContext_ThrowResumeBound(ctx, &req, PyExc_GeneratorExit, exc,
+                                  &kos_called_close_resume_kind, iter);
+  Py_DECREF(exc);
+
+  if (r.kind == KOS_RES_RAISE) {
+    Py_DECREF(iter);
+    if (PyErr_ExceptionMatches(PyExc_GeneratorExit)) {
+      PyErr_Clear();
+      RESULT_FRAME_RETURN(ctx, Py_NewRef(Py_None), NULL);
+    }
+  }
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, &kos_called_close_resume_kind, iter);
+}
+
+
+const KosResumeKind kos_iter_send_entry_kind = {
+  "send", iter_send_entry_resume, kos_iter_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
+
+const KosResumeKind kos_iter_throw_entry_kind = {
+  "throw", iter_throw_entry_resume, kos_iter_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
+
+const KosResumeKind kos_iter_close_entry_kind = {
+  "close", iter_close_entry_resume, kos_iter_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 
 /**

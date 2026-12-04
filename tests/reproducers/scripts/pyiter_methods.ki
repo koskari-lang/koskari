@@ -1,0 +1,215 @@
+;; Reproducer: send, throw, close and __next__ called by name from
+;; Koskari on the iterator iter() returns over a provider. Each makes
+;; its request on the caller's own evaluator, so an await in the
+;; generator suspends the caller and a parameterize binding made by
+;; the caller is visible to the generator.
+
+
+(import-from asyncio sleep)
+
+;; the iter special hands a provider back as it is; the builtin makes
+;; the Python iterator over it
+(import-from builtins [iter as: py-iter])
+
+
+(define-parameter level 1)
+
+
+def echo []:
+    var got (yield 0)
+    while True:
+        set! got (yield got)
+
+
+def sleepy []:
+    var got (yield 0)
+    (sleep 0)
+    (yield got)
+
+
+def one []:
+    (yield 1)
+
+
+def leveled []:
+    (yield level)
+    (yield level)
+
+
+def catcher []:
+    try:
+        (yield 1)
+    except [e ValueError]:
+        (sleep 0)
+        (yield "caught")
+
+
+def cleanup [log]:
+    try:
+        (yield 1)
+    finally:
+        (sleep 0)
+        log.append "cleaned"
+
+
+def stubborn []:
+    try:
+        (yield 1)
+    except [e GeneratorExit]:
+        (yield 2)
+
+
+def selfish [box]:
+    (yield 1)
+    try:
+        (box[0].send 5)
+    except [e BaseException]:
+        box.append (repr e)
+    (yield 2)
+
+
+def slow-double [x]:
+    (sleep 0)
+    (* x 2)
+
+
+def send-echo []:
+    var it (py-iter (echo))
+    var out #[]
+    out.append (it.__next__)
+    out.append (it.send 5)
+    out.append (it.send 6)
+    out
+
+
+def send-sleepy []:
+    var it (py-iter (sleepy))
+    var out #[]
+    out.append (it.__next__)
+    out.append (it.send 7)
+    out
+
+
+def send-bound []:
+    var it (py-iter (sleepy))
+    var f it.send
+    var out #[]
+    out.append (it.__next__)
+    out.append (f 7)
+    out
+
+
+def next-at-end []:
+    var it (py-iter (one))
+    var out #[]
+    out.append (it.__next__)
+    try:
+        (it.__next__)
+    except [e StopIteration]:
+        out.append "stop"
+    try:
+        (it.send 3)
+    except [e StopIteration]:
+        out.append "stop"
+    out
+
+
+def next-leveled []:
+    var it (py-iter (leveled))
+    var out #[]
+    (parameterize [[level 10]]
+      (out.append (it.__next__))
+      (out.append (it.__next__)))
+    out
+
+
+def throw-caught []:
+    var it (py-iter (catcher))
+    var out #[]
+    out.append (it.__next__)
+    out.append (it.throw (ValueError "boom"))
+    out
+
+
+def throw-finished []:
+    var it (py-iter (one))
+    var out #[]
+    out.append (it.__next__)
+    try:
+        (it.__next__)
+    except [e StopIteration]:
+        out.append "stop"
+    try:
+        (it.throw (ValueError "late"))
+    except [e ValueError]:
+        out.append (str e)
+    out
+
+
+def close-cleanup []:
+    var log #[]
+    var it (py-iter (cleanup log))
+    (it.__next__)
+    log.append (it.close)
+    log.append (it.close)
+    log
+
+
+def close-stubborn []:
+    var it (py-iter (stubborn))
+    (it.__next__)
+    try:
+        (it.close)
+    except [e RuntimeError]:
+        return (str e)
+    None
+
+
+def send-selfish []:
+    var box #[None]
+    var it (py-iter (selfish box))
+    set! box[0] it
+    var out #[]
+    out.append (it.__next__)
+    out.append (it.__next__)
+    out.append box[1]
+    out
+
+
+def next-mapped []:
+    var it (py-iter (map slow-double #[1 2]))
+    var out #[]
+    out.append (it.__next__)
+    out.append (it.__next__)
+    out
+
+
+def returner []:
+    (yield 1)
+    return 9
+
+
+def send-returns []:
+    var it (py-iter (returner))
+    var out #[]
+    out.append (it.__next__)
+    try:
+        (it.send None)
+    except [e StopIteration]:
+        out.append e.value
+    out
+
+
+def tail-send [it value]:
+    (it.send value)
+
+
+def send-in-tail-position []:
+    var it (py-iter (sleepy))
+    var out #[]
+    out.append (it.__next__)
+    out.append (tail-send it 7)
+    out
+
+
+;; The end.
