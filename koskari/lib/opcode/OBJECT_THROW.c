@@ -50,8 +50,8 @@ KOS_OP_HANDLER(OBJECT_THROW) {
   Py_DECREF(raised);
 
   kos_iter_request_bind_next(&req, iter);
-  r = KosContext_ThrowResumeBound(ctx, &req, typ, exc, &kos_next_resume_kind,
-                                  iter);
+  r = KosContext_ThrowResumeCached(ctx, &req, KosOp_SLOT(insn), typ, exc,
+                                   &kos_next_resume_kind, iter);
   if (req.kind == KOS_IREQ_KIND_PROVIDER
       && r.kind == KOS_RES_RESUME && ! r.val
       && PyErr_ExceptionMatches(PyExc_StopIteration)) {

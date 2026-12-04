@@ -34,7 +34,8 @@ KOS_OP_HANDLER(OBJECT_CLOSE) {
     RESULT_RAISE();
 
   kos_iter_request_bind_next(&req, iter);
-  r = KosContext_CloseResumeBound(ctx, &req, &kos_close_resume_kind,
+  r = KosContext_CloseResumeBound(ctx, &req, KosOp_SLOT(insn),
+                                  &kos_close_resume_kind,
                                   &kos_closed_resume_kind, iter, &used);
   if (unlikely(r.kind == KOS_RES_RAISE))
     Py_DECREF(iter);

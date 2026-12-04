@@ -1,0 +1,13 @@
+;; churn_iter_send_py -- a Python generator stepped by iter-send, so the
+;; request reaches it through its send method on every step.
+
+def churn_iter_send_py [n make]:
+    var it (make)
+    (iter-next it)
+    var acc 0
+    for-each [i (range n)]:
+        set! acc (iter-send it i)
+    acc
+
+
+;; The end.

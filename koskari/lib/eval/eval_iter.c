@@ -440,17 +440,58 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
    The answers are the fetch's, so every entry routes them alike. */
 
 
+/* defined in eval/eval_cache.c, included after this file */
+KOS_OP_INLINE int kos_resolve_named_attr(
+    PyObject *obj,
+    PyObject *name,
+    KosCacheSlot *slot,
+    PyObject **out);
+
+
 /**
-   The method of a python iterator that a verb calls, by name: a new
-   reference, or NULL with no error set when the iterator has none.
+   The method of a python iterator that a verb calls, by name, through
+   the site's method cache when slot is given: a type seen before
+   answers with its method unbound and no bound method is built. A new
+   reference, with *omit_self saying whether the call passes the
+   iterator (0) or the method is already bound to it (1); NULL with no
+   error set when the iterator has no such method.
 */
-static PyObject *iter_python_method(PyObject *iter, PyObject *name) {
+static PyObject *iter_python_method(
+    PyObject *iter,
+    PyObject *name,
+    KosCacheSlot *slot,
+    int *omit_self) {
 
-  PyObject *meth = PyObject_GetAttr(iter, name);
+  PyObject *meth = NULL;
 
-  if (! meth && PyErr_ExceptionMatches(PyExc_AttributeError))
-    PyErr_Clear();
+  *omit_self = kos_resolve_named_attr(iter, name, slot, &meth);
+  if (*omit_self < 0) {
+    if (PyErr_ExceptionMatches(PyExc_AttributeError))
+      PyErr_Clear();
+    return NULL;
+  }
   return meth;
+}
+
+
+/* Call a method iter_python_method resolved, with arg or with nothing
+   when arg is NULL. meth is consumed. */
+static PyObject *iter_python_call(
+    PyObject *meth,
+    int omit_self,
+    PyObject *iter,
+    PyObject *arg) {
+
+  PyObject *argv[2] = { iter, arg };
+  size_t nargs = arg ? 1 : 0;
+  PyObject *res;
+
+  if (omit_self)
+    res = PyObject_Vectorcall(meth, argv + 1, nargs, NULL);
+  else
+    res = PyObject_Vectorcall(meth, argv, nargs + 1, NULL);
+  Py_DECREF(meth);
+  return res;
 }
 
 
@@ -483,11 +524,13 @@ static KosIterRequestStatus iter_python_sync_result(
 static KosIterRequestStatus iter_send_python(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     PyObject **out) {
 
   int is_async = (req->kind == KOS_IREQ_KIND_PY_ASYNC);
-  PyObject *meth = iter_python_method(req->iter,
-                                      is_async ? str_asend : str_send);
+  int omit_self;
+  PyObject *meth = iter_python_method(
+      req->iter, is_async ? str_asend : str_send, slot, &omit_self);
   PyObject *res;
 
   *out = NULL;
@@ -499,8 +542,7 @@ static KosIterRequestStatus iter_send_python(
     return KOS_IREQ_ERROR;
   }
 
-  res = PyObject_CallOneArg(meth, req->send);
-  Py_DECREF(meth);
+  res = iter_python_call(meth, omit_self, req->iter, req->send);
 
   if (! is_async)
     return iter_python_sync_result(res, out);
@@ -518,10 +560,12 @@ static KosIterRequestStatus iter_send_python(
 static KosIterRequestStatus iter_throw_python(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     PyObject *exc,
     PyObject **out) {
 
   int is_async = (req->kind == KOS_IREQ_KIND_PY_ASYNC);
+  int omit_self;
   PyObject *meth;
   PyObject *res;
 
@@ -531,15 +575,15 @@ static KosIterRequestStatus iter_throw_python(
     return KOS_IREQ_ERROR;
   }
 
-  meth = iter_python_method(req->iter, is_async ? str_athrow : str_throw);
+  meth = iter_python_method(req->iter, is_async ? str_athrow : str_throw,
+                            slot, &omit_self);
   if (! meth) {
     if (! PyErr_Occurred())
       PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
     return KOS_IREQ_ERROR;
   }
 
-  res = PyObject_CallOneArg(meth, exc);
-  Py_DECREF(meth);
+  res = iter_python_call(meth, omit_self, req->iter, exc);
 
   if (! is_async)
     return iter_python_sync_result(res, out);
@@ -558,9 +602,11 @@ static KosIterRequestStatus iter_throw_python(
 static KosIterRequestStatus iter_close_python(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     PyObject **out) {
 
   int is_async = (req->kind == KOS_IREQ_KIND_PY_ASYNC);
+  int omit_self;
   PyObject *meth;
   PyObject *res;
 
@@ -570,7 +616,8 @@ static KosIterRequestStatus iter_close_python(
     return KOS_IREQ_ERROR;
   }
 
-  meth = iter_python_method(req->iter, is_async ? str_aclose : str_close);
+  meth = iter_python_method(req->iter, is_async ? str_aclose : str_close,
+                            slot, &omit_self);
   if (! meth) {
     if (PyErr_Occurred())
       return KOS_IREQ_ERROR;
@@ -578,8 +625,7 @@ static KosIterRequestStatus iter_close_python(
     return KOS_IREQ_DELIVERED;
   }
 
-  res = PyObject_CallNoArgs(meth);
-  Py_DECREF(meth);
+  res = iter_python_call(meth, omit_self, req->iter, NULL);
   if (! res)
     return KOS_IREQ_ERROR;
   if (! is_async) {
@@ -1451,8 +1497,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_send_entry_resume(
 
   kos_iter_request_bind_next(&req, iter);
   req.send = value;
-  r = KosContext_SendResumeBound(ctx, &req, &kos_called_step_resume_kind,
-                                 iter);
+  r = KosContext_SendResumeBound(ctx, &req, NULL,
+                                 &kos_called_step_resume_kind, iter);
   Py_DECREF(value);
 
   if (r.kind == KOS_RES_RAISE)
@@ -1523,7 +1569,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_close_entry_resume(
   Py_DECREF(value);
 
   kos_iter_request_bind_next(&req, iter);
-  r = KosContext_CloseResumeBound(ctx, &req, &kos_called_close_resume_kind,
+  r = KosContext_CloseResumeBound(ctx, &req, NULL,
+                                  &kos_called_close_resume_kind,
                                   &kos_called_closed_resume_kind, iter,
                                   &used);
 
