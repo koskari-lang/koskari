@@ -405,6 +405,21 @@ var it (iter #[1])
 (next it default: 9)           ; 9
 ```
 
+**Syntax:** `(iter-next ITERATOR [DEFAULT])`,
+`(iter-send ITERATOR VALUE)`, `(iter-throw ITERATOR EXCEPTION)`,
+`(iter-close ITERATOR)`
+
+The iteration verbs as functions, for use as values. `next` is
+`iter-next`. Each steps any iterator, Koskari or Python, sync or
+async, and behaves as its
+[special form](../specials/object-operators/index.md#iteration-verbs)
+does.
+
+```koskari
+var its #[(iter #[1 2]) (iter #[3 4])]
+(list (map iter-next its))     ; #[1 3]
+```
+
 **Syntax:** `(sorted ITERABLE key: KEY reverse: REVERSE)`
 
 A new sorted list. **`KEY`** is wrapped in `demand`, so a Koskari

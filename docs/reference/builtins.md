@@ -107,6 +107,7 @@ lists each of those with all its pages.
 | [`**`](specials/compile-starstar.md) | Exponentiation with an optional modulus |
 | [`in`, `not-in`, `is`, `is-not`](specials/object-operators/index.md#membership-and-identity) | Membership and identity, each with a `?`-suffixed alias |
 | [`not`, `truth`, `nil?`, `repr`, `len`, `type`, `dir`, `vars`, `iter`, `next`, `divmod`](specials/object-operators/index.md#unary-and-inspection-operators) | The unary and inspection operators |
+| [`iter-next`, `iter-send`, `iter-throw`, `iter-close`](specials/object-operators/index.md#iteration-verbs) | The iteration verbs |
 | [Object operators](specials/object-operators/index.md) | The arithmetic, bitwise, and unary operators, constant folding, and the comparison table |
 
 ### Pairs and quoting
@@ -281,7 +282,7 @@ Each type is bound with its `NAME?` predicate: `int` and `int?`,
 | [`#list`, `#tuple`, `#set`, `#dict`, `#str`, `#list-append`](runtime/functions.md#collection-builders) | Collection builders |
 | [`apply`, `identity`, `constantly`, `partial`, `demand`, `demand-call`, `demand-apply`, `values`, `decorate-wraps`](runtime/functions.md#calling) | Calling |
 | [`defer`, `create-task`, `coroutine-fn`, `run-process`](runtime/functions.md#async) | Async |
-| [`iter`, `next`, `sorted`, `max`, `min`, `len`, `sum`, `enumerate`, `reversed`, `map`, `filter`, `zip`](runtime/functions.md#iteration) | Iteration |
+| [`iter`, `next`, `iter-next`, `iter-send`, `iter-throw`, `iter-close`, `sorted`, `max`, `min`, `len`, `sum`, `enumerate`, `reversed`, `map`, `filter`, `zip`](runtime/functions.md#iteration) | Iteration |
 | [`repr`, `py-repr`, `format`, `abs`, `round`, `bin`, `hex`, `oct`, `chr`, `ord`, `ascii`, `hash`, `id`](runtime/functions.md#conversion-and-display) | Conversion and display |
 | [`print`, `py-print`, `input`, `open`](runtime/functions.md#input-and-output) | Input and output |
 | [`getattr`, `setattr`, `vars`, `dir`, `itemgetter`, `attrgetter`, `super`, `getattr*`, `hasattr*`, `getitem*`, `hasitem*`, `build-slice`, `koskari-vars`](runtime/functions.md#attributes-and-items) | Attributes and items |
@@ -335,6 +336,10 @@ Each type is bound with its `NAME?` predicate: `int` and `int?`,
 | `is-not?` | [operator function](runtime/operators.md#membership-and-identity), [special form](specials/object-operators/index.md#membership-and-identity) |
 | `is?` | [operator function](runtime/operators.md#membership-and-identity), [special form](specials/object-operators/index.md#membership-and-identity) |
 | `iter` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#unary-and-inspection-operators) |
+| `iter-close` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#iteration-verbs) |
+| `iter-next` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#iteration-verbs) |
+| `iter-send` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#iteration-verbs) |
+| `iter-throw` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#iteration-verbs) |
 | `len` | [function](runtime/functions.md#iteration), [special form](specials/object-operators/index.md#unary-and-inspection-operators) |
 | `le?` | [operator function](runtime/operators.md#comparison), [special form](specials/compile-le.md) |
 | `#list-append` | [function](runtime/functions.md#collection-builders), [special form](specials/object-operators/index.md#collection-builders) |

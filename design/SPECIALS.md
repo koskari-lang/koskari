@@ -2822,8 +2822,10 @@ Each requires exactly one argument.
 | `(repr OBJ)`         | `OBJECT_REPR`                            | `repr(OBJ)`                |
 | `(truth OBJ)`        | `OBJECT_TRUTH`                           | `bool(OBJ)`                |
 | `(iter OBJ)`         | `OBJECT_ITER`                            | uniform `iter`/`aiter`     |
-| `(next IT)`          | `OBJECT_NEXT`                            | `next(IT)`, either protocol |
-| `(next IT DEFAULT)`  | `OBJECT_NEXT`                            | `next(IT, DEFAULT)`        |
+| `(iter-next IT)`     | `OBJECT_NEXT`                            | `next(IT)`, either protocol |
+| `(iter-next IT DEFAULT)` | `OBJECT_NEXT`                        | `next(IT, DEFAULT)`        |
+| `(next IT [DEFAULT])` | `OBJECT_NEXT`                           | another name for `iter-next` |
+| `(iter-close IT)`    | `OBJECT_CLOSE`                           | `IT.close()` / `await IT.aclose()`, either protocol |
 | `(~ OBJ)`            | `OBJECT_BIT_INVERT`                      | `~OBJ`                     |
 | `(str OBJ ...)`      | `OBJECT_STR`                             | `str(OBJ)` / f-string join |
 | `(format OBJ)`       | `OBJECT_FORMAT`                          | `format(OBJ)`              |
@@ -2834,6 +2836,30 @@ Each requires exactly one argument.
 | `(vars OBJ)`         | `OBJECT_VARS`                            | `vars(OBJ)`                |
 
 `(vars)` with no operand emits `LOCALS`; see **compile/vars (zero operands)**.
+
+
+### Iteration verbs
+
+`iter`, `iter-next`, `iter-send`, `iter-throw` and `iter-close` are
+the iteration protocol. Each is generic over a Koskari provider (a
+generator, a transform), a Python sync iterator and a Python async
+iterator, with any wait awaited in place.
+
+| Special                   | Opcode         | Python                                        |
+| ------------------------- | -------------- | --------------------------------------------- |
+| `(iter-send IT VALUE)`    | `OBJECT_SEND`  | `IT.send(VALUE)` / `await IT.asend(VALUE)`    |
+| `(iter-throw IT EXC)`     | `OBJECT_THROW` | `IT.throw(EXC)` / `await IT.athrow(EXC)`      |
+
+`compile/iter-next` is the special `compile/next` used to be, bound
+under both names; the `Syntax` reports itself as `iter-next`.
+`iter-send` and `iter-throw` are strictly binary and `iter-close`
+strictly unary. `iter-send` takes no default: its end raises
+StopIteration carrying the iterator's return value. `iter-throw`
+takes one exception, an instance or a class.
+
+Each name is also bound as a native function (`koskari.lib.iter_next`
+and its siblings), so the verb as a value makes the same request from
+a native frame; `next` as a value is `iter-next`.
 
 
 Note: `compile/str` is variadic (COUNT) at the C level — it uses

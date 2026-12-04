@@ -361,6 +361,9 @@ When adding or changing an opcode:
 | ITER_NEXT_STORE_VAR | EXTRA | Next from region iterator stored under the name; else jump; the `ITER_NEXT` + `VAR_STORE` fusion | [§7](#kos_op_iter_next_store_var) |
 | ITER_NEXT_STORE_FAST | EXTRA | Next from region iterator stored into the fast slot; else jump | [§7](#kos_op_iter_next_store_fast) |
 | OBJECT_NEXT | COUNT | Stack-based next (1 or 2 args) | [§7](#kos_op_object_next) |
+| OBJECT_SEND | NOARG | Pop the value and the iterator, push the next element with the value sent in | [§7](#kos_op_object_send) |
+| OBJECT_THROW | NOARG | Pop the exception and the iterator, raise it inside and push what the iterator yields | [§7](#kos_op_object_throw) |
+| OBJECT_CLOSE | NOARG | Pop the iterator, close it, push `None` | [§7](#kos_op_object_close) |
 | VAR_NEXT | EXTRA | Fused VAR + OBJECT_NEXT: step the named iterator; count 2 pops a default for exhaustion | [§12](#kos_op_var_next) |
 | FAST_NEXT | EXTRA | As VAR_NEXT, with the iterator loaded from its fast slot | [§13](#kos_op_fast_next) |
 | JUMP | LABEL | Unconditional jump to pc | [§8](#kos_op_jump) |
@@ -1327,6 +1330,31 @@ bottom to top matches push order).
 | 0     | CONST  | 0   | 0 (iter) | stack: [..., iterator or async iterator] |
 | 1     | CONST  | 1   | 1 (99)   | stack: [..., iterator or async iterator, default] |
 | 2     | OBJECT_NEXT | 2 | 2      | stack: [..., next_val] or [..., 99] if exhausted |
+
+
+### KOS_OP_OBJECT_SEND {#kos_op_object_send}
+
+- **Style**: NOARG.
+- **Stack**: `[..., iterator, value] -> [..., element]`. One step of the iterator with the value sent in. May suspend.
+- **Semantics**: Both operands come off the stack; the iterator is bound into a request carrying the value and **`KosContext_SendResumeBound`** makes it with the next kind (`kos_next_resume_kind`), the iterator being the resume's owned state. A provider takes the value through `ki_step`; a python sync iterator through `send`, an async one through `asend`, stepped eagerly; a value of None is a fetch for every kind. The element is pushed by the resume, at once when it is in hand and on delivery otherwise. The end raises StopIteration as it arrived, carrying a generator's return value. A python iterator with no method for a value that is not None raises TypeError. A request that fails before it defers sets no resume and the handler releases the iterator.
+- **Compiler form:** `(iter-send IT VALUE)`.
+- **Implementation**: `koskari/lib/opcode/OBJECT_SEND.c`
+
+### KOS_OP_OBJECT_THROW {#kos_op_object_throw}
+
+- **Style**: NOARG.
+- **Stack**: `[..., iterator, exception] -> [..., element]`. The exception raised inside the iterator. May suspend.
+- **Semantics**: The exception operand, an instance or a class, is normalized to an instance (`KosExc_NormalizeThrow`) and **`KosContext_ThrowResumeBound`** throws it with the next kind. A provider takes it through `ki_throw`; a python sync iterator through `throw`, an async one through `athrow`; a python iterator with neither gets it raised at the instruction. What the iterator yields in answer is pushed; its end raises StopIteration. A provider already finished took nothing (the request answers RESUME with StopIteration pending) and the exception is raised in place of that end.
+- **Compiler form:** `(iter-throw IT EXC)`.
+- **Implementation**: `koskari/lib/opcode/OBJECT_THROW.c`
+
+### KOS_OP_OBJECT_CLOSE {#kos_op_object_close}
+
+- **Style**: NOARG.
+- **Stack**: `[..., iterator] -> [..., None]`. The iterator closed. May suspend.
+- **Semantics**: **`KosContext_CloseResumeBound`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back pushes None, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close and None is pushed. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which pushes None for whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
+- **Compiler form:** `(iter-close IT)`.
+- **Implementation**: `koskari/lib/opcode/OBJECT_CLOSE.c`
 
 
 ### KOS_OP_VAR_NEXT {#kos_op_var_next}
