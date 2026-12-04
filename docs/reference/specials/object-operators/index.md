@@ -129,12 +129,62 @@ operator's runtime binding, which folds the same way.
 | `dir` | `OBJECT_DIR` | The attribute name list | `(in "append" (dir #[]))` -> `True` |
 | [`vars`](../compile-vars.md) | `OBJECT_VARS`, `LOCALS` | The instance `__dict__`; with no operand, the current namespace | `(vars obj)` -> `#{"x": 1}` |
 | `iter` | `OBJECT_ITER` | An iterator over the operand | `(iter #[1 2 3])` |
-| `next` | `OBJECT_NEXT` | The next value from an iterator, with an optional default | `(next it)` -> `1` |
+| `next` | `OBJECT_NEXT` | Another name for [`iter-next`](#iteration-verbs) | `(next it)` -> `1` |
 
 `nil?` is a special, unlike `None?`, which is a
 [macro](../../macros/compile-none-and-compile-nil.md).
 
 **Also:** functions [`nil?`](../../runtime/functions.md#predicates), [`repr`](../../runtime/functions.md#conversion-and-display), [`len`, `iter`, `next`](../../runtime/functions.md#iteration), [`dir`, `vars`](../../runtime/functions.md#attributes-and-items); type [`type`](../../runtime/types-and-predicates.md#objects-and-classes).
+
+## Iteration verbs
+
+| Form | Opcode | Does | Example |
+| ---- | ------ | ---- | ------- |
+| `iter-next` | `OBJECT_NEXT` | The next value from an iterator, with an optional default | `(iter-next it)` -> `1` |
+| `iter-send` | `OBJECT_SEND` | The next value, with a value sent in | `(iter-send it 5)` |
+| `iter-throw` | `OBJECT_THROW` | Raise an exception inside the iterator; the value it yields in answer | `(iter-throw it (ValueError "no"))` |
+| `iter-close` | `OBJECT_CLOSE` | Close the iterator; `None` | `(iter-close it)` |
+
+**Syntax:** `(iter-next ITERATOR [DEFAULT])`,
+`(iter-send ITERATOR VALUE)`, `(iter-throw ITERATOR EXCEPTION)`,
+`(iter-close ITERATOR)`
+
+With [`iter`](#unary-and-inspection-operators), these are the whole
+iteration protocol. Each works on any iterator: a Koskari generator, a
+`map`, `filter` or `zip`, a Python iterator or generator, and a Python
+async iterator or async generator. A step that has to wait is awaited
+where it is made.
+
+- `iter-next` returns **`DEFAULT`** at the end when given, and
+  otherwise raises `StopIteration`. `next` is the same form.
+- `iter-send` makes **`VALUE`** the result of the `yield` the generator
+  is waiting at. A **`VALUE`** of `None` is a plain next. At the end it
+  raises `StopIteration`, whose `value` is the generator's return
+  value. A Python iterator that takes no sent value raises `TypeError`
+  for any other **`VALUE`**.
+- `iter-throw` raises **`EXCEPTION`**, an instance or a class, at that
+  `yield`. A Python iterator with no `throw` gets it raised at the
+  form. A finished iterator raises it too.
+- `iter-close` raises `GeneratorExit` at that `yield` and waits for the
+  cleanup, one that awaits included. A generator that yields in answer
+  raises `RuntimeError`. A closed or unstarted generator runs nothing.
+
+```koskari
+def counter []:
+    var total 0
+    while True:
+        set! total (+ total (yield total))
+
+var it (counter)
+(iter-next it)                 ; 0
+(iter-send it 5)               ; 5
+(iter-send it 2)               ; 7
+(iter-close it)                ; None
+(iter-next it "closed")        ; "closed"
+```
+
+**Also:** functions
+[`iter-next`, `iter-send`, `iter-throw`, `iter-close`](../../runtime/functions.md#iteration).
 
 ## String conversion and formatting
 

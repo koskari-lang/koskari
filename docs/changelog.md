@@ -24,6 +24,11 @@ dynamic extents open around it.
   the same way. A plain `with`, a `try` and a `finally` run nothing at
   a `yield`. See
   [Dynamic extents in generators](guide/dynamic-extents.md#dynamic-extents-in-generators).
+- `iter-next`, `iter-send`, `iter-throw` and `iter-close` join `iter`
+  as the iteration protocol, each working on any iterator: a Koskari
+  generator, a transform, and Python's sync and async iterators. `next`
+  is now another name for `iter-next`. See
+  [Iteration verbs](reference/specials/object-operators/index.md#iteration-verbs).
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close. See
   [yield-from](reference/specials/compile-yield-from.md).

@@ -357,6 +357,9 @@ The opcodes by family, each linking to its section.
 | ITER_NEXT_STORE_VAR | EXTRA | Next from region iterator stored under the name; else jump; the `ITER_NEXT` + `VAR_STORE` fusion | [section 7](opcodes/kos-op-iter-next-store-var.md) |
 | ITER_NEXT_STORE_FAST | EXTRA | Next from region iterator stored into the fast slot; else jump | [section 7](opcodes/kos-op-iter-next-store-fast.md) |
 | OBJECT_NEXT | COUNT | Stack-based next (1 or 2 args) | [section 7](opcodes/kos-op-object-next.md) |
+| OBJECT_SEND | NOARG | Pop the value and the iterator, push the next element with the value sent in | [section 7](opcodes/kos-op-object-send.md) |
+| OBJECT_THROW | NOARG | Pop the exception and the iterator, raise it inside and push what the iterator yields | [section 7](opcodes/kos-op-object-throw.md) |
+| OBJECT_CLOSE | NOARG | Pop the iterator, close it, push `None` | [section 7](opcodes/kos-op-object-close.md) |
 | JUMP | LABEL | Unconditional jump to pc | [section 8](opcodes/kos-op-jump.md) |
 | JUMP_FALSE | LABEL | Jump if TOS false | [section 8](opcodes/kos-op-jump-false.md) |
 | JUMP_TRUE | LABEL | Jump if TOS true | [section 8](opcodes/kos-op-jump-true.md) |

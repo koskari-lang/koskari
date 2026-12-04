@@ -910,14 +910,14 @@ _NEXT_PATTERNS = [
 ]
 
 
-@builtin("compile/next")
-@special("next", patterns=_NEXT_PATTERNS, unpack="match")
-def special_next(compiler, caps):
+@builtin("compile/iter-next", "compile/next")
+@special("iter-next", patterns=_NEXT_PATTERNS, unpack="match")
+def special_iter_next(compiler, caps):
     """
-    Compile (compile/next IT [DEFAULT]). One step of either iteration
-    protocol via OBJECT_NEXT, ambient async: exhaustion raises
-    StopIteration in the one-argument form and yields DEFAULT in the
-    two-argument form
+    Compile (compile/iter-next IT [DEFAULT]), also written next. One
+    step of either iteration protocol via OBJECT_NEXT, ambient async:
+    exhaustion raises StopIteration in the one-argument form and yields
+    DEFAULT in the two-argument form
     """
 
     called_by = caps["called_by"]
@@ -933,6 +933,43 @@ def special_next(compiler, caps):
         frag.instruction(OpCode.OBJECT_NEXT, 1)
 
     return frag
+
+
+@builtin("compile/iter-send")
+@special("iter-send", patterns=_BINARY_PATTERNS, unpack="kwargs")
+def special_iter_send(compiler, called_by, a, b):
+    """
+    Compile (compile/iter-send IT VALUE). One step of either iteration
+    protocol with VALUE sent in, via OBJECT_SEND, ambient async:
+    exhaustion raises StopIteration carrying the iterator's return
+    value
+    """
+
+    return emit_binary_op(compiler, called_by, a, b, OpCode.OBJECT_SEND)
+
+
+@builtin("compile/iter-throw")
+@special("iter-throw", patterns=_BINARY_PATTERNS, unpack="kwargs")
+def special_iter_throw(compiler, called_by, a, b):
+    """
+    Compile (compile/iter-throw IT EXC). Raise EXC, an exception
+    instance or class, inside the iterator and take what it yields in
+    answer, via OBJECT_THROW, ambient async
+    """
+
+    return emit_binary_op(compiler, called_by, a, b, OpCode.OBJECT_THROW)
+
+
+@builtin("compile/iter-close")
+@special("iter-close", patterns=_UNARY_PATTERNS, unpack="kwargs")
+def special_iter_close(compiler, called_by, obj):
+    """
+    Compile (compile/iter-close IT). Close the iterator over either
+    iteration protocol, via OBJECT_CLOSE, ambient async. The value is
+    None
+    """
+
+    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_CLOSE)
 
 
 @builtin("compile/~")

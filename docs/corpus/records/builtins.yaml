@@ -4731,3 +4731,19 @@ tags:
   - python-interop
   - surface:sexpr
 notes: "inspect.signature of a partial reports the parameters a call can still supply, as it does for functools.partial: a is bound positionally and drops out."
+---
+id: builtin-iter-send-apply-001
+feature: builtin/iter-send
+source: "(apply iter-send #[(iter #[4 5]) None])"
+verify:
+  read: (apply iter-send (#list (iter (#list 4 5)) None))
+  expand: (apply iter-send (#list (iter (#list 4 5)) None))
+  eval: "4"
+references:
+  - reference/runtime/functions.md
+stability: evolving
+tags:
+  - builtin
+  - iter-send
+  - iterate
+  - surface:sexpr

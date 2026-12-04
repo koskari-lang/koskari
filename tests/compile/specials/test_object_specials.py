@@ -1225,6 +1225,100 @@ class TestObjectNext(SpecialsTestCase):
             self.compile_to_code("(next a b c)")
 
 
+    async def test_iter_next_is_next(self):
+        expr, mod = self.compile_expr("(iter-next a)", a=iter([5, 6]))
+        self.assertEqual(5, await expr())
+        expr, mod = self.compile_expr(
+            "(iter-next a b)", a=iter([]), b="empty")
+        self.assertEqual("empty", await expr())
+
+        code = self.compile_to_code("(iter-next (a))")
+        self.assertEqual(1, _find_op(code, OpCode.OBJECT_NEXT))
+
+
+class TestObjectIterSend(SpecialsTestCase):
+
+    async def test_send_value(self):
+        def gen():
+            got = yield 1
+            yield got
+
+        it = gen()
+        next(it)
+        expr, mod = self.compile_expr("(iter-send a b)", a=it, b=7)
+        self.assertEqual(7, await expr())
+
+
+    async def test_send_emits_opcode(self):
+        code = self.compile_to_code("(iter-send a b)")
+        self.assertEqual(0, _find_op(code, OpCode.OBJECT_SEND))
+
+
+    async def test_send_requires_two_args(self):
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-send a)")
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-send a b c)")
+
+
+class TestObjectIterThrow(SpecialsTestCase):
+
+    async def test_throw_value(self):
+        def gen():
+            try:
+                yield 1
+            except ValueError:
+                yield "caught"
+
+        it = gen()
+        next(it)
+        expr, mod = self.compile_expr(
+            "(iter-throw a b)", a=it, b=ValueError("boom"))
+        self.assertEqual("caught", await expr())
+
+
+    async def test_throw_emits_opcode(self):
+        code = self.compile_to_code("(iter-throw a b)")
+        self.assertEqual(0, _find_op(code, OpCode.OBJECT_THROW))
+
+
+    async def test_throw_requires_two_args(self):
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-throw a)")
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-throw a b c)")
+
+
+class TestObjectIterClose(SpecialsTestCase):
+
+    async def test_close_value(self):
+        log = []
+
+        def gen():
+            try:
+                yield 1
+            finally:
+                log.append("cleaned")
+
+        it = gen()
+        next(it)
+        expr, mod = self.compile_expr("(iter-close a)", a=it)
+        self.assertIsNone(await expr())
+        self.assertEqual(["cleaned"], log)
+
+
+    async def test_close_emits_opcode(self):
+        code = self.compile_to_code("(iter-close a)")
+        self.assertEqual(0, _find_op(code, OpCode.OBJECT_CLOSE))
+
+
+    async def test_close_requires_one_arg(self):
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-close)")
+        with self.assertRaises(SyntaxMatchError):
+            self.compile_to_code("(iter-close a b)")
+
+
 class TestObjectBitInvert(SpecialsTestCase):
 
     async def test_bit_invert_value(self):

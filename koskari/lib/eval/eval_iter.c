@@ -1261,6 +1261,68 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_called_closed_resume_kind, "close",
                              kos_next_state_traverse);
 
 
+/* === The close request: OBJECT_CLOSE ===
+
+   The instruction makes its request on its own frame
+   (KosContext_CloseResumeBound) with these two kinds, as the close
+   entry does with the called pair: the close kind takes a provider's
+   answer to the GeneratorExit, the closed kind a python iterator's
+   close. Each pushes None and threads on. */
+
+
+/* The close kind's resume: the end or the GeneratorExit coming back
+   pushes None; an element is a refused close. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult close_step_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  if (! iter_frame_close_end((PyObject *) state, value, "close",
+                             "generator ignored GeneratorExit"))
+    return EVAL_RAISE();
+
+  if (unlikely(KosContext_StackPUSH(ctx, Py_NewRef(Py_None)) < 0))
+    return EVAL_RAISE();
+  KOS_THREAD_NEXT(ctx);
+}
+
+
+/* The closed kind's resume: whatever a python iterator's close
+   returned, or its end, pushes None; any other failure declines. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult closed_step_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  Py_DECREF((PyObject *) state);
+
+  if (value) {
+    Py_DECREF(value);
+  } else {
+    if (! PyErr_ExceptionMatches(PyExc_StopIteration)
+        && ! PyErr_ExceptionMatches(PyExc_StopAsyncIteration)
+        && ! PyErr_ExceptionMatches(PyExc_GeneratorExit))
+      return EVAL_RAISE();
+    PyErr_Clear();
+  }
+
+  if (unlikely(KosContext_StackPUSH(ctx, Py_NewRef(Py_None)) < 0))
+    return EVAL_RAISE();
+  KOS_THREAD_NEXT(ctx);
+}
+
+
+KOS_RESUME_KIND_AS_IS_OWNING(kos_close_resume_kind, "close",
+                             close_step_resume, kos_next_state_clear,
+                             kos_resume_clone_object,
+                             kos_next_state_traverse);
+
+KOS_RESUME_KIND_AS_IS_OWNING(kos_closed_resume_kind, "close",
+                             closed_step_resume, kos_iter_entry_state_clear,
+                             kos_resume_clone_object,
+                             kos_next_state_traverse);
+
+
 /* The state of a next with a default: the pair (iterator, default). */
 
 

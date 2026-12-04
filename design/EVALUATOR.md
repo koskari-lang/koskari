@@ -143,7 +143,7 @@ Eval and opcodes share the running **`KosContext *ctx`**; the eval-facing operat
 - **Transfer goals** -- **`kos_xfer_goal_push`**, **`kos_xfer_goal_abandon_all`**, **`kos_xfer_goal_drive`**, **`kos_xfer_goal_waits_on`** (`xfer_goal.h`); the active goal is **`KosContext_GOAL(ctx)`**.
 - **Settling a pending extent** -- **`kos_dyn_settle_top`** (a returning thunk, `__enter__`, or `__exit__` settles the WIND or WITH at dyn_top and unlinks it after a leave) and **`KosEval_ResumeReturn`** (resumes a return the unlink handed back).
 - **Opcode-visible flags** -- **`KosContext_MarkSuspendedNotRunning`**, **`MarkDeadAfterYield`**, **`MarkDeadAfterReturn`**.
-- **Globals / throw / iteration** -- **`KosContext_GlobalsNamespace`**, **`KosContext_ThrowAtYield`** (a throw delivered at a generator's yield: a frame whose resume kind names a throw kind gets that kind set and the exception staged, unchained, as its delivery for the delegate; any other frame, and GeneratorExit always, gets it raised at the yield by **`KosContext_RaiseThrownAtYield`**: chained through `KosExc_RaiseChained` when the generator's span holds a handled exception of its own (`kos_dyn_span_handles`: a TRY or FINALLY handling, between dyn_top and the span's GEN), and raised unchained otherwise, since a flattened generator shares the thread's handled exception with its consumer and CPython chains a throw to the generator's own only), **`kos_iter_fetch(ctx, req, &out)`** (the next element of a bound iterator by its kind: `tp_iternext`, the provider suite, or the eager `__anext__` step), **`KosContext_EagerStepAwaitable`** (first eager **`__await__`/`send(None)`** step for awaitables; used from AWAIT plumbing and **`YIELD_FROM`**).
+- **Globals / throw / iteration** -- **`KosContext_GlobalsNamespace`**, **`KosContext_ThrowAtYield`** (a throw delivered at a generator's yield: a frame whose resume kind names a throw kind gets that kind set and the exception staged, unchained, as its delivery for the delegate; any other frame, and GeneratorExit always, gets it raised at the yield by **`KosContext_RaiseThrownAtYield`**: chained through `KosExc_RaiseChained` when the generator's span holds a handled exception of its own (`kos_dyn_span_handles`: a TRY or FINALLY handling, between dyn_top and the span's GEN), and raised unchained otherwise, since a flattened generator shares the thread's handled exception with its consumer and CPython chains a throw to the generator's own only), **`kos_iter_fetch(ctx, req, &out)`** (the next element of a bound iterator by its kind: `tp_iternext`, the provider suite, or the eager `__anext__` step), **`KosContext_SendResumeBound`** / **`KosContext_ThrowResumeBound`** / **`KosContext_CloseResumeBound`** (a send, a throw and a close into a bound iterator of any kind, routed to a resume as a next request is), **`KosContext_EagerStepAwaitable`** (first eager **`__await__`/`send(None)`** step for awaitables; used from AWAIT plumbing and **`YIELD_FROM`**).
 - **Suspension / Python bridge** (`eval.h`) -- **`KosContext_SetSuspensionEvent`**, **`KosContext_ClearSuspensionEvent`**, **`KosContext_SuspensionEvent`**; **`KosContext_PythonAwaitClearIter` / `PythonAwaitIter`** (the iterator is stored by `KosContext_EagerStepAwaitable`); **`KosContext_PythonResumeSet`**, and `KosContext_PythonResumeTake` (static in `eval/eval_chain.c`).
 
 ### 1.5 Live registers on `KosContext` (`frame`, `block`, `namespace`)
@@ -386,6 +386,24 @@ Three sites step:
   entry classifies the iterator into a stack record and continues as
   **`KosContext_NextResumeBound(ctx, req, kind, state)`**, the form a
   site with a bound kind calls directly.
+- The send, throw and close instructions (`OBJECT_SEND`,
+  `OBJECT_THROW`, `OBJECT_CLOSE`) make their requests the same way,
+  from the instruction's own frame with the iterator as the resume's
+  owned state: **`KosContext_SendResumeBound`** (a next whose record
+  carries a sent value), **`KosContext_ThrowResumeBound`**, and
+  **`KosContext_CloseResumeBound`**. Send and throw use the next
+  kind, so the element is pushed and the end raises StopIteration as
+  it arrived; close has two kinds of its own, one reading a provider's
+  answer to the GeneratorExit and one reading a python iterator's
+  close, each pushing None.
+- The same verbs called as values (`iter-next`, `iter-send`,
+  `iter-throw`, `iter-close`, native functions in `callable.c`) and
+  `send`, `throw`, `close` and `__next__` called by name on the Python
+  iterator (native methods) make those requests from a native frame:
+  the install puts the frame on the calling chain with an entry kind
+  as its resume and the iterator as that resume's state, stages what
+  the call carries, and the entry makes the request with a finishing
+  kind that returns from the frame (`eval/eval_iter.c`).
 - `YIELD_FROM` steps its delegate from its `yf_drive_*` kind, the delegate
   being the resume's state (§8.2).
 
@@ -414,6 +432,20 @@ Every fetch is **`kos_iter_fetch(ctx, req, &out)`**, keyed by
   `EVAL_AWAIT` with the suspended awaitable's payload, and when the
   awaited value arrives at revive it IS the element, staged for the
   consumer frame's resume.
+
+A send and a throw reach an iterator by its kind as a fetch does. A
+provider takes both through its suite (`ki_step` with the sent value,
+`ki_throw`). A python iterator takes them through the methods its
+protocol names: `send`, `throw` and `close` for a sync one, `asend`,
+`athrow` and `aclose` for an async one, whose awaitable is stepped
+once eagerly as the `__anext__` one is and so answers DELIVERED, EXIT
+or EXHAUSTED like a fetch. A sent None is a fetch for every kind. A
+python iterator with no method for a sent value raises TypeError at
+the caller; one with no `throw` gets the exception raised at the
+caller; one with no `close` is left as it is. A python sync
+generator's return value rides the EXHAUSTED status and is carried by
+the StopIteration that reaches the resume. `kos_iter_fetch` itself is
+not changed by any of this: the for-each step pays nothing for it.
 
 The **same** running **`ctx`** passed into the opcode is forwarded through
 `Next` into `ki_step`, so a generator install refreshes the running
