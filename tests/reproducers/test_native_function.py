@@ -245,5 +245,118 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(TypeError, "unexpected keyword"):
             lib.apply(max, nope=1)
 
+DEMAND_SRC = """
+def add [a b: 10]:
+    (+ a b)
+
+def count_down [n]:
+    if (== n 0):
+        "done"
+    else:
+        (demand-call count_down (- n 1))
+
+def nested [n]:
+    if (== n 0):
+        0
+    else:
+        (+ 1 (demand-call nested (- n 1)))
+
+def called []:
+    #[(demand-call add 1) (demand-call add 1 b: 2)]
+
+def applied []:
+    #[(demand-apply add #(1)) (demand-apply add #(1) (dict b: 2))]
+
+def suspends [awaitable]:
+    (await awaitable)
+
+def denied [awaitable]:
+    (demand-call suspends awaitable)
+
+def as_value []:
+    var dc demand-call
+    (dc add 3 4)
+
+def bad_args []:
+    (demand-apply add #[1])
+"""
+
+
+class Suspend:
+    def __await__(self):
+        yield "suspended"
+
+
+async def load_demand():
+    module = new_module("native_demand")
+    vars(module)["__file__"] = "<native_demand>"
+    await load_module_source_async(module, DEMAND_SRC)
+    return vars(module)
+
+
+class TestDemandCallFromKoskari(unittest.IsolatedAsyncioTestCase):
+
+    async def test_call_with_positionals_and_keywords(self):
+        mod = await load_demand()
+        self.assertEqual(list(await mod["called"]()), [11, 3])
+
+    async def test_apply_with_a_tuple_and_a_dict(self):
+        mod = await load_demand()
+        self.assertEqual(list(await mod["applied"]()), [11, 3])
+
+    async def test_as_a_value(self):
+        mod = await load_demand()
+        self.assertEqual(await mod["as_value"](), 7)
+
+    async def test_tail_position_keeps_the_chain_flat(self):
+        mod = await load_demand()
+        self.assertEqual(await mod["count_down"](200000), "done")
+
+    async def test_nested_calls_stay_on_one_evaluator(self):
+        mod = await load_demand()
+        self.assertEqual(await mod["nested"](5000), 5000)
+
+    async def test_suspension_is_denied(self):
+        mod = await load_demand()
+        with self.assertRaises(lib.KoskariSyncViolation):
+            await mod["denied"](Suspend())
+
+    async def test_apply_checks_its_arguments(self):
+        mod = await load_demand()
+        with self.assertRaisesRegex(TypeError, "args must be a tuple"):
+            await mod["bad_args"]()
+
+
+class TestDemandCallFromPython(unittest.IsolatedAsyncioTestCase):
+
+    async def test_call(self):
+        mod = await load_demand()
+        self.assertEqual(lib.demand_call(mod["add"], 1), 11)
+        self.assertEqual(lib.demand_call(mod["add"], 1, b=2), 3)
+        self.assertEqual(lib.demand_call(max, 1, 2), 2)
+        with self.assertRaisesRegex(TypeError, "at least 1 argument"):
+            lib.demand_call()
+
+    async def test_apply(self):
+        mod = await load_demand()
+        self.assertEqual(lib.demand_apply(mod["add"], (1,)), 11)
+        self.assertEqual(lib.demand_apply(mod["add"], (1,), {"b": 2}), 3)
+        self.assertEqual(
+            lib.demand_apply(callable=mod["add"], args=(1,), kwargs=None),
+            11)
+        with self.assertRaisesRegex(TypeError, "args must be a tuple"):
+            lib.demand_apply(mod["add"], [1])
+        with self.assertRaisesRegex(TypeError, "kwargs must be a dict"):
+            lib.demand_apply(mod["add"], (1,), 5)
+
+    async def test_suspension_is_denied(self):
+        mod = await load_demand()
+        with self.assertRaises(lib.KoskariSyncViolation):
+            lib.demand_call(mod["suspends"], Suspend())
+
+    def test_both_names_are_the_same_object(self):
+        self.assertIs(vars(lib)["demand-call"], lib.demand_call)
+        self.assertIs(vars(lib)["demand-apply"], lib.demand_apply)
+
 
 # The end.
