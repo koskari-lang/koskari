@@ -8,12 +8,12 @@
 #   podman build -t koskari-native-tests -f Containerfile .
 #
 # Default (normal tests):
-#   podman run --rm -v ../../:/src:Z koskari-native-tests
+#   podman run --rm -v ../../:/src:z koskari-native-tests
 #
 # Run specific test mode:
-#   podman run --rm -v ../../:/src:Z koskari-native-tests asan
-#   podman run --rm -v ../../:/src:Z koskari-native-tests valgrind
-#   podman run --rm -v ../../:/src:Z koskari-native-tests all
+#   podman run --rm -v ../../:/src:z koskari-native-tests asan
+#   podman run --rm -v ../../:/src:z koskari-native-tests valgrind
+#   podman run --rm -v ../../:/src:z koskari-native-tests all
 #
 # author: Christopher O'Brien <obriencj@gmail.com>
 # license: GPL v.3
