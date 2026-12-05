@@ -194,15 +194,19 @@ KOS_ELECTOR_DECL(fast_item_const_store_fast_generic)
 KOS_ELECTOR_DECL(check_compare_generic)
 KOS_ELECTOR_DECL(object_compare_generic)
 KOS_ELECTOR_DECL(fast_attr_inplace_generic)
+KOS_ELECTOR_DECL(send_generic)
 
 
 /* The elector slot of a site: the site's slot, except FAST_ATTR_INPLACE,
-   whose first slot is its field cache and whose elector is the second.
+   whose first slot is its field cache and whose elector is the second,
+   and OBJECT_SEND, whose first slot is its method cache.
    Read on the miss path only; the handlers and bodies know their own. */
 static inline KosCacheSlot *kos_elector_slot_of(void *insn) {
   KosCacheSlot *slot = KosOp_SLOT(insn);
 
   if (slot && KosOp_OP(insn) == KOS_OP_FAST_ATTR_INPLACE)
+    return slot + 1;
+  if (slot && KosOp_OP(insn) == KOS_OP_OBJECT_SEND)
     return slot + 1;
   return slot;
 }
@@ -249,6 +253,8 @@ static KOS_NOINLINE KosThreadFn kos_elector_generic_of(void *insn) {
       return el_check_compare_generic;
     case KOS_OP_FAST_ATTR_INPLACE:
       return el_fast_attr_inplace_generic;
+    case KOS_OP_OBJECT_SEND:
+      return el_send_generic;
     default:
       return el_object_compare_generic;
   }
@@ -2251,6 +2257,118 @@ KOS_ELECTOR_ELECT(fast_item_const_store_fast,
 #undef KOS_INT_VARS
 #undef KOS_INT_TYPE
 #undef KOS_ELECTOR_DECL
+
+
+/* === The send family ===
+
+   OBJECT_SEND elects on the iterator's type. A python generator, and
+   any sync iterator whose type has an am_send slot, answers a send in
+   hand: an element, a
+   return value or an error, never a deferral. Their bodies finish the
+   instruction themselves, the operands read in place and the pair
+   replaced by the element, with no request, no resume and no
+   classification. Every other iterator -- a provider, whose step
+   installs frames, a python async iterator, one with a send method and
+   no slot -- takes the generic body, the request through
+   KosContext_SendResumeBound with the site's method cache, its first
+   slot; the elector is the second. */
+
+
+/**
+   OBJECT_SEND without an election: the request for any iterator, the
+   element pushed by the next kind's resume.
+*/
+KOS_ELECTOR(send_generic) {
+  KOS_SYNC_PC(ctx, insn);
+  KosCacheSlot *slot = KosOp_SLOT(insn);
+  KosIterRequest req;
+  PyObject *sent;
+  PyObject *iter;
+  KosOpResult r;
+
+  (void) value;
+  kos_elector_generic_tick(slot ? slot + 1 : NULL);
+
+  sent = KosContext_StackPopRef(ctx);
+  if (unlikely(! sent))
+    RESULT_RAISE();
+  iter = KosContext_StackPopRef(ctx);
+  if (unlikely(! iter)) {
+    Py_DECREF(sent);
+    RESULT_RAISE();
+  }
+
+  kos_iter_request_bind_next(&req, iter);
+  req.send = sent;
+  r = KosContext_SendResumeBound(ctx, &req, slot, &kos_next_resume_kind,
+                                 iter);
+  Py_DECREF(sent);
+  if (unlikely(r.kind == KOS_RES_RAISE))
+    Py_DECREF(iter);
+  RESULT_ENTRY(ctx, r, &kos_next_resume_kind, iter);
+}
+
+
+/* A send answered in hand, under GUARD on the iterator's type: an
+   element replaces the pair, a return raises StopIteration carrying
+   it, and a guard miss runs the generic body. */
+#define KOS_SEND_ELECTOR(name, GUARD)                                   \
+  KOS_ELECTOR(name) {                                                   \
+    KosSegment **bl = KosContext_BLOCK(ctx);                            \
+    PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);            \
+    PyObject *res = NULL;                                               \
+                                                                        \
+    if (unlikely(! pair))                                               \
+      RESULT_RAISE_AT(ctx, insn);                                       \
+    if (unlikely(! GUARD(pair[0])))                                     \
+      TAILCALL(el_miss, ctx, insn, value);                              \
+                                                                        \
+    KOS_SYNC_PC(ctx, insn);                                             \
+    switch (kos_iter_send(pair[0], pair[1], &res)) {                    \
+      case PYGEN_NEXT:                                                  \
+        kos_stack_replace2_fast(bl, res);                               \
+        RESULT_NEXT(ctx);                                               \
+      case PYGEN_RETURN:                                                \
+        (void) kos_raise_stop_iteration(res);                           \
+        RESULT_RAISE();                                                 \
+      default:                                                          \
+        RESULT_RAISE();                                                 \
+    }                                                                   \
+  }
+
+#define KOS_SEND_GUARD_GEN(obj)  (Py_TYPE(obj) == &PyGen_Type)
+/* a sync iterator with the slot: an async generator's type carries
+   one too, which sends into its body past the async protocol */
+#define KOS_SEND_GUARD_SLOT(obj)                                        \
+  (kos_type_has_am_send(Py_TYPE(obj)) && PyIter_Check(obj))
+
+KOS_SEND_ELECTOR(send_gen, KOS_SEND_GUARD_GEN)
+KOS_SEND_ELECTOR(send_slot, KOS_SEND_GUARD_SLOT)
+
+
+/**
+   Elect an OBJECT_SEND site on the iterator under its operand pair,
+   then run the elected body for this execution. A provider is never
+   elected an in-hand body, whatever slots its type carries.
+*/
+KOS_ELECTOR(send_elect) {
+  KosCacheSlot *slot = KosOp_SLOT(insn);
+  KosSegment **bl = KosContext_BLOCK(ctx);
+  PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);
+  KosThreadFn fn = el_send_generic;
+
+  if (unlikely(! pair))
+    RESULT_RAISE_AT(ctx, insn);
+
+  if (PyGen_CheckExact(pair[0]))
+    fn = el_send_gen;
+  else if (KOS_SEND_GUARD_SLOT(pair[0])
+           && ! KosIter_Check(pair[0]))
+    fn = el_send_slot;
+
+  kos_elector_elect(slot ? slot + 1 : NULL, fn);
+  TAILCALL(fn, ctx, insn, value);
+}
 
 
 // The end.

@@ -196,6 +196,10 @@ static inline int kos_gen_is_iterable_coroutine(PyObject *gen) {
 }
 
 
+/* 3.9 has no am_send slot: no type takes a sent value through one. */
+#define kos_type_has_am_send(tp) 0
+
+
 /* The send protocol of 3.10 (PyIter_Send) over the send method: a
    yield is PYGEN_NEXT with *result the value, a completion is
    PYGEN_RETURN with *result the StopIteration value (None when it

@@ -24,17 +24,37 @@
 */
 KOS_OP_HANDLER(OBJECT_CLOSE) {
   KOS_SYNC_PC(ctx, insn);
+  KosCacheSlot *slot = KosOp_SLOT(insn);
+  KosSegment **bl = KosContext_BLOCK(ctx);
+  PyObject *const *top = kos_stack_tail_ptr_fast(*bl, 1);
   const KosResumeKind *used = &kos_closed_resume_kind;
   KosIterRequest req;
   PyObject *iter;
   KosOpResult r;
+
+  /* a python sync iterator of the type the site cached: its close
+     answers in hand, so None replaces it with no request made */
+  if (likely(top)) {
+    PyObject *meth = kos_iter_cached_sync_method(slot, top[0]);
+
+    if (meth) {
+      PyObject *res = PyObject_Vectorcall(meth, top, 1, NULL);
+
+      Py_DECREF(meth);
+      if (unlikely(! res))
+        RESULT_RAISE();
+      Py_DECREF(res);
+      kos_stack_drop1_fast(bl);
+      RESULT_STEAL(ctx, Py_NewRef(Py_None));
+    }
+  }
 
   iter = KosContext_StackPopRef(ctx);
   if (unlikely(! iter))
     RESULT_RAISE();
 
   kos_iter_request_bind_next(&req, iter);
-  r = KosContext_CloseResumeBound(ctx, &req, KosOp_SLOT(insn),
+  r = KosContext_CloseResumeBound(ctx, &req, slot,
                                   &kos_close_resume_kind,
                                   &kos_closed_resume_kind, iter, &used);
   if (unlikely(r.kind == KOS_RES_RAISE))

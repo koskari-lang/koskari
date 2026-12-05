@@ -596,6 +596,38 @@ KOS_OP_INLINE int kos_resolve_named_attr(
 }
 
 
+/**
+   The method a verb's site cached for a python sync iterator, when the
+   site's method slot answers for obj with no lookup: the slot holds a
+   method for obj's type at its current version, obj is a sync iterator
+   (PyIter_Check), and the method is a C method descriptor or a python
+   function, called unbound with obj and answering in hand. A new
+   reference, or NULL with no error set when the site has to take its
+   request: an empty or stale slot, an async iterator, a method of
+   another kind. A provider's type is never in the slot, since its
+   request does not resolve a method.
+*/
+KOS_OP_INLINE PyObject *kos_iter_cached_sync_method(
+    KosCacheSlot *slot,
+    PyObject *obj) {
+
+  PyTypeObject *tp = Py_TYPE(obj);
+  PyObject *descr;
+
+  if (! slot || slot->kind != KOS_CACHE_METHOD
+      || slot->u.method.mode != KOS_METHOD_DIRECT_METHOD_GUARDED
+      || ! method_guard_ok(tp, slot)
+      || ! PyIter_Check(obj))
+    return NULL;
+
+  descr = slot->u.method.resolved;
+  if (Py_TYPE(descr) != &PyMethodDescr_Type
+      && Py_TYPE(descr) != &PyFunction_Type)
+    return NULL;
+  return Py_NewRef(descr);
+}
+
+
 /* === Attribute-storage location cache (baseline) === */
 
 /*

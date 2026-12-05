@@ -414,7 +414,7 @@ OP(OBJECT_LEN, 0, NOARG)
 OP(OBJECT_NEXT, 0, COUNT)
 OP(OBJECT_NOT, 0, NOARG)
 OP(OBJECT_REPR, 0, NOARG)
-OP(OBJECT_SEND, 1, NOARG)      // iter value: -> the next element, value sent in; cache: method
+OP(OBJECT_SEND, 2, NOARG)      // iter value: -> the next element, value sent in; cache: method, elector
 OP(OBJECT_STR, 0, COUNT)
 OP(OBJECT_THROW, 1, NOARG)     // iter exc: -> the next element, exc raised inside; cache: method
 OP(OBJECT_FORMAT, 0, COUNT)

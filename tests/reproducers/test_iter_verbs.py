@@ -326,6 +326,58 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await ns['close-one'](Counter()))
 
 
+    # === one site, several iterators ===
+
+
+    async def primed(self, ns, *its):
+        for it in its:
+            await ns['next-or'](it, None)
+        return list(its)
+
+
+    async def test_send_site_over_mixed_iterators(self):
+        ns = await self.load()
+        its = await self.primed(
+            ns, py_echo(), py_echo(), ns['echo'](), py_echo(),
+            py_aecho(), ns['echo'](), py_echo())
+        self.assertEqual(await ns['send-each'](its, 5), [5] * 7)
+
+
+    async def test_send_site_ends_a_python_generator(self):
+        ns = await self.load()
+        its = await self.primed(ns, py_echo(), py_returner())
+        self.assertEqual(await ns['send-each-to-end'](its, 5),
+                         [5, ("stop", 9)])
+
+
+    async def test_throw_site_over_mixed_iterators(self):
+        ns = await self.load()
+        its = await self.primed(
+            ns, py_catcher(), py_catcher(), ns['catcher'](),
+            py_catcher(), py_acatcher(), py_catcher())
+        self.assertEqual(
+            await ns['throw-each'](its, ValueError("boom")),
+            ["caught"] * 6)
+
+
+    async def test_throw_site_ends_a_python_generator(self):
+        ns = await self.load()
+        its = await self.primed(ns, py_catcher(), py_returner())
+        with self.assertRaises(ValueError):
+            await ns['throw-each'](its, ValueError("boom"))
+
+
+    async def test_close_site_over_mixed_iterators(self):
+        ns = await self.load()
+        log = []
+        its = await self.primed(
+            ns, py_cleanup(log), py_cleanup(log), ns['cleanup'](log),
+            py_cleanup(log), py_acleanup(log), py_cleanup(log))
+        its.append(iter([1]))
+        self.assertEqual(await ns['close-each'](its), [None] * 7)
+        self.assertEqual(log, ["cleaned"] * 6)
+
+
     # === the verbs as values ===
 
 
