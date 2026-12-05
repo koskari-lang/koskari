@@ -16,7 +16,7 @@
 /**
    OBJECT_THROW: stack [iter, exc] -> [element]. exc, an exception
    instance or class, raised inside iter
-   (KosContext_ThrowResumeBound), for any iterator: a provider takes
+   (KosContext_ThrowResumeRequest), for any iterator: a provider takes
    it through its suite, a python iterator through throw or athrow,
    and one with neither gets it raised here. What iter yields in
    answer is pushed by the next kind's resume; its end raises
@@ -71,7 +71,7 @@ KOS_OP_HANDLER(OBJECT_THROW) {
   }
   Py_DECREF(raised);
 
-  kos_iter_request_bind_next(&req, iter);
+  kos_iter_request_set_next(&req, iter);
   r = KosContext_ThrowResumeCached(ctx, &req, slot, typ, exc,
                                    &kos_next_resume_kind, iter);
   if (req.kind == KOS_IREQ_KIND_PROVIDER

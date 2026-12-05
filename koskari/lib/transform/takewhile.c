@@ -82,7 +82,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult takewhile_resume_fetch(
   if (PyErr_Occurred())
     return kos_transform_decline(ctx, t);
 
-  r = KosContext_NextResumeBound(ctx, &t->src,
+  r = KosContext_NextResumeRequest(ctx, &t->src,
                               &takewhile_resume_invoke_kind, t);
   RESULT_ENTRY(ctx, r, &takewhile_resume_invoke_kind, t);
 }

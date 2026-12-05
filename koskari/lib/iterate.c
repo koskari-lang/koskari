@@ -1071,12 +1071,12 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
 
   provider = st->provider;
   st->provider = NULL;
-  kos_iter_request_bind_next(&req, provider);
+  kos_iter_request_set_next(&req, provider);
   req.send = st->send_value;
   kind = st->closing ? &kos_aclose_resume_kind : &kos_astep_resume_kind;
 
   if (st->is_throw) {
-    r = KosContext_ThrowResumeBound(ctx, &req, st->throw_typ,
+    r = KosContext_ThrowResumeRequest(ctx, &req, st->throw_typ,
                                     st->throw_exc, kind, provider);
     /* A throw that found the provider already finished did nothing:
        the end is in hand, StopIteration pending for the resume set on
@@ -1091,7 +1091,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
       r = EVAL_REPROLOGUE();
     }
   } else {
-    r = KosContext_NextResumeBound(ctx, &req, kind, provider);
+    r = KosContext_NextResumeRequest(ctx, &req, kind, provider);
   }
 
   Py_CLEAR(st->send_value);
@@ -1616,23 +1616,21 @@ static PyObject *pyiter_next(PyObject *self, PyObject *ignored) {
 }
 
 
-/* The Python side of the four native methods, bound into the type's
-   dict at init with their entry kinds (koskari_iterate_init). */
-static PyMethodDef pyiter_send_def = {
-  "send", (PyCFunction) pyiter_send, METH_O,
-  "Send a value into the generator" };
-
-static PyMethodDef pyiter_throw_def = {
-  "throw", (PyCFunction) pyiter_throw, METH_VARARGS,
-  "Throw an exception into the generator" };
-
-static PyMethodDef pyiter_close_def = {
-  "close", (PyCFunction) pyiter_close, METH_NOARGS,
-  "Close the generator" };
-
-static PyMethodDef pyiter_next_def = {
-  "__next__", (PyCFunction) pyiter_next, METH_NOARGS,
-  "Implement next(self)" };
+/* The Python side of the four native methods. PyType_Ready makes a
+   descriptor of each, and init installs a native method over it with
+   its entry kind (koskari_iterate_init). __next__ coexists with the
+   slot so that it has a descriptor of its own to install over. */
+static PyMethodDef pyiter_methods[] = {
+  { "send", (PyCFunction) pyiter_send, METH_O,
+    "Send a value into the generator" },
+  { "throw", (PyCFunction) pyiter_throw, METH_VARARGS,
+    "Throw an exception into the generator" },
+  { "close", (PyCFunction) pyiter_close, METH_NOARGS,
+    "Close the generator" },
+  { "__next__", (PyCFunction) pyiter_next, METH_NOARGS | METH_COEXIST,
+    "Implement next(self)" },
+  { NULL, NULL, 0, NULL },
+};
 
 
 /* The iter suite: the adapter is its provider to the evaluator. Each
@@ -1743,6 +1741,7 @@ static KosEvaluatedTypeObject KosPyIterType = {
     .tp_clear = pyiter_clear,
     .tp_iter = pyiter_iter,
     .tp_iternext = pyiter_iternext,
+    .tp_methods = pyiter_methods,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
   },
   .kos_iter = {
@@ -2033,18 +2032,18 @@ int koskari_iterate_init(PyObject *mod) {
   {
     PyTypeObject *pyiter = KOS_EVALUATED_PYTYPE(KosPyIterType);
 
-    if (KosNativeMethod_Bind(pyiter, &pyiter_send_def,
-                             &kos_iter_send_entry_kind,
-                             KOS_NATIVE_METHOD_VALUE) ||
-        KosNativeMethod_Bind(pyiter, &pyiter_throw_def,
-                             &kos_iter_throw_entry_kind,
-                             KOS_NATIVE_METHOD_THROW) ||
-        KosNativeMethod_Bind(pyiter, &pyiter_close_def,
-                             &kos_iter_close_entry_kind,
-                             KOS_NATIVE_METHOD_NOARG) ||
-        KosNativeMethod_Bind(pyiter, &pyiter_next_def,
-                             &kos_iter_send_entry_kind,
-                             KOS_NATIVE_METHOD_NOARG))
+    if (KosNativeMethod_Install(pyiter, "send",
+                                &kos_iter_send_entry_kind,
+                                KOS_NATIVE_METHOD_VALUE) ||
+        KosNativeMethod_Install(pyiter, "throw",
+                                &kos_iter_throw_entry_kind,
+                                KOS_NATIVE_METHOD_THROW) ||
+        KosNativeMethod_Install(pyiter, "close",
+                                &kos_iter_close_entry_kind,
+                                KOS_NATIVE_METHOD_NOARG) ||
+        KosNativeMethod_Install(pyiter, "__next__",
+                                &kos_iter_send_entry_kind,
+                                KOS_NATIVE_METHOD_NOARG))
       return -1;
   }
 
@@ -2063,6 +2062,17 @@ int koskari_iterate_init(PyObject *mod) {
 
 
 int koskari_iterate_clear(PyObject *mod) {
+
+  PyTypeObject *pyiter = KOS_EVALUATED_PYTYPE(KosPyIterType);
+
+  /* the adapter type is static and its dict outlives the module: the
+     four native methods go with the unit that installed them, and the
+     type is left as PyType_Ready made it */
+  if (KosNativeMethod_Uninstall(pyiter, "send") ||
+      KosNativeMethod_Uninstall(pyiter, "throw") ||
+      KosNativeMethod_Uninstall(pyiter, "close") ||
+      KosNativeMethod_Uninstall(pyiter, "__next__"))
+    return -1;
 
   Py_CLEAR(iterate_str_name);
 

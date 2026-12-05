@@ -119,7 +119,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_longest_resume_fetch(
     /* the element, or the source's exhaustion, goes to
        zip_longest_resume_deliver, which files it and hops back here */
     {
-      KosOpResult r = KosContext_NextResumeBound(
+      KosOpResult r = KosContext_NextResumeRequest(
           ctx, &t->reqs[t->idx], &zip_longest_resume_deliver_kind, z);
       RESULT_ENTRY(ctx, r, &zip_longest_resume_deliver_kind, z);
     }

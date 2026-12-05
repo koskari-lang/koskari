@@ -190,10 +190,10 @@ typedef enum KosDynFlags {
 /* === KosIterRequest: the iteration request sidecar === */
 
 
-/** What a bound iterator is, so the step calls the one entry it needs.
+/** What a request's iterator is, so the step calls the one entry it needs.
     Async wins over sync when a type offers both, as the probing order
     always had it. */
-#define KOS_IREQ_KIND_NONE      0u  /* no iterator bound, or not one */
+#define KOS_IREQ_KIND_NONE      0u  /* no iterator set, or not one */
 #define KOS_IREQ_KIND_PROVIDER  1u  /* KosIter provider; islots set */
 #define KOS_IREQ_KIND_PY_ASYNC  2u  /* tp_as_async->am_anext */
 #define KOS_IREQ_KIND_PY_SYNC   3u  /* tp_iternext */
@@ -399,28 +399,28 @@ typedef struct KosIterRequest {
   /* stepped iterator; strong ref while the request is set */
   PyObject *iter;
   /* iter's provider suite when iter is a KosIter provider, else NULL;
-     bound with iter through kos_dyn_iter_request_bind_iter, so the
+     set with iter through kos_dyn_iter_request_set_iter, so the
      step and delivery paths never re-derive it */
   struct KosIterSlots *islots;
   /* the value a provider step sends into iter, borrowed for the one
-     fetch; NULL for a plain next, which every bind leaves it as */
+     fetch; NULL for a plain next, which every set leaves it as */
   PyObject *send;
-  /* KOS_IREQ_KIND_*: how the step drives iter, classified once at bind
+  /* KOS_IREQ_KIND_*: how the step drives iter, classified once at set
      so no step probes the type again */
   uint8_t kind;
 } KosIterRequest;
 
 
 /**
-   Bind iter (a reference the caller already owns, or NULL) as the
+   Set iter (a reference the caller already owns, or NULL) as the
    request's stepped iterator and resolve its provider suite once. Every
    write of req->iter goes through here.
 */
-void kos_dyn_iter_request_bind_iter(KosIterRequest *req, PyObject *iter);
+void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter);
 
 /**
    Tell the request's provider its step is over: kos_iter_finish on
-   the bound suite, a no-op for a plain iterator.
+   the held suite, a no-op for a plain iterator.
 */
 void kos_dyn_iter_request_finish_req(KosIterRequest *req, int exhausted);
 

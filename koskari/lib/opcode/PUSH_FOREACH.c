@@ -56,7 +56,7 @@ KOS_OP_HANDLER(PUSH_FOREACH) {
 
   /* Set the request record for the loop's lifetime, handing it the
      iterator reference; per-step drives only touch the mode. */
-  kos_dyn_iter_request_bind_iter(KosDynForeach_REQ(region), iter);
+  kos_dyn_iter_request_set_iter(KosDynForeach_REQ(region), iter);
 
   RESULT_NEXT(ctx);
 }

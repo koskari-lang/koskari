@@ -60,7 +60,7 @@ static int chain_take_source(KosChain *c, PyObject *iterable) {
   if (! source)
     return -1;
 
-  kos_iter_request_bind_next(&c->srcs[CHAIN_SOURCE], source);
+  kos_iter_request_set_next(&c->srcs[CHAIN_SOURCE], source);
 
   return 0;
 }
@@ -120,7 +120,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(
       }
       /* the next iterable is requested from the series; its
          delivery goes to chain_resume_series */
-      KosOpResult r = KosContext_NextResumeBound(
+      KosOpResult r = KosContext_NextResumeRequest(
           ctx, &c->srcs[CHAIN_SERIES], &chain_resume_series_kind, c);
       RESULT_ENTRY(ctx, r, &chain_resume_series_kind, c);
     }
@@ -128,7 +128,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(
     /* the element goes to chain_resume_deliver; a spent source is
        released there and the walk re-enters here */
     {
-      KosOpResult r = KosContext_NextResumeBound(
+      KosOpResult r = KosContext_NextResumeRequest(
           ctx, &c->srcs[CHAIN_SOURCE], &chain_resume_deliver_kind, c);
       RESULT_ENTRY(ctx, r, &chain_resume_deliver_kind, c);
     }
@@ -298,7 +298,7 @@ static PyObject *chain_build(PyTypeObject *type, PyObject *series) {
       Py_DECREF(c);
       return NULL;
     }
-    kos_iter_request_bind_next(&c->srcs[CHAIN_SERIES], acquired);
+    kos_iter_request_set_next(&c->srcs[CHAIN_SERIES], acquired);
   }
 
   /* One source is live at a time: the step fills its slot as it

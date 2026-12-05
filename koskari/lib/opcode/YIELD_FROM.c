@@ -549,7 +549,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
     RESULT_RAISE();
   }
 
-  kos_iter_request_bind_next(&req, delegate);
+  kos_iter_request_set_next(&req, delegate);
   if (kos_iter_close_outcome(&req, value) < 0)
     KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
   else

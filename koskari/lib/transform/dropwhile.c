@@ -91,7 +91,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult dropwhile_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   {
-    KosOpResult r = KosContext_NextResumeBound(ctx, &t->src,
+    KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
                                             &dropwhile_resume_invoke_kind, t);
     RESULT_ENTRY(ctx, r, &dropwhile_resume_invoke_kind, t);
   }

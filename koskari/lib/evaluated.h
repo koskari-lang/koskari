@@ -416,18 +416,18 @@ static inline int KosAwait_CheckSlots(
 
 
 /**
-   Bind iter into req for a next request, classified for the fetch
+   Set iter into req for a next request, classified for the fetch
    (kos_iter_fetch): KOS_IREQ_KIND_PROVIDER with islots its suite,
    else islots NULL and PY_SYNC for a type with tp_iternext, PY_ASYNC
    for one with am_anext, NONE for an object that is no iterator. Sync
    is tried first: a python object answering both protocols is a sync
-   iterator here, as Python's next takes it, where the for-each bind
-   (kos_dyn_iter_request_bind_iter) prefers its async protocol. For a
+   iterator here, as Python's next takes it, where the for-each set
+   (kos_dyn_iter_request_set_iter) prefers its async protocol. For a
    request on the stack of one next entry, and for a record that holds
    its source for many elements and so classifies it once. iter is
    borrowed; the record's holder owns the reference.
 */
-static inline void kos_iter_request_bind_next(
+static inline void kos_iter_request_set_next(
     KosIterRequest *req,
     PyObject *iter) {
 
@@ -496,7 +496,7 @@ KosIterRequestStatus kos_iter_next_sync_ended(int had_next);
    FOR_ITER makes it: DELIVERED with *out the element, else the cold
    end's answer, EXHAUSTED or ERROR with the error set. The caller has
    classified iter as KOS_IREQ_KIND_PY_SYNC. The one sync step every
-   fetch makes, from a bound request or a provider's own.
+   fetch makes, from a held request or a provider's own.
 */
 KOS_OP_INLINE KosIterRequestStatus kos_iter_next_sync(
     PyObject *iter,
@@ -512,17 +512,17 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_next_sync(
 
 
 /**
-   Request the next element of the bound iterator req describes from a
+   Request the next element of the iterator req holds from a
    provider's step, which runs outside the drive and so cannot defer
    in place. A plain python iterator answers now: DELIVERED with *out
    the element (new ref), EXHAUSTED, or ERROR with PyErr set. Any
    other kind is deferred: a code-less frame carrying resume and state
    is installed (through cache, as KosResumeFrame_Install takes it) and
    CONTINUES is returned, so the step reports its work installed and
-   resume makes the request through KosContext_NextResumeBound once
+   resume makes the request through KosContext_NextResumeRequest once
    the drive reaches the frame. ERROR with nothing installed when the
    frame cannot be. The one place a provider asks for an element from
-   its step; the kind was decided when the source was bound, never by
+   its step; the kind was decided when the source was set, never by
    the provider.
 */
 KOS_OP_INLINE KosIterRequestStatus KosContext_NextOrDefer(

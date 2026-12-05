@@ -20,7 +20,7 @@
    empty slot or an ungated site takes the electing function. A python
    generator, or a type with an am_send slot, is answered in hand by
    its body; every other iterator takes the request
-   (KosContext_SendResumeBound), a provider through its suite and a
+   (KosContext_SendResumeRequest), a provider through its suite and a
    python iterator through send or asend, with the element pushed by
    the next kind's resume. The end raises StopIteration as it arrived,
    carrying a return value when the iterator gave one. Two cache

@@ -154,7 +154,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult accumulate_resume_fetch(
   if (PyErr_Occurred())
     return kos_transform_decline(ctx, t);
 
-  r = KosContext_NextResumeBound(
+  r = KosContext_NextResumeRequest(
       ctx, &t->src, &accumulate_resume_fold_kind, t);
   RESULT_ENTRY(ctx, r, &accumulate_resume_fold_kind, t);
 }

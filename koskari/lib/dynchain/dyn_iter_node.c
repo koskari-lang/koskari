@@ -15,7 +15,7 @@
 
 
 /**
-  Included by dynchain.c. The FOREACH node's step request: binding,
+  Included by dynchain.c. The FOREACH node's step request: setting,
   finishing and the exception that ends its step.
 
   :author: Christopher O'Brien <obriencj@gmail.com>
@@ -25,10 +25,10 @@
 /* === The FOREACH region's request === */
 
 
-/* The for-each bind: as kos_iter_request_bind_next, with async tried
+/* The for-each set: as kos_iter_request_set_next, with async tried
    before sync, as the for-each over a python object answering both
    protocols has always taken its async one. */
-void kos_dyn_iter_request_bind_iter(KosIterRequest *req, PyObject *iter) {
+void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter) {
 
   req->iter = iter;
   req->send = NULL;

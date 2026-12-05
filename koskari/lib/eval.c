@@ -2206,7 +2206,7 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
 
   KosIterRequest req;
 
-  kos_iter_request_bind_next(&req, iter);
+  kos_iter_request_set_next(&req, iter);
   return kos_iter_fetch(ctx, &req, out);
 }
 
@@ -2219,14 +2219,14 @@ KosOpResult KosContext_NextResume(
 
   KosIterRequest req;
 
-  kos_iter_request_bind_next(&req, iter);
-  return KosContext_NextResumeBound(ctx, &req, resume, state);
+  kos_iter_request_set_next(&req, iter);
+  return KosContext_NextResumeRequest(ctx, &req, resume, state);
 }
 
 
 /**
    Route one fetch's answer to resume, the shared tail of the next and
-   throw entries: see KosContext_NextResumeBound for what each status
+   throw entries: see KosContext_NextResumeRequest for what each status
    reports. out is the fetch's element or awaitable when the status
    carries one.
 */
@@ -2283,7 +2283,7 @@ static KosOpResult kos_iter_route_status(
 }
 
 
-KosOpResult KosContext_NextResumeBound(
+KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     const KosResumeKind *resume,
@@ -2297,7 +2297,7 @@ KosOpResult KosContext_NextResumeBound(
 }
 
 
-KosOpResult KosContext_ThrowResumeBound(
+KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     PyObject *throw_typ,
@@ -2359,7 +2359,7 @@ KosOpResult KosContext_ThrowResumeCached(
 }
 
 
-KosOpResult KosContext_SendResumeBound(
+KosOpResult KosContext_SendResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
@@ -2383,7 +2383,7 @@ KosOpResult KosContext_SendResumeBound(
 }
 
 
-KosOpResult KosContext_CloseResumeBound(
+KosOpResult KosContext_CloseResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
@@ -2404,7 +2404,7 @@ KosOpResult KosContext_CloseResumeBound(
       return EVAL_RAISE();
 
     *used = closing;
-    r = KosContext_ThrowResumeBound(ctx, req, PyExc_GeneratorExit, exc,
+    r = KosContext_ThrowResumeRequest(ctx, req, PyExc_GeneratorExit, exc,
                                     closing, state);
     Py_DECREF(exc);
 

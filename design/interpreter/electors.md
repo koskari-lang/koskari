@@ -311,9 +311,9 @@ a run of two, and the elector's guard is on the resolved callable, not the
 receiver. The `*_STAR` members are cold and stay on the ladder.
 
 **OBJECT_NEXT, VAR_NEXT, FAST_NEXT**. `KosContext_NextResume` classifies
-the iterator per step (`kos_iter_request_bind_next`: provider, sync `tp_iternext`,
+the iterator per step (`kos_iter_request_set_next`: provider, sync `tp_iternext`,
 async `__anext__`) and fetches by that kind through
-`KosContext_NextResumeBound`. The kind-accepting entry exists; what an
+`KosContext_NextResumeRequest`. The kind-accepting entry exists; what an
 elector would add is classifying once per site instead of per step,
 and the ladder it replaces is four checks. Not built: measure before
 building. The region form (`ITER_NEXT`) is node-style below.
@@ -438,7 +438,7 @@ request; an element in hand is finished and delivered by the step
 itself, and an end in hand never reaches the resume, the step finishes
 the request and threads to the else target. The step (`KOS_ITER_STEP`)
 fetches through `kos_iter_fetch` by the kind
-`kos_dyn_iter_request_bind_iter` recorded once, with no cache slot:
+`kos_dyn_iter_request_set_iter` recorded once, with no cache slot:
 the bound kind is the election. The next instruction has no node, its
 iterator is its resume's owned state.
 
