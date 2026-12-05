@@ -461,6 +461,78 @@ static PyObject *kospartial_setstate(PyObject *self, PyObject *state) {
 }
 
 
+/* === signature === */
+
+
+/**
+   __signature__: what inspect reports for a functools.partial over the
+   same callable and bound arguments, so the parameters a call can
+   still supply read alike through either partial. inspect derives it
+   from the inner callable's own signature, and raises ValueError when
+   the inner has none or the bound arguments do not fit it.
+*/
+static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
+
+  KosPartialObject *p = (KosPartialObject *) self;
+  PyObject *functools = NULL;
+  PyObject *inspect = NULL;
+  PyObject *partial = NULL;
+  PyObject *head = NULL;
+  PyObject *call_args = NULL;
+  PyObject *stand_in = NULL;
+  PyObject *result = NULL;
+
+  (void) closure;
+
+  /* The imports run Python, and a __setstate__ from there replaces the
+     fields; build from the ones held at entry */
+  PyObject *func = p->func;
+  PyObject *args = p->args;
+  PyObject *keywords = p->keywords;
+  Py_INCREF(func);
+  Py_INCREF(args);
+  Py_INCREF(keywords);
+
+  functools = PyImport_ImportModule("functools");
+  if (! functools)
+    goto done;
+
+  partial = PyObject_GetAttrString(functools, "partial");
+  if (! partial)
+    goto done;
+
+  head = PyTuple_Pack(1, func);
+  if (! head)
+    goto done;
+
+  call_args = PySequence_Concat(head, args);
+  if (! call_args)
+    goto done;
+
+  stand_in = PyObject_Call(partial, call_args, keywords);
+  if (! stand_in)
+    goto done;
+
+  inspect = PyImport_ImportModule("inspect");
+  if (! inspect)
+    goto done;
+
+  result = PyObject_CallMethod(inspect, "signature", "O", stand_in);
+
+done:
+  Py_XDECREF(inspect);
+  Py_XDECREF(stand_in);
+  Py_XDECREF(call_args);
+  Py_XDECREF(head);
+  Py_XDECREF(partial);
+  Py_XDECREF(functools);
+  Py_DECREF(keywords);
+  Py_DECREF(args);
+  Py_DECREF(func);
+  return result;
+}
+
+
 /* === GC + dealloc === */
 
 
@@ -520,6 +592,7 @@ static PyMemberDef kospartial_members[] = {
 
 static PyGetSetDef kospartial_getset[] = {
   {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, NULL, NULL},
+  {"__signature__", kospartial_get_signature, NULL, NULL, NULL},
   {NULL},
 };
 

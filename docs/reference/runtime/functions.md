@@ -267,7 +267,9 @@ ignores its arguments and returns **`VALUE`**.
 A function that calls **`FUNC`** with the given arguments followed by
 its own. A Koskari function passed to it runs inside the evaluator and
 may await; `functools.partial` over a Koskari function returns an
-unawaited coroutine when Python calls it.
+unawaited coroutine when Python calls it. `inspect.signature` reports
+the parameters a call can still supply, as it does for
+`functools.partial`.
 
 ```koskari
 ((partial + 10) 5)                                 ; 15

@@ -519,6 +519,33 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(8, await tally(3))
 
 
+    async def test_coroutine_fn_over_partial_refuses_call_when_made(self):
+        """
+        coroutine-fn over a partial names the required parameters the
+        partial leaves open, and a call that leaves one of those out
+        raises TypeError when it is made
+        """
+
+        src = """
+        (begin
+          (def app [scope receive send] (+ scope receive send))
+          (coroutine-fn (partial app 1)))
+        """
+        expr, _mod = self.compile_expr(src)
+        app = await expr()
+        self.assertTrue(inspect.iscoroutinefunction(app))
+
+        with self.assertRaises(TypeError):
+            app()
+        with self.assertRaises(TypeError):
+            app(2)
+        with self.assertRaises(TypeError):
+            app(2, 3, 4)
+
+        self.assertEqual(6, await app(2, 3))
+        self.assertEqual(6, await app(2, send=3))
+
+
     async def test_coroutine_fn_names_kept_clear(self):
         """
         A function or parameter named as the wrapper names its own

@@ -26,6 +26,7 @@ through the install slot and merges bound + call-site args.
 
 import functools
 import gc
+import inspect
 import pickle
 import sys
 import unittest
@@ -476,6 +477,48 @@ class TestKosPartialDispatch(unittest.TestCase):
         self.assertTrue(gc.is_tracked(kps[0]))
         del kps
         gc.collect()
+
+
+class TestKosPartialSignature(unittest.TestCase):
+    """
+    inspect.signature of a KosPartial reports the parameters a call can
+    still supply, as it does for a functools.partial
+    """
+
+    def test_positional_bound_is_dropped(self):
+        sig = inspect.signature(KosPartial(_pyadd, 1))
+        self.assertEqual("(b)", str(sig))
+
+
+    def test_keyword_bound_becomes_keyword_only_default(self):
+        sig = inspect.signature(KosPartial(_pyadd, b=2))
+        self.assertEqual("(a, *, b=2)", str(sig))
+
+
+    def test_matches_functools_partial(self):
+        for args, kwds in (((), {}), ((1,), {}), ((), {"b": 2}),
+                           ((1,), {"b": 2}), ((1, 2), {})):
+            with self.subTest(args=args, kwds=kwds):
+                self.assertEqual(
+                    inspect.signature(functools.partial(_pyadd, *args, **kwds)),
+                    inspect.signature(KosPartial(_pyadd, *args, **kwds)))
+
+
+    def test_over_koskari_function(self):
+        fn = _make_concat_fn()
+        self.assertEqual(
+            list(inspect.signature(fn).parameters)[1:],
+            list(inspect.signature(KosPartial(fn, "x")).parameters))
+
+
+    def test_nested_partial(self):
+        sig = inspect.signature(KosPartial(KosPartial(_pyadd, 1), 2))
+        self.assertEqual("()", str(sig))
+
+
+    def test_bound_arguments_that_do_not_fit(self):
+        with self.assertRaises(ValueError):
+            inspect.signature(KosPartial(_pyadd, 1, 2, 3))
 
 
 class TestKosPartialSubclassDispatch(unittest.TestCase):
