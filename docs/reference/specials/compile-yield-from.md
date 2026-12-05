@@ -11,16 +11,25 @@ only forward an entire sequence (for example `(items data)` for
 
 **Behaviour:** Compiles `EXPR` onto the stack, emits `YIELD_FROM` with operand
 `0`, then emits `CONST None`, so the form's value is `None`. At runtime the
-delegate may be a sync iterator or generator, a Python async iterator or async
-generator, or a Koskari generator; a bare coroutine is refused. Each value the
+delegate may be any iterator: a Koskari generator or transform, a Python sync
+or async iterator or generator, or an instance of a class written in Koskari.
+An operand that is not an iterator is called when it is callable, and
+otherwise asked for one through `__aiter__` when it has that and through
+`__iter__` when it does not; a bare coroutine is refused. A delegate that
+answers both the sync and the async protocol is stepped through its async
+methods, and through its sync methods on the demand path. The methods of a
+class written in Koskari follow the rules of
+[Iterators written as classes](../../guide/demand-async-and-defer.md#iterators-written-as-classes):
+the sync ones never suspend, the async ones may. Each value the
 delegate produces is yielded through the current generator until the delegate
-is exhausted, and send, throw and close reach the delegate. Closing the
+is exhausted, and send, throw and close reach the delegate. A sent value that
+is not None goes to the delegate's `send` or `asend`, and a delegate with
+neither raises `TypeError`. Closing the
 delegating generator closes the delegate first, before the delegating
 generator's own `finally` runs: a Koskari generator by a `GeneratorExit`
-raised at its suspension point, a Python object through its `aclose`,
-awaited, when it has one; a sync iterator without one through its
-`close`, when it has that; an async iterator with neither method is only
-released. A delegate cleanup that
+raised at its suspension point, any other delegate through the `close` or
+`aclose` of the protocol it is stepped by, `aclose` being awaited; a
+delegate with no such method is only released. A delegate cleanup that
 awaits completes within the close, and one that raises is raised from the
 `yield-from` in place of the `GeneratorExit`. A delegating generator that is
 dropped is closed when Python finalizes it. Under a running event loop the

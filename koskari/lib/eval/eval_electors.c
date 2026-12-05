@@ -195,6 +195,7 @@ KOS_ELECTOR_DECL(check_compare_generic)
 KOS_ELECTOR_DECL(object_compare_generic)
 KOS_ELECTOR_DECL(fast_attr_inplace_generic)
 KOS_ELECTOR_DECL(send_generic)
+KOS_ELECTOR_DECL(yield_from_generic)
 
 
 /* The elector slot of a site: the site's slot, except FAST_ATTR_INPLACE,
@@ -255,6 +256,8 @@ static KOS_NOINLINE KosThreadFn kos_elector_generic_of(void *insn) {
       return el_fast_attr_inplace_generic;
     case KOS_OP_OBJECT_SEND:
       return el_send_generic;
+    case KOS_OP_YIELD_FROM:
+      return el_yield_from_generic;
     default:
       return el_object_compare_generic;
   }
