@@ -1,0 +1,53 @@
+;; churn_iter_class -- iterators written as classes, one stepped through
+;; its sync methods and one through its async methods, so the call of a
+;; method per element dominates.
+
+(var MASK32 0xffffffff)
+
+
+class Count []:
+    def __init__ [self limit]:
+        set! self.n 0
+        set! self.limit limit
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n self.limit):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+    def send [self value]:
+        (+ self.n value)
+
+
+class AsyncCount []:
+    def __init__ [self limit]:
+        set! self.n 0
+        set! self.limit limit
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        when (>= self.n self.limit):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+
+def churn_iter_class [n]:
+    var acc 0
+    for-each [v (Count n)]:
+        set! acc (& (+ (* acc 31) v) MASK32)
+    for-each [v (AsyncCount n)]:
+        set! acc (& (+ (* acc 31) v) MASK32)
+    var it (Count n)
+    for-each [i (range n)]:
+        set! acc (& (+ (* acc 31) (iter-send it i)) MASK32)
+    acc
+
+
+;; The end.
