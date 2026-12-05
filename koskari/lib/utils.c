@@ -276,11 +276,24 @@ static KosOpResult kos_apply_install_core(
   PyObject *seq_args = NULL;
   KosOpResult r;
 
-  if (kos_apply_build_args_tuple(arglist, &seq_args) < 0)
-    return EVAL_RAISE();
-
   if (kwds == Py_None)
     kwds = NULL;
+
+  /* an argument list whose steps are not plain C is collected by
+     requests on a frame of its own, and the call made from there */
+  if (arglist && arglist != Py_None && ! KosPair_Check(arglist)
+      && ! PyTuple_Check(arglist) && ! PyList_Check(arglist)
+      && kos_collect_wanted(arglist)) {
+    if (kwds && ! PyDict_Check(kwds)) {
+      PyErr_SetString(PyExc_TypeError,
+                      "apply kwargs must be a dict or None");
+      return EVAL_RAISE();
+    }
+    return KosContext_CollectCall(ctx, fn, arglist, kwds, tail_call);
+  }
+
+  if (kos_apply_build_args_tuple(arglist, &seq_args) < 0)
+    return EVAL_RAISE();
 
   if (kwds && ! PyDict_Check(kwds)) {
     PyErr_SetString(PyExc_TypeError, "apply kwargs must be a dict or None");

@@ -244,10 +244,21 @@ out                                ; #[1 2 3]
 Written with `__iter__` and `__next__` instead, the same `(sleep 0)`
 raises `KoskariSyncViolation`, from Koskari and from Python alike.
 
-A class may define both sets. Koskari's `iter`, iteration verbs and
-`for-each` then take the async methods, and take the sync methods when
-the caller is on the demand path. Python's `for` and `next` take the
-sync methods, and `async for` the async ones.
+A class may define both sets. Koskari's `iter`, iteration verbs,
+`for-each` and `yield-from` then take the async methods, and take the
+sync methods when the caller is on the demand path. Python's `for` and
+`next` take the sync methods, and `async for` the async ones.
+
+The forms that take an iterable whole follow the same rule: unpacking
+with `var` or `define-values`, a `*:` argument, a `*:` segment of a
+list literal, `,@` in a quasiquote, and `apply`. Each takes the
+elements of a generator or of such a class one at a time, so a step
+that awaits suspends the caller as it does under `for-each`.
+
+```koskari
+var [a b c] (Ticks)                ; a = 1, b = 2, c = 3
+(max *: (Ticks))                   ; 3
+```
 
 ## Choosing a construct
 

@@ -24,7 +24,7 @@ KOS_OP_HANDLER(UNPACK) {
 
   PyObject *seq = KosContext_PopUnpackSequence(ctx, n, 1);
   if (unlikely(! seq))
-    RESULT_RAISE();
+    KOS_UNPACK_REFUSED(ctx, insn, n);
 
   Py_ssize_t j = n;
   while (j--) {

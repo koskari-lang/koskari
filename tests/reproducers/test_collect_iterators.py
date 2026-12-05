@@ -1,0 +1,298 @@
+# This library is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+"""
+The collecting forms over iterators whose steps are Koskari code
+
+Unpacking, a star call, a list splat, a quasiquote splice and apply
+take the elements of a generator, or of a class written in Koskari, on
+the evaluator that runs the form: a step that awaits suspends the
+caller, and the demand path refuses it.
+
+:author: Christopher O'Brien <obriencj@gmail.com>
+:license: GNU General Public License v3
+"""
+
+import os
+import unittest
+
+import pytest
+
+from koskari.cli.host import run_file_async
+from koskari.lib import KoskariSyncViolation, demand_call
+from koskari.module import new_module
+
+
+pytestmark = pytest.mark.phase_reproducers
+
+_SCRIPT = os.path.join(
+    os.path.dirname(__file__), 'scripts', 'collect_iterators.ki')
+
+
+def pylogged(log, n):
+    """
+    A Python generator that records each step it is asked for
+    """
+
+    for i in range(n):
+        log.append(["py", i])
+        yield i
+
+
+class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
+
+    async def load(self):
+        mod = new_module('tests.reproducers.collect_iterators')
+        await run_file_async(mod, _SCRIPT)
+        return vars(mod)
+
+
+    # === a generator whose body awaits ===
+
+
+    async def test_star_call(self):
+        ns = await self.load()
+        self.assertEqual(await ns['star'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    async def test_star_call_in_tail_position(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['star-tail'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    async def test_star_call_of_two_operands(self):
+        ns = await self.load()
+        res = await ns['star-two'](
+            ns['gen'](ns['nap'], 2), ns['gen'](ns['nap'], 2))
+        self.assertEqual(res, ("head", 0, 1, 0, 1))
+
+
+    async def test_star_call_of_a_method(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['star-method'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    async def test_star_call_of_a_local(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['star-local'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    async def test_star_call_reads_its_callee_first(self):
+        ns = await self.load()
+        self.assertEqual(await ns['star-rebind'](ns['nap']), (1,))
+        self.assertEqual(await ns['star-rebind'](ns['idle']), (1,))
+
+
+    async def test_unpack(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['unpack'](ns['gen'](ns['nap'], 3)), [0, 1, 2])
+
+
+    async def test_unpack_of_two(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['unpack-pair'](ns['gen'](ns['nap'], 2)), [0, 1])
+
+
+    async def test_unpack_with_a_rest(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['unpack-rest'](ns['gen'](ns['nap'], 3)), [0, (1, 2)])
+
+
+    async def test_unpack_with_a_middle(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['unpack-middle'](ns['gen'](ns['nap'], 4)),
+            [0, (1, 2), 3])
+
+
+    async def test_list_splat(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['splat'](ns['gen'](ns['nap'], 3)), [9, 0, 1, 2, 8])
+
+
+    async def test_splice(self):
+        ns = await self.load()
+        res = await ns['splice'](ns['gen'](ns['nap'], 3))
+        self.assertEqual(str(res), "(a 0 1 2 z)")
+
+
+    async def test_splice_of_two_operands(self):
+        ns = await self.load()
+        res = await ns['splice-two'](
+            ns['gen'](ns['nap'], 2), ns['gen'](ns['nap'], 2))
+        self.assertEqual(str(res), "(0 1 mid 0 1)")
+
+
+    async def test_splice_with_a_tail(self):
+        ns = await self.load()
+        res = await ns['splice-tail'](ns['gen'](ns['nap'], 3))
+        self.assertEqual(str(res), "(a 0 1 2 . z)")
+
+
+    async def test_bracket_splice(self):
+        ns = await self.load()
+        res = await ns['splice-bracket'](ns['gen'](ns['nap'], 3))
+        self.assertEqual(str(res), "[a 0 1 2]")
+
+
+    async def test_apply(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-it'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    async def test_apply_in_tail_position(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-tail'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    # === classes written in Koskari ===
+
+
+    async def test_async_class(self):
+        ns = await self.load()
+        for name, want in (
+                ('star', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('splat', [9, 0, 1, 2, 8]),
+                ('apply-it', (0, 1, 2))):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns[name](ns['Async'](ns['nap'])), want)
+
+
+    async def test_sync_class(self):
+        ns = await self.load()
+        for name, want in (
+                ('star', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('splat', [9, 0, 1, 2, 8]),
+                ('apply-it', (0, 1, 2))):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns[name](ns['Sync'](ns['idle'])), want)
+
+
+    async def test_sync_class_refuses_suspension(self):
+        ns = await self.load()
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['star'](ns['Sync'](ns['nap']))
+
+
+    async def test_iterable_class(self):
+        ns = await self.load()
+        for name, want in (
+                ('star', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('splat', [9, 0, 1, 2, 8]),
+                ('apply-it', (0, 1, 2))):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns[name](ns['Source'](ns['nap'])), want)
+
+
+    # === what stays as it was ===
+
+
+    async def test_demand_path_refuses_suspension(self):
+        ns = await self.load()
+        for name in ('star', 'unpack', 'splat', 'splice', 'apply-it'):
+            with self.subTest(form=name):
+                with self.assertRaises(KoskariSyncViolation):
+                    demand_call(ns[name], ns['gen'](ns['nap'], 3))
+
+
+    async def test_demand_path_collects(self):
+        ns = await self.load()
+        self.assertEqual(
+            demand_call(ns['star'], ns['gen'](ns['idle'], 3)), (0, 1, 2))
+        self.assertEqual(
+            demand_call(ns['unpack'], ns['gen'](ns['idle'], 3)), [0, 1, 2])
+
+
+    async def test_unpack_stops_at_the_extra_element(self):
+        ns = await self.load()
+        log = []
+        with self.assertRaisesRegex(
+                ValueError, r"too many values to unpack \(expected 2\)"):
+            await ns['unpack-pair'](ns['logged'](log, 5))
+        self.assertEqual(log, [["ki", 0], ["ki", 1], ["ki", 2]])
+
+
+    async def test_unpack_of_too_few(self):
+        ns = await self.load()
+        with self.assertRaisesRegex(
+                ValueError,
+                r"not enough values to unpack \(expected 3, got 2\)"):
+            await ns['unpack'](ns['gen'](ns['nap'], 2))
+
+
+    async def test_operands_are_read_in_order(self):
+        ns = await self.load()
+        log = []
+        res = await ns['star-two'](pylogged(log, 2), ns['logged'](log, 2))
+        self.assertEqual(res, ("head", 0, 1, 0, 1))
+        self.assertEqual(
+            log, [["py", 0], ["py", 1], ["ki", 0], ["ki", 1]])
+
+        log = []
+        res = await ns['splice-two'](pylogged(log, 2), ns['logged'](log, 2))
+        self.assertEqual(str(res), "(0 1 mid 0 1)")
+        self.assertEqual(
+            log, [["py", 0], ["py", 1], ["ki", 0], ["ki", 1]])
+
+
+    async def test_an_error_while_iterating_is_raised_as_itself(self):
+        ns = await self.load()
+
+        def failing():
+            yield 1
+            raise TypeError("from the iterator")
+
+        with self.assertRaisesRegex(TypeError, "from the iterator"):
+            await ns['star'](failing())
+        with self.assertRaisesRegex(TypeError, "must be an iterable"):
+            await ns['star'](5)
+
+
+    # === a continuation captured during the collection ===
+
+
+    async def test_each_application_keeps_the_leading_elements(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['reapply'](ns['star']),
+            [(1, 2, 3), (1, 2, 30), (1, 2, 40)])
+        self.assertEqual(
+            await ns['reapply'](ns['unpack']),
+            [[1, 2, 3], [1, 2, 30], [1, 2, 40]])
+        self.assertEqual(
+            await ns['reapply'](ns['unpack-rest']),
+            [[1, (2, 3)], [1, (2, 30)], [1, (2, 40)]])
+        self.assertEqual(
+            await ns['reapply'](ns['apply-it']),
+            [(1, 2, 3), (1, 2, 30), (1, 2, 40)])
+        self.assertEqual(
+            [str(res) for res in await ns['reapply'](ns['splice'])],
+            ["(a 1 2 3 z)", "(a 1 2 30 z)", "(a 1 2 40 z)"])
+
+
+# The end.

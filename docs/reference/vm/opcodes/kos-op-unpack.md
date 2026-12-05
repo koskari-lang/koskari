@@ -6,6 +6,7 @@
   first). A tuple or list is read in place; any other iterable is pulled for
   `n` items plus one, so an over-long iterable is refused at its extra item
   and never drained.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: `n >= 0`. For `n == 0`, TOS must be an empty iterable.
 - **Errors**: `ValueError` if the count is not `n`; `TypeError` when TOS is
   not iterable.

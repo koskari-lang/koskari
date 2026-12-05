@@ -31,6 +31,9 @@ KOS_OP_HANDLER(CALL_FAST_STAR) {
   if (! callable)
     RESULT_RAISE();
 
+  KOS_STAR_COLLECT(ctx, insn, KosExtra_IMM(row, 1), kos_star_collected,
+                   callable);
+
   KosOpResult res = kos_op_call_star(
       ctx, callable, NULL, NULL, KosExtra_IMM(row, 1), tail);
   RESULT_RELAY(ctx, res);
