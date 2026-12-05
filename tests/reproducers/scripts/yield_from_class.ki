@@ -1,0 +1,174 @@
+;; Reproducer: yield-from over delegates whose methods are Koskari
+;; callables. The delegating generator steps, sends to, throws into
+;; and closes such a delegate on its own evaluator, so a method reads
+;; the dynamic state of the generator that delegates to it.
+
+
+(import-from asyncio sleep)
+
+(define-parameter level 1)
+
+
+def nap []:
+    ;; a pause that suspends
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+class Sync []:
+    ;; three elements, the pause taken before each
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+        set! self.log #[]
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (* self.n level)
+
+    def send [self value]:
+        (self.pause)
+        #["sent" value level]
+
+    def throw [self exc]:
+        (self.pause)
+        #["thrown" (str exc) level]
+
+    def close [self]:
+        (self.pause)
+        self.log.append level
+        "done"
+
+
+class Async []:
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+        set! self.log #[]
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (* self.n level)
+
+    def asend [self value]:
+        (self.pause)
+        #["sent" value level]
+
+    def athrow [self exc]:
+        (self.pause)
+        #["thrown" (str exc) level]
+
+    def aclose [self]:
+        (self.pause)
+        self.log.append level
+        "done"
+
+
+class Both [Sync]:
+    ;; the sync methods of Sync, and async ones that tag what they
+    ;; answer
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        #["async" self.n]
+
+
+class Acquired []:
+    ;; an iterable whose __iter__ is not a generator
+    def __init__ [self]:
+        set! self.seen None
+
+    def __iter__ [self]:
+        set! self.seen level
+        (Sync idle)
+
+
+class AsyncAcquired []:
+    ;; an iterable with __aiter__ alone
+    def __init__ [self]:
+        set! self.seen None
+
+    def __aiter__ [self]:
+        set! self.seen level
+        (Async nap)
+
+
+class Wrap []:
+    ;; an iterator that steps another from its own __next__
+    def __init__ [self inner]:
+        set! self.inner inner
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        (iter-next self.inner)
+
+
+def relay [src]:
+    (parameterize [[level 10]]
+      (yield-from src))
+
+
+def relay-plain [src]:
+    yield-from src
+
+
+def maker [log]:
+    ;; a callable for yield-from to call for its delegate
+    (lambda []
+      (log.append level)
+      (Sync idle))
+
+
+def nest [depth]:
+    var it (iter #[1 2 3])
+    for-each [i (range depth)]:
+        set! it (relay-plain (Wrap it))
+    it
+
+
+def collect [it]:
+    var out #[]
+    for-each [x it]:
+        out.append x
+    out
+
+
+def send-through [g value]:
+    (iter-next g)
+    (iter-send g value)
+
+
+def throw-through [g exc]:
+    (iter-next g)
+    (iter-throw g exc)
+
+
+def close-through [g]:
+    (iter-next g)
+    (iter-close g)
+
+
+;; The end.

@@ -76,7 +76,7 @@ OP(RETURN, 0, COUNT)
 OP(YIELD, 0, COUNT)
 OP(RETURN_CONST, 0, CONST)
 OP(YIELD_CONST, 0, CONST)
-OP(YIELD_FROM, 0, NOARG)
+OP(YIELD_FROM, 1, NOARG)       // iterable: delegate to it; cache: elector
 
 // iteration (the FOREACH region step; the stack-based step is
 // OBJECT_NEXT in the object interface section)
