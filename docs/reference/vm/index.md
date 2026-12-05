@@ -800,6 +800,7 @@ not documented here until they are added to the enum.
   first). A tuple or list is read in place; any other iterable is pulled for
   `n` items plus one, so an over-long iterable is refused at its extra item
   and never drained.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: `n >= 0`. For `n == 0`, TOS must be an empty iterable.
 - **Errors**: `ValueError` if the count is not `n`; `TypeError` when TOS is
   not iterable.
@@ -835,6 +836,7 @@ bottom to top matches push order).
   `left` or `right` is zero (no prefix or suffix pushes for that side).
 - **Invariants**: Extra row matches schema; `left + right` fits in uint16;
   realized value must be a valid sequence for `PySequence_List` / slicing.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Errors**: `ValueError` if `left + right == 0` or `len(seq) < left + right`.
 - **Compiler form:** Pre-compile extra operand is a 4-tuple
   `(left, right, 0, 0)`; `NOARG` slots are ignored by the assembler. Same
@@ -1045,6 +1047,7 @@ bottom to top matches push order).
   cell's cdr is the tail. Each segment may be: nil (contributes nothing), a pair
   (proper or improper; its elements are appended), a Python tuple (its elements
   are appended), or any iterable. count 0 -> push nil.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: All segments must be iterable; non-iterable values raise
   TypeError. With tail 0 the result is a proper pair list, or nil if all
   segments are empty. With tail 1 the result ends in the tail, or is the tail
@@ -1200,7 +1203,7 @@ bottom to top matches push order).
 - **Style**: NOARG.
 - **Stack**: Pops TOS, the value to delegate to. Pushes nothing. Each value the delegate produces is yielded out of the enclosing generator as that generator's own yield. When the delegate is exhausted, execution continues at the next instruction; the delegate's return value is discarded. `compile/yield-from` emits `CONST None` after the opcode so the form has a value.
 - **Execution model**: One instruction covers the whole delegation. The generator suspends and resumes inside it as many times as the delegate yields; the PC stays past the instruction throughout. A value sent into the suspended generator is sent to the delegate, an exception thrown into it is thrown into the delegate, and closing the generator closes the delegate: the close is awaited where the delegate has one that awaits, and an error from the delegate's cleanup is raised at the instruction in place of the `GeneratorExit`. Awaits inside an async delegate are awaited in place.
-- **Delegate kinds** (decided when TOS is consumed): a Koskari iterator or generator, a Python generator, a Python async iterator or async generator, or any sync iterator. A callable is called once with no arguments and its result is classified the same way. Anything else goes through `iter(obj)`.
+- **Delegate kinds**: any iterator is the delegate as it is: a Koskari iterator or generator, a Python generator, a Python sync or async iterator, or an instance of a class written in Koskari, whose methods run in the evaluator that runs the generator. A callable that is not an iterator is called once with no arguments, and anything else is asked for an iterator through `__aiter__` when it has that and `__iter__` when it does not; the result must be an iterator. A delegate with both protocols is stepped through the async one, and through the sync one on the demand path.
 - **Rejected**: Coroutines, Koskari or Python, directly or returned by the callable: `TypeError: coroutine object is not async iterable`. A non-iterable TOS is a `TypeError`. Yielded values are never re-awaited.
 - **Implementation**: `koskari/lib/opcode/YIELD_FROM.c`. The delegate is the frame's resume state for the whole delegation; the generator's frame carries no chain node for it.
 - **See also**: [compile/yield-from](../specials/compile-yield-from.md)
@@ -3520,6 +3523,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: NOARG.
 - **Stack**: `[..., list, iterable] -> [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Compiler form:** `compile/#list` `*:` splat segment.
 
 ### KOS_OP_BUILD_LIST_EXTEND_CONST
@@ -3532,6 +3536,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: COUNT. Arg = count of sequences to combine.
 - **Stack**: `[..., t_0, ..., t_{m-1}] -> [..., tuple]`. Concatenate the m sequences (each via iteration) into a single tuple. Non-tuple values are converted with PySequence_Tuple when m == 1.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 
 ### KOS_OP_COMBINE_KWDS
 
@@ -3579,6 +3584,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_CALL_STAR
 - **Style**: STAR. Arg = bitflags (1 = has *args, 2 = has **kwargs).
 - **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. Ensure pos is tuple (PySequence_Tuple if needed). Call via kos_callable_call(ctx, out_ev, callable, pos, kwd).
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Stack height per opa; pos converted to tuple when *args present.
 
 **Example:** Call with *args and **kwargs. Pool: 0 = fn, 1 = (1,2), 2 = {"x": 3}.

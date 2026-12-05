@@ -27,7 +27,7 @@ KOS_OP_HANDLER(UNPACK_VAR) {
 
   PyObject *seq = KosContext_PopUnpackSequence(ctx, 2, 1);
   if (unlikely(! seq))
-    RESULT_RAISE();
+    KOS_UNPACK_REFUSED(ctx, insn, 2);
 
   /* own both items before either store: the first store releases the
      name's old value, and its finalizer may change the list */

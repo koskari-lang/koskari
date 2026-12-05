@@ -1379,6 +1379,513 @@ KOS_RESUME_KIND_AS_IS(kos_foreach_acquire_resume_kind, "for-each",
                        kos_resume_clone_shared);
 
 
+/* === The collector: an iterable into a tuple, by requests ===
+
+   The instructions that take an iterable operand whole -- the UNPACK
+   family, the star calls, the splices, COMBINE_ARGS, BUILD_LIST_EXTEND
+   -- and apply hand an operand whose steps are not plain C
+   (kos_collect_wanted) to the collector. It acquires the iterator as
+   iter does and asks for one element after another, each a request on
+   the frame that wants the sequence, so a step that is Koskari code
+   runs in the running evaluator. At the end the elements are a tuple
+   and the record's finish takes it. With no finish the tuple replaces
+   the operand in its stack slot and the instruction is threaded into
+   again, where it finds a tuple and takes its fast path. */
+
+
+struct KosCollect {
+  /* the elements so far (owned) */
+  PyObject *list;
+  /* the operand (owned), then the iterator acquired from it */
+  PyObject *iter;
+  /* an object the finish wants kept (owned), or NULL */
+  PyObject *held;
+  /* the instruction the operand belongs to, or NULL */
+  KosOp *insn;
+  /* what takes the tuple, or NULL for the slot and the instruction */
+  KosThreadFn finish;
+  /* the operand's stack slot, counted from the top, 1 the top */
+  Py_ssize_t depth;
+  /* an exact unpack's target count, or -1: one element past it is
+     refused where it arrives */
+  Py_ssize_t need;
+  /* whether a request is in flight */
+  int stepping;
+};
+
+
+int kos_collect_wanted(PyObject *obj) {
+
+  PyTypeObject *tp = Py_TYPE(obj);
+
+  if (KosIter_Check(obj))
+    return 1;
+  if (tp->tp_as_async
+      && (tp->tp_as_async->am_anext || tp->tp_as_async->am_aiter))
+    return 1;
+  return tp->tp_iternext == kos_instance_iternext
+      || tp->tp_iter == kos_instance_iter;
+}
+
+
+KosCollect *KosCollect_New(
+    PyObject *source,
+    KosOp *insn,
+    Py_ssize_t depth,
+    Py_ssize_t need,
+    KosThreadFn finish,
+    PyObject *held) {
+
+  KosCollect *rec = PyMem_Malloc(sizeof(KosCollect));
+
+  if (! rec) {
+    PyErr_NoMemory();
+    return NULL;
+  }
+  rec->list = PyList_New(0);
+  if (! rec->list) {
+    PyMem_Free(rec);
+    return NULL;
+  }
+  rec->iter = Py_NewRef(source);
+  rec->held = Py_XNewRef(held);
+  rec->insn = insn;
+  rec->finish = finish;
+  rec->depth = depth;
+  rec->need = need;
+  rec->stepping = 0;
+  return rec;
+}
+
+
+void KosCollect_Free(KosCollect *rec) {
+
+  if (! rec)
+    return;
+  Py_XDECREF(rec->list);
+  Py_XDECREF(rec->iter);
+  Py_XDECREF(rec->held);
+  PyMem_Free(rec);
+}
+
+
+KosOp *KosCollect_Insn(KosCollect *rec) {
+  return rec->insn;
+}
+
+
+PyObject *KosCollect_TakeHeld(KosCollect *rec) {
+
+  PyObject *held = rec->held;
+
+  rec->held = NULL;
+  return held;
+}
+
+
+int KosCollect_Store(KosContext *ctx, KosCollect *rec, PyObject *seq) {
+
+  PyObject *const *slot = KosContext_StackTailPtr(ctx, (size_t) rec->depth);
+
+  if (unlikely(! slot)) {
+    Py_DECREF(seq);
+    return -1;
+  }
+  Py_SETREF(*(PyObject **) slot, seq);
+  return 0;
+}
+
+
+/* The kinds' clear: a collection torn down with no delivery coming. A
+   provider with a step in flight is finished as not exhausted. */
+static void collect_state_clear(void *state) {
+
+  KosCollect *rec = (KosCollect *) state;
+  KosIterSlots *islots;
+
+  if (! rec)
+    return;
+  if (rec->stepping && KosIter_CheckSlots(rec->iter, &islots))
+    kos_iter_finish(rec->iter, islots, 0);
+  KosCollect_Free(rec);
+}
+
+
+/* The kinds' clone: the elements so far are copied, so each
+   application of a continuation captured during the collection goes
+   on from the elements collected before the capture. The iterator is
+   shared. NULL when the copy cannot be made, which the kinds raise
+   as. */
+static void *collect_state_clone(void *state) {
+
+  KosCollect *rec = (KosCollect *) state;
+  KosCollect *copy;
+
+  if (! rec)
+    return NULL;
+  copy = PyMem_Malloc(sizeof(KosCollect));
+  if (! copy)
+    return NULL;
+  *copy = *rec;
+  copy->list = PyList_GetSlice(rec->list, 0, PyList_GET_SIZE(rec->list));
+  if (! copy->list) {
+    PyErr_Clear();
+    PyMem_Free(copy);
+    return NULL;
+  }
+  Py_INCREF(copy->iter);
+  Py_XINCREF(copy->held);
+  return copy;
+}
+
+
+static int collect_state_traverse(void *state, visitproc visit, void *arg) {
+
+  KosCollect *rec = (KosCollect *) state;
+
+  if (! rec)
+    return 0;
+  Py_VISIT(rec->list);
+  Py_VISIT(rec->iter);
+  Py_VISIT(rec->held);
+  return 0;
+}
+
+
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_start_resume(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_acquired_resume(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
+    KosContext *ctx, void *state, PyObject *value);
+
+/* The first delivery to a frame installed to collect: nothing. */
+KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_start_kind, "collect",
+                             collect_start_resume, collect_state_clear,
+                             collect_state_clone, collect_state_traverse);
+
+/* The wait on the operand's iterator, from __iter__ or __aiter__. */
+KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_acquired_kind, "collect",
+                             collect_acquired_resume, collect_state_clear,
+                             collect_state_clone, collect_state_traverse);
+
+/* The wait on an element or the end. */
+KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_element_kind, "collect",
+                             collect_element_resume, collect_state_clear,
+                             collect_state_clone, collect_state_traverse);
+
+
+/* Ask rec's iterator for its next element, the answer reaching the
+   element kind. A thread function's tail. */
+#define KOS_COLLECT_STEP(ctx, rec)                                      \
+  do {                                                                  \
+    KosIterRequest kos_cs_req_;                                         \
+    KosOpResult kos_cs_r_;                                              \
+                                                                        \
+    kos_iter_request_set_next(&kos_cs_req_, (rec)->iter);               \
+    (rec)->stepping = 1;                                                \
+    kos_cs_r_ = KosContext_NextResumeRequest(                           \
+        (ctx), &kos_cs_req_, &kos_collect_element_kind, (rec));         \
+    /* a request that failed before it deferred set no resume */        \
+    if (kos_cs_r_.kind == KOS_RES_RAISE)                                \
+      KosCollect_Free(rec);                                             \
+    if (kos_cs_r_.kind == KOS_RES_REPROLOGUE)                           \
+      RESULT_REPROLOGUE(ctx);                                           \
+    RESULT_ENTRY((ctx), kos_cs_r_, &kos_collect_element_kind, (rec));   \
+  } while (0)
+
+
+/* A delivery with no record: a clone that could not be made. */
+static KOS_NOINLINE void collect_no_state(PyObject *value) {
+  Py_XDECREF(value);
+  if (! PyErr_Occurred())
+    PyErr_NoMemory();
+}
+
+
+/**
+   Begin: the operand is an iterator as it is, or is asked for one as
+   iter asks (KosContext_IterResume), a method that is a Koskari
+   callable called in the running evaluator.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_start_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosCollect *rec = (KosCollect *) state;
+  KosIterRequest req;
+  KosOpResult r;
+
+  if (unlikely(! rec)) {
+    collect_no_state(value);
+    RESULT_RAISE();
+  }
+  if (unlikely(value || PyErr_Occurred())) {
+    /* a failure delivered before the collection began */
+    Py_XDECREF(value);
+    KosCollect_Free(rec);
+    if (! PyErr_Occurred())
+      PyErr_SetString(PyExc_SystemError, "collect start with a delivery");
+    RESULT_RAISE();
+  }
+
+  kos_iter_request_set_next(&req, rec->iter);
+  if (req.kind != KOS_IREQ_KIND_NONE)
+    KOS_COLLECT_STEP(ctx, rec);
+
+  r = KosContext_IterResume(ctx, rec->iter, &kos_collect_acquired_kind, rec);
+  if (r.kind == KOS_RES_RAISE)
+    KosCollect_Free(rec);
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, &kos_collect_acquired_kind, rec);
+}
+
+
+/* The operand's iterator, delivered: it takes the operand's place in
+   the record and is stepped. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_acquired_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosCollect *rec = (KosCollect *) state;
+
+  if (unlikely(! rec)) {
+    collect_no_state(value);
+    RESULT_RAISE();
+  }
+  if (unlikely(! value)) {
+    KosCollect_Free(rec);
+    if (! PyErr_Occurred())
+      PyErr_SetString(PyExc_SystemError, "collect acquire with no delivery");
+    RESULT_RAISE();
+  }
+  if (unlikely(iter_acquired_check(value) < 0)) {
+    Py_DECREF(value);
+    KosCollect_Free(rec);
+    RESULT_RAISE();
+  }
+
+  Py_SETREF(rec->iter, value);
+  KOS_COLLECT_STEP(ctx, rec);
+}
+
+
+/**
+   An element, the end, or a failure. An element is appended and the
+   next one asked for. The end hands the elements, as a tuple, to the
+   record's finish; with none the tuple replaces the operand in its
+   stack slot and the instruction is threaded into again. A failure
+   propagates with the record released.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosCollect *rec = (KosCollect *) state;
+  KosIterSlots *islots;
+  PyObject *seq;
+  int ended = 0;
+
+  if (unlikely(! rec)) {
+    collect_no_state(value);
+    RESULT_RAISE();
+  }
+
+  if (! value) {
+    if (unlikely(! PyErr_Occurred())) {
+      rec->stepping = 0;
+      KosCollect_Free(rec);
+      PyErr_SetString(PyExc_SystemError, "collect with no delivery");
+      RESULT_RAISE();
+    }
+    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
+        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
+  }
+
+  /* the step is over */
+  rec->stepping = 0;
+  if (KosIter_CheckSlots(rec->iter, &islots))
+    kos_iter_finish(rec->iter, islots, ended);
+
+  if (value) {
+    int rc = PyList_Append(rec->list, value);
+
+    Py_DECREF(value);
+    if (unlikely(rc < 0)) {
+      KosCollect_Free(rec);
+      RESULT_RAISE();
+    }
+    if (unlikely(rec->need >= 0
+                 && PyList_GET_SIZE(rec->list) > rec->need)) {
+      PyErr_Format(PyExc_ValueError,
+                   "too many values to unpack (expected %zd)", rec->need);
+      KosCollect_Free(rec);
+      RESULT_RAISE();
+    }
+    KOS_COLLECT_STEP(ctx, rec);
+  }
+
+  if (! ended) {
+    KosCollect_Free(rec);
+    RESULT_RAISE();
+  }
+  PyErr_Clear();
+
+  seq = PyList_AsTuple(rec->list);
+  if (unlikely(! seq)) {
+    KosCollect_Free(rec);
+    RESULT_RAISE();
+  }
+  if (rec->finish)
+    TAILCALL(rec->finish, ctx, rec, seq);
+
+  {
+    KosOp *insn = rec->insn;
+    int rc = KosCollect_Store(ctx, rec, seq);
+
+    KosCollect_Free(rec);
+    if (unlikely(rc < 0))
+      RESULT_RAISE();
+    KOS_THREAD_AT(ctx, insn);
+  }
+}
+
+
+/* The finish of KosContext_CollectCall: the held pair's callable is
+   called with the tuple, in the collecting frame's place. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_call_finish(
+    KosContext *ctx,
+    void *state,
+    PyObject *seq) {
+
+  KosCollect *rec = (KosCollect *) state;
+  PyObject *held = KosCollect_TakeHeld(rec);
+  PyObject *kwds = PyTuple_GET_ITEM(held, 1);
+  KosOpResult r;
+
+  KosCollect_Free(rec);
+  r = kos_call_push_args(ctx, PyTuple_GET_ITEM(held, 0), seq,
+                         kwds == Py_None ? NULL : kwds, 1);
+  Py_DECREF(seq);
+  Py_DECREF(held);
+  RESULT_RELAY(ctx, r);
+}
+
+
+KosOpResult KosContext_CollectCall(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *source,
+    PyObject *kwds,
+    int tail_call) {
+
+  PyObject *held = PyTuple_Pack(2, callable, kwds ? kwds : Py_None);
+  KosCollect *rec;
+
+  if (! held)
+    return EVAL_RAISE();
+  rec = KosCollect_New(source, NULL, 0, -1, collect_call_finish, held);
+  Py_DECREF(held);
+  if (! rec)
+    return EVAL_RAISE();
+
+  if (! KosContext_InstallNativeFrame(ctx, &kos_collect_start_kind, rec, 0,
+                                      NULL, tail_call)) {
+    KosCollect_Free(rec);
+    return EVAL_RAISE();
+  }
+  return EVAL_RESUME(NULL);
+}
+
+
+/* A record for the operand depth slots from the top of the stack,
+   the rest as KosCollect_New takes it. held is consumed. */
+static KosCollect *collect_operand_new(
+    KosContext *ctx,
+    KosOp *insn,
+    Py_ssize_t depth,
+    Py_ssize_t need,
+    KosThreadFn finish,
+    PyObject *held) {
+
+  PyObject *const *slot = KosContext_StackTailPtr(ctx, (size_t) depth);
+  KosCollect *rec = NULL;
+
+  if (slot)
+    rec = KosCollect_New(*slot, insn, depth, need, finish, held);
+  Py_XDECREF(held);
+  return rec;
+}
+
+
+/* Collect the operand depth slots from the top of the stack for the
+   instruction insn, need as KosCollect_New takes it, then run finish
+   with held (consumed), or the instruction again when finish is NULL.
+   The tail of a handler, which has made its KOS_SYNC_PC. */
+#define KOS_COLLECT_OPERAND(ctx, insn, depth, need, finish, held)       \
+  do {                                                                  \
+    KosCollect *kos_co_rec_ = collect_operand_new(                      \
+        (ctx), (KosOp *) (insn), (depth), (need), (finish), (held));    \
+                                                                        \
+    if (unlikely(! kos_co_rec_))                                        \
+      RESULT_RAISE();                                                   \
+    TAILCALL(collect_start_resume, (ctx), kos_co_rec_, NULL);           \
+  } while (0)
+
+
+/**
+   Settle the operands an instruction read before one it hands to the
+   collector. The instruction holds count operands on the stack and
+   has read the first before of them into built, a list. The first
+   slot takes the tuple of built and the others before the collected
+   one an empty tuple, so the instruction, run again, reads what it
+   read the first time whatever the collection does to the objects
+   that were there. Returns 0, or -1 with the error set.
+*/
+static int kos_collect_settle_before(
+    KosContext *ctx,
+    size_t count,
+    size_t before,
+    PyObject *built) {
+
+  PyObject **slots = (PyObject **) KosContext_StackTailPtr(ctx, count);
+  PyObject *seq;
+
+  if (unlikely(! slots))
+    return -1;
+  if (! before)
+    return 0;
+
+  seq = PyList_AsTuple(built);
+  if (unlikely(! seq))
+    return -1;
+  Py_SETREF(slots[0], seq);
+
+  for (size_t i = 1; i < before; i++) {
+    seq = PyTuple_New(0);
+    if (unlikely(! seq))
+      return -1;
+    Py_SETREF(slots[i], seq);
+  }
+  return 0;
+}
+
+
+/* KosContext_PopUnpackSequence answered NULL: raise its error, or,
+   with none set, collect the subject it left on the stack. need is
+   the target count of an exact unpack, or -1. A handler's tail. */
+#define KOS_UNPACK_REFUSED(ctx, insn, need)                             \
+  do {                                                                  \
+    if (PyErr_Occurred())                                               \
+      RESULT_RAISE();                                                   \
+    KOS_COLLECT_OPERAND((ctx), (insn), 1, (need), NULL, NULL);          \
+  } while (0)
+
+
 /* === The awaited step: anext, asend, athrow, aclose on the await frame ===
 
    An awaited stepper's await kind (iterate.c) makes a next or throw

@@ -17,7 +17,8 @@
 /**
   Extend a PyList with the contents of a single segment item.
   Handles pair (via KosPair_Unpack), tuple (fast path), nil (skip),
-  and generic iterable. Returns 0 on success, -1 on error.
+  and generic iterable. Returns 0 on success, -1 on error, and 1 with
+  nothing done for an iterable the collector takes (kos_collect_wanted).
 */
 static int pair_splice_extend(PyObject *coll, PyObject *item) {
   if (KosNilP(item)) {
@@ -49,6 +50,9 @@ static int pair_splice_extend(PyObject *coll, PyObject *item) {
   }
 
   /* generic iterable */
+  if (kos_collect_wanted(item))
+    return 1;
+
   PyObject *it = PyObject_GetIter(item);
   if (! it)
     return -1;
@@ -69,12 +73,19 @@ static int pair_splice_extend(PyObject *coll, PyObject *item) {
   drop them. On success *tail is a new reference to the popped tail, or
   to nil when field 1 is 0. Returns NULL with an exception set and
   nothing held on error.
+
+  A segment the collector takes ends the pass with NULL and no
+  exception: *collect is its stack slot, counted from the top, the
+  segments before it are settled into the tuple of what they gave
+  (kos_collect_settle_before), and nothing is popped. The handler
+  collects that segment into a tuple in its slot and runs again.
 */
 static PyObject *pair_splice_collect(
     KosContext *ctx,
     const KosExtra *row,
     const char *opname,
-    PyObject **tail) {
+    PyObject **tail,
+    Py_ssize_t *collect) {
 
   size_t count = (size_t) KosExtra_IMM(row, 0);
   size_t has_tail = (size_t) KosExtra_IMM(row, 1);
@@ -86,20 +97,11 @@ static PyObject *pair_splice_collect(
     return NULL;
   }
 
-  PyObject *end;
-  if (has_tail) {
-    /* the tail is the top stacked value; the segments sit below it */
-    end = KosContext_StackPopRef(ctx);
-    if (unlikely(! end))
-      return NULL;
-    count--;
-
-  } else {
-    Py_INCREF(KosNil);
-    end = KosNil;
-  }
-
+  PyObject *end = KosNil;
   PyObject *coll = PyList_New(0);
+
+  *collect = 0;
+  Py_INCREF(end);
   if (unlikely(! coll))
     goto failure;
 
@@ -108,9 +110,22 @@ static PyObject *pair_splice_collect(
     if (unlikely(! ptr))
       goto failure;
 
-    for (size_t i = 0; i < count; i++) {
-      if (unlikely(pair_splice_extend(coll, ptr[i]) < 0))
+    /* the tail is the top stacked value; the segments sit below it */
+    for (size_t i = 0; i < count - has_tail; i++) {
+      int rc = pair_splice_extend(coll, ptr[i]);
+
+      if (unlikely(rc < 0))
         goto failure;
+      if (unlikely(rc)) {
+        if (kos_collect_settle_before(ctx, count, i, coll) == 0)
+          *collect = (Py_ssize_t) (count - i);
+        goto failure;
+      }
+    }
+
+    if (has_tail) {
+      Py_INCREF(ptr[count - 1]);
+      Py_SETREF(end, ptr[count - 1]);
     }
 
     /* coll holds its own references to every flattened element */
@@ -149,10 +164,14 @@ KOS_OP_HANDLER(PAIR_SPLICE) {
   KOS_SYNC_PC(ctx, insn);
 
   PyObject *tail;
+  Py_ssize_t collect = 0;
   PyObject *coll = pair_splice_collect(
-      ctx, KosOp_ROW(insn), "PAIR_SPLICE", &tail);
-  if (unlikely(! coll))
+      ctx, KosOp_ROW(insn), "PAIR_SPLICE", &tail, &collect);
+  if (unlikely(! coll)) {
+    if (collect)
+      KOS_COLLECT_OPERAND(ctx, insn, collect, -1, NULL, NULL);
     RESULT_RAISE();
+  }
 
   if (PyList_GET_SIZE(coll) == 0) {
     /* every segment was empty or nil: the result is the tail */

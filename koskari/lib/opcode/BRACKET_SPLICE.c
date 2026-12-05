@@ -45,9 +45,14 @@ KOS_OP_HANDLER(BRACKET_SPLICE) {
 
   const KosExtra *row = KosOp_ROW(insn);
   PyObject *tail;
-  PyObject *coll = pair_splice_collect(ctx, row, "BRACKET_SPLICE", &tail);
-  if (unlikely(! coll))
+  Py_ssize_t collect = 0;
+  PyObject *coll = pair_splice_collect(
+      ctx, row, "BRACKET_SPLICE", &tail, &collect);
+  if (unlikely(! coll)) {
+    if (collect)
+      KOS_COLLECT_OPERAND(ctx, insn, collect, -1, NULL, NULL);
     RESULT_RAISE();
+  }
 
   Py_ssize_t n = PyList_GET_SIZE(coll);
 

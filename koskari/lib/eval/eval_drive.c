@@ -162,6 +162,10 @@ PyObject *KosContext_PopUnpackSequence(
      reference instead of asking libpython to hand it back */
   if (PyTuple_CheckExact(raw) || PyList_CheckExact(raw)) {
     seq = raw;
+  } else if (kos_collect_wanted(raw)) {
+    /* back where it was: the handler collects it by requests */
+    (void) KosContext_StackPUSH(ctx, raw);
+    return NULL;
   } else if (exact) {
     seq = unpack_exact_pull(raw, need);
     Py_DECREF(raw);

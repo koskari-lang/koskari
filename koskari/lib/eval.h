@@ -795,6 +795,70 @@ KosOpResult KosContext_IterResume(
     void *state);
 
 
+/* The record of a collection in flight: an iterable being taken into
+   a tuple by requests (eval/eval_iter.c). */
+typedef struct KosCollect KosCollect;
+
+
+/**
+   Whether taking obj's elements means running a step that is not
+   plain C: a provider, an async iterator or iterable, or a class
+   whose __next__ or __iter__ is a Koskari callable. Such an operand
+   is collected by requests; any other iterable is left to the C
+   sequence calls. obj is borrowed.
+*/
+int kos_collect_wanted(PyObject *obj);
+
+
+/**
+   A record for collecting source, which may be an iterator or an
+   iterable. insn and depth name the instruction and the operand's
+   stack slot, counted from the top with 1 the top, for a collection
+   whose tuple replaces the operand; need is an exact unpack's target
+   count, or -1. finish, when given, takes the record as its state and
+   the tuple (owned) as its value, releases the record
+   (KosCollect_Free) and ends as a resume does; held is kept for it.
+   source and held are borrowed. Returns NULL with the error set.
+*/
+KosCollect *KosCollect_New(
+    PyObject *source,
+    KosOp *insn,
+    Py_ssize_t depth,
+    Py_ssize_t need,
+    KosThreadFn finish,
+    PyObject *held);
+
+
+/* Release a record no resume owns. */
+void KosCollect_Free(KosCollect *rec);
+
+/* The record's instruction. */
+KosOp *KosCollect_Insn(KosCollect *rec);
+
+/* The record's held object, taken from it: a new reference, or NULL. */
+PyObject *KosCollect_TakeHeld(KosCollect *rec);
+
+/* Put seq (consumed) in the record's stack slot, in the operand's
+   place. Returns 0, or -1 with the error set. */
+int KosCollect_Store(KosContext *ctx, KosCollect *rec, PyObject *seq);
+
+
+/**
+   Call callable with the elements of source as its positionals and
+   kwds (a dict, or NULL) as its keywords, for a native callable's
+   install: a code-less frame is installed to collect source, in the
+   caller's place when tail_call is set, and the call is made in that
+   frame's place once the elements are in. Returns RESUME for the
+   install to hand on, or RAISE. Everything is borrowed.
+*/
+KosOpResult KosContext_CollectCall(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *source,
+    PyObject *kwds,
+    int tail_call);
+
+
 /**
    The resume kinds of a provider step taken for an awaited anext,
    asend, athrow or aclose on the await frame (the stepper's await
@@ -1496,7 +1560,10 @@ void KosContext_PythonResumeSet(KosContext *ctx, PyObject *val);
    Pop TOS and materialize it as a fast sequence for the UNPACK family.
    need is the required length; exact demands len == need, otherwise
    len >= need. Returns a new reference, or NULL with TypeError (subject
-   not iterable) or ValueError (wrong length) set.
+   not iterable) or ValueError (wrong length) set. NULL with no error
+   set means the subject is one the collector takes
+   (kos_collect_wanted): it is left on the stack for the handler to
+   collect.
 */
 PyObject *KosContext_PopUnpackSequence(
     KosContext *ctx,

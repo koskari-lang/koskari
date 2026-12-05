@@ -1589,15 +1589,19 @@ static KosOpResult kos_op_call_star(
       goto done;
 
   } else if (! PyTuple_CheckExact(pos)) {
-    PyObject *fixed = PySequence_Tuple(pos);
-    if (! fixed) {
-      if (PyErr_ExceptionMatches(PyExc_TypeError)) {
-        PyErr_Format(PyExc_TypeError,
-                     "argument after *: must be an iterable, not %.100s",
-                     Py_TYPE(pos)->tp_name);
-      }
+    PyObject *fixed;
+
+    /* refused here by its type, so that an error raised while
+       iterating reaches the caller as itself */
+    if (! Py_TYPE(pos)->tp_iter && ! PySequence_Check(pos)) {
+      PyErr_Format(PyExc_TypeError,
+                   "argument after *: must be an iterable, not %.100s",
+                   Py_TYPE(pos)->tp_name);
       goto done;
     }
+    fixed = PySequence_Tuple(pos);
+    if (! fixed)
+      goto done;
     Py_SETREF(pos, fixed);
   }
 
@@ -1665,6 +1669,90 @@ static KosOpResult kos_op_call_star(
   Py_XDECREF(callable);
   Py_XDECREF(args);
   return res;
+}
+
+
+/* The stack slot, counted from the top, of a star call's positional
+   operand when it is one the collector takes; 0 when there is none or
+   kos_op_call_star takes it as it is. opa is the call's bitflags. */
+static inline Py_ssize_t kos_star_collects(KosContext *ctx, unsigned opa) {
+
+  Py_ssize_t depth = (opa & 2) ? 2 : 1;
+  PyObject *const *slot;
+
+  if (! (opa & 1))
+    return 0;
+  slot = KosContext_StackTailPtr(ctx, (size_t) depth);
+  if (! slot || PyTuple_CheckExact(*slot) || ! kos_collect_wanted(*slot))
+    return 0;
+  return depth;
+}
+
+
+/* A star call's head, after its KOS_SYNC_PC and once any subject it
+   sources itself is read: when the positional operand is one the
+   collector takes, collect it and end the handler. finish and held
+   are KOS_COLLECT_OPERAND's: NULL for a call whose subject is on the
+   stack, which runs again over the tuple. */
+#define KOS_STAR_COLLECT(ctx, insn, opa, finish, held)                  \
+  do {                                                                  \
+    Py_ssize_t kos_sc_depth_ = kos_star_collects((ctx), (opa));         \
+                                                                        \
+    if (unlikely(kos_sc_depth_))                                        \
+      KOS_COLLECT_OPERAND((ctx), (insn), kos_sc_depth_, -1, (finish),   \
+                          (held));                                      \
+  } while (0)
+
+
+/* The collected tuple of a star call whose subject came from a
+   variable: the tuple takes the operand's slot and the call is made
+   with the subject read before the collection, held by the record.
+   attr and flags are the row fields of the attribute name, or -1 for a
+   plain call, and of the bitflags. A finish's tail. */
+#define KOS_STAR_COLLECTED(ctx, state, seq, attr, flags)                \
+  do {                                                                  \
+    KosCollect *kos_sd_rec_ = (KosCollect *) (state);                   \
+    KosOp *kos_sd_insn_ = KosCollect_Insn(kos_sd_rec_);                 \
+    const KosExtra *kos_sd_row_ = KosOp_ROW(kos_sd_insn_);              \
+    PyObject *kos_sd_subject_ = KosCollect_TakeHeld(kos_sd_rec_);       \
+    int kos_sd_rc_ = KosCollect_Store((ctx), kos_sd_rec_, (seq));       \
+    KosOpResult kos_sd_res_;                                            \
+                                                                        \
+    KosCollect_Free(kos_sd_rec_);                                       \
+    if (unlikely(kos_sd_rc_ < 0)) {                                     \
+      Py_DECREF(kos_sd_subject_);                                       \
+      RESULT_RAISE();                                                   \
+    }                                                                   \
+    kos_sd_res_ = kos_op_call_star(                                     \
+        (ctx), kos_sd_subject_,                                         \
+        (attr) < 0 ? NULL : KosExtra_OBJ(kos_sd_row_, (attr)),          \
+        (attr) < 0 ? NULL : KosOp_SLOT(kos_sd_insn_),                   \
+        KosExtra_IMM(kos_sd_row_, (flags)),                             \
+        KOS_OP_IS_TAIL_CALL(KosOp_OP(kos_sd_insn_)));                   \
+    RESULT_RELAY((ctx), kos_sd_res_);                                   \
+  } while (0)
+
+
+/* The finish of a star call of a variable: CALL_FAST_STAR and
+   CALL_VAR_STAR, whose bitflags are row field 1. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_star_collected(
+    KosContext *ctx,
+    void *state,
+    PyObject *seq) {
+
+  KOS_STAR_COLLECTED(ctx, state, seq, -1, 1);
+}
+
+
+/* The finish of a star call of a variable's attribute:
+   CALL_FAST_ATTR_STAR and CALL_VAR_ATTR_STAR, whose attribute name is
+   row field 1 and bitflags row field 2. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_star_attr_collected(
+    KosContext *ctx,
+    void *state,
+    PyObject *seq) {
+
+  KOS_STAR_COLLECTED(ctx, state, seq, 1, 2);
 }
 
 

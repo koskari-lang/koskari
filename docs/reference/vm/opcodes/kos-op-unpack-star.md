@@ -17,6 +17,7 @@
   `left` or `right` is zero (no prefix or suffix pushes for that side).
 - **Invariants**: Extra row matches schema; `left + right` fits in uint16;
   realized value must be a valid sequence for `PySequence_List` / slicing.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Errors**: `ValueError` if `left + right == 0` or `len(seq) < left + right`.
 - **Compiler form:** Pre-compile extra operand is a 4-tuple
   `(left, right, 0, 0)`; `NOARG` slots are ignored by the assembler. Same

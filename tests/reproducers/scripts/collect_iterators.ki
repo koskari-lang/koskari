@@ -1,0 +1,185 @@
+;; Reproducer: the forms that collect an iterable into a sequence --
+;; unpacking, a star call, a list splat, a quasiquote splice and apply
+;; -- over iterators whose steps are Koskari code. Each takes its
+;; elements on the evaluator that runs the form, so a step that awaits
+;; suspends the caller.
+
+
+(import-from asyncio sleep)
+
+
+def nap []:
+    ;; a pause that suspends
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+def gen [pause n]:
+    for-each [i (range n)]:
+        (pause)
+        yield i
+
+
+def logged [log n]:
+    ;; a generator that records each step it is asked for
+    for-each [i (range n)]:
+        log.append #["ki" i]
+        yield i
+
+
+class Async []:
+    ;; three elements through the async protocol
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+
+class Sync []:
+    ;; three elements through the sync protocol
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+
+class Source []:
+    ;; an iterable whose __iter__ makes a generator
+    def __init__ [self pause]:
+        set! self.pause pause
+
+    def __iter__ [self]:
+        (gen self.pause 3)
+
+
+def take [*: xs]:
+    xs
+
+
+def other [*: xs]:
+    "other"
+
+
+class Box []:
+    def take [self *: xs]:
+        xs
+
+
+def star [src]:
+    var out (take *: src)
+    out
+
+
+def star-tail [src]:
+    (take *: src)
+
+
+def star-two [a b]:
+    (take "head" *: a *: b)
+
+
+def star-method [src]:
+    var box (Box)
+    var out (box.take *: src)
+    out
+
+
+def star-local [src]:
+    var f take
+    var out (f *: src)
+    out
+
+
+def star-rebind [pause]:
+    ;; the callee is read before the operand is collected
+    var f take
+    def steps []:
+        (pause)
+        set! f other
+        yield 1
+    (f *: (steps))
+
+
+def unpack [src]:
+    var [a b c] src
+    #[a b c]
+
+
+def unpack-pair [src]:
+    var [a b] src
+    #[a b]
+
+
+def unpack-rest [src]:
+    var [a *: rest] src
+    #[a rest]
+
+
+def unpack-middle [src]:
+    var [a *: rest z] src
+    #[a rest z]
+
+
+def splat [src]:
+    #[9 *: src 8]
+
+
+def splice [src]:
+    `(a ,@src z)
+
+
+def splice-two [a b]:
+    `(,@a mid ,@b)
+
+
+def splice-tail [src]:
+    `(a ,@src . z)
+
+
+def splice-bracket [src]:
+    `[a ,@src]
+
+
+def apply-it [src]:
+    var out (apply take src)
+    out
+
+
+def apply-tail [src]:
+    (apply take src)
+
+
+def reapply [form]:
+    ;; collect through form with a continuation captured at the third
+    ;; element, then apply that continuation twice more
+    var ks #[]
+    def step [x]:
+        (if (== x 3) (shift k (begin (ks.append k) (k x))) x)
+    var first (reset (form (map step #[1 2 3])))
+    var k (ks.__getitem__ 0)
+    #[first (k 30) (k 40)]
+
+
+;; The end.

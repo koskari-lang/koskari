@@ -38,6 +38,14 @@ dynamic extents open around it.
   `throw` and `close` never suspend, while `__anext__`, `asend`,
   `athrow` and `aclose` may. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- Unpacking, a `*:` argument, a `*:` segment of a list literal, `,@`
+  and `apply` take the elements of a generator, or of a class written
+  in Koskari, one at a time where they are written. A step that awaits
+  suspends the caller, where it raised `KoskariSyncViolation` before,
+  and an async iterator is accepted. An error raised while a `*:`
+  argument is iterated is raised as itself; "argument after *: must be
+  an iterable" is kept for an operand that is not iterable. See
+  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close.
   `yield-from` takes an operand that has `__aiter__` alone, and a value
