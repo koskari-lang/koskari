@@ -27,6 +27,7 @@ forwarding function that enters the extent per invocation.
 """
 
 
+import functools
 import inspect
 import unittest
 
@@ -328,18 +329,18 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["loud", "quiet"], await expr())
 
 
-    async def test_call_with_wrapper_keeps_coroutine_function(self):
+    async def test_coroutine_fn_over_call_with(self):
         """
-        call-with over a coroutine function delivers a coroutine function
-        whose Python call returns an awaitable, while a plain subject
-        keeps a plain wrapper
+        coroutine-fn over a call-with wrapper delivers a coroutine
+        function whose Python call returns an awaitable, while the
+        call-with wrapper on its own is a plain function
         """
 
         log = []
         made = []
         src = """
         (begin
-          (decorate [(call-with [(cm)]) coroutine-fn]
+          (decorate [coroutine-fn (call-with [(cm)])]
             (def co [n] (* n 2)))
           (decorate [(call-with [(cm)])]
             (def pl [n] n))
@@ -356,17 +357,40 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(inspect.iscoroutinefunction(pl))
 
 
-    async def test_call_parameterize_wrapper_keeps_coroutine_function(self):
+    async def test_call_with_over_coroutine_fn_is_plain(self):
         """
-        call-parameterize over a coroutine function delivers a coroutine
-        function whose Python call returns an awaitable, while a plain
-        subject keeps a plain wrapper
+        call-with wraps a coroutine function as it wraps any other: the
+        wrapper is a plain function, not a second coroutine function
+        """
+
+        log = []
+        made = []
+        src = """
+        (begin
+          (decorate [(call-with [(cm)]) coroutine-fn]
+            (def co [n] (* n 2)))
+          co)
+        """
+        expr, _mod = self.compile_expr(
+            src, cm=ContextRecorder(log, made), log=log)
+        co = await expr()
+        self.assertFalse(inspect.iscoroutinefunction(co))
+        self.assertEqual("co", co.__name__)
+        self.assertEqual(8, await co(4))
+        self.assertEqual(["enter", "exit"], log)
+
+
+    async def test_coroutine_fn_over_call_parameterize(self):
+        """
+        coroutine-fn over a call-parameterize wrapper delivers a
+        coroutine function whose Python call returns an awaitable, while
+        the call-parameterize wrapper on its own is a plain function
         """
 
         src = """
         (begin
           (define-parameter deco-vol-d "quiet")
-          (decorate [(call-parameterize [[deco-vol-d "loud"]]) coroutine-fn]
+          (decorate [coroutine-fn (call-parameterize [[deco-vol-d "loud"]])]
             (def co [n] #[n deco-vol-d]))
           (decorate [(call-parameterize [[deco-vol-d "loud"]])]
             (def pl [n] n))
@@ -546,6 +570,71 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(6, await app(2, send=3))
 
 
+    async def test_coroutine_fn_own_parameters_over_wrapped(self):
+        """
+        A function that names parameters of its own keeps them under
+        coroutine-fn, whatever the function it wraps takes
+        """
+
+        async def inner(x, y):
+            return [x, y]
+
+        @functools.wraps(inner)
+        async def outer(y, x):
+            return await inner(x, y)
+
+        src = "(coroutine-fn outer)"
+        expr, _mod = self.compile_expr(src, outer=outer)
+        co = await expr()
+
+        self.assertEqual([1, 2], await co(x=1, y=2))
+        self.assertEqual([2, 1], await co(1, 2))
+        with self.assertRaises(TypeError):
+            co(1)
+
+
+    async def test_coroutine_fn_variadic_wrapper_not_looked_through(self):
+        """
+        A variadic function that supplies an argument to the function
+        it wraps is taken as variadic by coroutine-fn, which requires
+        nothing of the caller on the wrapped function's behalf
+        """
+
+        async def inner(db, x):
+            return [db, x]
+
+        @functools.wraps(inner)
+        async def outer(*args, **kwds):
+            return await inner("db", *args, **kwds)
+
+        src = "(coroutine-fn outer)"
+        expr, _mod = self.compile_expr(src, outer=outer)
+        co = await expr()
+
+        self.assertEqual(["db", 1], await co(1))
+        self.assertEqual(["db", 2], await co(x=2))
+
+
+    async def test_coroutine_fn_keeps_original_as_wrapped(self):
+        """
+        The function coroutine-fn was given is the result's __wrapped__,
+        and inspect.signature reports that function's whole signature
+        """
+
+        src = """
+        (begin
+          (def plain [n (scale 2)] (* n scale))
+          #[plain (coroutine-fn plain)])
+        """
+        expr, _mod = self.compile_expr(src)
+        plain, co = await expr()
+
+        self.assertIs(plain, co.__wrapped__)
+        self.assertEqual("plain", co.__name__)
+        self.assertEqual(
+            inspect.signature(plain), inspect.signature(co))
+
+
     async def test_coroutine_fn_names_kept_clear(self):
         """
         A function or parameter named as the wrapper names its own
@@ -566,19 +655,18 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([1, 2, 3], await fn(1, kwargs=2, more=3))
 
 
-    async def test_call_with_wrapper_refuses_call_when_made(self):
+    async def test_coroutine_fn_over_call_with_checks_on_await(self):
         """
-        call-with over a coroutine function delivers a function taking
-        that function's required parameters: a call that leaves one out
-        raises TypeError when it is made, and the extent is never
-        entered
+        A call-with wrapper takes any arguments, so coroutine-fn over
+        one requires none: a call the wrapped function does not admit
+        returns a coroutine, and raises TypeError when that is awaited
         """
 
         log = []
         made = []
         src = """
         (begin
-          (decorate [(call-with [(cm)]) coroutine-fn]
+          (decorate [coroutine-fn (call-with [(cm)])]
             (def co [n (scale 2)] (* n scale)))
           co)
         """
@@ -586,13 +674,14 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
             src, cm=ContextRecorder(log, made), log=log)
         co = await expr()
 
-        with self.assertRaises(TypeError):
-            co()
+        coro = co()
         self.assertEqual([], log)
+        with self.assertRaises(TypeError):
+            await coro
+        self.assertEqual(["enter", "exit"], log)
 
         self.assertEqual(8, await co(4))
         self.assertEqual(12, await co(4, scale=3))
-        self.assertEqual(["enter", "exit", "enter", "exit"], log)
 
 
     async def test_call_with_wrapper_answers_for_original(self):

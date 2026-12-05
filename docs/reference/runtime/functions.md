@@ -305,9 +305,7 @@ var [a b] (values 1 2)
 
 Copy the name, docstring, and other metadata of **`INNER`** onto
 **`WRAPPER`** and return **`WRAPPER`**, as `functools.update_wrapper`
-does. When **`INNER`** is a coroutine function, the result is instead a
-coroutine function over **`WRAPPER`** that takes the required
-parameters of **`INNER`**. See [Decorators](../../guide/decorators.md).
+does. See [Decorators](../../guide/decorators.md).
 
 ## Async
 
@@ -337,6 +335,26 @@ Any other argument is passed through to **`FUNC`**. An excess positional
 argument or an unknown keyword raises `TypeError` when the result of the
 call is awaited. Where every parameter of **`FUNC`** is required, the
 result takes no other argument and raises for these at the call as well.
+
+The parameters are the ones **`FUNC`** itself reports, never those of a
+function it wraps, and a **`FUNC`** that reports no signature is given
+`*args` and `**kwargs` alone. **`FUNC`** is kept as the result's
+`__wrapped__`.
+
+Apply `coroutine-fn` once, as the topmost decorator, since it marks the
+point where Python calls in. A decorator written above it is handed the
+Python function: `call-with` or `call-parameterize` there delivers a
+plain function that is no longer a coroutine function, and each call
+passes through Python between the extent and the body. Written below
+`coroutine-fn`, those two deliver a function that takes any arguments,
+so the result requires none and every argument is checked on await.
+
+```koskari
+@coroutine-fn
+@call-with [lock]
+def handle [msg]:
+    ...
+```
 
 **Syntax:** `(run-process ARG ...)`
 

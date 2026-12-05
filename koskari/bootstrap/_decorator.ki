@@ -23,20 +23,12 @@ let []:
   define-global [decorate-wraps inner wrapper]:
     """
     Copies callable metadata from inner onto wrapper via
-    functools.update_wrapper, returning wrapper. When inner is a
-    coroutine function, the result is instead a coroutine function
-    over wrapper that takes the required parameters of inner, so a call
-    that leaves one out raises when it is made, as a call of inner does.
-    Used by the call-with and call-parameterize decorator expansions so
-    the delivered wrapper answers for the function it wraps.
+    functools.update_wrapper, returning wrapper. Used by the call-with
+    and call-parameterize decorator expansions so the delivered wrapper
+    answers for the function it wraps.
     """
 
-    import-from inspect iscoroutinefunction
-    import-from koskari.asyncio coroutine_fn_like
-    if (iscoroutinefunction inner):
-      update_wrapper (coroutine_fn_like wrapper inner) inner
-    else:
-      update_wrapper wrapper inner
+    update_wrapper wrapper inner
 
 
 syntax decorate-nothing:

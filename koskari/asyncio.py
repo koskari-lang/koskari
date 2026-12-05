@@ -65,20 +65,25 @@ async def as_coroutine(awaitable):
     return await awaitable
 
 
-def coroutine_fn_like(fn, model):
+@builtin("coroutine-fn")
+def coroutine_fn(fn):
     """
-    A Python coroutine function that awaits a call of fn, with the
-    required parameters of model. The function is compiled from a
-    Python syntax tree built for those parameters, so a call that
-    leaves one of them out raises TypeError when it is made, before any
-    coroutine exists. Whatever else model takes is passed through
-    variadic parameters, present only when model has optional or
-    variadic parameters of that kind, and is checked by fn when the
-    result is awaited. A model that reports no signature gets variadic
-    parameters alone.
+    Convert an async function into a Python coroutine function with the
+    same required parameters. This is a compatibility layer for asyncio
+    loops which specifically check for the coroutine type.
+
+    The result is compiled from a Python syntax tree built for those
+    parameters, so a call that leaves one of them out raises TypeError
+    when it is made, before any coroutine exists, as a call of fn itself
+    does. Whatever else fn takes is passed through variadic parameters,
+    present only when fn has optional or variadic parameters of that
+    kind, and is checked by fn when the result is awaited.
+
+    The parameters are those fn itself reports, never those of a
+    function it wraps, and a fn that reports no signature gets variadic
+    parameters alone. fn is kept as __wrapped__ on the result.
 
     :param fn: the callable the result awaits a call of
-    :param model: the callable whose signature the result takes
     :return: a coroutine function carrying the metadata of fn
     """
 
@@ -86,7 +91,8 @@ def coroutine_fn_like(fn, model):
     from inspect import Parameter, signature
 
     try:
-        params = list(signature(model).parameters.values())
+        found = signature(fn, follow_wrapped=False)
+        params = list(found.parameters.values())
     except (TypeError, ValueError):
         params = [
             Parameter("args", Parameter.VAR_POSITIONAL),
@@ -105,7 +111,7 @@ def coroutine_fn_like(fn, model):
     keywords = []
     star = False
     starstar = False
-    name = getattr(model, "__name__", "coroutine_fn")
+    name = getattr(fn, "__name__", "coroutine_fn")
     taken = {name}
 
     for p in params:
@@ -190,19 +196,6 @@ def coroutine_fn_like(fn, model):
     scope = {}
     exec(compile(module, "<coroutine-fn>", "exec"), scope)
     return update_wrapper(scope["factory"](fn), fn)
-
-
-@builtin("coroutine-fn")
-def coroutine_fn(fn):
-    """
-    Convert an async function into a Python coroutine function with the
-    same required parameters. This is a compatibility layer for asyncio
-    loops which specifically check for the coroutine type. A call that
-    leaves a required parameter out raises TypeError when it is made,
-    as a call of fn itself does.
-    """
-
-    return coroutine_fn_like(fn, fn)
 
 
 @builtin("create-task")

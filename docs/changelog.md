@@ -27,6 +27,16 @@ dynamic extents open around it.
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close. See
   [yield-from](reference/specials/compile-yield-from.md).
+- A `coroutine-fn` function takes the required parameters of the
+  function it wraps, so a call from Python that leaves one out raises
+  `TypeError` when it is made instead of when it is awaited. See
+  [`coroutine-fn`](reference/runtime/functions.md#async).
+- `@call-with` and `@call-parameterize` over a coroutine function
+  deliver a plain function, where they delivered a second coroutine
+  function before. Write `@coroutine-fn` on the top line of the stack.
+  See [Decorators](guide/decorators.md).
+- `inspect.signature` of a `partial` reports the parameters a call can
+  still supply, as it does for `functools.partial`.
 
 ## 0.2.0
 
