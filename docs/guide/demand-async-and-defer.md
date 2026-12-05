@@ -205,6 +205,50 @@ Importer details: [`koskari.importer`](../reference/api/koskari-importer.md),
 Keep modules that must import without a loop on the demand path; use
 async-hosted load when the embedding app already runs asyncio.
 
+### Iterators written as classes
+
+A class decides whether its iterator may suspend by which methods it
+defines.
+
+| Methods | Python sees | A step may suspend |
+|---------|-------------|--------------------|
+| `__iter__`, `__next__`, `send`, `throw`, `close` | a sync iterator | No -- each runs on the demand path, for every caller |
+| `__aiter__`, `__anext__`, `asend`, `athrow`, `aclose` | an async iterator | Yes, unless the caller is already on the demand path |
+
+`__aiter__` is the exception in the second row: Python calls it as a
+plain method, so it runs on the demand path too.
+
+```koskari
+(import-from asyncio sleep)
+
+class Ticks []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (sleep 0)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+var out #[]
+for-each [x (Ticks)]:
+    out.append x
+out                                ; #[1 2 3]
+```
+
+Written with `__iter__` and `__next__` instead, the same `(sleep 0)`
+raises `KoskariSyncViolation`, from Koskari and from Python alike.
+
+A class may define both sets. Koskari's `iter`, iteration verbs and
+`for-each` then take the async methods, and take the sync methods when
+the caller is on the demand path. Python's `for` and `next` take the
+sync methods, and `async for` the async ones.
+
 ## Choosing a construct
 
 Koskari resolves ordinary calls to values automatically, so most code

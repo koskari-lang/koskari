@@ -67,12 +67,16 @@ static PyObject *str_orig_bases = NULL;
      which presents the generator to Python as a KosPyIter. Any other
      __iter__ is a demand dunder and must return an iterator itself.
    - demand dunders: every other synchronous object dunder, wrapped in
-     Demand.
+     Demand. __aiter__ is one: Python calls it as a plain method that
+     returns the async iterator itself.
+   - sync verbs: send, throw and close on a class that is a sync
+     iterator, its own __next__ or a base's; wrapped in Demand, as
+     the methods a Python caller steps a generator through.
 
    Deliberately absent: __call__ (async semantics preserved; the
    evaluator inlines it via the kos_instance_call sentinel) and the
-   async protocol dunders (__await__, __aiter__, __anext__, __aenter__,
-   __aexit__).
+   async protocol dunders that answer with an awaitable (__await__,
+   __anext__, __aenter__, __aexit__).
 */
 
 
@@ -105,7 +109,7 @@ static const char *demand_dunders[] = {
   "__get__", "__set__", "__delete__", "__set_name__",
   "__len__", "__length_hint__",
   "__getitem__", "__setitem__", "__delitem__", "__missing__",
-  "__iter__", "__next__", "__reversed__", "__contains__",
+  "__iter__", "__next__", "__aiter__", "__reversed__", "__contains__",
   "__add__", "__radd__", "__iadd__",
   "__sub__", "__rsub__", "__isub__",
   "__mul__", "__rmul__", "__imul__",
@@ -134,12 +138,28 @@ static const char *demand_dunders[] = {
 };
 
 
+/* wrapped only on a class that is a sync iterator */
+static const char *sync_verbs[] = {
+  "send", "throw", "close",
+  NULL,
+};
+
+
+/* the methods behind the slot sentinels, by KosInstanceIterMethod */
+static const char *iter_methods[] = {
+  "__next__", "__anext__", "__iter__", "__aiter__",
+  NULL,
+};
+
+
 #define COUNT_OF(arr) (sizeof(arr) / sizeof((arr)[0]))
 
 static PyObject *procedure_names[COUNT_OF(procedure_dunders)];
 static PyObject *static_names[COUNT_OF(static_dunders)];
 static PyObject *class_names[COUNT_OF(class_dunders)];
 static PyObject *demand_names[COUNT_OF(demand_dunders)];
+static PyObject *sync_verb_names[COUNT_OF(sync_verbs)];
+static PyObject *iter_method_names[COUNT_OF(iter_methods)];
 
 
 /* === Procedure === */
@@ -604,6 +624,30 @@ static int demand_wrap_namespace(PyObject *ns_dict) {
 }
 
 
+/**
+   Wrap send, throw and close in Demand when the class is a sync
+   iterator: its namespace defines __next__, or a base does. bases is
+   the tuple the metaclass receives.
+*/
+static int wrap_sync_verbs(PyObject *ns_dict, PyObject *bases) {
+
+  PyObject *next_name = iter_method_names[KOS_INSTANCE_NEXT];
+  int found = PyDict_GetItem(ns_dict, next_name) != NULL;
+  Py_ssize_t i;
+
+  for (i = 0; ! found && i < PyTuple_GET_SIZE(bases); i++) {
+    PyObject *base = PyTuple_GET_ITEM(bases, i);
+
+    found = PyType_Check(base)
+        && PyType_Lookup((PyTypeObject *) base, next_name) != NULL;
+  }
+
+  if (! found)
+    return 0;
+  return wrap_name_list(ns_dict, sync_verb_names, KosDemand_New);
+}
+
+
 /* === MRO entry resolution === */
 
 
@@ -846,6 +890,133 @@ static void install_call_sentinel(PyTypeObject *type) {
 }
 
 
+/* === instance iteration methods === */
+
+
+/**
+   What the four slot shims do for a call from Python, CPython's own
+   slot function's rule: the method resolved on the type, bound
+   through its descriptor when it has one, and called with nothing.
+*/
+static PyObject *instance_iter_call(
+    PyObject *self,
+    KosInstanceIterMethod which) {
+
+  PyTypeObject *tp = Py_TYPE(self);
+  PyObject *descr = PyType_Lookup(tp, iter_method_names[which]);
+  PyObject *call;
+  PyObject *result;
+
+  if (! descr) {
+    PyErr_Format(PyExc_TypeError, "'%.200s' object has no %s",
+                 tp->tp_name, iter_methods[which]);
+    return NULL;
+  }
+
+  if (Py_TYPE(descr)->tp_descr_get) {
+    call = Py_TYPE(descr)->tp_descr_get(descr, self, (PyObject *) tp);
+    if (! call)
+      return NULL;
+  } else {
+    Py_INCREF(descr);
+    call = descr;
+  }
+
+  result = PyObject_CallNoArgs(call);
+  Py_DECREF(call);
+  return result;
+}
+
+
+PyObject *kos_instance_iternext(PyObject *self) {
+
+  return instance_iter_call(self, KOS_INSTANCE_NEXT);
+}
+
+
+PyObject *kos_instance_anext(PyObject *self) {
+
+  return instance_iter_call(self, KOS_INSTANCE_ANEXT);
+}
+
+
+PyObject *kos_instance_iter(PyObject *self) {
+
+  return instance_iter_call(self, KOS_INSTANCE_ITER);
+}
+
+
+PyObject *kos_instance_aiter(PyObject *self) {
+
+  return instance_iter_call(self, KOS_INSTANCE_AITER);
+}
+
+
+PyObject *kos_instance_iter_target(
+    PyObject *self,
+    KosInstanceIterMethod which,
+    int *binds) {
+
+  PyObject *fn = PyType_Lookup(Py_TYPE(self), iter_method_names[which]);
+
+  *binds = 0;
+  if (! fn || ! KosCallable_Check(fn))
+    return NULL;
+  *binds = Py_TYPE(fn)->tp_descr_get != NULL;
+  return fn;
+}
+
+
+/* Does the class define the method which names as a KosCallable the
+   evaluator calls itself? An IterFunction is left to its slot: calling
+   it evaluates nothing, so there is no call to make in the evaluator. */
+static int instance_iter_method_is_kos(
+    PyTypeObject *type,
+    KosInstanceIterMethod which) {
+
+  PyObject *fn = PyType_Lookup(type, iter_method_names[which]);
+
+  return fn && KosCallable_Check(fn)
+      && Py_TYPE(fn) != KOS_EVALUATED_PYTYPE(KosIterFunctionType);
+}
+
+
+/**
+   Install the iteration sentinels on a freshly built class, each in
+   the slot CPython filled for a method that resolves to a KosCallable.
+   A plain Python method keeps CPython's slot function.
+*/
+static void install_iter_sentinels(PyTypeObject *type) {
+
+  PyAsyncMethods *as_async = type->tp_as_async;
+  int changed = 0;
+
+  if (type->tp_iternext
+      && instance_iter_method_is_kos(type, KOS_INSTANCE_NEXT)) {
+    type->tp_iternext = kos_instance_iternext;
+    changed = 1;
+  }
+  if (type->tp_iter
+      && instance_iter_method_is_kos(type, KOS_INSTANCE_ITER)) {
+    type->tp_iter = kos_instance_iter;
+    changed = 1;
+  }
+  if (as_async && as_async->am_anext
+      && instance_iter_method_is_kos(type, KOS_INSTANCE_ANEXT)) {
+    as_async->am_anext = kos_instance_anext;
+    changed = 1;
+  }
+  if (as_async && as_async->am_aiter
+      && instance_iter_method_is_kos(type, KOS_INSTANCE_AITER)) {
+    as_async->am_aiter = kos_instance_aiter;
+    changed = 1;
+  }
+
+  if (changed)
+    PyType_Modified(type);
+}
+
+
 /* === kos_build_class === */
 
 
@@ -899,6 +1070,12 @@ PyObject *kos_build_class(
     bases_tuple = resolved;
   }
 
+  if (wrap_sync_verbs(ns_dict, bases_tuple) < 0) {
+    Py_DECREF(ns_dict);
+    Py_DECREF(bases_tuple);
+    return NULL;
+  }
+
   PyObject *metaclass = resolve_metaclass(bases_tuple, metaclass_or_null);
   if (! metaclass) {
     Py_DECREF(ns_dict);
@@ -942,8 +1119,10 @@ PyObject *kos_build_class(
   if (! cls)
     return NULL;
 
-  if (PyType_Check(cls))
+  if (PyType_Check(cls)) {
     install_call_sentinel((PyTypeObject *) cls);
+    install_iter_sentinels((PyTypeObject *) cls);
+  }
 
   /* Fill __class__ on the body namespace, the way type.__new__ fills
      the __classcell__ a class body created. Methods that mention
@@ -1005,7 +1184,9 @@ int koskari_object_init(PyObject *mod) {
   if (intern_name_list(procedure_dunders, procedure_names) < 0
       || intern_name_list(static_dunders, static_names) < 0
       || intern_name_list(class_dunders, class_names) < 0
-      || intern_name_list(demand_dunders, demand_names) < 0)
+      || intern_name_list(demand_dunders, demand_names) < 0
+      || intern_name_list(sync_verbs, sync_verb_names) < 0
+      || intern_name_list(iter_methods, iter_method_names) < 0)
     return -1;
 
   /* Demand must be ready first: koskari_demand_init runs earlier in the
@@ -1030,6 +1211,8 @@ int koskari_object_clear(PyObject *mod) {
   clear_name_list(static_names);
   clear_name_list(class_names);
   clear_name_list(demand_names);
+  clear_name_list(sync_verb_names);
+  clear_name_list(iter_method_names);
   (void) mod;
   return 0;
 }

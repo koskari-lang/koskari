@@ -155,6 +155,19 @@ iteration protocol. Each works on any iterator: a Koskari generator, a
 async iterator or async generator. A step that has to wait is awaited
 where it is made.
 
+An object may answer both protocols: `__iter__` and `__next__` with
+`send`, `throw` and `close`, beside `__aiter__` and `__anext__` with
+`asend`, `athrow` and `aclose`. `iter`, the verbs and
+[`for-each`](../compile-for-each.md) take the async methods of such an
+object. On the [demand path](../../../guide/demand-async-and-defer.md#demand-evaluation),
+where a step cannot wait, they take the sync methods instead. An object
+with only the async methods is stepped through them on either path,
+and on the demand path a step of it that has to wait raises
+`KoskariSyncViolation`. This differs from Python, whose `next` and
+`for` take only the sync methods. A class that defines these methods
+in Koskari is covered in
+[Iterators written as classes](../../../guide/demand-async-and-defer.md#iterators-written-as-classes).
+
 - `iter-next` returns **`DEFAULT`** at the end when given, and
   otherwise raises `StopIteration`. `next` is the same form.
 - `iter-send` makes **`VALUE`** the result of the `yield` the generator

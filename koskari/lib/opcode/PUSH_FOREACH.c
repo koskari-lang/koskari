@@ -17,14 +17,17 @@
    PUSH_FOREACH: no arg. Break target is the instruction after the
    POP_FOREACH closing the FOREACH extent, resolved once per site into
    the cache slot. Stack: [iterable].
-   Pops iterable, creates iterator, stores it in region (result defaults
-   to NULL), pushes FOREACH region (with its own segment). Continue target =
-   next insn.
+   Pops iterable, acquires its iterator (KosContext_IterResume), and
+   enters the FOREACH region over it (kos_foreach_enter): the region
+   pushed with its own segment, the iterator in its request, the result
+   defaulting to NULL. Continue target = next insn. An iterator the
+   acquire has to call a Koskari method for reaches the region through
+   the acquire's resume, whose state is this instruction.
 */
 
 KOS_OP_HANDLER(PUSH_FOREACH) {
   KOS_SYNC_PC(ctx, insn);
-  KosOp *pop;
+  KosOpResult r;
 
   PyObject *iterable = KosContext_StackPopRef(ctx);
   if (! iterable) {
@@ -32,33 +35,16 @@ KOS_OP_HANDLER(PUSH_FOREACH) {
     RESULT_RAISE();
   }
 
-  /* break continues after the POP_FOREACH that closes the extent */
-  if (kos_site_extent_close(ctx, insn, KOS_EXT_FOREACH, "PUSH_FOREACH",
-                            &pop) < 0) {
-    Py_DECREF(iterable);
-    RESULT_RAISE();
-  }
-
-  /* Create iterator from iterable (sync or async) */
-  PyObject *iter = kos_iter_acquire(iterable);
+  r = KosContext_IterResume(
+      ctx, iterable, &kos_foreach_acquire_resume_kind, (void *) insn);
   Py_DECREF(iterable);
-  if (! iter)
-    RESULT_RAISE();
 
-  /* Push region */
-  KosDynNode *region = (KosDynNode *) kos_dyn_push_foreach(
-    ctx, pop + 1, ((KosOp *) insn) + 1);
-  if (! region) {
-    Py_DECREF(iter);
-    PyErr_NoMemory();
-    RESULT_RAISE();
+  if (likely(r.kind == KOS_RES_RETURN)) {
+    if (unlikely(kos_foreach_enter(ctx, (KosOp *) insn, r.val) < 0))
+      RESULT_RAISE();
+    RESULT_NEXT(ctx);
   }
-
-  /* Set the request record for the loop's lifetime, handing it the
-     iterator reference; per-step drives only touch the mode. */
-  kos_dyn_iter_request_set_iter(KosDynForeach_REQ(region), iter);
-
-  RESULT_NEXT(ctx);
+  RESULT_ENTRY(ctx, r, &kos_foreach_acquire_resume_kind, (void *) insn);
 }
 
 

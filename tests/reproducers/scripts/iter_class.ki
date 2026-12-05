@@ -1,0 +1,198 @@
+;; Reproducer: iterators written as Koskari classes. A caller steps
+;; their methods on its own evaluator. The sync methods are a demand
+;; path for every caller; the async methods suspend their caller,
+;; unless the caller is itself under demand.
+
+
+(import-from asyncio sleep)
+
+(define-parameter level 1)
+
+
+def nap []:
+    ;; a pause that suspends
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+class Sync []:
+    ;; three elements, the pause taken before each
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+        set! self.log #[]
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (* self.n level)
+
+    def send [self value]:
+        (self.pause)
+        #["sent" value]
+
+    def throw [self exc]:
+        (self.pause)
+        #["thrown" (str exc)]
+
+    def close [self]:
+        (self.pause)
+        self.log.append "closed"
+        "done"
+
+
+class Inherits [Sync]:
+    def describe [self]:
+        "inherits"
+
+
+class Async []:
+    def __init__ [self pause]:
+        set! self.n 0
+        set! self.pause pause
+        set! self.log #[]
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (* self.n level)
+
+    def asend [self value]:
+        (self.pause)
+        #["sent" value]
+
+    def athrow [self exc]:
+        (self.pause)
+        #["thrown" (str exc)]
+
+    def aclose [self]:
+        (self.pause)
+        self.log.append "closed"
+        "done"
+
+
+class Both [Sync]:
+    ;; the sync methods of Sync, and async ones that tag what they
+    ;; answer
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (self.pause)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        #["async" self.n]
+
+    def asend [self value]:
+        (self.pause)
+        #["asent" value]
+
+
+class Returner []:
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        raise (StopIteration 9)
+
+
+class Acquired []:
+    ;; an __iter__ that is not a generator: a demand path
+    def __init__ [self pause]:
+        set! self.pause pause
+        set! self.seen None
+
+    def __iter__ [self]:
+        (self.pause)
+        set! self.seen level
+        (Sync idle)
+
+
+class AsyncAcquired []:
+    ;; __aiter__ is a plain method to Python, so a demand path too
+    def __init__ [self pause]:
+        set! self.pause pause
+        set! self.seen None
+
+    def __aiter__ [self]:
+        (self.pause)
+        set! self.seen level
+        (Async nap)
+
+
+class Broken []:
+    def __iter__ [self]:
+        5
+
+
+def collect [it]:
+    var out #[]
+    for-each [x it]:
+        out.append x
+    out
+
+
+def collect-mapped [it]:
+    var out #[]
+    for-each [x (map (lambda [x] (+ x 100)) it)]:
+        out.append x
+    out
+
+
+def collect-leveled [it]:
+    var out #[]
+    (parameterize [[level 10]]
+      (for-each [x it]
+        (out.append x)))
+    out
+
+
+def iter-of [x]:
+    (iter x)
+
+
+def next-all [it]:
+    #[(iter-next it) (iter-next it) (iter-next it) (iter-next it "end")]
+
+
+def next-leveled [it]:
+    (parameterize [[level 10]]
+      (iter-next it))
+
+
+def next-to-end [it]:
+    try:
+        (iter-next it)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def send-one [it value]:
+    (iter-send it value)
+
+
+def throw-one [it exc]:
+    (iter-throw it exc)
+
+
+def close-one [it]:
+    (iter-close it)
+
+
+;; The end.

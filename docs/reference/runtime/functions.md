@@ -413,7 +413,8 @@ The iteration verbs as functions, for use as values. `next` is
 `iter-next`. Each steps any iterator, Koskari or Python, sync or
 async, and behaves as its
 [special form](../specials/object-operators/index.md#iteration-verbs)
-does.
+does. An iterator with both the sync and the async methods is stepped
+through the async ones, and through the sync ones on the demand path.
 
 ```koskari
 var its #[(iter #[1 2]) (iter #[3 4])]

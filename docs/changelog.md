@@ -29,6 +29,14 @@ dynamic extents open around it.
   generator, a transform, and Python's sync and async iterators. `next`
   is now another name for `iter-next`. See
   [Iteration verbs](reference/specials/object-operators/index.md#iteration-verbs).
+- An iterator that answers both the sync and the async protocol is
+  stepped through its async methods by `iter`, the iteration verbs and
+  `for-each`, and through its sync methods on the demand path. `next`
+  took the sync method of such an object before. A class written in
+  Koskari chooses by the methods it defines: `__next__`, `send`,
+  `throw` and `close` never suspend, while `__anext__`, `asend`,
+  `athrow` and `aclose` may. See
+  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close. See
   [yield-from](reference/specials/compile-yield-from.md).

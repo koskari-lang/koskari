@@ -16,8 +16,8 @@
 tests.lib.test_next_dual_protocol
 
 A Python object that answers both the sync and the async iterator
-protocols: next takes its __next__, as Python's next does, while
-for-each prefers its __anext__
+protocols: next and for-each take its __anext__, and take its
+__next__ when the caller is on the demand path
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -27,6 +27,7 @@ import unittest
 
 import pytest
 
+from koskari.lib import demand_call
 from koskari.module import load_module_source_async, new_module
 
 
@@ -76,15 +77,25 @@ class TestNextDualProtocol(unittest.IsolatedAsyncioTestCase):
         await load_module_source_async(module, SRC, layout=False)
         return vars(module)
 
-    async def test_next_takes_the_sync_protocol(self):
+    async def test_next_takes_the_async_protocol(self):
         mod = await self.load()
         dual = Dual()
-        self.assertEqual(await mod["take_next"](dual), 1)
-        self.assertEqual(await mod["take_next"](dual), 2)
+        self.assertEqual(await mod["take_next"](dual), 10)
+        self.assertEqual(await mod["take_next"](dual), 20)
 
     async def test_for_each_takes_the_async_protocol(self):
         mod = await self.load()
         self.assertEqual(await mod["collect"](Dual()), [10, 20, 30])
+
+    async def test_next_under_demand_takes_the_sync_protocol(self):
+        mod = await self.load()
+        dual = Dual()
+        self.assertEqual(demand_call(mod["take_next"], dual), 1)
+        self.assertEqual(demand_call(mod["take_next"], dual), 2)
+
+    async def test_for_each_under_demand_takes_the_sync_protocol(self):
+        mod = await self.load()
+        self.assertEqual(demand_call(mod["collect"], Dual()), [1, 2, 3])
 
 
 # The end.

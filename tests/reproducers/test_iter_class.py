@@ -1,0 +1,377 @@
+# This library is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+"""
+tests.reproducers.test_iter_class
+
+Full-stack reproducer: an iterator written as a Koskari class is
+stepped on its caller's evaluator. Its sync methods are a demand path
+for every caller, and its async methods suspend the caller unless the
+caller is itself under demand.
+
+:author: Christopher O'Brien <obriencj@gmail.com>
+:license: GNU General Public License v3
+"""
+
+
+import os
+import unittest
+
+import pytest
+
+from koskari.cli.host import run_file_async
+from koskari.lib import KoskariSyncViolation, demand_call
+from koskari.module import new_module
+
+
+pytestmark = pytest.mark.phase_reproducers
+
+_SCRIPT = os.path.join(
+    os.path.dirname(__file__), 'scripts', 'iter_class.ki')
+
+
+async def quick():
+    """
+    An awaitable that finishes without suspending
+    """
+
+    return None
+
+
+class TestIterClass(unittest.IsolatedAsyncioTestCase):
+    """
+    The sync and async methods of a Koskari class iterator
+    """
+
+    async def load(self):
+        mod = new_module('tests.reproducers.iter_class')
+        await run_file_async(mod, _SCRIPT)
+        return vars(mod)
+
+
+    # === the sync methods: demand begins at the method ===
+
+
+    async def test_next(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(await ns['next-all'](it), [1, 2, 3, "end"])
+
+
+    async def test_next_runs_on_the_callers_evaluator(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(await ns['next-leveled'](it), 10)
+
+
+    async def test_next_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['next-all'](it)
+
+
+    async def test_next_takes_an_await_that_does_not_suspend(self):
+        ns = await self.load()
+        it = ns['Sync'](quick)
+        self.assertEqual(await ns['next-all'](it), [1, 2, 3, "end"])
+
+
+    async def test_next_end_carries_its_value(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['next-to-end'](ns['Returner']()), ["stop", 9])
+
+
+    async def test_for_each(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(await ns['collect'](it), [1, 2, 3])
+
+
+    async def test_for_each_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['collect'](it)
+
+
+    async def test_transform_source(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(await ns['collect-mapped'](it), [101, 102, 103])
+
+
+    async def test_inherited_next(self):
+        ns = await self.load()
+        it = ns['Inherits'](ns['idle'])
+        self.assertEqual(await ns['next-leveled'](it), 10)
+        self.assertEqual(await ns['collect'](it), [2, 3])
+
+
+    async def test_next_replaced_on_the_class(self):
+        ns = await self.load()
+        cls = ns['Inherits']
+        it = cls(ns['idle'])
+        self.assertEqual(await ns['next-leveled'](it), 10)
+        cls.__next__ = lambda self: 42
+        self.assertEqual(await ns['next-leveled'](it), 42)
+
+
+    async def test_send(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(await ns['send-one'](it, 5), ["sent", 5])
+
+
+    async def test_send_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['send-one'](it, 5)
+
+
+    async def test_throw(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(
+            await ns['throw-one'](it, ValueError("boom")),
+            ["thrown", "boom"])
+
+
+    async def test_throw_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['throw-one'](it, ValueError("boom"))
+
+
+    async def test_close(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertIsNone(await ns['close-one'](it))
+        self.assertEqual(it.log, ["closed"])
+
+
+    async def test_close_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['close-one'](it)
+
+
+    # === the sync methods from Python ===
+
+
+    async def test_python_steps_the_sync_methods(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['idle'])
+        self.assertEqual(list(it), [1, 2, 3])
+        self.assertEqual(it.send(5), ["sent", 5])
+        self.assertEqual(it.throw(ValueError("boom")), ["thrown", "boom"])
+        self.assertEqual(it.close(), "done")
+
+
+    async def test_python_next_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Sync'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            next(it)
+        with self.assertRaises(KoskariSyncViolation):
+            it.send(5)
+
+
+    # === the async methods: no demand of their own ===
+
+
+    async def test_anext_suspends_its_caller(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        self.assertEqual(await ns['next-all'](it), [1, 2, 3, "end"])
+
+
+    async def test_anext_runs_on_the_callers_evaluator(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        self.assertEqual(await ns['next-leveled'](it), 10)
+
+
+    async def test_async_for_each(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        self.assertEqual(await ns['collect'](it), [1, 2, 3])
+
+
+    async def test_async_transform_source(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        self.assertEqual(await ns['collect-mapped'](it), [101, 102, 103])
+
+
+    async def test_asend_athrow_aclose_suspend_their_caller(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        self.assertEqual(await ns['send-one'](it, 5), ["sent", 5])
+        self.assertEqual(
+            await ns['throw-one'](it, ValueError("boom")),
+            ["thrown", "boom"])
+        self.assertIsNone(await ns['close-one'](it))
+        self.assertEqual(it.log, ["closed"])
+
+
+    async def test_python_steps_the_async_methods(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        out = []
+        async for x in it:
+            out.append(x)
+        self.assertEqual(out, [1, 2, 3])
+        self.assertEqual(await it.asend(5), ["sent", 5])
+
+
+    # === the acquire: __iter__ and __aiter__ are demand paths ===
+
+
+    async def test_iter_runs_on_the_callers_evaluator(self):
+        ns = await self.load()
+        src = ns['Acquired'](ns['idle'])
+        self.assertEqual(await ns['collect-leveled'](src), [10, 20, 30])
+        self.assertEqual(src.seen, 10)
+
+
+    async def test_iter_refuses_suspension(self):
+        ns = await self.load()
+        src = ns['Acquired'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['collect'](src)
+
+
+    async def test_iter_special(self):
+        ns = await self.load()
+        src = ns['Acquired'](ns['idle'])
+        it = await ns['iter-of'](src)
+        self.assertIsInstance(it, ns['Sync'])
+
+
+    async def test_iter_must_return_an_iterator(self):
+        ns = await self.load()
+        with self.assertRaisesRegex(TypeError, "non-iterator"):
+            await ns['collect'](ns['Broken']())
+        with self.assertRaisesRegex(TypeError, "non-iterator"):
+            await ns['iter-of'](ns['Broken']())
+
+
+    async def test_aiter_runs_on_the_callers_evaluator(self):
+        ns = await self.load()
+        src = ns['AsyncAcquired'](ns['idle'])
+        self.assertEqual(await ns['collect-leveled'](src), [10, 20, 30])
+        self.assertEqual(src.seen, 10)
+
+
+    async def test_aiter_refuses_suspension(self):
+        ns = await self.load()
+        src = ns['AsyncAcquired'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['collect'](src)
+
+
+    async def test_aiter_as_a_transform_source(self):
+        ns = await self.load()
+        src = ns['AsyncAcquired'](ns['idle'])
+        self.assertEqual(await ns['collect-mapped'](src), [101, 102, 103])
+
+
+    async def test_python_async_for_over_aiter(self):
+        ns = await self.load()
+        src = ns['AsyncAcquired'](ns['idle'])
+        out = []
+        async for x in src:
+            out.append(x)
+        self.assertEqual(out, [1, 2, 3])
+
+
+    async def test_python_for_over_iter(self):
+        ns = await self.load()
+        self.assertEqual(list(ns['Acquired'](ns['idle'])), [1, 2, 3])
+
+
+    # === a caller already under demand ===
+
+
+    async def test_demand_caller_inherits_into_anext(self):
+        ns = await self.load()
+        it = ns['Async'](ns['idle'])
+        self.assertEqual(
+            demand_call(ns['next-all'], it), [1, 2, 3, "end"])
+
+
+    async def test_demand_caller_anext_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            demand_call(ns['next-all'], it)
+
+
+    async def test_demand_caller_asend_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Async'](ns['nap'])
+        with self.assertRaises(KoskariSyncViolation):
+            demand_call(ns['send-one'], it, 5)
+
+
+    # === a class with both families ===
+
+
+    async def test_both_prefers_async(self):
+        ns = await self.load()
+        it = ns['Both'](ns['nap'])
+        self.assertEqual(
+            await ns['next-all'](it),
+            [["async", 1], ["async", 2], ["async", 3], "end"])
+
+
+    async def test_both_for_each_prefers_async(self):
+        ns = await self.load()
+        it = ns['Both'](ns['nap'])
+        self.assertEqual(
+            await ns['collect'](it),
+            [["async", 1], ["async", 2], ["async", 3]])
+
+
+    async def test_both_send_prefers_async(self):
+        ns = await self.load()
+        it = ns['Both'](ns['nap'])
+        self.assertEqual(await ns['send-one'](it, 5), ["asent", 5])
+
+
+    async def test_both_under_demand_prefers_sync(self):
+        ns = await self.load()
+        it = ns['Both'](ns['idle'])
+        self.assertEqual(
+            demand_call(ns['next-all'], it), [1, 2, 3, "end"])
+
+
+    async def test_both_for_each_under_demand_prefers_sync(self):
+        ns = await self.load()
+        it = ns['Both'](ns['idle'])
+        self.assertEqual(demand_call(ns['collect'], it), [1, 2, 3])
+
+
+    async def test_both_send_under_demand_prefers_sync(self):
+        ns = await self.load()
+        it = ns['Both'](ns['idle'])
+        self.assertEqual(
+            demand_call(ns['send-one'], it, 5), ["sent", 5])
+
+
+# The end.

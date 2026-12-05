@@ -25,26 +25,11 @@
 /* === The FOREACH region's request === */
 
 
-/* The for-each set: as kos_iter_request_set_next, with async tried
-   before sync, as the for-each over a python object answering both
-   protocols has always taken its async one. */
+/* The for-each set: the one classifier (kos_iter_request_set_next),
+   out of line for the region. */
 void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter) {
 
-  req->iter = iter;
-  req->send = NULL;
-  if (KosIter_CheckSlots(iter, &req->islots)) {
-    req->kind = KOS_IREQ_KIND_PROVIDER;
-    return;
-  }
-  req->islots = NULL;
-  if (! iter)
-    req->kind = KOS_IREQ_KIND_NONE;
-  else if (Py_TYPE(iter)->tp_as_async && Py_TYPE(iter)->tp_as_async->am_anext)
-    req->kind = KOS_IREQ_KIND_PY_ASYNC;
-  else if (PyIter_Check(iter))
-    req->kind = KOS_IREQ_KIND_PY_SYNC;
-  else
-    req->kind = KOS_IREQ_KIND_NONE;
+  kos_iter_request_set_next(req, iter);
 }
 
 
