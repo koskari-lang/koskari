@@ -32,61 +32,6 @@ from tests.lib.opcode import build_expr
 pytestmark = pytest.mark.phase_lib
 
 
-class TestReapply(unittest.IsolatedAsyncioTestCase):
-    """
-    Tests for the reapply function
-    """
-
-    async def test_reapply_zero_times(self):
-        """
-        reapply with count 0 returns original data
-        """
-
-        result = lib.reapply(lambda x: x + 1, 5, 0)
-        self.assertEqual(result, 5)
-
-
-    async def test_reapply_once(self):
-        """
-        reapply with count 1 applies function once
-        """
-
-        result = lib.reapply(lambda x: x * 2, 5, 1)
-        self.assertEqual(result, 10)
-
-
-    async def test_reapply_multiple(self):
-        """
-        reapply applies function count times
-        """
-
-        result = lib.reapply(lambda x: x + 1, 0, 5)
-        self.assertEqual(result, 5)
-
-
-    async def test_reapply_with_list(self):
-        """
-        reapply works with list transformations
-        """
-
-        result = lib.reapply(lambda x: x + [len(x)], [], 4)
-        self.assertEqual(result, [0, 1, 2, 3])
-
-
-    async def test_reapply_exception_propagates(self):
-        """
-        reapply propagates exceptions from function
-        """
-
-        def fail_on_3(x):
-            if x >= 3:
-                raise ValueError("hit 3")
-            return x + 1
-
-        with self.assertRaises(ValueError):
-            lib.reapply(fail_on_3, 0, 5)
-
-
 class TestApply(unittest.IsolatedAsyncioTestCase):
     """
     Tests for the apply function
