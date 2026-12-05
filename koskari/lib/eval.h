@@ -1182,6 +1182,21 @@ static inline void KosContext_StageDelivery(KosContext *ctx, PyObject *val) {
 }
 
 
+/**
+   Take a RESUME outcome, the live frame's resume waiting on val, at a
+   site that cannot tail into the resume itself: val is staged and
+   REPROLOGUE answered, so the prologue's pass makes the delivery. val
+   is consumed and may be NULL.
+*/
+static inline KosOpResult KosContext_StageResume(
+    KosContext *ctx,
+    PyObject *val) {
+
+  KosContext_StageDelivery(ctx, val);
+  return EVAL_REPROLOGUE();
+}
+
+
 /** Empty the live registers derived from the chain. The caller has
     freed the chain or moved it elsewhere. */
 static inline void KosContext_ClearLiveRegs(KosContext *ctx) {
@@ -1865,15 +1880,19 @@ KosOpResult KosContext_InstallCallFrame(
    a value that still needs settling settles one step, sets resume,
    and reports REPROLOGUE or AWAIT for the trampoline to deliver on a
    later trip; a call whose own result needed awaiting sets resume and
-   reports AWAIT. RAISE / FATAL relay untouched -- the failure reaches
+   reports AWAIT; a native frame whose resume is to run now sets resume
+   and reports RESUME, which RESULT_ENTRY tails into. RAISE / FATAL
+   relay untouched -- the failure reaches
    resume through the raise walk instead. Caller must have a current
    frame. A tail call replaces that frame, so it has no caller to
    resume: tail_call with a resume is a caller error.
 
    With resume NULL the call's outcome relays as the install reports
    it, tail_call included: RETURN with the value in hand, not yet
-   settled; NORMAL, POLL, or REPROLOGUE for an installed callee; AWAIT,
-   RAISE, FATAL. Nothing is pushed on the caller's stack. This is the
+   settled; NORMAL, POLL, or REPROLOGUE for an installed callee; RESUME
+   for a native frame whose resume is to run now; AWAIT, RAISE, FATAL.
+   A caller that does not relay the outcome takes a RESUME through
+   KosContext_StageResume. Nothing is pushed on the caller's stack. This is the
    entry an install slot uses to call through to another callable; the
    CALL* opcodes have their own push entry inside the call core.
 */
@@ -1922,7 +1941,8 @@ KosDynFrame *KosContext_InstallNativeFrame(
    and a settled value reach it the same way. A failure during the
    call reaches resume as a NULL delivery, which it must handle. Later
    failures reach it the same way. Returns REPROLOGUE for the staged
-   value, else the call's outcome. args are borrowed.
+   value and for a callee's RESUME, staged the same way, else the
+   call's outcome. args are borrowed.
 */
 KosOpResult KosContext_CallInto(
     KosContext *ctx,

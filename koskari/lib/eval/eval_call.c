@@ -197,7 +197,9 @@ KOS_NOINLINE KosOpResult KosContext_CallMethod(
    install's NORMAL is promoted to REPROLOGUE when a goal is set or the
    installed frame cannot be threaded into (it carries a resume rather
    than bytecode), so the trampoline's prologue picks it up. An
-   install's POLL is answered as REPROLOGUE as well. The prologue polls
+   install's POLL is answered as REPROLOGUE as well, and so is a
+   RESUME with a goal set, its value staged; any other RESUME is
+   reported as it is, for the caller to tail into. The prologue polls
    when the breaker is up before it delivers, and the native callers
    of the CPS entries take REPROLOGUE as the installed outcome. A plain
    callable's result, and an instance's KosCallable __call__ run with
@@ -224,6 +226,8 @@ static KosOpResult kos_call_dispatch(
       return EVAL_REPROLOGUE();
     if (r.kind == KOS_RES_POLL)
       return EVAL_REPROLOGUE();
+    if (unlikely(r.kind == KOS_RES_RESUME && KosContext_GOAL(ctx)))
+      return KosContext_StageResume(ctx, r.val);
     return r;
   }
 
@@ -327,7 +331,8 @@ static KosOpResult kos_entry_value(
 /**
    The resume arm shared by the CPS entries: hand a dispatch outcome to
    resume. A value in hand goes to kos_entry_value; an installed
-   callee, a resume set on a code-less frame the install pushed, or
+   callee, a resume set on a code-less frame the install pushed and
+   perhaps to run now, or
    an await from such a frame leaves caller's own frame unchanged and
    still reachable, so resume is set on it for the eventual
    delivery; RAISE and FATAL relay untouched. With resume NULL the
@@ -351,6 +356,7 @@ static KosOpResult kos_call_result_deliver(
     case KOS_RES_POLL:
     case KOS_RES_REPROLOGUE:
     case KOS_RES_AWAIT:
+    case KOS_RES_RESUME:
       KosDynFrame_RESUME_KIND(caller) = resume;
       KosDynFrame_RESUME_STATE(caller) = state;
       return r;
@@ -460,6 +466,8 @@ KosOpResult KosContext_CallInto(
      frame's resume. */
   r = KosContext_Call(
       ctx, callable, args, nargs, kwnames, 0, resume, state);
+  if (r.kind == KOS_RES_RESUME)
+    return KosContext_StageResume(ctx, r.val);
   if (r.kind != KOS_RES_RETURN)
     return r;
 

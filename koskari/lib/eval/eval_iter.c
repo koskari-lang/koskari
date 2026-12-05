@@ -1814,7 +1814,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_next_entry_resume(
 
 /**
    The send and __next__ entry: one step of the iterator with the
-   delivery as the value sent.
+   delivery as the value sent, None when the call carried none.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_send_entry_resume(
     KosContext *ctx,
@@ -1826,10 +1826,13 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_send_entry_resume(
   KosOpResult r;
 
   /* a failure taken before the request was made is not the caller's
-     to send */
+     to send; a call that carries no value sends None */
   if (! value) {
-    Py_DECREF(iter);
-    return EVAL_RAISE();
+    if (PyErr_Occurred()) {
+      Py_DECREF(iter);
+      return EVAL_RAISE();
+    }
+    value = Py_NewRef(Py_None);
   }
 
   kos_iter_request_set_next(&req, iter);
@@ -1899,11 +1902,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_close_entry_resume(
   KosIterRequest req;
   KosOpResult r;
 
-  if (! value) {
+  if (! value && PyErr_Occurred()) {
     Py_DECREF(iter);
     return EVAL_RAISE();
   }
-  Py_DECREF(value);
+  Py_XDECREF(value);
 
   kos_iter_request_set_next(&req, iter);
   r = KosContext_CloseResumeRequest(ctx, &req, NULL,

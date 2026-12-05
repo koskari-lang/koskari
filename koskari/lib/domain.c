@@ -1551,18 +1551,12 @@ static PyMethodDef domain_methods[] = {
 /* === koskari-vars === */
 
 
-/**
-  The koskari_vars callable. It is a KosCallable, so a call from
-  Koskari runs its install with the caller's frame still current, in
-  tail position too, and reads that frame's namespace. A call from
-  Python reads the namespace of the frame running in the thread's
-  active context. With an object, either answers the
-  object's __dict__, as Python's vars does.
-*/
-typedef struct KosVarsCallable {
-  PyObject_HEAD
-  vectorcallfunc vectorcall;
-} KosVarsCallable;
+/* koskari_vars is a native function (callable.h). A call from Koskari
+   runs its install with the caller's frame still current, in tail
+   position too, and reads that frame's namespace. A call from Python
+   reads the namespace of the frame running in the thread's active
+   context, so it has a Python call of its own. With an object, either
+   answers the object's __dict__, as Python's vars does. */
 
 
 static int vars_check_args(Py_ssize_t nargs, PyObject *kwnames) {
@@ -1642,33 +1636,13 @@ static PyObject *vars_vectorcall(
 }
 
 
-static PyObject *vars_repr(PyObject *self) {
-  (void) self;
-  return PyUnicode_FromString("<built-in function koskari-vars>");
-}
-
-
-static KosEvaluatedTypeObject KosVarsCallableType = {
-  .type = {
-  PyVarObject_HEAD_INIT(NULL, 0)
-
-  .tp_name = "koskari.lib.koskari_vars",
-  .tp_basicsize = sizeof(KosVarsCallable),
-  .tp_itemsize = 0,
-  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL,
-  .tp_doc = "koskari_vars(obj=...) => dict or namespace\n"
-  "With an object, its __dict__. With no argument, the namespace of the\n"
-  "calling frame.",
-  .tp_call = PyVectorcall_Call,
-  .tp_vectorcall_offset = offsetof(KosVarsCallable, vectorcall),
-  .tp_repr = vars_repr,
-  .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
-  },
-  .kos_call = {
-  .kc_vinstall = vars_kos_vinstall,
-  .kc_pycall = NULL,
-  .kc_pyvectorcall = vars_vectorcall,
-  },
+static const KosNativeDef domain_native_functions[] = {
+  KOS_NATIVE_INSTALL("koskari-vars", vars_kos_vinstall, 0, 1,
+                     vars_vectorcall,
+                     "koskari_vars(obj=...) => dict or namespace\n"
+                     "With an object, its __dict__. With no argument, the"
+                     " namespace of the\ncalling frame."),
+  KOS_NATIVE_END,
 };
 
 
@@ -1772,19 +1746,8 @@ int koskari_domain_init(PyObject *mod) {
   if (! domain_scope_var)
     return -1;
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosVarsCallableType)) < 0)
+  if (KosNative_AddFunctions(mod, domain_native_functions) < 0)
     return -1;
-
-  KosVarsCallable *kvars = PyObject_New(
-      KosVarsCallable, KOS_EVALUATED_PYTYPE(KosVarsCallableType));
-  if (! kvars)
-    return -1;
-
-  kvars->vectorcall = vars_vectorcall;
-  if (PyModule_AddObject(mod, "koskari_vars", (PyObject *) kvars) < 0) {
-    Py_DECREF(kvars);
-    return -1;
-  }
 
   for (PyMethodDef *mdef = domain_mod_methods; mdef->ml_name; mdef++) {
     PyObject *func = PyCFunction_New(mdef, mod);
