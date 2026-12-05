@@ -61,7 +61,6 @@ unary operations.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `apply` | `apply(func, args=(), kwargs=None)` | Call function with args/kwargs; auto-unpacks pairs |
-| `reapply` | `reapply(func, data, count)` | Apply `data = func(data)` count times |
 | `identity` | `identity(value)` | Return argument unchanged |
 | `constantly` | `constantly(value)` | Return callable that always returns value |
 | `_pass` | `_pass(*args, **kwargs)` | No-op; accepts anything, returns None |
@@ -132,7 +131,7 @@ All the following have been migrated from python-sibilant and sibilant-ceval:
 - Pair operations (`cons`, `car`, `cdr`, `setcar`, `setcdr`, `build_unpack_pair`)
 - Atom operations (`gensym`, `symbol`, `keyword`)
 - Values type
-- Utility functions (`reapply`, `_pass`, `apply`, `identity`, `constantly`)
+- Utility functions (`_pass`, `apply`, `identity`, `constantly`)
 - Collection builders (`build_tuple`, `build_list`, `build_set`, `build_dict`, `build_str`)
 
 **From sibilant-ceval**:
