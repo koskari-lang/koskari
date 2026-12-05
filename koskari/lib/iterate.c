@@ -1505,91 +1505,6 @@ static PyObject *pyiter_iternext(PyObject *self) {
 }
 
 
-static PyObject *pyiter_send(PyObject *self, PyObject *value) {
-
-  if (! value)
-    value = Py_None;
-  Py_INCREF(value);
-  PyObject *result = pyiter_step(
-      (KosPyIter *) self, value, NULL, NULL);
-  Py_DECREF(value);
-  return result;
-}
-
-
-static PyObject *pyiter_throw(PyObject *self, PyObject *args) {
-
-  KosPyIter *gen = (KosPyIter *) self;
-
-  PyObject *typ = NULL, *exc = NULL;
-  if (KosExc_NormalizeThrowArgs(args, "O|OO:throw", &typ, &exc) < 0)
-    return NULL;
-
-  if (! gen->provider) {
-    /* a throw into a finished generator raises what was thrown, as the
-       generator protocol does; pyiter_ki_throw answers the same way */
-    PyErr_SetObject(typ, exc);
-    Py_DECREF(typ);
-    Py_DECREF(exc);
-    return NULL;
-  }
-
-  PyObject *result = pyiter_step(gen, NULL, typ, exc);
-  Py_DECREF(typ);
-  Py_DECREF(exc);
-  return result;
-}
-
-
-static PyObject *pyiter_close(PyObject *self, PyObject *ignored) {
-
-  KosPyIter *gen = (KosPyIter *) self;
-
-  (void) ignored;
-
-  if (! gen->provider)
-    Py_RETURN_NONE;
-
-  /* A close from the body being stepped: refused before the state the
-     outer step still uses is released. */
-  if (gen->running) {
-    PyErr_SetString(PyExc_ValueError, "generator already executing");
-    return NULL;
-  }
-
-  /* Generator close semantics: throw GeneratorExit through the drive.
-     A body that yields in response has ignored the close; a return or
-     an escaping GeneratorExit/StopIteration is the success shape. */
-  {
-    PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
-    if (! exc)
-      return NULL;
-
-    PyObject *step = pyiter_step(gen, NULL, PyExc_GeneratorExit, exc);
-    Py_DECREF(exc);
-
-    if (step) {
-      Py_DECREF(step);
-      pyiter_release_state(gen);
-      PyErr_SetString(PyExc_RuntimeError,
-                      "generator ignored GeneratorExit");
-      return NULL;
-    }
-
-    if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
-        || PyErr_ExceptionMatches(PyExc_StopIteration))
-      PyErr_Clear();
-    else if (PyErr_Occurred()) {
-      pyiter_release_state(gen);
-      return NULL;
-    }
-  }
-
-  pyiter_release_state(gen);
-  Py_RETURN_NONE;
-}
-
-
 static PyObject *pyiter_iter(PyObject *self) {
 
   Py_INCREF(self);
@@ -1608,27 +1523,12 @@ static PyObject *pyiter_repr(PyObject *self) {
 }
 
 
-/* __next__ as a method: the Python side of its native method. */
-static PyObject *pyiter_next(PyObject *self, PyObject *ignored) {
-
-  (void) ignored;
-  return pyiter_iternext(self);
-}
-
-
-/* The Python side of the four native methods. PyType_Ready makes a
-   descriptor of each, and init installs a native method over it with
-   its entry kind (koskari_iterate_init). __next__ coexists with the
-   slot so that it has a descriptor of its own to install over. */
+/* The names the native methods take in the type's dict
+   (pyiter_native_methods); __next__ is there from the slot. */
 static PyMethodDef pyiter_methods[] = {
-  { "send", (PyCFunction) pyiter_send, METH_O,
-    "Send a value into the generator" },
-  { "throw", (PyCFunction) pyiter_throw, METH_VARARGS,
-    "Throw an exception into the generator" },
-  { "close", (PyCFunction) pyiter_close, METH_NOARGS,
-    "Close the generator" },
-  { "__next__", (PyCFunction) pyiter_next, METH_NOARGS | METH_COEXIST,
-    "Implement next(self)" },
+  KOS_NATIVE_RESERVE("send"),
+  KOS_NATIVE_RESERVE("throw"),
+  KOS_NATIVE_RESERVE("close"),
   { NULL, NULL, 0, NULL },
 };
 
@@ -1825,194 +1725,146 @@ PyObject *KosIterAdapt_PyIter(PyObject *self) {
 }
 
 
-/* === The iteration verbs called from Python ===
+/* === The native iteration methods and verbs ===
 
-   iter-next, iter-send, iter-throw and iter-close are native functions
-   (callable.h): called from Koskari each makes its request on the
-   calling evaluator through its entry kind. These are their Python
-   sides, the sync protocol on demand: a provider is stepped through
-   the Python iterator over it, and a python iterator through its own
-   methods. */
-
-
-/* The Python iterator over a provider, or it itself: a new reference,
-   with *is_provider saying which. */
-static PyObject *verb_py_subject(PyObject *it, int *is_provider) {
-
-  *is_provider = KosIter_Check(it);
-  if (*is_provider && Py_TYPE(it) != KOS_EVALUATED_PYTYPE(KosPyIterType))
-    return KosIterAdapt_PyIter(it);
-  return Py_NewRef(it);
-}
+   send, throw, close and __next__ of the adapter, and iter-next,
+   iter-send, iter-throw and iter-close, are native functions
+   (callable.h): each puts its entry resume on the calling evaluator
+   with the iterator as its state, and the entry makes its request
+   from there. Called from Python each is that same install evaluated
+   under demand, but for the adapter's close. tp_iternext is the
+   adapter's own. */
 
 
-static PyObject *verb_py_next(PyObject *self, PyObject *args) {
+/**
+   The install of a throw: the exception the call carries, as a
+   generator's throw takes it or as the one value iter-throw takes, is
+   made an instance and delivered to the definition's resume.
+*/
+static KosOpResult iterate_throw_install(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
 
-  PyObject *it, *dflt = NULL, *subject, *res;
-  int is_provider;
-
-  (void) self;
-  if (! PyArg_ParseTuple(args, "O|O:iter-next", &it, &dflt))
-    return NULL;
-
-  subject = verb_py_subject(it, &is_provider);
-  if (! subject)
-    return NULL;
-
-  if (! Py_TYPE(subject)->tp_iternext) {
-    PyErr_Format(PyExc_TypeError, "\"%s\" object is not an iterator",
-                 Py_TYPE(it)->tp_name);
-    Py_DECREF(subject);
-    return NULL;
-  }
-
-  res = Py_TYPE(subject)->tp_iternext(subject);
-  Py_DECREF(subject);
-  if (res)
-    return res;
-
-  if (! PyErr_Occurred()) {
-    if (dflt)
-      return Py_NewRef(dflt);
-    PyErr_SetNone(PyExc_StopIteration);
-    return NULL;
-  }
-  if (dflt && PyErr_ExceptionMatches(PyExc_StopIteration)) {
-    PyErr_Clear();
-    return Py_NewRef(dflt);
-  }
-  return NULL;
-}
-
-
-static PyObject *verb_py_send(PyObject *self, PyObject *args) {
-
-  PyObject *it, *value, *subject, *res;
-  int is_provider;
-
-  (void) self;
-  if (! PyArg_ParseTuple(args, "OO:iter-send", &it, &value))
-    return NULL;
-
-  subject = verb_py_subject(it, &is_provider);
-  if (! subject)
-    return NULL;
-
-  if (is_provider) {
-    res = pyiter_send(subject, value);
-  } else if (value == Py_None && Py_TYPE(subject)->tp_iternext) {
-    res = Py_TYPE(subject)->tp_iternext(subject);
-    if (! res && ! PyErr_Occurred())
-      PyErr_SetNone(PyExc_StopIteration);
-  } else {
-    res = PyObject_CallMethod(subject, "send", "O", value);
-    if (! res && PyErr_ExceptionMatches(PyExc_AttributeError)) {
-      PyErr_Clear();
-      PyErr_Format(PyExc_TypeError,
-                   "iter-send: a \"%s\" iterator takes no sent value",
-                   Py_TYPE(it)->tp_name);
-    }
-  }
-  Py_DECREF(subject);
-  return res;
-}
-
-
-static PyObject *verb_py_throw(PyObject *self, PyObject *args) {
-
-  PyObject *it, *raised, *subject, *res;
   PyObject *typ = NULL, *exc = NULL;
-  int is_provider;
 
-  (void) self;
-  if (! PyArg_ParseTuple(args, "OO:iter-throw", &it, &raised))
-    return NULL;
-  if (KosExc_NormalizeThrow(raised, NULL, NULL, &typ, &exc) < 0)
-    return NULL;
+  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+    return EVAL_RAISE();
+  if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
+                            nargs > 3 ? args[3] : NULL, &typ, &exc) < 0)
+    return EVAL_RAISE();
   Py_DECREF(typ);
 
-  subject = verb_py_subject(it, &is_provider);
-  if (! subject) {
-    Py_DECREF(exc);
-    return NULL;
-  }
-
-  res = PyObject_CallMethod(subject, "throw", "O", exc);
-  if (! res && ! is_provider
-      && PyErr_ExceptionMatches(PyExc_AttributeError)) {
-    PyErr_Clear();
-    PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
-  }
-  Py_DECREF(subject);
-  Py_DECREF(exc);
-  return res;
+  return KosNative_StartResume(ctx, KosNative_DEF(callable)->resume,
+                               args[0], exc, tail_call);
 }
 
 
-static PyObject *verb_py_close(PyObject *self, PyObject *args) {
+/**
+   close called from Python. Unlike the close a Koskari caller makes on
+   its own evaluator, this one owns the adapter's state: a generator
+   that yields in answer to GeneratorExit has ignored the close and is
+   released with its cleanup unfinished, and a closed adapter holds
+   its provider no longer. So the close method has a Python call of
+   its own.
+*/
+static PyObject *pyiter_close(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
 
-  PyObject *it, *subject, *res;
-  int is_provider;
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  KosPyIter *gen;
 
-  (void) self;
-  if (! PyArg_ParseTuple(args, "O:iter-close", &it))
+  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
     return NULL;
-
-  subject = verb_py_subject(it, &is_provider);
-  if (! subject)
+  if (! PyObject_TypeCheck(args[0], KOS_EVALUATED_PYTYPE(KosPyIterType))) {
+    PyErr_Format(PyExc_TypeError,
+                 "descriptor \"close\" for \"%s\" objects does not apply"
+                 " to a \"%s\" object",
+                 KosPyIterType.type.tp_name, Py_TYPE(args[0])->tp_name);
     return NULL;
-
-  res = PyObject_CallMethod(subject, "close", NULL);
-  Py_DECREF(subject);
-  if (! res) {
-    if (is_provider || ! PyErr_ExceptionMatches(PyExc_AttributeError))
-      return NULL;
-    PyErr_Clear();
-  } else {
-    Py_DECREF(res);
   }
+  gen = (KosPyIter *) args[0];
+
+  if (! gen->provider)
+    Py_RETURN_NONE;
+
+  /* A close from the body being stepped: refused before the state the
+     outer step still uses is released. */
+  if (gen->running) {
+    PyErr_SetString(PyExc_ValueError, "generator already executing");
+    return NULL;
+  }
+
+  /* Generator close semantics: throw GeneratorExit through the step.
+     A body that yields in response has ignored the close; a return or
+     an escaping GeneratorExit/StopIteration is the success shape. */
+  {
+    PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+    if (! exc)
+      return NULL;
+
+    PyObject *step = pyiter_step(gen, NULL, PyExc_GeneratorExit, exc);
+    Py_DECREF(exc);
+
+    if (step) {
+      Py_DECREF(step);
+      pyiter_release_state(gen);
+      PyErr_SetString(PyExc_RuntimeError,
+                      "generator ignored GeneratorExit");
+      return NULL;
+    }
+
+    if (PyErr_ExceptionMatches(PyExc_GeneratorExit)
+        || PyErr_ExceptionMatches(PyExc_StopIteration))
+      PyErr_Clear();
+    else if (PyErr_Occurred()) {
+      pyiter_release_state(gen);
+      return NULL;
+    }
+  }
+
+  pyiter_release_state(gen);
   Py_RETURN_NONE;
 }
 
 
-static PyMethodDef verb_next_def = {
-  "iter-next", verb_py_next, METH_VARARGS,
-  "iter-next(iterator[, default])\n\n"
-  "The next element of iterator, or default at its end" };
-
-static PyMethodDef verb_send_def = {
-  "iter-send", verb_py_send, METH_VARARGS,
-  "iter-send(iterator, value)\n\n"
-  "Send value into iterator and return its next element" };
-
-static PyMethodDef verb_throw_def = {
-  "iter-throw", verb_py_throw, METH_VARARGS,
-  "iter-throw(iterator, exception)\n\n"
-  "Raise exception inside iterator and return its next element" };
-
-static PyMethodDef verb_close_def = {
-  "iter-close", verb_py_close, METH_VARARGS,
-  "iter-close(iterator)\n\n"
-  "Close iterator" };
+static const KosNativeDef pyiter_native_methods[] = {
+  KOS_NATIVE_RESUME("send", &kos_iter_send_entry_kind, 2, 2,
+                    "Send a value into the generator"),
+  KOS_NATIVE_DEF("throw", iterate_throw_install, &kos_iter_throw_entry_kind,
+                 2, 4, NULL, "Throw an exception into the generator"),
+  KOS_NATIVE_DEF("close", KosNative_InstallResume,
+                 &kos_iter_close_entry_kind, 1, 1, pyiter_close,
+                 "Close the generator"),
+  KOS_NATIVE_RESUME("__next__", &kos_iter_send_entry_kind, 1, 1,
+                    "Implement next(self)"),
+  KOS_NATIVE_END,
+};
 
 
-/* Make one verb and store it in the module under attr. */
-static int verb_export(
-    PyObject *mod,
-    const char *attr,
-    PyMethodDef *def,
-    const KosResumeKind *entry,
-    KosNativeMethodArg arg) {
-
-  PyObject *fn = KosNativeFunction_New(def, entry, arg);
-  int failed;
-
-  if (! fn)
-    return -1;
-  failed = PyObject_SetAttrString(mod, attr, fn);
-  Py_DECREF(fn);
-  return failed;
-}
+static const KosNativeDef iterate_native_functions[] = {
+  KOS_NATIVE_RESUME("iter-next", &kos_iter_next_entry_kind, 1, 2,
+                    "iter-next(iterator[, default])\n\n"
+                    "The next element of iterator, or default at its end"),
+  KOS_NATIVE_RESUME("iter-send", &kos_iter_send_entry_kind, 2, 2,
+                    "iter-send(iterator, value)\n\n"
+                    "Send value into iterator and return its next element"),
+  KOS_NATIVE_DEF("iter-throw", iterate_throw_install,
+                 &kos_iter_throw_entry_kind, 2, 2, NULL,
+                 "iter-throw(iterator, exception)\n\n"
+                 "Raise exception inside iterator and return its next"
+                 " element"),
+  KOS_NATIVE_RESUME("iter-close", &kos_iter_close_entry_kind, 1, 1,
+                    "iter-close(iterator)\n\n"
+                    "Close iterator"),
+  KOS_NATIVE_END,
+};
 
 
 /* === Unit lifecycle === */
@@ -2026,35 +1878,9 @@ int koskari_iterate_init(PyObject *mod) {
       PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyIterType)))
     return -1;
 
-  /* send, throw, close and __next__ called from Koskari step the
-     adapter on the calling evaluator; from Python they are the C
-     functions, and tp_iternext is untouched */
-  {
-    PyTypeObject *pyiter = KOS_EVALUATED_PYTYPE(KosPyIterType);
-
-    if (KosNativeMethod_Install(pyiter, "send",
-                                &kos_iter_send_entry_kind,
-                                KOS_NATIVE_METHOD_VALUE) ||
-        KosNativeMethod_Install(pyiter, "throw",
-                                &kos_iter_throw_entry_kind,
-                                KOS_NATIVE_METHOD_THROW) ||
-        KosNativeMethod_Install(pyiter, "close",
-                                &kos_iter_close_entry_kind,
-                                KOS_NATIVE_METHOD_NOARG) ||
-        KosNativeMethod_Install(pyiter, "__next__",
-                                &kos_iter_send_entry_kind,
-                                KOS_NATIVE_METHOD_NOARG))
-      return -1;
-  }
-
-  if (verb_export(mod, "iter_next", &verb_next_def,
-                  &kos_iter_next_entry_kind, KOS_NATIVE_METHOD_OPTIONAL) ||
-      verb_export(mod, "iter_send", &verb_send_def,
-                  &kos_iter_send_entry_kind, KOS_NATIVE_METHOD_VALUE) ||
-      verb_export(mod, "iter_throw", &verb_throw_def,
-                  &kos_iter_throw_entry_kind, KOS_NATIVE_METHOD_RAISE) ||
-      verb_export(mod, "iter_close", &verb_close_def,
-                  &kos_iter_close_entry_kind, KOS_NATIVE_METHOD_NOARG))
+  if (KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
+                           pyiter_native_methods) ||
+      KosNative_AddFunctions(mod, iterate_native_functions))
     return -1;
 
   return 0;
@@ -2063,15 +1889,8 @@ int koskari_iterate_init(PyObject *mod) {
 
 int koskari_iterate_clear(PyObject *mod) {
 
-  PyTypeObject *pyiter = KOS_EVALUATED_PYTYPE(KosPyIterType);
-
-  /* the adapter type is static and its dict outlives the module: the
-     four native methods go with the unit that installed them, and the
-     type is left as PyType_Ready made it */
-  if (KosNativeMethod_Uninstall(pyiter, "send") ||
-      KosNativeMethod_Uninstall(pyiter, "throw") ||
-      KosNativeMethod_Uninstall(pyiter, "close") ||
-      KosNativeMethod_Uninstall(pyiter, "__next__"))
+  if (KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
+                              pyiter_native_methods))
     return -1;
 
   Py_CLEAR(iterate_str_name);

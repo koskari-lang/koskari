@@ -76,6 +76,9 @@
      arrives by that frame's return.
    - REPROLOGUE / AWAIT: the install pushed a code-less frame and set
      a resume on it (KosContext_CallInto); the resume delivers.
+   - RESUME(val): the install pushed a code-less frame whose resume is
+     the call's body and is to run now with val (owned, or NULL for
+     nothing): the caller tail-calls it (KosNative_StartResume).
    - RAISE: error, PyErr set.
 
    tail_call: 1 if this is a tail call; 0 otherwise. An install that

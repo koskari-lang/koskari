@@ -1,0 +1,249 @@
+# This library is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# This library is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+"""
+Native functions and methods of the runtime, called from both sides
+
+The iteration verbs, apply and the methods of the iterator over a
+generator are native functions. Called from Koskari as values, through
+apply, through a partial or in tail position, each runs on the calling
+evaluator; called from Python each gives the same answer.
+
+:author: Christopher O'Brien <obriencj@gmail.com>
+:license: GNU General Public License v3
+"""
+
+import unittest
+
+import pytest
+
+from koskari import lib
+from koskari.lib import demand_call
+from koskari.module import load_module_source_async, new_module
+
+
+pytestmark = pytest.mark.phase_reproducers
+
+
+SRC = """
+import-from functools partial
+
+def echo []:
+    var got (yield 1)
+    var got (yield (+ got 10))
+    (yield (+ got 20))
+
+def guarded [log]:
+    try:
+        (yield 1)
+        (yield 2)
+    except [ValueError]:
+        (log.append "caught")
+        (yield 99)
+    finally:
+        (log.append "closed")
+
+def count_down [n]:
+    if (== n 0):
+        "done"
+    else:
+        (apply count_down #[(- n 1)])
+
+def call_with [f args]:
+    (apply f args)
+
+def tail_call [f it]:
+    (f it)
+
+def as_values []:
+    var nxt iter-next
+    var snd iter-send
+    var g (echo)
+    var first (nxt g)
+    var second (snd g 5)
+    var third (call_with iter-send #[g 7])
+    var last (nxt g "end")
+    #[first second third last]
+
+def in_tail []:
+    var it (iter #[1 2])
+    #[(tail_call iter-next it) (tail_call iter-next it)]
+
+def with_default []:
+    var it (iter #[])
+    (iter-next it "none")
+
+def through_partial []:
+    var g (echo)
+    var send_five (partial iter-send g 5)
+    (iter-next g)
+    (send_five)
+
+def thrown [log]:
+    var thr iter-throw
+    var cls iter-close
+    var g (guarded log)
+    var first (iter-next g)
+    var answer (thr g (ValueError "boom"))
+    (cls g)
+    #[first answer]
+
+def method_values [it]:
+    var send it.send
+    var first (it.__next__)
+    var second (send 5)
+    #[first second]
+
+def unbound_send [cls subject]:
+    (cls.send subject 1)
+
+def too_few []:
+    var snd iter-send
+    (snd (echo))
+
+def with_keyword []:
+    var nxt iter-next
+    (nxt (iter #[1]) default: 2)
+"""
+
+
+async def load():
+    module = new_module("native_function")
+    vars(module)["__file__"] = "<native_function>"
+    await load_module_source_async(module, SRC)
+    return vars(module)
+
+
+class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
+
+    async def test_verbs_as_values(self):
+        mod = await load()
+        self.assertEqual(list(demand_call(mod["as_values"])),
+                         [1, 15, 27, "end"])
+
+    async def test_verb_in_tail_position(self):
+        mod = await load()
+        self.assertEqual(list(demand_call(mod["in_tail"])), [1, 2])
+
+    async def test_next_default(self):
+        mod = await load()
+        self.assertEqual(demand_call(mod["with_default"]), "none")
+
+    async def test_verb_through_partial(self):
+        mod = await load()
+        self.assertEqual(demand_call(mod["through_partial"]), 15)
+
+    async def test_throw_and_close(self):
+        mod = await load()
+        log = []
+        self.assertEqual(list(demand_call(mod["thrown"], log)), [1, 99])
+        self.assertEqual(log, ["caught", "closed"])
+
+    async def test_apply_in_tail_position_keeps_the_chain_flat(self):
+        mod = await load()
+        self.assertEqual(demand_call(mod["count_down"], 200000), "done")
+
+    async def test_awaited_from_python(self):
+        mod = await load()
+        self.assertEqual(list(await mod["as_values"]()), [1, 15, 27, "end"])
+
+    async def test_methods_as_values(self):
+        mod = await load()
+        it = iter(mod["echo"]())
+        self.assertEqual(list(demand_call(mod["method_values"], it)),
+                         [1, 15])
+
+    async def test_method_checks_its_receiver(self):
+        mod = await load()
+        cls = type(iter(mod["echo"]()))
+        with self.assertRaisesRegex(TypeError, "does not apply"):
+            demand_call(mod["unbound_send"], cls, object())
+
+    async def test_arity_is_checked(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, "exactly 1 argument"):
+            demand_call(mod["too_few"])
+
+    async def test_keywords_are_refused(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, "no keyword arguments"):
+            demand_call(mod["with_keyword"])
+
+
+class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
+
+    def test_next_on_a_python_iterator(self):
+        it = iter([1, 2])
+        self.assertEqual(lib.iter_next(it), 1)
+        self.assertEqual(lib.iter_next(it, "none"), 2)
+        self.assertEqual(lib.iter_next(it, "none"), "none")
+        with self.assertRaises(StopIteration):
+            lib.iter_next(it)
+
+    async def test_verbs_on_a_generator(self):
+        mod = await load()
+        gen = mod["echo"]()
+        self.assertEqual(lib.iter_next(gen), 1)
+        self.assertEqual(lib.iter_send(gen, 5), 15)
+        self.assertEqual(lib.iter_send(gen, 7), 27)
+        self.assertEqual(lib.iter_next(gen, "end"), "end")
+
+    async def test_throw_and_close(self):
+        mod = await load()
+        log = []
+        gen = mod["guarded"](log)
+        self.assertEqual(lib.iter_next(gen), 1)
+        self.assertEqual(lib.iter_throw(gen, ValueError("boom")), 99)
+        self.assertIsNone(lib.iter_close(gen))
+        self.assertEqual(log, ["caught", "closed"])
+
+    async def test_methods_of_the_iterator(self):
+        mod = await load()
+        it = iter(mod["echo"]())
+        self.assertEqual(it.__next__(), 1)
+        self.assertEqual(it.send(5), 15)
+        send = it.send
+        self.assertEqual(send(7), 27)
+        self.assertIsNone(it.close())
+
+    async def test_method_checks_its_receiver(self):
+        mod = await load()
+        cls = type(iter(mod["echo"]()))
+        with self.assertRaisesRegex(TypeError, "does not apply"):
+            cls.send(object(), 1)
+
+    def test_arity_is_checked(self):
+        with self.assertRaisesRegex(TypeError, "exactly 1 argument"):
+            lib.iter_send(iter([]))
+        with self.assertRaisesRegex(TypeError, "needs an argument"):
+            lib.iter_next()
+
+    def test_keywords_are_refused(self):
+        with self.assertRaisesRegex(TypeError, "no keyword arguments"):
+            lib.iter_next(iter([1]), default=2)
+
+    def test_names_and_docs(self):
+        self.assertEqual(lib.iter_next.__name__, "iter-next")
+        self.assertEqual(lib.apply.__name__, "apply")
+        self.assertIn("iterator", lib.iter_next.__doc__)
+        self.assertEqual(repr(lib.apply),
+                         '<koskari native function "apply">')
+
+    def test_apply_takes_named_arguments(self):
+        self.assertEqual(lib.apply(max, args=(1, 3, 2)), 3)
+        self.assertEqual(lib.apply(func=dict, kwargs={"a": 1}), {"a": 1})
+        with self.assertRaisesRegex(TypeError, "unexpected keyword"):
+            lib.apply(max, nope=1)
+
+
+# The end.

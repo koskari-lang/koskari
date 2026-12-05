@@ -228,7 +228,7 @@ static PyTypeObject KosConstantlyType = {
 };
 
 
-/* === KosApply install slots === */
+/* === apply === */
 
 
 static int kos_apply_build_args_tuple(
@@ -288,6 +288,8 @@ static KosOpResult kos_apply_install_core(
     return EVAL_RAISE();
   }
 
+  /* the install is made, the argument tuple released, and the outcome
+     handed on: the caller tails into whatever fn put up */
   r = KosContext_CallArgs(
       ctx, fn, seq_args, kwds, tail_call, NULL, NULL);
   Py_DECREF(seq_args);
@@ -319,56 +321,64 @@ static KosOpResult kos_vinstall_apply(
 }
 
 
-static PyObject *apply_call(
+/**
+   apply called from Python: func is called with the arguments as
+   Python calls it and its result returned as it is, so a Koskari
+   function's coroutine comes back unstarted. The three arguments may
+   be named.
+*/
+static PyObject *apply_vectorcall(
     PyObject *self,
-    PyObject *args,
-    PyObject *kwargs) {
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  static const char *const names[3] = { "func", "args", "kwargs" };
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+  PyObject *given[3] = { NULL, NULL, NULL };
 
   (void) self;
 
-  PyObject *func = NULL;
-  PyObject *call_args = NULL;
-  PyObject *call_kwargs = NULL;
-
-  static char *keywords[] = { "func", "args", "kwargs", NULL };
-
-  if (! PyArg_ParseTupleAndKeywords(args, kwargs, "O|OO", keywords,
-                                    &func, &call_args, &call_kwargs))
+  if (nargs > 3) {
+    PyErr_Format(PyExc_TypeError,
+                 "apply() takes at most 3 arguments (%zd given)", nargs);
     return NULL;
+  }
+  for (Py_ssize_t i = 0; i < nargs; i++)
+    given[i] = args[i];
 
-  return KosUtils_Apply(func, call_args, call_kwargs);
+  for (Py_ssize_t j = 0; j < nkw; j++) {
+    PyObject *name = PyTuple_GET_ITEM(kwnames, j);
+    int at = 0;
+
+    while (at < 3 && PyUnicode_CompareWithASCIIString(name, names[at]))
+      at++;
+    if (at == 3) {
+      PyErr_Format(PyExc_TypeError,
+                   "apply() got an unexpected keyword argument \"%U\"",
+                   name);
+      return NULL;
+    }
+    if (given[at]) {
+      PyErr_Format(PyExc_TypeError,
+                   "apply() got multiple values for argument \"%U\"", name);
+      return NULL;
+    }
+    given[at] = args[nargs + j];
+  }
+
+  return KosUtils_Apply(given[0], given[1], given[2]);
 }
 
 
-static PyObject *apply_repr(PyObject *self) {
-
-  (void) self;
-  return PyUnicode_FromString("<koskari apply>");
-}
-
-
-static KosEvaluatedTypeObject KosApplyType = {
-  .type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "koskari.lib.apply",
-    .tp_basicsize = sizeof(PyObject),
-    .tp_dealloc = (destructor) PyObject_Del,
-    .tp_repr = apply_repr,
-    .tp_call = KosCallAdapt_CallAsync,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = "Callable helper implementing apply(func, args=(), kwargs=None)",
-    .tp_new = PyType_GenericNew,
-    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
-  },
-  .kos_call = {
-    .kc_vinstall = kos_vinstall_apply,
-    .kc_pycall = apply_call,
-    .kc_pyvectorcall = NULL,
-  },
+static const KosNativeDef utils_native_functions[] = {
+  KOS_NATIVE_INSTALL("apply", kos_vinstall_apply, 1, 3, apply_vectorcall,
+                     "apply(func, args=(), kwargs=None)\n\n"
+                     "Call func with the positionals of args and the"
+                     " keywords of kwargs"),
+  KOS_NATIVE_END,
 };
-
-
-static PyObject *KosApplyObject = NULL;
 
 
 /* === utility function implementations === */
@@ -1634,8 +1644,7 @@ int koskari_utils_init(PyObject *mod) {
       return -1;
   }
 
-  if (PyType_Ready(&KosConstantlyType) < 0 ||
-      PyType_Ready(KOS_EVALUATED_PYTYPE(KosApplyType)) < 0)
+  if (PyType_Ready(&KosConstantlyType) < 0)
     return -1;
 
   if (PyObject_SetAttrString(mod, "constantly",
@@ -1666,12 +1675,7 @@ int koskari_utils_init(PyObject *mod) {
   ALIAS_FN(mod, "getitem*", "getitem_star");
   ALIAS_FN(mod, "hasitem*", "hasitem_star");
 
-  Py_CLEAR(KosApplyObject);
-  KosApplyObject = PyObject_CallNoArgs((PyObject *) KOS_EVALUATED_PYTYPE(KosApplyType));
-  if (! KosApplyObject)
-    return -1;
-
-  if (PyObject_SetAttrString(mod, "apply", KosApplyObject) < 0)
+  if (KosNative_AddFunctions(mod, utils_native_functions) < 0)
     return -1;
 
   {
@@ -1754,7 +1758,6 @@ int koskari_utils_init(PyObject *mod) {
 int koskari_utils_clear(PyObject *mod) {
 
   (void) mod;
-  Py_CLEAR(KosApplyObject);
   Py_CLEAR(kos_utils_repr_registry);
   Py_CLEAR(_str_colon_space);
   Py_CLEAR(_str_empty);

@@ -213,83 +213,162 @@ PyObject *KosCallAdapt_CallAsync(
     PyObject *self, PyObject *args, PyObject *kwds);
 
 
-/* === KosNativeMethod: a method written as a chain of resumes === */
+/* === KosNativeFunction: a KosCallable over a static definition === */
 
 
 struct KosResumeKind;
 
 
-/** What a native method's call carries beside its receiver. */
-typedef enum KosNativeMethodArg {
-  KOS_NATIVE_METHOD_NOARG = 0,  /* nothing: None is delivered */
-  KOS_NATIVE_METHOD_VALUE,      /* one value, delivered as it is */
-  KOS_NATIVE_METHOD_OPTIONAL,   /* one value or none: NULL is delivered
-                                   for none */
-  KOS_NATIVE_METHOD_THROW,      /* a throw's one to three arguments,
-                                   delivered as the exception instance */
-  KOS_NATIVE_METHOD_RAISE,      /* one exception, an instance or a class,
-                                   delivered as the instance */
-} KosNativeMethodArg;
+/**
+   The static definition of a native function, written the way a
+   PyMethodDef is: a table of them is made into objects at a unit's
+   init (KosNative_AddFunctions, KosNative_AddMethods).
+
+   install is the call suite's install (evaluated.h) and the whole of
+   the callable: it puts the call's work on the running evaluator and
+   answers what it did. It is handed the native function object as its
+   callable, and reads its definition through KosNative_DEF.
+
+   A native whose body is a chain of resumes names its first resume in
+   resume and takes KosNative_InstallResume as its install
+   (KOS_NATIVE_RESUME). A native that does its own work to reach
+   another callable, or completes in hand, supplies an install of its
+   own (KOS_NATIVE_INSTALL). One that prepares what its resume is
+   delivered names both (KOS_NATIVE_DEF) and starts the resume itself
+   (KosNative_StartResume).
+
+   min_args and max_args bound the positional count, receiver
+   included; KosNative_CheckArgs applies them and refuses keywords.
+
+   pycall is the call made from Python. NULL takes the one every
+   KosCallable can share: the install is run on a new context under
+   demand and its result returned. A definition names its own only
+   when its Python call is not its install evaluated: one that hands
+   back what its target returns unevaluated, or reads the calling
+   context.
+*/
+typedef struct KosNativeDef {
+  const char *name;
+  const char *doc;
+  KosVectorInstallFunc install;
+  const struct KosResumeKind *resume;
+  uint8_t min_args;
+  uint8_t max_args;
+  vectorcallfunc pycall;
+} KosNativeDef;
+
+
+#define KOS_NATIVE_DEF(name, install, resume, min_args, max_args, pycall, \
+                       doc)                                             \
+  { (name), (doc), (install), (resume), (min_args), (max_args), (pycall) }
+
+#define KOS_NATIVE_INSTALL(name, install, min_args, max_args, pycall, doc) \
+  KOS_NATIVE_DEF(name, install, NULL, min_args, max_args, pycall, doc)
+
+#define KOS_NATIVE_RESUME(name, resume, min_args, max_args, doc)        \
+  KOS_NATIVE_DEF(name, KosNative_InstallResume, resume, min_args,       \
+                 max_args, NULL, doc)
+
+#define KOS_NATIVE_END  { NULL, NULL, NULL, NULL, 0, 0, NULL }
+
+
+/** The definition a native function was made from. */
+const KosNativeDef *KosNative_DEF(PyObject *callable);
+
+
+/** The native's name, borrowed. */
+PyObject *KosNative_Name(PyObject *callable);
 
 
 /**
-   A native method is a method descriptor for a static type whose body
-   is a chain of resumes. Called from Koskari, it puts a native frame
-   on the calling chain with entry as the frame's resume and the
-   receiver as the resume's owned state, and stages what the call
-   carries as that resume's delivery: the entry makes its request from
-   there, and the frame's return is the call's result. Called from
-   Python it is the type's own C function, through CPython's method
-   descriptor.
-
-   Install puts one in owner's dict under name, in place of the method
-   descriptor PyType_Ready made there from the type's methods table.
-   The native method keeps that descriptor as its Python side, so
-   nothing new is left in the dict's storage and the uninstall can put
-   it back. A name already holding a native method is left as it is.
-
-   :param owner: the static type the method belongs to; ready, and
-     defining name in its methods table
-   :param name: the method's name
-   :param entry: the first resume of the chain; takes its delivery as
-     it is and owns the receiver
-   :param arg: what a call carries
-   :return: 0, or -1 with the error set
+   Is obj a native method: a native function that takes its receiver
+   first and binds one when read through an instance?
 */
-int KosNativeMethod_Install(
-    PyTypeObject *owner,
-    const char *name,
-    const struct KosResumeKind *entry,
-    KosNativeMethodArg arg);
-
-
-/**
-   Put back under name the descriptor KosNativeMethod_Install took the
-   place of, releasing the native method. A static type's dict outlives
-   the module, so the unit that installed a method uninstalls it at its
-   clear. A name holding no native method is left as it is. Returns 0,
-   or -1 with the error set.
-*/
-int KosNativeMethod_Uninstall(PyTypeObject *owner, const char *name);
-
-
-/**
-   A native function: a native method with no owner type. Its
-   first argument is the entry's owned state, whatever its type, and
-   the rest is what arg says. def is the Python side, a function
-   taking the same arguments.
-*/
-PyObject *KosNativeFunction_New(
-    PyMethodDef *def,
-    const struct KosResumeKind *entry,
-    KosNativeMethodArg arg);
-
-
 int KosNativeMethod_Check(PyObject *obj);
 
 
-/** The method's name, borrowed. */
-PyObject *KosNativeMethod_Name(PyObject *method);
+/**
+   Check a native's call against its definition: no keywords, and a
+   positional count within min_args and max_args. Returns 0, or -1
+   with TypeError set.
+*/
+int KosNative_CheckArgs(
+    PyObject *callable,
+    Py_ssize_t nargs,
+    PyObject *kwnames);
+
+
+/**
+   Put a native frame on the evaluator with resume as its resume and
+   state as the resume's owned state, and answer RESUME with value:
+   the caller's relay tail-calls resume with it, and the frame's
+   return is the call's result. A tail call's frame is the caller's
+   own, reset. state is borrowed and a reference taken; value is
+   consumed, and may be NULL to deliver nothing.
+*/
+KosOpResult KosNative_StartResume(
+    KosContext *ctx,
+    const struct KosResumeKind *resume,
+    PyObject *state,
+    PyObject *value,
+    int tail_call);
+
+
+/**
+   The install of a native whose body is a chain of resumes: the
+   arguments are checked, the first becomes the state of the
+   definition's resume, and the second, when the call carries one, is
+   delivered to it (KosNative_StartResume).
+*/
+KosOpResult KosNative_InstallResume(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call);
+
+
+/**
+   Make a native function of each definition up to KOS_NATIVE_END and
+   set it on mod, under its name with each "-" as "_". Returns 0, or
+   -1 with the error set.
+*/
+int KosNative_AddFunctions(PyObject *mod, const KosNativeDef *defs);
+
+
+/**
+   A tp_methods entry that reserves name in a static type's dict for
+   KosNative_AddMethods. PyType_Ready sizes the dict's storage for the
+   names in the table, so the store that replaces the entry allocates
+   nothing that would outlive the module. The function behind the
+   entry is never the method: it refuses the call.
+*/
+#define KOS_NATIVE_RESERVE(name)                                        \
+  { (name), (PyCFunction) (void (*)(void)) KosNative_Reserved,          \
+    METH_VARARGS | METH_KEYWORDS, NULL }
+
+PyObject *KosNative_Reserved(PyObject *self, PyObject *args, PyObject *kwds);
+
+
+/**
+   Make a native method of each definition up to KOS_NATIVE_END and
+   store it in owner's dict under its name, which the type's methods
+   table reserved (KOS_NATIVE_RESERVE) or a slot of the type defined.
+   owner is a ready static type; a call's first argument is the
+   receiver and is checked against it before the install runs. Returns
+   0, or -1 with the error set.
+*/
+int KosNative_AddMethods(PyTypeObject *owner, const KosNativeDef *defs);
+
+
+/**
+   Release what KosNative_AddMethods stored in owner's dict, leaving
+   None under each name. A static type's dict outlives the module, so
+   the unit that added the methods removes them at its clear. Returns
+   0, or -1 with the error set.
+*/
+int KosNative_RemoveMethods(PyTypeObject *owner, const KosNativeDef *defs);
 
 
 int koskari_callable_init(PyObject *mod);

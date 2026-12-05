@@ -954,7 +954,7 @@ static PyObject *boundmethod_repr(PyObject *self) {
     if (! name)
       name = KosCode_NAME(KosFunction_CODE(resolved));
   } else if (KosNativeMethod_Check(func)) {
-    name = KosNativeMethod_Name(func);
+    name = KosNative_Name(func);
   }
 
   quoted = KosUtils_QuoteName(name);

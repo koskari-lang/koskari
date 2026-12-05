@@ -380,6 +380,16 @@ static PyObject *demand_sync_vector(
 }
 
 
+PyObject *Koskari_DemandSyncVector(
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames) {
+
+  return demand_sync_vector(callable, args, nargs, kwnames, NULL);
+}
+
+
 /**
    The demand core over a tuple and a dict. A plain Python callable
    takes them as they are through PyObject_Call; a KosCallable's are
@@ -703,7 +713,8 @@ static KosOpResult demand_kos_vinstall(
 
     case KOS_RES_NORMAL:
     case KOS_RES_POLL:
-    case KOS_RES_REPROLOGUE: {
+    case KOS_RES_REPROLOGUE:
+    case KOS_RES_RESUME: {
       KosDynFrame *frame = KosContext_FRAME(ctx);
       if (frame)
         KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND;

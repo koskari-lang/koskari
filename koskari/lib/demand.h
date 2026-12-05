@@ -84,6 +84,17 @@ PyObject *Koskari_DemandSync(PyObject *callable, PyObject *args, PyObject *kwarg
 
 
 /**
+   Koskari_DemandSync over a vector: nargs positionals in args, then
+   one value per kwnames entry (may be NULL). All borrowed.
+*/
+PyObject *Koskari_DemandSyncVector(
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames);
+
+
+/**
    A Demand wrapper, or a subtype, called from Python: the demand core
    over the vector on the wrapped callable, driving the context the
    wrapper caches. args holds nargsf positionals (vectorcall-encoded)
