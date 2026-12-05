@@ -671,31 +671,14 @@ static int demand_clear(PyObject *self) {
 
 
 /**
-   Evaluator install: call the inner through the call entry, whatever
-   it is. A settled value the call completes in hand passes; an
-   awaitable settles under a code-less frame marked KOS_FRAME_DEMAND;
-   an installed callee's frame is marked the same, so the in-eval deny
+   Put the outcome of a call made through the call entry under demand.
+   A settled value the call completed in hand passes; an awaitable
+   settles under a code-less frame marked KOS_FRAME_DEMAND; an
+   installed callee's frame is marked the same, so the in-eval deny
    guards fire under either.
 */
-static KosOpResult demand_kos_vinstall(
-    KosContext *ctx,
-    PyObject *callable,
-    PyObject *const *args,
-    Py_ssize_t nargs,
-    PyObject *kwnames,
-    int tail_call) {
+static KosOpResult demand_outcome(KosContext *ctx, KosOpResult r) {
 
-  KosDemandObject *d = (KosDemandObject *) callable;
-  PyObject *inner = d->wrapped;
-  KosOpResult r;
-
-  if (! inner) {
-    PyErr_SetString(PyExc_TypeError, "Demand object is not initialized");
-    return EVAL_RAISE();
-  }
-
-  r = KosContext_Call(
-      ctx, inner, args, nargs, kwnames, tail_call, NULL, NULL);
   switch (r.kind) {
     case KOS_RES_RETURN:
       switch (KosEval_ResultIsValue(r.val)) {
@@ -724,6 +707,31 @@ static KosOpResult demand_kos_vinstall(
     default:
       return r;
   }
+}
+
+
+/**
+   Evaluator install: call the inner through the call entry, whatever
+   it is, under demand.
+*/
+static KosOpResult demand_kos_vinstall(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  PyObject *inner = ((KosDemandObject *) callable)->wrapped;
+
+  if (! inner) {
+    PyErr_SetString(PyExc_TypeError, "Demand object is not initialized");
+    return EVAL_RAISE();
+  }
+
+  return demand_outcome(
+      ctx, KosContext_Call(ctx, inner, args, nargs, kwnames, tail_call,
+                           NULL, NULL));
 }
 
 
@@ -758,97 +766,208 @@ KosEvaluatedTypeObject KosDemandCallableType = {
 };
 
 
-static PyObject *demand_call_kw(
+/* === demand-call and demand-apply ===
+
+   Native functions (callable.h). Called from Koskari each makes its
+   call on the calling evaluator under the demand mark, as a Demand
+   wrapper's install does. Each has a Python call of its own, which
+   hands the callable itself to the demand core: a function is then
+   the root frame of the new context, with no frame of the native's
+   between. */
+
+
+/**
+   demand-call's install: the first argument called with the rest,
+   keywords included, under demand.
+*/
+static KosOpResult demand_call_install(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  (void) callable;
+
+  if (nargs < 1) {
+    PyErr_SetString(PyExc_TypeError,
+                    "demand_call() requires at least 1 argument (callable)");
+    return EVAL_RAISE();
+  }
+
+  return demand_outcome(
+      ctx, KosContext_Call(ctx, args[0], args + 1, nargs - 1, kwnames,
+                           tail_call, NULL, NULL));
+}
+
+
+static PyObject *demand_call_vectorcall(
     PyObject *self,
-    PyObject *args,
-    PyObject *kwargs) {
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
 
   (void) self;
-  if (! PyTuple_GET_SIZE(args)) {
+
+  if (nargs < 1) {
     PyErr_SetString(PyExc_TypeError,
                     "demand_call() requires at least 1 argument (callable)");
     return NULL;
   }
-  PyObject *callable = PyTuple_GET_ITEM(args, 0);
-  Py_INCREF(callable);
-  PyObject *call_args = PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args));
-  if (! call_args) {
-    Py_DECREF(callable);
+  if (kwnames && ! PyTuple_GET_SIZE(kwnames))
+    kwnames = NULL;
+  return demand_sync_vector(args[0], args + 1, nargs - 1, kwnames, NULL);
+}
+
+
+/**
+   Check demand-apply's argument tuple and keyword dict. *call_kw is
+   NULL for None; a dict subclass that relays its reads, such as a
+   module namespace, is copied into a plain dict the callee reads raw,
+   returned in *fixed for the caller to release. Returns 0, or -1 with
+   TypeError set.
+*/
+static int demand_apply_check(
+    PyObject *call_args,
+    PyObject **call_kw,
+    PyObject **fixed) {
+
+  *fixed = NULL;
+
+  if (! PyTuple_Check(call_args)) {
+    PyErr_SetString(PyExc_TypeError, "demand_apply: args must be a tuple");
+    return -1;
+  }
+  if (*call_kw == Py_None)
+    *call_kw = NULL;
+  if (! *call_kw || PyDict_CheckExact(*call_kw))
+    return 0;
+  if (! PyDict_Check(*call_kw)) {
+    PyErr_SetString(PyExc_TypeError,
+                    "demand_apply: kwargs must be a dict or None");
+    return -1;
+  }
+
+  *fixed = PyDict_New();
+  if (! *fixed || PyDict_Update(*fixed, *call_kw) < 0) {
+    Py_CLEAR(*fixed);
+    return -1;
+  }
+  *call_kw = *fixed;
+  return 0;
+}
+
+
+/**
+   demand-apply's install: the callable called with a tuple of
+   positionals and an optional dict of keywords, under demand.
+*/
+static KosOpResult demand_apply_install(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  PyObject *call_kw, *fixed;
+  KosOpResult r;
+
+  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+    return EVAL_RAISE();
+
+  call_kw = (nargs > 2) ? args[2] : NULL;
+  if (demand_apply_check(args[1], &call_kw, &fixed) < 0)
+    return EVAL_RAISE();
+
+  r = KosContext_CallArgs(ctx, args[0], args[1], call_kw, tail_call, NULL,
+                          NULL);
+  Py_XDECREF(fixed);
+  return demand_outcome(ctx, r);
+}
+
+
+static PyObject *demand_apply_vectorcall(
+    PyObject *self,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  static const char *const names[3] = { "callable", "args", "kwargs" };
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+  PyObject *given[3] = { NULL, NULL, NULL };
+  PyObject *fixed, *result;
+
+  (void) self;
+
+  if (nargs > 3) {
+    PyErr_Format(PyExc_TypeError,
+                 "demand_apply() takes at most 3 arguments (%zd given)",
+                 nargs);
     return NULL;
   }
-  PyObject *result = Koskari_DemandSync(callable, call_args, kwargs);
-  Py_DECREF(call_args);
-  Py_DECREF(callable);
+  for (Py_ssize_t i = 0; i < nargs; i++)
+    given[i] = args[i];
+
+  for (Py_ssize_t j = 0; j < nkw; j++) {
+    PyObject *name = PyTuple_GET_ITEM(kwnames, j);
+    int at = 0;
+
+    while (at < 3 && PyUnicode_CompareWithASCIIString(name, names[at]))
+      at++;
+    if (at == 3) {
+      PyErr_Format(PyExc_TypeError,
+                   "demand_apply() got an unexpected keyword argument"
+                   " \"%U\"", name);
+      return NULL;
+    }
+    if (given[at]) {
+      PyErr_Format(PyExc_TypeError,
+                   "demand_apply() got multiple values for argument \"%U\"",
+                   name);
+      return NULL;
+    }
+    given[at] = args[nargs + j];
+  }
+
+  if (! given[0] || ! given[1]) {
+    PyErr_SetString(PyExc_TypeError,
+                    "demand_apply() requires a callable and a tuple of"
+                    " arguments");
+    return NULL;
+  }
+  if (demand_apply_check(given[1], &given[2], &fixed) < 0)
+    return NULL;
+
+  result = Koskari_DemandSync(given[0], given[1], given[2]);
+  Py_XDECREF(fixed);
   return result;
 }
 
 
-static PyObject *demand_apply_kw(
-    PyObject *self,
-    PyObject *args,
-    PyObject *kwargs) {
-
-  PyObject *callable = NULL;
-  PyObject *call_args = NULL;
-  PyObject *call_kw = NULL;
-  static char *kwlist[] = {"callable", "args", "kwargs", NULL};
-
-  (void) self;
-  if (! PyArg_ParseTupleAndKeywords(args, kwargs, "OO|O:demand_apply",
-                                    kwlist, &callable, &call_args, &call_kw))
-    return NULL;
-  if (! PyTuple_Check(call_args)) {
-    PyErr_SetString(PyExc_TypeError, "demand_apply: args must be a tuple");
-    return NULL;
-  }
-  if (call_kw == Py_None)
-    call_kw = NULL;
-  else if (call_kw && ! PyDict_Check(call_kw)) {
-    PyErr_SetString(PyExc_TypeError,
-                    "demand_apply: kwargs must be a dict or None");
-    return NULL;
-  }
-  if (call_kw && ! PyDict_CheckExact(call_kw)) {
-    /* a dict subclass that relays its reads, such as a module
-       namespace, is copied into a plain dict the callee reads raw */
-    PyObject *fixed = PyDict_New();
-    if (! fixed || PyDict_Update(fixed, call_kw) < 0) {
-      Py_XDECREF(fixed);
-      return NULL;
-    }
-    PyObject *res = Koskari_DemandSync(callable, call_args, fixed);
-    Py_DECREF(fixed);
-    return res;
-  }
-  return Koskari_DemandSync(callable, call_args, call_kw);
-}
-
-
-static PyMethodDef demand_call_methoddef = {
-  "demand-call",
-  (PyCFunction) demand_call_kw,
-  METH_VARARGS | METH_KEYWORDS,
-  "Invoke Koskari callable synchronously without suspension"
-};
-
-
-static PyMethodDef demand_apply_methoddef = {
-  "demand-apply",
-  (PyCFunction) demand_apply_kw,
-  METH_VARARGS | METH_KEYWORDS,
-  "Invoke Koskari callable on the demand path with tuple and optional dict args"
+static const KosNativeDef demand_native_functions[] = {
+  KOS_NATIVE_INSTALL("demand-call", demand_call_install, 1, 255,
+                     demand_call_vectorcall,
+                     "Invoke Koskari callable synchronously without"
+                     " suspension"),
+  KOS_NATIVE_INSTALL("demand-apply", demand_apply_install, 2, 3,
+                     demand_apply_vectorcall,
+                     "Invoke Koskari callable on the demand path with tuple"
+                     " and optional dict args"),
+  KOS_NATIVE_END,
 };
 
 
 int koskari_demand_init(PyObject *mod) {
 
   PyObject *dict = PyModule_GetDict(mod);
-  PyObject *demand_call_func = NULL;
-  PyObject *demand_apply_func = NULL;
 
   if (! dict)
     return -1;
-
 
   if (register_koskari_sync_exception(mod,
           "koskari.lib.KoskariSyncViolation",
@@ -860,25 +979,10 @@ int koskari_demand_init(PyObject *mod) {
   if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0)
     return -1;
 
-  demand_call_func = PyCFunction_New(&demand_call_methoddef, mod);
-  if (! demand_call_func)
+  if (KosNative_AddFunctions(mod, demand_native_functions) < 0)
     return -1;
-  if (PyDict_SetItemString(dict, "demand-call", demand_call_func) < 0) {
-    Py_DECREF(demand_call_func);
-    return -1;
-  }
-  Py_DECREF(demand_call_func);
-  ALIAS_FN(mod, "demand-call", "demand_call");
-
-  demand_apply_func = PyCFunction_New(&demand_apply_methoddef, mod);
-  if (! demand_apply_func)
-    return -1;
-  if (PyDict_SetItemString(dict, "demand-apply", demand_apply_func) < 0) {
-    Py_DECREF(demand_apply_func);
-    return -1;
-  }
-  Py_DECREF(demand_apply_func);
-  ALIAS_FN(mod, "demand-apply", "demand_apply");
+  ALIAS_FN(mod, "demand_call", "demand-call");
+  ALIAS_FN(mod, "demand_apply", "demand-apply");
 
   if (PyDict_SetItemString(dict, "demand",
                           (PyObject *) KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0)

@@ -242,10 +242,10 @@ struct KosResumeKind;
 
    pycall is the call made from Python. NULL takes the one every
    KosCallable can share: the install is run on a new context under
-   demand and its result returned. A definition names its own only
-   when its Python call is not its install evaluated: one that hands
-   back what its target returns unevaluated, or reads the calling
-   context.
+   demand and its result returned. A definition names its own when
+   its Python call is not its install evaluated, as one that hands
+   back what its target returns unevaluated or reads the calling
+   context, or when it has a shorter way to the same answer.
 */
 typedef struct KosNativeDef {
   const char *name;
