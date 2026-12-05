@@ -468,8 +468,9 @@ static PyObject *kospartial_setstate(PyObject *self, PyObject *state) {
    __signature__: what inspect reports for a functools.partial over the
    same callable and bound arguments, so the parameters a call can
    still supply read alike through either partial. inspect derives it
-   from the inner callable's own signature, and raises ValueError when
-   the inner has none or the bound arguments do not fit it.
+   from the inner callable's own signature. When the inner has none or
+   the bound arguments do not fit it there is nothing to report, and
+   the read raises AttributeError as for an attribute that is absent.
 */
 static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
 
@@ -518,6 +519,15 @@ static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
     goto done;
 
   result = PyObject_CallMethod(inspect, "signature", "O", stand_in);
+  if (! result
+      && (PyErr_ExceptionMatches(PyExc_ValueError)
+          || PyErr_ExceptionMatches(PyExc_TypeError))) {
+    PyErr_Clear();
+    PyErr_Format(
+        PyExc_AttributeError,
+        "'%.100s' object has no attribute '__signature__'",
+        Py_TYPE(self)->tp_name);
+  }
 
 done:
   Py_XDECREF(inspect);

@@ -269,7 +269,8 @@ its own. A Koskari function passed to it runs inside the evaluator and
 may await; `functools.partial` over a Koskari function returns an
 unawaited coroutine when Python calls it. `inspect.signature` reports
 the parameters a call can still supply, as it does for
-`functools.partial`.
+`functools.partial`. When the given arguments do not fit **`FUNC`**, or
+**`FUNC`** reports no signature, it reports `(*args, **kwargs)`.
 
 ```koskari
 ((partial + 10) 5)                                 ; 15

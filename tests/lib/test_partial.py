@@ -51,6 +51,21 @@ def _pyadd(a, b):
     return a + b
 
 
+class Unsigned:
+    """
+    A callable that reports no signature: inspect.signature raises
+    ValueError for it on every supported Python
+    """
+
+    @property
+    def __signature__(self):
+        raise ValueError("no signature found")
+
+
+    def __call__(self, *args):
+        return args
+
+
 def _make_concat_fn():
     """
     Build a KosFunction add(a, b) -> a + b. With string arguments it is
@@ -517,8 +532,32 @@ class TestKosPartialSignature(unittest.TestCase):
 
 
     def test_bound_arguments_that_do_not_fit(self):
-        with self.assertRaises(ValueError):
-            inspect.signature(KosPartial(_pyadd, 1, 2, 3))
+        sig = inspect.signature(KosPartial(_pyadd, 1, 2, 3))
+        self.assertEqual("(*args, **kwargs)", str(sig))
+
+
+    def test_no_signature_attribute_when_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        self.assertFalse(hasattr(kp, "__signature__"))
+        self.assertIsNone(getattr(kp, "__signature__", None))
+        with self.assertRaises(AttributeError):
+            kp.__signature__
+
+
+    def test_wrapper_over_partial_whose_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+
+        @functools.wraps(kp)
+        def wrapper(*args, **kwargs):
+            return kp(*args, **kwargs)
+
+        self.assertEqual("(*args, **kwargs)", str(inspect.signature(wrapper)))
+
+
+    def test_over_callable_with_no_signature(self):
+        kp = KosPartial(Unsigned(), 1)
+        self.assertFalse(hasattr(kp, "__signature__"))
+        self.assertEqual("(*args, **kwargs)", str(inspect.signature(kp)))
 
 
 class TestKosPartialSubclassDispatch(unittest.TestCase):
