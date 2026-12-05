@@ -776,6 +776,26 @@ KosOpResult KosContext_CloseResumeRequest(
 
 
 /**
+   Acquire an iterator from iterable for an instruction, in the order
+   kos_iter_acquire takes it: a provider is its own iterator, then the
+   async protocol, then the sync one. A caller under demand takes the
+   sync protocol first when the iterable has both. The iterator in
+   hand reports RETURN with it and sets no resume. A class whose
+   __iter__ or __aiter__ is a Koskari callable (the sentinels of
+   object.h) has the method called in the running evaluator, as a
+   demand call since the class builder wraps both in Demand: resume is
+   set on the calling frame, the iterator reaches it as its delivery,
+   and the outcome is KosContext_NextResumeRequest's for a deferred
+   step. iterable is borrowed.
+*/
+KosOpResult KosContext_IterResume(
+    KosContext *ctx,
+    PyObject *iterable,
+    const KosResumeKind *resume,
+    void *state);
+
+
+/**
    The resume kinds of a provider step taken for an awaited anext,
    asend, athrow or aclose on the await frame (the stepper's await
    kind, iterate.c): the state is the owned provider.

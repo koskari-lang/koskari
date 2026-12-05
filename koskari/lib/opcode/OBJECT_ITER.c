@@ -16,9 +16,9 @@
 
 /**
   OBJECT_ITER: pop TOS, acquire an iterator uniformly over both
-  protocols (kos_iter_acquire, PUSH_FOREACH's preference order: Koskari
-  AsyncGenerator passes through, am_aiter, then the sync protocol),
-  push result.
+  protocols (KosContext_IterResume, PUSH_FOREACH's preference order:
+  Koskari AsyncGenerator passes through, am_aiter, then the sync
+  protocol), push result.
 */
 KOS_OP_HANDLER(OBJECT_ITER) {
   KOS_SYNC_PC(ctx, insn);
@@ -28,13 +28,13 @@ KOS_OP_HANDLER(OBJECT_ITER) {
   if (unlikely(! val))
     RESULT_RAISE();
 
-  PyObject *res = kos_iter_acquire(val);
+  KosOpResult r = KosContext_IterResume(
+      ctx, val, &kos_iter_acquire_resume_kind, NULL);
   Py_DECREF(val);
 
-  if (unlikely(! res))
-    RESULT_RAISE();
-
-  RESULT_STEAL(ctx, res);
+  if (likely(r.kind == KOS_RES_RETURN))
+    RESULT_STEAL(ctx, r.val);
+  RESULT_ENTRY(ctx, r, &kos_iter_acquire_resume_kind, NULL);
 }
 
 

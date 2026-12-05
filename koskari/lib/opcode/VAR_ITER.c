@@ -17,7 +17,7 @@
 /**
   VAR_ITER: fused VAR + OBJECT_ITER. Arg = constant index of a name.
   Resolve the name in the current frame's namespace and push its
-  iterator, acquired uniformly over both protocols (kos_iter_acquire).
+  iterator, acquired uniformly over both protocols (KosContext_IterResume).
 */
 KOS_OP_HANDLER(VAR_ITER) {
   KOS_SYNC_PC(ctx, insn);
@@ -27,12 +27,13 @@ KOS_OP_HANDLER(VAR_ITER) {
   if (unlikely(! val))
     RESULT_RAISE();
 
-  PyObject *res = kos_iter_acquire(val);
+  KosOpResult r = KosContext_IterResume(
+      ctx, val, &kos_iter_acquire_resume_kind, NULL);
   Py_DECREF(val);
-  if (unlikely(! res))
-    RESULT_RAISE();
 
-  RESULT_STEAL(ctx, res);
+  if (likely(r.kind == KOS_RES_RETURN))
+    RESULT_STEAL(ctx, r.val);
+  RESULT_ENTRY(ctx, r, &kos_iter_acquire_resume_kind, NULL);
 }
 
 

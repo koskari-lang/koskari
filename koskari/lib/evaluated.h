@@ -415,21 +415,30 @@ static inline int KosAwait_CheckSlots(
 }
 
 
+/* the slot sentinels of a class whose method is a KosCallable
+   (object.h) */
+PyObject *kos_instance_iternext(PyObject *self);
+PyObject *kos_instance_anext(PyObject *self);
+
+
 /**
    Set iter into req for a next request, classified for the fetch
    (kos_iter_fetch): KOS_IREQ_KIND_PROVIDER with islots its suite,
-   else islots NULL and PY_SYNC for a type with tp_iternext, PY_ASYNC
-   for one with am_anext, NONE for an object that is no iterator. Sync
-   is tried first: a python object answering both protocols is a sync
-   iterator here, as Python's next takes it, where the for-each set
-   (kos_dyn_iter_request_set_iter) prefers its async protocol. For a
-   request on the stack of one next entry, and for a record that holds
-   its source for many elements and so classifies it once. iter is
-   borrowed; the record's holder owns the reference.
+   else islots NULL and an async kind for a type with am_anext, a sync
+   kind for one with tp_iternext, NONE for an object that is no
+   iterator. Async is tried first: an object answering both protocols
+   is an async iterator to every request, and the fetch takes its sync
+   method only for a step made under demand. A slot holding its
+   sentinel classifies as the instance kind of its protocol. The one
+   classifier, for a request on the stack of one entry and for a
+   record that holds its source for many elements and so classifies it
+   once. iter is borrowed; the record's holder owns the reference.
 */
 static inline void kos_iter_request_set_next(
     KosIterRequest *req,
     PyObject *iter) {
+
+  PyTypeObject *tp;
 
   req->iter = iter;
   req->send = NULL;
@@ -438,12 +447,18 @@ static inline void kos_iter_request_set_next(
     return;
   }
   req->islots = NULL;
-  if (! iter)
+  if (! iter) {
     req->kind = KOS_IREQ_KIND_NONE;
+    return;
+  }
+
+  tp = Py_TYPE(iter);
+  if (tp->tp_as_async && tp->tp_as_async->am_anext)
+    req->kind = (tp->tp_as_async->am_anext == kos_instance_anext)
+        ? KOS_IREQ_KIND_INSTANCE_ASYNC : KOS_IREQ_KIND_PY_ASYNC;
   else if (PyIter_Check(iter))
-    req->kind = KOS_IREQ_KIND_PY_SYNC;
-  else if (Py_TYPE(iter)->tp_as_async && Py_TYPE(iter)->tp_as_async->am_anext)
-    req->kind = KOS_IREQ_KIND_PY_ASYNC;
+    req->kind = (tp->tp_iternext == kos_instance_iternext)
+        ? KOS_IREQ_KIND_INSTANCE_SYNC : KOS_IREQ_KIND_PY_SYNC;
   else
     req->kind = KOS_IREQ_KIND_NONE;
 }

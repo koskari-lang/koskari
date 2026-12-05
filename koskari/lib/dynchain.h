@@ -191,12 +191,27 @@ typedef enum KosDynFlags {
 
 
 /** What a request's iterator is, so the step calls the one entry it needs.
-    Async wins over sync when a type offers both, as the probing order
-    always had it. */
-#define KOS_IREQ_KIND_NONE      0u  /* no iterator set, or not one */
-#define KOS_IREQ_KIND_PROVIDER  1u  /* KosIter provider; islots set */
-#define KOS_IREQ_KIND_PY_ASYNC  2u  /* tp_as_async->am_anext */
-#define KOS_IREQ_KIND_PY_SYNC   3u  /* tp_iternext */
+    Async wins over sync when a type offers both; a step made under
+    demand takes the sync method of such a type instead. The instance
+    kinds are a class whose method is a Koskari callable behind the
+    slot's sentinel (object.h): the step calls it in the running
+    evaluator, never through the slot. */
+#define KOS_IREQ_KIND_NONE            0u  /* no iterator set, or not one */
+#define KOS_IREQ_KIND_PROVIDER        1u  /* KosIter provider; islots set */
+#define KOS_IREQ_KIND_PY_ASYNC        2u  /* tp_as_async->am_anext */
+#define KOS_IREQ_KIND_PY_SYNC         3u  /* tp_iternext */
+#define KOS_IREQ_KIND_INSTANCE_ASYNC  4u  /* a Koskari __anext__ */
+#define KOS_IREQ_KIND_INSTANCE_SYNC   5u  /* a Koskari __next__ */
+
+
+/* Is the kind an iterator stepped through its methods, of either
+   protocol, and not a provider? */
+#define KOS_IREQ_KIND_HAS_METHODS(kind) ((kind) >= KOS_IREQ_KIND_PY_ASYNC)
+
+/* Is the kind classified by the async protocol? */
+#define KOS_IREQ_KIND_IS_ASYNC(kind)                                    \
+  ((kind) == KOS_IREQ_KIND_PY_ASYNC                                     \
+   || (kind) == KOS_IREQ_KIND_INSTANCE_ASYNC)
 
 
 /**

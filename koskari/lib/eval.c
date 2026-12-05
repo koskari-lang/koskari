@@ -2196,9 +2196,7 @@ KosDynFrame *KosResumeFrame_Install(
 
 
 /* iter classified into a request record on the caller's stack, for a
-   next request without a record of its own: the next classifier, so a
-   python object answering both protocols is taken through its sync
-   one, as Python's next takes it. */
+   next request without a record of its own. */
 KosIterRequestStatus KosNativeFrame_RequestNext(
     KosContext *ctx,
     PyObject *iter,
@@ -2372,8 +2370,7 @@ KosOpResult KosContext_SendResumeRequest(
 
   /* a provider's suite takes the value itself, and a send of nothing
      is a next for any iterator */
-  if ((req->kind == KOS_IREQ_KIND_PY_SYNC
-       || req->kind == KOS_IREQ_KIND_PY_ASYNC)
+  if (KOS_IREQ_KIND_HAS_METHODS(req->kind)
       && req->send && req->send != Py_None)
     status = iter_send_python(ctx, req, slot, &out);
   else
@@ -2422,6 +2419,64 @@ KosOpResult KosContext_CloseResumeRequest(
   *used = closed;
   status = iter_close_python(ctx, req, slot, &out);
   return kos_iter_route_status(ctx, frame, status, out, closed, state);
+}
+
+
+/* The acquire for an iterable whose method the evaluator calls, or
+   one made under demand: out of line, off the path of every other
+   acquire. */
+static KOS_NOINLINE KosOpResult iter_acquire_method(
+    KosContext *ctx,
+    PyObject *iterable,
+    const KosResumeKind *resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyTypeObject *tp = Py_TYPE(iterable);
+  unaryfunc aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
+  int sync = tp->tp_iter && (! aiter || kos_eval_in_demand(ctx));
+  PyObject *res;
+
+  if (sync ? tp->tp_iter == kos_instance_iter : aiter == kos_instance_aiter) {
+    int binds;
+    PyObject *meth = kos_instance_iter_target(
+        iterable, sync ? KOS_INSTANCE_ITER : KOS_INSTANCE_AITER, &binds);
+
+    if (meth) {
+      PyObject *out;
+      KosIterRequestStatus status = iter_method_call(
+          ctx, meth, binds, iterable, NULL, &out);
+
+      return kos_iter_route_status(ctx, frame, status, out, resume, state);
+    }
+  }
+
+  res = (aiter && ! sync) ? aiter(iterable) : PyObject_GetIter(iterable);
+  return res ? EVAL_RETURN(res) : EVAL_RAISE();
+}
+
+
+KosOpResult KosContext_IterResume(
+    KosContext *ctx,
+    PyObject *iterable,
+    const KosResumeKind *resume,
+    void *state) {
+
+  PyTypeObject *tp = Py_TYPE(iterable);
+  unaryfunc aiter;
+  PyObject *res;
+
+  if (KosIter_Check(iterable))
+    return EVAL_RETURN(Py_NewRef(iterable));
+
+  aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
+  if (unlikely(aiter
+               ? (aiter == kos_instance_aiter || kos_eval_in_demand(ctx))
+               : tp->tp_iter == kos_instance_iter))
+    return iter_acquire_method(ctx, iterable, resume, state);
+
+  res = aiter ? aiter(iterable) : PyObject_GetIter(iterable);
+  return res ? EVAL_RETURN(res) : EVAL_RAISE();
 }
 
 
