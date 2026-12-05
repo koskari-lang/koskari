@@ -280,7 +280,7 @@ Items below are **done** in Koskari unless noted in [TODO.md](TODO.md).
 
 **Operators (C)** — reducing arithmetic/bitwise, chained compares, membership.
 
-**Utilities (C)** — `apply`, `reapply`, `identity`, `constantly`, collection builders, `build_str`.
+**Utilities (C)** — `apply`, `identity`, `constantly`, collection builders, `build_str`.
 
 **Evaluator core** -- `KosContext`, dynamic chain (`KosDynNode`), transfer goals
 (waiting across thunks and awaits, nested on a thunk's invoke, freed on a
