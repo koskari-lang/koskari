@@ -12,7 +12,7 @@
 #   podman run --rm -it koskari-valgrind koslife
 #
 # Run a local .ki script under valgrind (mount the directory first):
-#   podman run --rm -v $(PWD)/mydir:/work:Z koskari-valgrind koskari /work/test.ki
+#   podman run --rm -v $(PWD)/mydir:/work:z koskari-valgrind koskari /work/test.ki
 #
 # author: Christopher O'Brien <obriencj@gmail.com>
 # license: GPL v.3

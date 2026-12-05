@@ -7,7 +7,7 @@
 #   podman build --build-arg PYTHON_VERSION=3.11 -t koskari-py311 -f Containerfile .
 #
 # Run (mount repo at /src, pass tox env as CMD):
-#   podman run --rm -v /path/to/repo:/src:Z koskari-py311 py311
+#   podman run --rm -v /path/to/repo:/src:z koskari-py311 py311
 #
 # author: Christopher O'Brien <obriencj@gmail.com>
 # license: GPL v.3

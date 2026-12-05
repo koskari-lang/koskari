@@ -74,7 +74,7 @@ editors-grammar:  ## Regenerate the tree-sitter parser (src/parser.c) from gramm
 	@$(call checkfor,$(CONTAINER_ENGINE))
 	@echo "Re-generating tree-sitter parser via $(TREE_SITTER_IMAGE)..."
 	@$(CONTAINER_ENGINE) run --rm \
-		-v $(PWD)/editors/tree-sitter:/grammar:Z \
+		-v $(PWD)/editors/tree-sitter:/grammar:z \
 		-w /grammar \
 		$(TREE_SITTER_IMAGE) \
 		sh -c 'npm install --silent && npx tree-sitter generate'
@@ -135,23 +135,23 @@ test-container-build:  ## Build the native test container
 
 test-native: test-container-build  ## Run all native tests in container
 	@echo "Running all native memory tests in container..."
-	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:Z $(CONTAINER_IMAGE) normal
+	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:z $(CONTAINER_IMAGE) normal
 
 test-asan: test-container-build  ## Run ASan tests in container
 	@echo "Running ASan tests in container..."
-	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:Z $(CONTAINER_IMAGE) asan
+	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:z $(CONTAINER_IMAGE) asan
 
 test-valgrind: test-container-build  ## Run Valgrind tests in container
 	@echo "Running Valgrind tests in container..."
-	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:Z $(CONTAINER_IMAGE) valgrind
+	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:z $(CONTAINER_IMAGE) valgrind
 
 test-asan-suite: test-container-build  ## Run the FULL unit test suite under ASan in container
 	@echo "Running full test suite under ASan in container..."
-	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:Z $(CONTAINER_IMAGE) suite-asan
+	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:z $(CONTAINER_IMAGE) suite-asan
 
 test-valgrind-suite: test-container-build  ## Run the FULL unit test suite under Valgrind in container (slow)
 	@echo "Running full test suite under Valgrind in container (slow)..."
-	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:Z $(CONTAINER_IMAGE) suite-valgrind
+	@$(CONTAINER_ENGINE) run --rm -e CC -e KOS_NOFREELIST -v $(PWD):/src:z $(CONTAINER_IMAGE) suite-valgrind
 
 
 ##@ Full-Python Valgrind
@@ -163,10 +163,10 @@ valgrind-image-build:  ## Build the koskari full-Python valgrind container
 	@$(CONTAINER_ENGINE) build -q -t $(VALGRIND_IMAGE) -f tools/valgrind/Containerfile .
 
 valgrind-run: valgrind-image-build  ## Run RUN_ARGS under valgrind (e.g. make valgrind-run RUN_ARGS="koskari /work/test.ki")
-	@$(CONTAINER_ENGINE) run --rm -it -v $(PWD):/work:Z $(VALGRIND_IMAGE) $(RUN_ARGS)
+	@$(CONTAINER_ENGINE) run --rm -it -v $(PWD):/work:z $(VALGRIND_IMAGE) $(RUN_ARGS)
 
 valgrind-koslife: valgrind-image-build  ## Run the koslife demo under valgrind
-	@$(CONTAINER_ENGINE) run --rm -it -v $(PWD):/work:Z $(VALGRIND_IMAGE) koslife
+	@$(CONTAINER_ENGINE) run --rm -it -v $(PWD):/work:z $(VALGRIND_IMAGE) koslife
 
 
 ##@ Static analysis
@@ -179,7 +179,7 @@ cppcheck:  ## Run cppcheck on koskari/lib; SARIF report written to CPPCHECK_REPO
 	@mkdir -p $(dir $(CPPCHECK_REPORT))
 	@echo "Running cppcheck via $(CPPCHECK_IMAGE)..."
 	@$(CONTAINER_ENGINE) run --rm \
-		-v $(PWD):/src:Z \
+		-v $(PWD):/src:z \
 		-w /src \
 		$(CPPCHECK_IMAGE) \
 		cppcheck \
@@ -414,7 +414,7 @@ TOOLS_IMAGE := koskari-tools
 
 # Tool sources are not baked into the image; they arrive on the bind
 # mount, so only a koskari or dependency change needs a rebuild.
-TOOLS_RUN := $(CONTAINER_ENGINE) run --rm -v $(PWD):/work:Z $(TOOLS_IMAGE):local
+TOOLS_RUN := $(CONTAINER_ENGINE) run --rm -v $(PWD):/work:z $(TOOLS_IMAGE):local
 
 build-tools:  ## Build koskari developer tools container (requires koskari:local)
 	@echo "Building tools container image $(TOOLS_IMAGE)..."
@@ -438,7 +438,7 @@ ACTIONLINT_IMAGE ?= docker.io/rhysd/actionlint:1.7.12
 lint-actions:  ## Check the GitHub Actions workflows with actionlint
 	@$(call checkfor,$(CONTAINER_ENGINE))
 	@echo "Running actionlint via $(ACTIONLINT_IMAGE)..."
-	@$(CONTAINER_ENGINE) run --rm -v $(PWD):/repo:Z --workdir /repo \
+	@$(CONTAINER_ENGINE) run --rm -v $(PWD):/repo:z --workdir /repo \
 		$(ACTIONLINT_IMAGE) -color
 
 flawfinder:  ## Run Flawfinder on koskari/lib via tox

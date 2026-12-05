@@ -18,7 +18,7 @@ Single entry point for the repository's Koskari-implemented developer
 tools, so that the same command line works under either substrate:
 
   container (artifact generators, repository bind-mounted at /work)
-    podman run --rm -v ./:/work:Z koskari-tools:local \\
+    podman run --rm -v ./:/work:z koskari-tools:local \\
       -m tools.tools -- selftest
 
   local venv (introspection tools, sees the working-tree build)
