@@ -2270,7 +2270,7 @@ KOS_ELECTOR_ELECT(fast_item_const_store_fast,
    classification. Every other iterator -- a provider, whose step
    installs frames, a python async iterator, one with a send method and
    no slot -- takes the generic body, the request through
-   KosContext_SendResumeBound with the site's method cache, its first
+   KosContext_SendResumeRequest with the site's method cache, its first
    slot; the elector is the second. */
 
 
@@ -2298,9 +2298,9 @@ KOS_ELECTOR(send_generic) {
     RESULT_RAISE();
   }
 
-  kos_iter_request_bind_next(&req, iter);
+  kos_iter_request_set_next(&req, iter);
   req.send = sent;
-  r = KosContext_SendResumeBound(ctx, &req, slot, &kos_next_resume_kind,
+  r = KosContext_SendResumeRequest(ctx, &req, slot, &kos_next_resume_kind,
                                  iter);
   Py_DECREF(sent);
   if (unlikely(r.kind == KOS_RES_RAISE))

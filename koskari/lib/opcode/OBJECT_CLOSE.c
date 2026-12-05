@@ -15,7 +15,7 @@
 
 /**
    OBJECT_CLOSE: stack [iter] -> [None]. iter closed
-   (KosContext_CloseResumeBound), for any iterator: a provider takes a
+   (KosContext_CloseResumeRequest), for any iterator: a provider takes a
    GeneratorExit through its suite and None is pushed when it ends,
    and a python iterator is closed through close or aclose. A provider
    that yields under the GeneratorExit raises RuntimeError. The
@@ -53,8 +53,8 @@ KOS_OP_HANDLER(OBJECT_CLOSE) {
   if (unlikely(! iter))
     RESULT_RAISE();
 
-  kos_iter_request_bind_next(&req, iter);
-  r = KosContext_CloseResumeBound(ctx, &req, slot,
+  kos_iter_request_set_next(&req, iter);
+  r = KosContext_CloseResumeRequest(ctx, &req, slot,
                                   &kos_close_resume_kind,
                                   &kos_closed_resume_kind, iter, &used);
   if (unlikely(r.kind == KOS_RES_RAISE))

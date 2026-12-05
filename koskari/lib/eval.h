@@ -652,9 +652,9 @@ KosDynFrame *KosResumeFrame_Install(
 /**
    Fetch the next element of iter from inside a code-less frame, with
    no node, for a caller that interprets the KosIterRequestStatus
-   itself (see the enum): iter is bound into a request on the way in
-   (kos_iter_request_bind_next) and fetched by its kind. The caller's own record
-   holds iter and finishes it on delivery.
+   itself (see the enum): iter is set into a request on the way in
+   (kos_iter_request_set_next) and fetched by its kind. The caller's
+   own record holds iter and finishes it on delivery.
 */
 KosIterRequestStatus KosNativeFrame_RequestNext(
     KosContext *ctx,
@@ -663,10 +663,10 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
 
 
 /**
-   Request the next element of the bound iterator req describes,
+   Request the next element of the iterator req holds,
    delivering it (or the failure) to resume instead of making the
    caller interpret KosIterRequestStatus by hand. The fetch is keyed
-   by req->kind, so a site that bound its iterator once never
+   by req->kind, so a site that set its iterator once never
    classifies it again. Like KosContext_Call, the entry reports what
    happened and the calling resume ends in RESULT_ENTRY: a delivered
    element that is settled reports RETURN with it, no resume set (the
@@ -686,7 +686,7 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
    but a settled element in hand and a synchronous failure reaches
    the caller through it.
 */
-KosOpResult KosContext_NextResumeBound(
+KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     const KosResumeKind *resume,
@@ -694,8 +694,8 @@ KosOpResult KosContext_NextResumeBound(
 
 
 /**
-   KosContext_NextResumeBound for an iterator with no record: iter is
-   bound into one on the way in (kos_iter_request_bind_next).
+   KosContext_NextResumeRequest for an iterator with no record: iter is
+   set into one on the way in (kos_iter_request_set_next).
 */
 KosOpResult KosContext_NextResume(
     KosContext *ctx,
@@ -705,7 +705,7 @@ KosOpResult KosContext_NextResume(
 
 
 /**
-   KosContext_NextResumeBound with req->send honoured for every kind:
+   KosContext_NextResumeRequest with req->send honoured for every kind:
    a provider takes the value through its suite, a python sync
    iterator through send and an async one through asend, whose
    awaitable is stepped as the __anext__ one is. A send of nothing, or
@@ -716,7 +716,7 @@ KosOpResult KosContext_NextResume(
    method cache, through which a python iterator's method is resolved
    once per type; NULL resolves it on every call.
 */
-KosOpResult KosContext_SendResumeBound(
+KosOpResult KosContext_SendResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
@@ -725,14 +725,14 @@ KosOpResult KosContext_SendResumeBound(
 
 
 /**
-   KosContext_NextResumeBound's twin for a throw: a provider takes
+   KosContext_NextResumeRequest's twin for a throw: a provider takes
    throw_typ and throw_exc through its suite's throw, a python sync
    iterator through throw and an async one through athrow, and what
    comes back is routed to resume the same way. A python iterator with
    no such method gets the exception raised at the caller. The pair is
    borrowed.
 */
-KosOpResult KosContext_ThrowResumeBound(
+KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     PyObject *throw_typ,
@@ -741,8 +741,8 @@ KosOpResult KosContext_ThrowResumeBound(
     void *state);
 
 
-/* KosContext_ThrowResumeBound with the calling instruction's method
-   cache, as KosContext_SendResumeBound takes it. */
+/* KosContext_ThrowResumeRequest with the calling instruction's method
+   cache, as KosContext_SendResumeRequest takes it. */
 KosOpResult KosContext_ThrowResumeCached(
     KosContext *ctx,
     const KosIterRequest *req,
@@ -754,8 +754,8 @@ KosOpResult KosContext_ThrowResumeCached(
 
 
 /**
-   Close the bound iterator req describes. A provider takes a
-   GeneratorExit through KosContext_ThrowResumeBound with closing as
+   Close the iterator req holds. A provider takes a
+   GeneratorExit through KosContext_ThrowResumeRequest with closing as
    the resume, which reads an element as a refused close. A python
    iterator is closed through close or aclose, and what that returns
    is routed to closed, which reads any value as the close done; one
@@ -763,9 +763,9 @@ KosOpResult KosContext_ThrowResumeCached(
    throw before it defers with the GeneratorExit thrown has nothing
    left to close, and None is answered in hand for closed. *used is
    the kind the answer belongs to, for the caller's RESULT_ENTRY. slot
-   is the method cache, as KosContext_SendResumeBound takes it.
+   is the method cache, as KosContext_SendResumeRequest takes it.
 */
-KosOpResult KosContext_CloseResumeBound(
+KosOpResult KosContext_CloseResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
@@ -1586,8 +1586,8 @@ void kos_iter_close(PyObject *iter);
 
 
 /**
-   Judge a delivery to a resume that waits on the close of the bound
-   iterator req describes: a yield-from closing its delegate. value is
+   Judge a delivery to a resume that waits on the close of the
+   iterator req holds: a yield-from closing its delegate. value is
    consumed. A provider is finished as exhausted. The close is done
    when the delivery is a python close's result, or a NULL with
    GeneratorExit, StopIteration or StopAsyncIteration pending, which

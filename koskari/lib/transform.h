@@ -34,7 +34,7 @@
 
    A provider embeds KosTransform first, sets a larger tp_basicsize,
    and chains its traverse and clear to the base's. Every source is a
-   bound request, its kind and provider suite classified once at
+   held request, its kind and provider suite classified once at
    acquisition so no step classifies it again; sources beyond the first
    live in storage the provider owns and publishes through the reqs
    view, which the base reads only to release what it holds.
@@ -68,11 +68,11 @@ typedef struct KosTransform {
                             for filter's None predicate (the element's
                             truthiness decides) */
   KosIterRequest src;    /* arity-1 storage: the acquired iterator
-                            (sync or async), owned, bound with its kind
+                            (sync or async), owned, set with its kind
                             and provider suite once at acquisition
-                            (kos_iter_request_bind_next); reqs points
+                            (kos_iter_request_set_next); reqs points
                             here */
-  KosIterRequest *reqs;  /* borrowed view of nsrc bound requests, never
+  KosIterRequest *reqs;  /* borrowed view of nsrc held requests, never
                             owned: &src at arity 1, else a provider's
                             own storage. A provider retracts the view
                             before releasing that storage, since
@@ -153,7 +153,7 @@ int kos_transform_init_one(
    the transform steps or closes.
 
    :param t: freshly allocated, zeroed
-   :param reqs: the view, nsrc bound requests the provider keeps alive
+   :param reqs: the view, nsrc held requests the provider keeps alive
                 until it retracts the view
    :param nsrc: entries in the view
 */
@@ -165,7 +165,7 @@ void kos_transform_init_view(
 
 /**
    The shape of a provider over several sources acquired together
-   (map, zip, zip-longest, compress): the base and the array of bound
+   (map, zip, zip-longest, compress): the base and the array of held
    requests that owns the acquired iterators and that the base's view
    points into. A provider with fields of its own embeds this first and
    chains its traverse, clear and dealloc to the multi ones, as a
@@ -175,7 +175,7 @@ void kos_transform_init_view(
 */
 typedef struct KosTransformMulti {
   KosTransform base;
-  /* the nsrc bound requests, owning their iterators, the storage the
+  /* the nsrc held requests, owning their iterators, the storage the
      base's reqs view points into; traversed and cleared here. NULL
      when the one source lives in the base's slot */
   KosIterRequest *srcs;
@@ -213,7 +213,7 @@ static inline void kos_transform_row_retrack(PyObject *row) {
 
 /**
    Fill a freshly allocated multi-source transform: acquire every
-   iterable of the tuple into the srcs array of bound requests and
+   iterable of the tuple into the srcs array of held requests and
    publish the view over it.
 
    :param m: freshly allocated, zeroed
@@ -471,7 +471,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
    step goes on; on EXHAUSTED the provider closes and reports it; on
    CONTINUES the fetch was deferred to resume on an installed frame
    and the step reports its work installed; on ERROR the step aborts
-   to pre_top. req is the source's bound request, whose kind decides
+   to pre_top. req is the source's held request, whose kind decides
    the fetch.
 */
 #define KOS_TRANSFORM_FETCH(ctx, t, req, resume, pre_top, out, element)  \

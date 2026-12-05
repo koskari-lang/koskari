@@ -233,42 +233,48 @@ typedef enum KosNativeMethodArg {
 
 
 /**
-   A method descriptor for a static type whose body is a chain of
-   resumes. Called from Koskari, its install puts a native frame on the
-   calling chain with entry as the frame's resume and the receiver as
-   the resume's owned state, and stages what the call carries as that
-   resume's delivery: the entry makes its request from there, and the
-   frame's return is the call's result. Called from Python it is def's
-   C function, through CPython's own method descriptor.
+   A native method is a method descriptor for a static type whose body
+   is a chain of resumes. Called from Koskari, it puts a native frame
+   on the calling chain with entry as the frame's resume and the
+   receiver as the resume's owned state, and stages what the call
+   carries as that resume's delivery: the entry makes its request from
+   there, and the frame's return is the call's result. Called from
+   Python it is the type's own C function, through CPython's method
+   descriptor.
 
-   :param owner: the static type the method belongs to
-   :param def: the Python side; must outlive the descriptor
+   Install puts one in owner's dict under name, in place of the method
+   descriptor PyType_Ready made there from the type's methods table.
+   The native method keeps that descriptor as its Python side, so
+   nothing new is left in the dict's storage and the uninstall can put
+   it back. A name already holding a native method is left as it is.
+
+   :param owner: the static type the method belongs to; ready, and
+     defining name in its methods table
+   :param name: the method's name
    :param entry: the first resume of the chain; takes its delivery as
      it is and owns the receiver
    :param arg: what a call carries
-   :return: a new reference, or NULL with the error set
+   :return: 0, or -1 with the error set
 */
-PyObject *KosNativeMethod_New(
+int KosNativeMethod_Install(
     PyTypeObject *owner,
-    PyMethodDef *def,
+    const char *name,
     const struct KosResumeKind *entry,
     KosNativeMethodArg arg);
 
 
 /**
-   Make a native method and place it in owner's dict under def's name,
-   in place of whatever the type's own setup put there. owner must be
-   ready. Returns 0, or -1 with the error set.
+   Put back under name the descriptor KosNativeMethod_Install took the
+   place of, releasing the native method. A static type's dict outlives
+   the module, so the unit that installed a method uninstalls it at its
+   clear. A name holding no native method is left as it is. Returns 0,
+   or -1 with the error set.
 */
-int KosNativeMethod_Bind(
-    PyTypeObject *owner,
-    PyMethodDef *def,
-    const struct KosResumeKind *entry,
-    KosNativeMethodArg arg);
+int KosNativeMethod_Uninstall(PyTypeObject *owner, const char *name);
 
 
 /**
-   A native function: KosNativeMethod_New with no owner type. Its
+   A native function: a native method with no owner type. Its
    first argument is the entry's owned state, whatever its type, and
    the rest is what arg says. def is the Python side, a function
    taking the same arguments.

@@ -72,7 +72,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult pairwise_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   {
-    KosOpResult r = KosContext_NextResumeBound(ctx, &t->src,
+    KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
                                             &pairwise_resume_deliver_kind, t);
     RESULT_ENTRY(ctx, r, &pairwise_resume_deliver_kind, t);
   }

@@ -283,9 +283,9 @@ int KosEval_ResultIsValue(PyObject *result) {
 /* === The fetch: one next element, keyed by the iterator's kind ===
 
    Every site that asks an iterator for its next element asks through
-   kos_iter_fetch with the iterator's kind (bound by
-   kos_dyn_iter_request_bind_iter or kos_iter_request_bind_next): the
-   for-each step reads the kind its region bound once, the next
+   kos_iter_fetch with the iterator's kind (classified by
+   kos_dyn_iter_request_set_iter or kos_iter_request_set_next): the
+   for-each step reads the kind its region set once, the next
    request and a provider's in-step fetch classify on the way in. The
    sync arm calls tp_iternext through the type, as CPython's FOR_ITER
    does, and consults the error state only on a NULL result; a
@@ -375,7 +375,7 @@ static KosIterRequestStatus iter_fetch_async(
 
 
 /**
-   The next element of the bound iterator req describes, by its kind.
+   The next element of the iterator req holds, by its kind.
    *out is NULL on entry's behalf and set as KosIterRequestStatus says.
 */
 KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
@@ -641,7 +641,7 @@ static KosIterRequestStatus iter_close_python(
    The step instructions ITER_NEXT, ITER_NEXT_STORE_FAST and
    ITER_NEXT_STORE_VAR each name a delivery and a resume and make the
    request through KOS_ITER_STEP, which fetches by the kind the region
-   bound. An element in hand is delivered by the handler itself: it
+   set. An element in hand is delivered by the handler itself: it
    finishes the region's request from the region it holds, runs the
    instruction's delivery (a push, a slot store, a named store) and
    threads on, with no cooperation point of its own, since CONTINUE,
@@ -1310,7 +1310,7 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_called_closed_resume_kind, "close",
 /* === The close request: OBJECT_CLOSE ===
 
    The instruction makes its request on its own frame
-   (KosContext_CloseResumeBound) with these two kinds, as the close
+   (KosContext_CloseResumeRequest) with these two kinds, as the close
    entry does with the called pair: the close kind takes a provider's
    answer to the GeneratorExit, the closed kind a python iterator's
    close. Each pushes None and threads on. */
@@ -1462,8 +1462,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_next_entry_resume(
     held = pair;
   }
 
-  kos_iter_request_bind_next(&req, iter);
-  r = KosContext_NextResumeBound(ctx, &req, kind, held);
+  kos_iter_request_set_next(&req, iter);
+  r = KosContext_NextResumeRequest(ctx, &req, kind, held);
 
   /* a request that failed before it deferred set no resume, so the
      state has no owner but this frame */
@@ -1495,9 +1495,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_send_entry_resume(
     return EVAL_RAISE();
   }
 
-  kos_iter_request_bind_next(&req, iter);
+  kos_iter_request_set_next(&req, iter);
   req.send = value;
-  r = KosContext_SendResumeBound(ctx, &req, NULL,
+  r = KosContext_SendResumeRequest(ctx, &req, NULL,
                                  &kos_called_step_resume_kind, iter);
   Py_DECREF(value);
 
@@ -1528,8 +1528,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_throw_entry_resume(
     return EVAL_RAISE();
   }
 
-  kos_iter_request_bind_next(&req, iter);
-  r = KosContext_ThrowResumeBound(ctx, &req, (PyObject *) Py_TYPE(value),
+  kos_iter_request_set_next(&req, iter);
+  r = KosContext_ThrowResumeRequest(ctx, &req, (PyObject *) Py_TYPE(value),
                                   value, &kos_called_step_resume_kind,
                                   iter);
   if (req.kind == KOS_IREQ_KIND_PROVIDER
@@ -1568,8 +1568,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_close_entry_resume(
   }
   Py_DECREF(value);
 
-  kos_iter_request_bind_next(&req, iter);
-  r = KosContext_CloseResumeBound(ctx, &req, NULL,
+  kos_iter_request_set_next(&req, iter);
+  r = KosContext_CloseResumeRequest(ctx, &req, NULL,
                                   &kos_called_close_resume_kind,
                                   &kos_called_closed_resume_kind, iter,
                                   &used);

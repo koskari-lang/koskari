@@ -132,7 +132,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_start_fetch(
   if (PyErr_Occurred())
     return kos_transform_decline(ctx, t);
 
-  r = KosContext_NextResumeBound(
+  r = KosContext_NextResumeRequest(
       ctx, &t->src, &starmap_resume_invoke_kind, t);
   RESULT_ENTRY(ctx, r, &starmap_resume_invoke_kind, t);
 }

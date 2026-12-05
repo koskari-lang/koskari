@@ -689,34 +689,6 @@ static KosEvaluatedTypeObject KosNativeMethodType = {
 };
 
 
-PyObject *KosNativeMethod_New(
-    PyTypeObject *owner,
-    PyMethodDef *def,
-    const KosResumeKind *entry,
-    KosNativeMethodArg arg) {
-
-  KosNativeMethod *nm = PyObject_GC_New(
-      KosNativeMethod, KOS_EVALUATED_PYTYPE(KosNativeMethodType));
-
-  if (! nm)
-    return NULL;
-
-  nm->vectorcall = native_method_vectorcall;
-  nm->owner = owner;
-  nm->entry = entry;
-  nm->arg = (uint8_t) arg;
-  nm->name = PyUnicode_InternFromString(def->ml_name);
-  nm->pydescr = PyDescr_NewMethod(owner, def);
-  PyObject_GC_Track((PyObject *) nm);
-
-  if (! nm->name || ! nm->pydescr) {
-    Py_DECREF(nm);
-    return NULL;
-  }
-  return (PyObject *) nm;
-}
-
-
 static PyObject *native_function_repr(PyObject *self) {
 
   return PyUnicode_FromFormat("<koskari native function \"%U\">",
@@ -786,20 +758,70 @@ PyObject *KosNativeFunction_New(
 }
 
 
-int KosNativeMethod_Bind(
+int KosNativeMethod_Install(
     PyTypeObject *owner,
-    PyMethodDef *def,
+    const char *name,
     const KosResumeKind *entry,
     KosNativeMethodArg arg) {
 
-  PyObject *nm = KosNativeMethod_New(owner, def, entry, arg);
+  PyObject *found = PyDict_GetItemString(owner->tp_dict, name);
+  KosNativeMethod *nm;
   int failed;
 
+  if (! found) {
+    PyErr_Format(PyExc_SystemError,
+                 "%s defines no method \"%s\" to install over",
+                 owner->tp_name, name);
+    return -1;
+  }
+  if (KosNativeMethod_Check(found))
+    return 0;
+
+  nm = PyObject_GC_New(
+      KosNativeMethod, KOS_EVALUATED_PYTYPE(KosNativeMethodType));
   if (! nm)
     return -1;
 
-  failed = PyDict_SetItem(owner->tp_dict, KosNativeMethod_Name(nm), nm);
+  nm->vectorcall = native_method_vectorcall;
+  nm->owner = owner;
+  nm->entry = entry;
+  nm->arg = (uint8_t) arg;
+  nm->name = PyUnicode_InternFromString(name);
+  nm->pydescr = Py_NewRef(found);
+  PyObject_GC_Track((PyObject *) nm);
+
+  if (! nm->name) {
+    Py_DECREF(nm);
+    return -1;
+  }
+
+  /* a store over a key the dict already holds: its storage stands */
+  failed = PyDict_SetItem(owner->tp_dict, nm->name, (PyObject *) nm);
   Py_DECREF(nm);
+  if (failed)
+    return -1;
+
+  PyType_Modified(owner);
+  return 0;
+}
+
+
+int KosNativeMethod_Uninstall(PyTypeObject *owner, const char *name) {
+
+  PyObject *found;
+  PyObject *pydescr;
+  int failed;
+
+  if (! owner->tp_dict)
+    return 0;
+
+  found = PyDict_GetItemString(owner->tp_dict, name);
+  if (! found || ! KosNativeMethod_Check(found))
+    return 0;
+
+  pydescr = Py_NewRef(((KosNativeMethod *) found)->pydescr);
+  failed = PyDict_SetItemString(owner->tp_dict, name, pydescr);
+  Py_DECREF(pydescr);
   if (failed)
     return -1;
 

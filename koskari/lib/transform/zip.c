@@ -135,7 +135,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_fetch(
        hops back here; a spent source's StopIteration reaches the
        consumer's step resume, and the partial row is cleared by
        ki_finish */
-    KosOpResult r = KosContext_NextResumeBound(
+    KosOpResult r = KosContext_NextResumeRequest(
         ctx, &t->reqs[t->idx], &zip_resume_deliver_kind, z);
     RESULT_ENTRY(ctx, r, &zip_resume_deliver_kind, z);
   }
@@ -204,7 +204,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_fetch(
     return kos_transform_decline(ctx, t);
 
   if (t->idx < t->nsrc) {
-    KosOpResult r = KosContext_NextResumeBound(
+    KosOpResult r = KosContext_NextResumeRequest(
         ctx, &t->reqs[t->idx], &zip_resume_tail_deliver_kind, z);
     RESULT_ENTRY(ctx, r, &zip_resume_tail_deliver_kind, z);
   }

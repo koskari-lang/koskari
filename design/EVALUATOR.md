@@ -143,7 +143,7 @@ Eval and opcodes share the running **`KosContext *ctx`**; the eval-facing operat
 - **Transfer goals** -- **`kos_xfer_goal_push`**, **`kos_xfer_goal_abandon_all`**, **`kos_xfer_goal_drive`**, **`kos_xfer_goal_waits_on`** (`xfer_goal.h`); the active goal is **`KosContext_GOAL(ctx)`**.
 - **Settling a pending extent** -- **`kos_dyn_settle_top`** (a returning thunk, `__enter__`, or `__exit__` settles the WIND or WITH at dyn_top and unlinks it after a leave) and **`KosEval_ResumeReturn`** (resumes a return the unlink handed back).
 - **Opcode-visible flags** -- **`KosContext_MarkSuspendedNotRunning`**, **`MarkDeadAfterYield`**, **`MarkDeadAfterReturn`**.
-- **Globals / throw / iteration** -- **`KosContext_GlobalsNamespace`**, **`KosContext_ThrowAtYield`** (a throw delivered at a generator's yield: a frame whose resume kind names a throw kind gets that kind set and the exception staged, unchained, as its delivery for the delegate; any other frame, and GeneratorExit always, gets it raised at the yield by **`KosContext_RaiseThrownAtYield`**: chained through `KosExc_RaiseChained` when the generator's span holds a handled exception of its own (`kos_dyn_span_handles`: a TRY or FINALLY handling, between dyn_top and the span's GEN), and raised unchained otherwise, since a flattened generator shares the thread's handled exception with its consumer and CPython chains a throw to the generator's own only), **`kos_iter_fetch(ctx, req, &out)`** (the next element of a bound iterator by its kind: `tp_iternext`, the provider suite, or the eager `__anext__` step), **`KosContext_SendResumeBound`** / **`KosContext_ThrowResumeBound`** / **`KosContext_CloseResumeBound`** (a send, a throw and a close into a bound iterator of any kind, routed to a resume as a next request is), **`KosContext_EagerStepAwaitable`** (first eager **`__await__`/`send(None)`** step for awaitables; used from AWAIT plumbing and **`YIELD_FROM`**).
+- **Globals / throw / iteration** -- **`KosContext_GlobalsNamespace`**, **`KosContext_ThrowAtYield`** (a throw delivered at a generator's yield: a frame whose resume kind names a throw kind gets that kind set and the exception staged, unchained, as its delivery for the delegate; any other frame, and GeneratorExit always, gets it raised at the yield by **`KosContext_RaiseThrownAtYield`**: chained through `KosExc_RaiseChained` when the generator's span holds a handled exception of its own (`kos_dyn_span_handles`: a TRY or FINALLY handling, between dyn_top and the span's GEN), and raised unchained otherwise, since a flattened generator shares the thread's handled exception with its consumer and CPython chains a throw to the generator's own only), **`kos_iter_fetch(ctx, req, &out)`** (the next element of a request's iterator by its kind: `tp_iternext`, the provider suite, or the eager `__anext__` step), **`KosContext_SendResumeRequest`** / **`KosContext_ThrowResumeRequest`** / **`KosContext_CloseResumeRequest`** (a send, a throw and a close into a request's iterator of any kind, routed to a resume as a next request is), **`KosContext_EagerStepAwaitable`** (first eager **`__await__`/`send(None)`** step for awaitables; used from AWAIT plumbing and **`YIELD_FROM`**).
 - **Suspension / Python bridge** (`eval.h`) -- **`KosContext_SetSuspensionEvent`**, **`KosContext_ClearSuspensionEvent`**, **`KosContext_SuspensionEvent`**; **`KosContext_PythonAwaitClearIter` / `PythonAwaitIter`** (the iterator is stored by `KosContext_EagerStepAwaitable`); **`KosContext_PythonResumeSet`**, and `KosContext_PythonResumeTake` (static in `eval/eval_chain.c`).
 
 ### 1.5 Live registers on `KosContext` (`frame`, `block`, `namespace`)
@@ -373,7 +373,7 @@ Three sites step:
 - `ITER_NEXT` and its fused twins step the innermost FOREACH region's
   **`KosIterRequest`** (`{iter, islots, send, kind}`, embedded only in the
   FOREACH node arm; the kind is bound once, at
-  `kos_dyn_iter_request_bind_iter`) through
+  `kos_dyn_iter_request_set_iter`) through
   **`KOS_ITER_STEP`**, the threaded step the handler expands: the
   fetch, then each outcome threaded to its destination, an element in
   hand finished and delivered by the handler itself, the end in hand
@@ -384,14 +384,14 @@ Three sites step:
   on the frame owns the iterator as its state, the arity picks the
   kind, and a default stays on the operand stack under the halt. The
   entry classifies the iterator into a stack record and continues as
-  **`KosContext_NextResumeBound(ctx, req, kind, state)`**, the form a
+  **`KosContext_NextResumeRequest(ctx, req, kind, state)`**, the form a
   site with a bound kind calls directly.
 - The send, throw and close instructions (`OBJECT_SEND`,
   `OBJECT_THROW`, `OBJECT_CLOSE`) make their requests the same way,
   from the instruction's own frame with the iterator as the resume's
-  owned state: **`KosContext_SendResumeBound`** (a next whose record
-  carries a sent value), **`KosContext_ThrowResumeBound`**, and
-  **`KosContext_CloseResumeBound`**. Send and throw use the next
+  owned state: **`KosContext_SendResumeRequest`** (a next whose record
+  carries a sent value), **`KosContext_ThrowResumeRequest`**, and
+  **`KosContext_CloseResumeRequest`**. Send and throw use the next
   kind, so the element is pushed and the end raises StopIteration as
   it arrived; close has two kinds of its own, one reading a provider's
   answer to the GeneratorExit and one reading a python iterator's
@@ -409,7 +409,7 @@ Three sites step:
 
 Every fetch is **`kos_iter_fetch(ctx, req, &out)`**, keyed by
 `req->kind`; a site without a record binds one on the way in
-(`kos_iter_request_bind_next`). Its status:
+(`kos_iter_request_set_next`). Its status:
 
 - **DELIVERED** / **EXHAUSTED** -- the element (or the end of the
   iteration) is in hand and the opcode completes immediately.
@@ -2328,7 +2328,7 @@ To avoid recursive C calls and keep a single state machine:
 
 2. **RETURN (frame has parent, normal call return)**: When the callee's parent is a plain bytecode frame, a discardable extent over one, or a frame waiting on a resume, `kos_return_deliver` frees the callee, delivers (push onto the parent's stack, or hand the value to the resume), and threads on (§2.6). Otherwise `kos_return_deliver` runs **`eval_event_return`**, which runs the unwind walk if extents sit above the frame, pops it, and delivers through the consumer frame's resume or **`eval_parent_return_deliver`** (a RESUME answer for a resume-carrying parent at dyn_top, the pending slot for one under a WIND or WITH node, or the parent stack, then **`kos_dyn_settle_top`** for WIND/WITH). The outer `koskari_eval` caller still does not observe a completion event for this path unless the evaluator eventually stops for another reason.
 
-3. **NEXT/ITER_NEXT (KosIter providers)**: the NEXT opcodes (**`OBJECT_NEXT`**, **`VAR_NEXT`**, **`FAST_NEXT`**, through **`KosContext_NextResume`**) step the provider with a next resume set on the frame, owning the iterator as its state; **`ITER_NEXT`** and its fused twins step the innermost **`KOS_DYN_FOREACH`** region's iterator through **`KOS_ITER_STEP`** (the fetch `kos_iter_fetch` by the request's bound kind) with the step resume set; both with the live **`KosContext *ctx`** from the opcode. A generator provider's `ki_step` attaches its frozen chain via **`kos_dyn_gen_install(ctx, owner, state)`** so **`kos_dyn_resync_chain`** updates the same **`ctx`** the dispatch loop uses. The installed frames run until YIELD or RETURN, delivered to the consumer frame's resume via **`iter_deliver_to_resume`**, and the loop continues with the consumer as `frame`. No recursive `koskari_eval(agen->ctx, ...)`.
+3. **NEXT/ITER_NEXT (KosIter providers)**: the NEXT opcodes (**`OBJECT_NEXT`**, **`VAR_NEXT`**, **`FAST_NEXT`**, through **`KosContext_NextResume`**) step the provider with a next resume set on the frame, owning the iterator as its state; **`ITER_NEXT`** and its fused twins step the innermost **`KOS_DYN_FOREACH`** region's iterator through **`KOS_ITER_STEP`** (the fetch `kos_iter_fetch` by the request's kind) with the step resume set; both with the live **`KosContext *ctx`** from the opcode. A generator provider's `ki_step` attaches its frozen chain via **`kos_dyn_gen_install(ctx, owner, state)`** so **`kos_dyn_resync_chain`** updates the same **`ctx`** the dispatch loop uses. The installed frames run until YIELD or RETURN, delivered to the consumer frame's resume via **`iter_deliver_to_resume`**, and the loop continues with the consumer as `frame`. No recursive `koskari_eval(agen->ctx, ...)`.
 
 4. **YIELD (top-level)**: A root GEN's YIELD tails into `kos_yield_deliver`, whose **`eval_event_yield`** freezes the GEN (`kos_dyn_yield_gen`, `kos_dyn_gen_freeze`), tags suspension for the caller, and marks the result terminal. A flattened GEN's YIELD takes the same function: it freezes and answers `EVAL_RESUME`, and `kos_eval_resume_live` enters the consumer frame's resume (§9.6).
 

@@ -62,7 +62,7 @@ generator's body.
   `FAST_NEXT` (`opcode/OBJECT_NEXT.c`) pop the iterator and call
   `KosContext_NextResume` (`eval.c`) with `kos_next_resume_kind` or
   `kos_next_default_resume_kind` (`eval/eval_iter.c`) and the iterator
-  as the resume's owned state. `kos_iter_request_bind_next`
+  as the resume's owned state. `kos_iter_request_set_next`
   (`evaluated.h`) classifies the iterator; one with an iter suite is a
   provider. `kos_iter_fetch` (`eval/eval_iter.c`) steps it through
   `kos_iter_step_provider` (`eval.c`), which calls `ki_step` with the
@@ -88,7 +88,7 @@ generator's body.
   is a code-less frame whose resume is `stepper_await_resume`
   (`iterate.c`). For an awaitable not yet started it moves the provider
   out of the awaitable, binds a request to it, and calls
-  `KosContext_NextResumeBound` or `KosContext_ThrowResumeBound` with
+  `KosContext_NextResumeRequest` or `KosContext_ThrowResumeRequest` with
   `kos_astep_resume_kind` or `kos_aclose_resume_kind`
   (`eval/eval_iter.c`). The generator's span attaches above that
   code-less frame, and the kind returns the element from it
@@ -313,7 +313,7 @@ suspend path of its own.
 ### 3.3 Two mechanisms
 
 - **Requests** go through `kos_iter_fetch`, keyed by the kind bound
-  into the request (`kos_iter_request_bind_next`). A receiver joins by
+  into the request (`kos_iter_request_set_next`). A receiver joins by
   being classified into a kind.
 - **Calls by name** go through the call core. `kos_resolve_named_attr`
   hands a method descriptor to the core unbound with the receiver
@@ -366,12 +366,12 @@ staged value. Each binds a request on the receiver and follows
 `stepper_await_resume`:
 
 - **step** (`send`, `__next__`): `req.send` is the value;
-  `KosContext_NextResumeBound` with the sync step kind.
-- **throw**: `KosContext_ThrowResumeBound` with the sync step kind.
+  `KosContext_NextResumeRequest` with the sync step kind.
+- **throw**: `KosContext_ThrowResumeRequest` with the sync step kind.
   When the answer is `KOS_RES_RESUME` with StopIteration pending, the
   provider was already finished and took nothing; the pending end is
   replaced by the exception thrown.
-- **close**: a new GeneratorExit instance, `KosContext_ThrowResumeBound`
+- **close**: a new GeneratorExit instance, `KosContext_ThrowResumeRequest`
   with the sync close kind. A request that raises GeneratorExit before
   it defers returns None from the frame.
 
@@ -407,7 +407,7 @@ Semantics this fixes:
   the end arrives through the chain.
 - A throw into a finished iterator raises what was thrown.
 
-### 3.6 Binding on the Python iterator
+### 3.6 Installing on the Python iterator
 
 Four instances on `KosPyIterType`: `send`, `throw`, `close`,
 `__next__`, with the Python side `pyiter_send`, `pyiter_throw`,
@@ -417,15 +417,21 @@ Four instances on `KosPyIterType`: `send`, `throw`, `close`,
 `KosPyIter` is a provider whose suite forwards to what it wraps, so
 the request is made on the adapter and `pyiter_ki_finish` applies the
 wrapped provider's own recycle rule. The entries need no code specific
-to the adapter, and the one binding covers the iterator over a
+to the adapter, and the one install covers the iterator over a
 generator and over every transform.
 
 `pyiter_step_run` and its forced `KOS_FRAME_DEMAND` stay as the Python
 side.
 
-The instances go into the type's dict after `PyType_Ready`, followed
-by `PyType_Modified`, as `set_type_constant` (`arena.c`) places a plain
-name. `__next__` names a slot; question 4.
+The type lists the four in its methods table, `__next__` with
+`METH_COEXIST`, so `PyType_Ready` makes a method descriptor for each.
+`KosNativeMethod_Install` then stores a native method over each
+descriptor and keeps the descriptor as its Python side, followed by
+`PyType_Modified`. A store over a key the dict already holds leaves the
+dict's storage as it was. `KosNativeMethod_Uninstall`, called from the
+unit's clear, puts the descriptor back, so a static type whose dict
+outlives the module is left as `PyType_Ready` made it. Question 4 is
+answered by this: after, over the type's own entries.
 
 The `iter` special (`OBJECT_ITER`) hands a provider back as it is, so
 `(iter g)` in Koskari is the generator, which has none of the four
@@ -450,10 +456,10 @@ Classification is where the metatype guides:
   one of the names is set or deleted, as for `__call__`.
 - **A plain Python class** has no metatype. The call core resolves the
   same case for `__call__` with `KosInstanceCall_Check` and
-  `kos_instance_call_target`; the request binding makes the same
+  `kos_instance_call_target`; the request's classification makes the same
   lookup for `__next__`. Question 5.
 
-A `for-each` region binds its request once, so it classifies once. A
+A `for-each` region sets its request once, so it classifies once. A
 `next` request classifies per call.
 
 ### 3.8 The step awaitable
@@ -576,7 +582,7 @@ its own change.
 
 - `kos_call_dispatch`, every CALL handler, the method cache.
 - `OBJECT_NEXT` and its twins, `ITER_NEXT`, `YIELD_FROM`,
-  `KosContext_NextResumeBound`, `KosContext_ThrowResumeBound`,
+  `KosContext_NextResumeRequest`, `KosContext_ThrowResumeRequest`,
   `kos_iter_route_status`.
 - `iter.c`: the generator's suite, its busy mark, its teardown.
 - `dynchain/`: the generator install, freeze and winding.
@@ -594,7 +600,7 @@ By code reading:
   The method type is one more callee behind `KosCallable_CheckSlots`.
 - Sections 3.4 to 3.6 and 3.8 edit no instruction handler.
 - Section 3.7 adds an arm to `kos_iter_fetch` and a test to
-  `kos_iter_request_bind_next`.
+  `kos_iter_request_set_next`.
 - Section 3.9 rewrites the collecting handlers.
 - `KosBoundMethod_New` gains one compare after its two existing tests.
 
