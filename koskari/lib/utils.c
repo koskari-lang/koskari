@@ -384,25 +384,6 @@ static const KosNativeDef utils_native_functions[] = {
 /* === utility function implementations === */
 
 
-PyObject *KosUtils_Reapply(PyObject *func, PyObject *data, long count) {
-
-  PyObject *result = data;
-  Py_INCREF(result);
-
-  while (count-- > 0) {
-    PyObject *next = PyObject_CallFunctionObjArgs(func, result, NULL);
-    Py_DECREF(result);
-
-    if (! next)
-      return NULL;
-
-    result = next;
-  }
-
-  return result;
-}
-
-
 PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
 
   PyObject *seq_args = NULL;
@@ -1300,23 +1281,6 @@ PyObject *KosUtils_BuildClass(
 /* === module method wrappers === */
 
 
-static PyObject *m_reapply(PyObject *mod,
-                           PyObject *args, PyObject *kwds) {
-
-  PyObject *func = NULL;
-  PyObject *data = NULL;
-  long count = 0;
-
-  static char *keywords[] = { "func", "data", "count", NULL };
-
-  if (! PyArg_ParseTupleAndKeywords(args, kwds, "OOl", keywords,
-                                    &func, &data, &count))
-    return NULL;
-
-  return KosUtils_Reapply(func, data, count);
-}
-
-
 
 static PyObject *m_identity(PyObject *mod, PyObject *value) {
 
@@ -1523,10 +1487,6 @@ static PyObject *m_build_class(PyObject *mod,
 
 
 static PyMethodDef utils_methods[] = {
-  { "reapply", (PyCFunction) m_reapply, METH_VARARGS | METH_KEYWORDS,
-    "reapply(func, data, count) -> result\n"
-    "Calls data = func(data) count times, returns final result." },
-
   { "identity", (PyCFunction) m_identity, METH_O,
     "identity(value) -> value\n"
     "Returns its argument unchanged." },
