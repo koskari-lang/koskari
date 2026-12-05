@@ -15,40 +15,24 @@
 
 /**
    OBJECT_SEND: stack [iter, value] -> [element]. One step of iter
-   with value sent in (KosContext_SendResumeBound), for any iterator:
-   a provider takes it through its suite, a python iterator through
-   send or asend, and a send of None is a next. The element is pushed
-   by the next kind's resume, which runs at once when the element is
-   in hand and when it arrives otherwise; the end raises StopIteration
-   as it arrived, carrying a return value when the iterator gave one.
-   The iterator comes off the stack and is the resume's owned state. A
-   request that fails before it defers sets no resume, so the iterator
-   is released here. Auto-await.
+   with value sent in, for any iterator. Prologue only: tail-call the
+   body the site's elector slot elected (eval/eval_electors.c); an
+   empty slot or an ungated site takes the electing function. A python
+   generator, or a type with an am_send slot, is answered in hand by
+   its body; every other iterator takes the request
+   (KosContext_SendResumeBound), a provider through its suite and a
+   python iterator through send or asend, with the element pushed by
+   the next kind's resume. The end raises StopIteration as it arrived,
+   carrying a return value when the iterator gave one. Two cache
+   slots: the method cache the request resolves a python method
+   through, then KOS_CACHE_ELECTOR. Auto-await.
 */
 KOS_OP_HANDLER(OBJECT_SEND) {
-  KOS_SYNC_PC(ctx, insn);
-  KosIterRequest req;
-  PyObject *value;
-  PyObject *iter;
-  KosOpResult r;
+  KosCacheSlot *slot = KosOp_SLOT(insn);
 
-  value = KosContext_StackPopRef(ctx);
-  if (unlikely(! value))
-    RESULT_RAISE();
-  iter = KosContext_StackPopRef(ctx);
-  if (unlikely(! iter)) {
-    Py_DECREF(value);
-    RESULT_RAISE();
-  }
-
-  kos_iter_request_bind_next(&req, iter);
-  req.send = value;
-  r = KosContext_SendResumeBound(ctx, &req, KosOp_SLOT(insn),
-                                 &kos_next_resume_kind, iter);
-  Py_DECREF(value);
-  if (unlikely(r.kind == KOS_RES_RAISE))
-    Py_DECREF(iter);
-  RESULT_ENTRY(ctx, r, &kos_next_resume_kind, iter);
+  if (likely(slot && slot[1].kind == KOS_CACHE_ELECTOR))
+    TAILCALL(slot[1].u.elector.fn, ctx, insn, NULL);
+  TAILCALL(el_send_elect, ctx, insn, NULL);
 }
 
 

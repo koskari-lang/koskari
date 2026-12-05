@@ -177,6 +177,10 @@ static inline int kos_gen_is_iterable_coroutine(PyObject *gen) {
 /* The send protocol: PyIter_Send on this version. */
 #define kos_iter_send PyIter_Send
 
+/* Whether a type takes a sent value through its am_send slot. */
+#define kos_type_has_am_send(tp)                                        \
+  ((tp)->tp_as_async && (tp)->tp_as_async->am_send)
+
 
 /* Py_HashPointer is public from 3.13; before that the private name */
 #define koskari_HashPointer _Py_HashPointer

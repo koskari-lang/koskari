@@ -144,4 +144,37 @@ def map-next [its]:
     (list (map iter-next its))
 
 
+def send-each [its value]:
+    ;; one site, an iterator after another
+    var out #[]
+    for-each [it its]:
+        out.append (iter-send it value)
+    out
+
+
+def send-each-to-end [its value]:
+    ;; the same, with an end recorded as its return value
+    var out #[]
+    for-each [it its]:
+        try:
+            out.append (iter-send it value)
+        except [e StopIteration]:
+            out.append #("stop" e.value)
+    out
+
+
+def throw-each [its exc]:
+    var out #[]
+    for-each [it its]:
+        out.append (iter-throw it exc)
+    out
+
+
+def close-each [its]:
+    var out #[]
+    for-each [it its]:
+        out.append (iter-close it)
+    out
+
+
 ;; The end.
