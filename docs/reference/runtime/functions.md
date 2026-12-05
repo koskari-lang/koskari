@@ -304,8 +304,8 @@ var [a b] (values 1 2)
 Copy the name, docstring, and other metadata of **`INNER`** onto
 **`WRAPPER`** and return **`WRAPPER`**, as `functools.update_wrapper`
 does. When **`INNER`** is a coroutine function, the result is instead a
-coroutine function over **`WRAPPER`** that takes the parameters of
-**`INNER`**. See [Decorators](../../guide/decorators.md).
+coroutine function over **`WRAPPER`** that takes the required
+parameters of **`INNER`**. See [Decorators](../../guide/decorators.md).
 
 ## Async
 
@@ -325,13 +325,16 @@ Passing a defer consumes it.
 
 Wrap **`FUNC`** so `asyncio.iscoroutinefunction` accepts it. Usable as
 a decorator, `@coroutine-fn`. The result is a Python function with the
-parameters of **`FUNC`**, so a call they do not admit raises `TypeError`
-when it is made, before any coroutine exists. A library that probes a
-callable by calling it, as an ASGI server does to tell an application
-from an application factory, gets that answer from the call itself.
+required parameters of **`FUNC`**, so a call that leaves one out raises
+`TypeError` when it is made, before any coroutine exists. A library that
+probes a callable by calling it, as an ASGI server does to tell an
+application from an application factory, gets that answer from the call
+itself.
 
-A by-ref parameter that has a default cannot be left out through the
-result: the call raises `TypeError` when awaited. Pass a `Ref` for it.
+Any other argument is passed through to **`FUNC`**. An excess positional
+argument or an unknown keyword raises `TypeError` when the result of the
+call is awaited. Where every parameter of **`FUNC`** is required, the
+result takes no other argument and raises for these at the call as well.
 
 **Syntax:** `(run-process ARG ...)`
 

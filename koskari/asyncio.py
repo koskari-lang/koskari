@@ -68,16 +68,14 @@ async def as_coroutine(awaitable):
 def coroutine_fn_like(fn, model):
     """
     A Python coroutine function that awaits a call of fn, with the
-    parameters of model. The function is compiled from a Python syntax
-    tree built for that parameter list, so a call the parameters do not
-    admit raises TypeError when it is made, before any coroutine
-    exists, and an admitted call passes each parameter on by its own
-    name. A model that reports no signature gets variadic parameters.
-
-    A defaulted parameter is passed on with its default, as a supplied
-    argument. A Koskari by-ref formal that has a default therefore
-    cannot be left out through the result: fn is handed the default
-    where it requires a Ref.
+    required parameters of model. The function is compiled from a
+    Python syntax tree built for those parameters, so a call that
+    leaves one of them out raises TypeError when it is made, before any
+    coroutine exists. Whatever else model takes is passed through
+    variadic parameters, present only when model has optional or
+    variadic parameters of that kind, and is checked by fn when the
+    result is awaited. A model that reports no signature gets variadic
+    parameters alone.
 
     :param fn: the callable the result awaits a call of
     :param model: the callable whose signature the result takes
@@ -95,65 +93,80 @@ def coroutine_fn_like(fn, model):
             Parameter("kwargs", Parameter.VAR_KEYWORD),
         ]
 
-    # the name fn is bound under in the compiled source, kept clear of
-    # every parameter name so that no parameter shadows it
-    target = "fn"
-    while any(p.name == target for p in params):
-        target += "_"
-
     # A parameter name need not be a Python identifier: a syntax tree
     # is compiled without that check, where source text would not
-    # parse. The defaults are placeholders in the tree, which admits
-    # only literal constants; the real values are set on the function
-    # once it exists.
+    # parse. Only a required parameter is named. An optional one is
+    # left to the variadics, so that leaving it out leaves it out of
+    # the call of fn as well, and fn supplies its own default.
     formals = ast.arguments(
         posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
         kw_defaults=[], kwarg=None, defaults=[])
     passed = []
     keywords = []
-    defaults = []
-    kwdefaults = {}
+    star = False
+    starstar = False
+    name = getattr(model, "__name__", "coroutine_fn")
+    taken = {name}
 
     for p in params:
+        required = p.default is Parameter.empty
         value = ast.Name(id=p.name, ctx=ast.Load())
-        positional = False
 
         if p.kind is Parameter.POSITIONAL_ONLY:
-            positional = True
-            formals.posonlyargs.append(ast.arg(arg=p.name))
-            passed.append(value)
+            if required:
+                taken.add(p.name)
+                formals.posonlyargs.append(ast.arg(arg=p.name))
+                passed.append(value)
+            else:
+                star = True
 
         elif p.kind is Parameter.POSITIONAL_OR_KEYWORD:
-            positional = True
-            formals.args.append(ast.arg(arg=p.name))
-            passed.append(value)
+            if required:
+                taken.add(p.name)
+                formals.args.append(ast.arg(arg=p.name))
+                passed.append(value)
+            else:
+                star = True
+                starstar = True
 
         elif p.kind is Parameter.VAR_POSITIONAL:
-            formals.vararg = ast.arg(arg=p.name)
-            passed.append(ast.Starred(value=value, ctx=ast.Load()))
+            star = True
 
         elif p.kind is Parameter.KEYWORD_ONLY:
-            formals.kwonlyargs.append(ast.arg(arg=p.name))
-            keywords.append(ast.keyword(arg=p.name, value=value))
-            if p.default is Parameter.empty:
+            if required:
+                taken.add(p.name)
+                formals.kwonlyargs.append(ast.arg(arg=p.name))
                 formals.kw_defaults.append(None)
+                keywords.append(ast.keyword(arg=p.name, value=value))
             else:
-                formals.kw_defaults.append(ast.Constant(value=None))
-                kwdefaults[p.name] = p.default
+                starstar = True
 
         else:
-            formals.kwarg = ast.arg(arg=p.name)
-            keywords.append(ast.keyword(arg=None, value=value))
+            starstar = True
 
-        if positional and p.default is not Parameter.empty:
-            formals.defaults.append(ast.Constant(value=None))
-            defaults.append(p.default)
+    # the names fn and the variadics are bound under in the compiled
+    # source, kept clear of the named parameters and of the function's
+    # own name
+    fresh = []
+    for want in ("fn", "args", "kwargs"):
+        while want in taken:
+            want += "_"
+        fresh.append(want)
+    target, rest, extra = fresh
+
+    if star:
+        formals.vararg = ast.arg(arg=rest)
+        passed.append(ast.Starred(
+            value=ast.Name(id=rest, ctx=ast.Load()), ctx=ast.Load()))
+    if starstar:
+        formals.kwarg = ast.arg(arg=extra)
+        keywords.append(ast.keyword(
+            arg=None, value=ast.Name(id=extra, ctx=ast.Load())))
 
     # def factory(fn):
     #     async def name(...):
     #         return await fn(...)
     #     return name
-    name = getattr(model, "__name__", "coroutine_fn")
     call = ast.Call(
         func=ast.Name(id=target, ctx=ast.Load()),
         args=passed, keywords=keywords)
@@ -176,20 +189,17 @@ def coroutine_fn_like(fn, model):
 
     scope = {}
     exec(compile(module, "<coroutine-fn>", "exec"), scope)
-    result = scope["factory"](fn)
-    result.__defaults__ = tuple(defaults) or None
-    result.__kwdefaults__ = kwdefaults or None
-    return update_wrapper(result, fn)
+    return update_wrapper(scope["factory"](fn), fn)
 
 
 @builtin("coroutine-fn")
 def coroutine_fn(fn):
     """
     Convert an async function into a Python coroutine function with the
-    same parameters. This is a compatibility layer for asyncio loops
-    which specifically check for the coroutine type. A call the
-    parameters do not admit raises TypeError when it is made, as a call
-    of fn itself does.
+    same required parameters. This is a compatibility layer for asyncio
+    loops which specifically check for the coroutine type. A call that
+    leaves a required parameter out raises TypeError when it is made,
+    as a call of fn itself does.
     """
 
     return coroutine_fn_like(fn, fn)

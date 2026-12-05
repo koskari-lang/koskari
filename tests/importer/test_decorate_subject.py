@@ -384,8 +384,9 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
     async def test_coroutine_fn_refuses_call_when_made(self):
         """
         A coroutine-fn function is a Python function and a coroutine
-        function, and a call its parameters do not admit raises
-        TypeError when it is made, with no coroutine returned
+        function. Over a function whose parameters are all required, a
+        call they do not admit raises TypeError when it is made, with
+        no coroutine returned
         """
 
         src = """
@@ -470,11 +471,80 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
             [1, 3], await dash(**{"left-side": 1, "right-side": 3}))
 
 
+    async def test_coroutine_fn_optional_parameters_checked_on_await(self):
+        """
+        Past the required parameters a coroutine-fn wrapper passes its
+        arguments through: an excess positional or an unknown keyword
+        returns a coroutine, and raises TypeError when that is awaited
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def co [n (scale 2)] (* n scale)))
+          co)
+        """
+        expr, _mod = self.compile_expr(src)
+        co = await expr()
+
+        with self.assertRaises(TypeError):
+            co()
+
+        coro = co(1, 2, 3)
+        with self.assertRaises(TypeError):
+            await coro
+        coro = co(1, extra=2)
+        with self.assertRaises(TypeError):
+            await coro
+
+
+    async def test_coroutine_fn_by_ref_default_left_out(self):
+        """
+        A by-ref parameter with a default can be left out through a
+        coroutine-fn wrapper, and the function binds its own default
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def tally [n &total: 5]
+              (set! total (+ total n))
+              total))
+          tally)
+        """
+        expr, _mod = self.compile_expr(src)
+        tally = await expr()
+
+        self.assertEqual(7, await tally(2))
+        self.assertEqual(8, await tally(3))
+
+
+    async def test_coroutine_fn_names_kept_clear(self):
+        """
+        A function or parameter named as the wrapper names its own
+        bindings is still the one called and the one passed
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def fn [args kwargs (more 1)] #[args kwargs more]))
+          fn)
+        """
+        expr, _mod = self.compile_expr(src)
+        fn = await expr()
+
+        self.assertEqual("fn", fn.__name__)
+        self.assertEqual([1, 2, 1], await fn(1, 2))
+        self.assertEqual([1, 2, 3], await fn(1, kwargs=2, more=3))
+
+
     async def test_call_with_wrapper_refuses_call_when_made(self):
         """
         call-with over a coroutine function delivers a function taking
-        that function's parameters: a call they do not admit raises
-        TypeError when it is made, and the extent is never entered
+        that function's required parameters: a call that leaves one out
+        raises TypeError when it is made, and the extent is never
+        entered
         """
 
         log = []
@@ -491,8 +561,6 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(TypeError):
             co()
-        with self.assertRaises(TypeError):
-            co(1, 2, 3)
         self.assertEqual([], log)
 
         self.assertEqual(8, await co(4))

@@ -25,8 +25,8 @@ let []:
     Copies callable metadata from inner onto wrapper via
     functools.update_wrapper, returning wrapper. When inner is a
     coroutine function, the result is instead a coroutine function
-    over wrapper that takes the parameters of inner, so a call inner
-    does not admit raises when it is made, as a call of inner does.
+    over wrapper that takes the required parameters of inner, so a call
+    that leaves one out raises when it is made, as a call of inner does.
     Used by the call-with and call-parameterize decorator expansions so
     the delivered wrapper answers for the function it wraps.
     """
