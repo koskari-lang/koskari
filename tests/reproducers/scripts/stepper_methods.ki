@@ -1,0 +1,92 @@
+;; Reproducer: send, throw, close and __next__ called by name from
+;; Koskari on the awaitable a generator's __anext__, asend, athrow or
+;; aclose returns. Each takes the awaitable's step on the caller's own
+;; evaluator, so an await in the generator suspends the caller and the
+;; call answers when the step is over.
+
+
+(import-from asyncio sleep)
+
+
+def plain []:
+    (yield 1)
+
+
+def sleepy []:
+    (sleep 0)
+    (yield 1)
+
+
+def echo []:
+    var got (yield 0)
+    while True:
+        (sleep 0)
+        set! got (yield got)
+
+
+def catcher []:
+    try:
+        (yield 1)
+    except [e ValueError]:
+        (sleep 0)
+        (yield "caught")
+
+
+def cleanup [log]:
+    try:
+        (yield 1)
+    finally:
+        (sleep 0)
+        log.append "cleaned"
+
+
+def waiting [pause]:
+    ;; pause returns an awaitable the test completes
+    (pause)
+    (yield 1)
+
+
+def outcome [thunk]:
+    ;; how a call on a step awaitable ended
+    try:
+        #["returned" (thunk)]
+    except [e StopIteration]:
+        #["stop" e.value]
+    except [e StopAsyncIteration]:
+        #["end"]
+    except [e Exception]:
+        #[(getattr (type e) "__name__") (str e)]
+
+
+def send-it [step value]:
+    (outcome (lambda [] (step.send value)))
+
+
+def raw-send [step value]:
+    (step.send value)
+
+
+def next-it [step]:
+    (outcome (lambda [] (step.__next__)))
+
+
+def throw-it [step exc]:
+    (outcome (lambda [] (step.throw exc)))
+
+
+def close-it [step]:
+    (outcome (lambda [] (step.close)))
+
+
+def bound-send [step value]:
+    var f step.send
+    (outcome (lambda [] (f value)))
+
+
+def stepping-itself [box]:
+    (yield 1)
+    box.append (send-it box[0] None)
+    (yield 2)
+
+
+;; The end.

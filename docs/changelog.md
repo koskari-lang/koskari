@@ -46,6 +46,12 @@ dynamic extents open around it.
   argument is iterated is raised as itself; "argument after *: must be
   an iterable" is kept for an operand that is not iterable. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- `send`, `throw`, `close` and `__next__` called from Koskari on a
+  step of an async generator (`__anext__`, `asend`, `athrow`, `aclose`)
+  take the whole step where they are written. An await inside the
+  generator suspends the caller, where `send` returned what the
+  generator awaited before. See
+  [await](reference/specials/compile-await.md).
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close.
   `yield-from` takes an operand that has `__aiter__` alone, and a value

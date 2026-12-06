@@ -1897,83 +1897,6 @@ static int kos_collect_settle_before(
 
 
 /**
-   A step taken from a native frame is over: tell the provider and
-   release the state's reference to it. Returns 1 when the step was
-   the provider's end, StopIteration or StopAsyncIteration pending; 0
-   for an element or any other failure; -1 for a delivery with neither
-   a value nor an error, raised as a SystemError naming what.
-*/
-static inline int iter_frame_step_end(
-    PyObject *iter,
-    PyObject *value,
-    const char *what) {
-
-  KosIterSlots *islots;
-  int ended = 0;
-
-  if (! value) {
-    if (unlikely(! PyErr_Occurred())) {
-      Py_DECREF(iter);
-      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
-      return -1;
-    }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
-  }
-
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, ended);
-  Py_DECREF(iter);
-  return ended;
-}
-
-
-/**
-   A close taken from a native frame is over: the provider is finished
-   as exhausted and the state's reference to it released. Returns 1
-   when the close succeeded, the end or the GeneratorExit having come
-   back, with the error cleared; 0 with the error to raise otherwise.
-   An element means the body yielded under GeneratorExit, which the
-   protocol refuses with ignored as the message.
-*/
-static inline int iter_frame_close_end(
-    PyObject *iter,
-    PyObject *value,
-    const char *what,
-    const char *ignored) {
-
-  KosIterSlots *islots;
-  int ended = 0;
-
-  if (! value) {
-    if (unlikely(! PyErr_Occurred())) {
-      Py_DECREF(iter);
-      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
-      return 0;
-    }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)
-        || PyErr_ExceptionMatches(PyExc_GeneratorExit);
-  }
-
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, 1);
-  Py_DECREF(iter);
-
-  if (value) {
-    Py_DECREF(value);
-    PyErr_SetString(PyExc_RuntimeError, ignored);
-    return 0;
-  }
-  if (! ended)
-    return 0;
-
-  PyErr_Clear();
-  return 1;
-}
-
-
-/**
    The anext, asend and athrow kinds' resume: an element is returned
    from the frame; the end, StopIteration or StopAsyncIteration
    pending, raises StopAsyncIteration carrying the payload, as the
@@ -1988,30 +1911,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult astep_resume(
 
   if (value)
     RESULT_FRAME_RETURN(ctx, value, NULL);
-  if (ended <= 0)
-    return EVAL_RAISE();
-
-  if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
-    PyObject *payload = NULL;
-
-    if (PyGen_FetchStopIterationValue(&payload) < 0)
-      return EVAL_RAISE();
-    if (payload && payload != Py_None) {
-      PyObject *exc = koskari_StopAsyncIteration_FromValue(payload);
-
-      Py_DECREF(payload);
-      if (exc) {
-        PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
-        Py_DECREF(exc);
-        return EVAL_RAISE();
-      }
-      if (PyErr_Occurred())
-        return EVAL_RAISE();
-    } else {
-      Py_XDECREF(payload);
-    }
-    PyErr_SetNone(PyExc_StopAsyncIteration);
-  }
+  if (ended > 0)
+    iter_frame_raise_async_end();
   return EVAL_RAISE();
 }
 

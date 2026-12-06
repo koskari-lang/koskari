@@ -1,0 +1,77 @@
+;; Generators for tests.reproducers.test_pyiter_boundary: the iterator
+;; iter() returns over a generator, stepped from Python through next()
+;; and through its methods.
+
+
+(import-from asyncio sleep)
+
+
+def returner []:
+    (yield 1)
+    return 9
+
+
+def sleepy []:
+    (sleep 0)
+    (yield 1)
+
+
+def echo []:
+    var got (yield 0)
+    while True:
+        set! got (yield got)
+
+
+def handing [x]:
+    ;; x is yielded as it is, an awaitable included
+    (yield x)
+
+
+def catcher []:
+    try:
+        (yield 1)
+    except [e ValueError]:
+        (yield "caught")
+
+
+def stubborn []:
+    try:
+        (yield 1)
+    except [e GeneratorExit]:
+        (yield 2)
+
+
+def cleanup [log]:
+    try:
+        (yield 1)
+    finally:
+        log.append "cleaned"
+
+
+def sleepy-cleanup [log]:
+    try:
+        (yield 1)
+    finally:
+        (sleep 0)
+        log.append "cleaned"
+
+
+def stepping-itself [box]:
+    (yield 1)
+    try:
+        (box[0].__next__)
+    except [e BaseException]:
+        box.append (repr e)
+    (yield 2)
+
+
+def closing-itself [box]:
+    (yield 1)
+    try:
+        (box[0].close)
+    except [e BaseException]:
+        box.append (repr e)
+    (yield 2)
+
+
+;; The end.
