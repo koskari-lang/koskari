@@ -332,10 +332,14 @@ probes a callable by calling it, as an ASGI server does to tell an
 application from an application factory, gets that answer from the call
 itself.
 
-Any other argument is passed through to **`FUNC`**. An excess positional
-argument or an unknown keyword raises `TypeError` when the result of the
-call is awaited. Where every parameter of **`FUNC`** is required, the
-result takes no other argument and raises for these at the call as well.
+Any other argument is passed through to **`FUNC`**, which checks it
+when the result of the call is awaited. The result takes extra
+positional arguments only where **`FUNC`** has an optional positional
+parameter or a `*` parameter, and extra keywords only where **`FUNC`**
+has an optional parameter that can be passed by keyword or a `**`
+parameter. An excess positional argument or an unknown keyword of a
+kind the result does not take raises `TypeError` at the call; one of a
+kind it does take is refused by **`FUNC`** on await.
 
 The parameters are the ones **`FUNC`** itself reports, never those of a
 function it wraps, and a **`FUNC`** that reports no signature is given
