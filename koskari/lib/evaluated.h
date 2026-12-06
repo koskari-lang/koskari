@@ -403,7 +403,7 @@ static inline int kos_iter_check(PyObject *obj) {
    for an element or any other failure; -1 for a delivery with neither
    a value nor an error, raised as a SystemError naming what.
 */
-static inline int iter_frame_step_end(
+KOS_OP_INLINE int iter_frame_step_end(
     PyObject *iter,
     PyObject *value,
     const char *what) {
@@ -527,10 +527,64 @@ static inline int KosAwait_CheckSlots(
 }
 
 
-/* the slot sentinels of a class whose method is a KosCallable
-   (object.h) */
-PyObject *kos_instance_iternext(PyObject *self);
-PyObject *kos_instance_anext(PyObject *self);
+/** An iteration method a class may define as a Koskari callable. */
+typedef enum KosInstanceIterMethod {
+  KOS_INSTANCE_NEXT = 0,
+  KOS_INSTANCE_ANEXT,
+  KOS_INSTANCE_ITER,
+  KOS_INSTANCE_AITER,
+} KosInstanceIterMethod;
+
+
+/**
+   The method which names, found on self's type, when it is a Koskari
+   callable the evaluator calls itself (object.c): a borrowed
+   reference, or NULL for any other method and for none. A generator
+   function's __iter__ (an IterFunction) answers NULL: calling it
+   evaluates nothing, so it is left to its slot. *binds says whether
+   the caller injects self as the first positional, as
+   kos_instance_call_target says it. The lookup is the type's own
+   (PyType_Lookup), so a method set on the class or a base at any time
+   is the one found, on a class built by anything.
+*/
+PyObject *kos_instance_iter_target(
+    PyObject *self,
+    KosInstanceIterMethod which,
+    int *binds);
+
+
+/**
+   Does self's type hold the method which names as a Koskari callable
+   the evaluator calls: kos_instance_iter_target as a yes or no.
+*/
+int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which);
+
+
+/**
+   Does obj step, or hand out its iterator, through a Koskari method
+   the evaluator calls? A static type never does and answers on its
+   flags alone, so the builtin iterators pay one test; a heap type is
+   asked through kos_instance_iter_holds.
+*/
+KOS_OP_INLINE int kos_instance_iter_is_koskari(
+    PyObject *obj,
+    KosInstanceIterMethod which) {
+
+  if (likely(! (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_HEAPTYPE)))
+    return 0;
+  return kos_instance_iter_holds(obj, which);
+}
+
+
+/**
+   The request kind of iter, an instance of a heap type that is no
+   provider: the instance kind of its protocol when the type holds
+   the method as a Koskari callable (kos_instance_iter_target), else
+   the python kind, else NONE; async before sync, as the classifier
+   orders them. Out of line (object.c), so the classifier stays the
+   size its callers inline.
+*/
+unsigned kos_iter_request_heap_kind(PyObject *iter);
 
 
 /**
@@ -540,9 +594,11 @@ PyObject *kos_instance_anext(PyObject *self);
    kind for one with tp_iternext, NONE for an object that is no
    iterator. Async is tried first: an object answering both protocols
    is an async iterator to every request, and the fetch takes its sync
-   method only for a step made under demand. A slot holding its
-   sentinel classifies as the instance kind of its protocol. The one
-   classifier, for a request on the stack of one entry and for a
+   method only for a step made under demand. An instance of a heap
+   type is asked whether its method is a Koskari callable, which
+   classifies as the instance kind of its protocol
+   (kos_iter_request_heap_kind); a static type never holds one. The
+   one classifier, for a request on the stack of one entry and for a
    record that holds its source for many elements and so classifies it
    once. iter is borrowed; the record's holder owns the reference.
 */
@@ -565,16 +621,15 @@ static inline void kos_iter_request_set_next(
   }
 
   tp = Py_TYPE(iter);
-  if (tp->tp_as_async && tp->tp_as_async->am_anext)
-    req->kind = (tp->tp_as_async->am_anext == kos_instance_anext)
-        ? KOS_IREQ_KIND_INSTANCE_ASYNC : KOS_IREQ_KIND_PY_ASYNC;
+  if (unlikely(tp->tp_flags & Py_TPFLAGS_HEAPTYPE))
+    req->kind = kos_iter_request_heap_kind(iter);
+  else if (tp->tp_as_async && tp->tp_as_async->am_anext)
+    req->kind = KOS_IREQ_KIND_PY_ASYNC;
   else if (PyIter_Check(iter))
-    req->kind = (tp->tp_iternext == kos_instance_iternext)
-        ? KOS_IREQ_KIND_INSTANCE_SYNC : KOS_IREQ_KIND_PY_SYNC;
+    req->kind = KOS_IREQ_KIND_PY_SYNC;
   else
     req->kind = KOS_IREQ_KIND_NONE;
 }
-
 
 #define KosIter_Check(obj) kos_iter_check(obj)
 

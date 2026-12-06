@@ -145,7 +145,8 @@ static const char *sync_verbs[] = {
 };
 
 
-/* the methods behind the slot sentinels, by KosInstanceIterMethod */
+/* the iteration methods the evaluator looks for, by
+   KosInstanceIterMethod */
 static const char *iter_methods[] = {
   "__next__", "__anext__", "__iter__", "__aiter__",
   NULL,
@@ -893,65 +894,6 @@ static void install_call_sentinel(PyTypeObject *type) {
 /* === instance iteration methods === */
 
 
-/**
-   What the four slot shims do for a call from Python, CPython's own
-   slot function's rule: the method resolved on the type, bound
-   through its descriptor when it has one, and called with nothing.
-*/
-static PyObject *instance_iter_call(
-    PyObject *self,
-    KosInstanceIterMethod which) {
-
-  PyTypeObject *tp = Py_TYPE(self);
-  PyObject *descr = PyType_Lookup(tp, iter_method_names[which]);
-  PyObject *call;
-  PyObject *result;
-
-  if (! descr) {
-    PyErr_Format(PyExc_TypeError, "'%.200s' object has no %s",
-                 tp->tp_name, iter_methods[which]);
-    return NULL;
-  }
-
-  if (Py_TYPE(descr)->tp_descr_get) {
-    call = Py_TYPE(descr)->tp_descr_get(descr, self, (PyObject *) tp);
-    if (! call)
-      return NULL;
-  } else {
-    Py_INCREF(descr);
-    call = descr;
-  }
-
-  result = PyObject_CallNoArgs(call);
-  Py_DECREF(call);
-  return result;
-}
-
-
-PyObject *kos_instance_iternext(PyObject *self) {
-
-  return instance_iter_call(self, KOS_INSTANCE_NEXT);
-}
-
-
-PyObject *kos_instance_anext(PyObject *self) {
-
-  return instance_iter_call(self, KOS_INSTANCE_ANEXT);
-}
-
-
-PyObject *kos_instance_iter(PyObject *self) {
-
-  return instance_iter_call(self, KOS_INSTANCE_ITER);
-}
-
-
-PyObject *kos_instance_aiter(PyObject *self) {
-
-  return instance_iter_call(self, KOS_INSTANCE_AITER);
-}
-
-
 PyObject *kos_instance_iter_target(
     PyObject *self,
     KosInstanceIterMethod which,
@@ -960,60 +902,33 @@ PyObject *kos_instance_iter_target(
   PyObject *fn = PyType_Lookup(Py_TYPE(self), iter_method_names[which]);
 
   *binds = 0;
-  if (! fn || ! KosCallable_Check(fn))
+  if (! fn || ! KosCallable_Check(fn)
+      || Py_TYPE(fn) == KOS_EVALUATED_PYTYPE(KosIterFunctionType))
     return NULL;
   *binds = Py_TYPE(fn)->tp_descr_get != NULL;
   return fn;
 }
 
 
-/* Does the class define the method which names as a KosCallable the
-   evaluator calls itself? An IterFunction is left to its slot: calling
-   it evaluates nothing, so there is no call to make in the evaluator. */
-static int instance_iter_method_is_kos(
-    PyTypeObject *type,
-    KosInstanceIterMethod which) {
+int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which) {
 
-  PyObject *fn = PyType_Lookup(type, iter_method_names[which]);
+  int binds;
 
-  return fn && KosCallable_Check(fn)
-      && Py_TYPE(fn) != KOS_EVALUATED_PYTYPE(KosIterFunctionType);
+  return kos_instance_iter_target(self, which, &binds) != NULL;
 }
 
 
-/**
-   Install the iteration sentinels on a freshly built class, each in
-   the slot CPython filled for a method that resolves to a KosCallable.
-   A plain Python method keeps CPython's slot function.
-*/
-static void install_iter_sentinels(PyTypeObject *type) {
+unsigned kos_iter_request_heap_kind(PyObject *iter) {
 
-  PyAsyncMethods *as_async = type->tp_as_async;
-  int changed = 0;
+  PyTypeObject *tp = Py_TYPE(iter);
 
-  if (type->tp_iternext
-      && instance_iter_method_is_kos(type, KOS_INSTANCE_NEXT)) {
-    type->tp_iternext = kos_instance_iternext;
-    changed = 1;
-  }
-  if (type->tp_iter
-      && instance_iter_method_is_kos(type, KOS_INSTANCE_ITER)) {
-    type->tp_iter = kos_instance_iter;
-    changed = 1;
-  }
-  if (as_async && as_async->am_anext
-      && instance_iter_method_is_kos(type, KOS_INSTANCE_ANEXT)) {
-    as_async->am_anext = kos_instance_anext;
-    changed = 1;
-  }
-  if (as_async && as_async->am_aiter
-      && instance_iter_method_is_kos(type, KOS_INSTANCE_AITER)) {
-    as_async->am_aiter = kos_instance_aiter;
-    changed = 1;
-  }
-
-  if (changed)
-    PyType_Modified(type);
+  if (tp->tp_as_async && tp->tp_as_async->am_anext)
+    return kos_instance_iter_holds(iter, KOS_INSTANCE_ANEXT)
+        ? KOS_IREQ_KIND_INSTANCE_ASYNC : KOS_IREQ_KIND_PY_ASYNC;
+  if (PyIter_Check(iter))
+    return kos_instance_iter_holds(iter, KOS_INSTANCE_NEXT)
+        ? KOS_IREQ_KIND_INSTANCE_SYNC : KOS_IREQ_KIND_PY_SYNC;
+  return KOS_IREQ_KIND_NONE;
 }
 
 
@@ -1119,10 +1034,8 @@ PyObject *kos_build_class(
   if (! cls)
     return NULL;
 
-  if (PyType_Check(cls)) {
+  if (PyType_Check(cls))
     install_call_sentinel((PyTypeObject *) cls);
-    install_iter_sentinels((PyTypeObject *) cls);
-  }
 
   /* Fill __class__ on the body namespace, the way type.__new__ fills
      the __classcell__ a class body created. Methods that mention

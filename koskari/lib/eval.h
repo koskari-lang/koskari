@@ -781,9 +781,10 @@ KosOpResult KosContext_CloseResumeRequest(
    async protocol, then the sync one. A caller under demand takes the
    sync protocol first when the iterable has both. The iterator in
    hand reports RETURN with it and sets no resume. A class whose
-   __iter__ or __aiter__ is a Koskari callable (the sentinels of
-   object.h) has the method called in the running evaluator, as a
-   demand call since the class builder wraps both in Demand: resume is
+   __iter__ or __aiter__ is a Koskari callable, found on the type
+   (kos_instance_iter_target), has the method called in the running
+   evaluator, a demand call when it is one the class builder wrapped
+   in Demand: resume is
    set on the calling frame, the iterator reaches it as its delivery,
    and the outcome is KosContext_NextResumeRequest's for a deferred
    step. iterable is borrowed.

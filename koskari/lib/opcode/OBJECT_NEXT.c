@@ -59,7 +59,7 @@ KOS_OP_HANDLER(OBJECT_NEXT) {
   }
 
   kind = (n == 2) ? &kos_next_default_resume_kind : &kos_next_resume_kind;
-  r = KosContext_NextResume(ctx, iter, kind, iter);
+  r = kos_next_resume(ctx, iter, kind, iter);
   if (unlikely(r.kind == KOS_RES_RAISE))
     Py_DECREF(iter);
   RESULT_ENTRY(ctx, r, kind, iter);
