@@ -61,22 +61,50 @@ Current corrective work:
 - **Generator construction.** A generator function call binds arguments
   and returns the generator; nothing is evaluated.
 - **Iteration and delegation over KosIter providers.** `for-each`,
-  `ITER_NEXT`, and `yield-from` over an `AsyncGenerator` or a transform
-  splice the provider's work into the running chain
-  (`kos_iter_acquire`, `kos_iter_fetch`, `yield_from_classify`,
+  `ITER_NEXT`, the iteration verbs and `yield-from` over an
+  `AsyncGenerator` or a transform splice the provider's work into the
+  running chain (`kos_iter_acquire`, `kos_iter_fetch`,
   `dynchain/dyn_gen.c`). The splice copies `KOS_FRAME_DEMAND` from the
-  invoking frame.
+  invoking frame. Every step, throw and close `yield-from` makes of
+  its delegate is a request on the delegating frame
+  (`opcode/YIELD_FROM.c`), a close included, so a delegate's cleanup
+  that awaits completes within the close.
 - **Iteration through a `KosPyIter`.** The CPython
   iterator a provider's `tp_iter` returns (formerly `DemandGenerator`)
   is a KosIter provider whose suite forwards to its provider, so
   `for-each` / `yield-from` over `(iter (gen))` splice as the bare
   provider does, carrying only the consumer's demand state.
-- **A generator-function `__iter__` called from Koskari.** The class
-  builder wraps it in `KosIterFunction`, whose install
-  is the function's own: `(.__iter__ obj)` gets the `AsyncGenerator`.
-  `for-each` over the instance acquires through `tp_iter`, a slot call
-  that evaluates nothing (construction only) and yields a `KosPyIter`,
-  which then splices as above.
+- **Iterator methods called by name.** `send`, `throw`, `close` and
+  `__next__` on a `KosPyIter`, and the verbs `iter-next`, `iter-send`,
+  `iter-throw` and `iter-close` called as values, are native callables
+  (`callable.h`): the install puts a native frame on the calling chain
+  with an entry kind as its resume, and the entry makes the request
+  the instruction of the same verb makes (`iterate.c`,
+  `eval/eval_iter.c`). The same four methods on an unstarted
+  `__anext__`, `asend`, `athrow` or `aclose` stepper take the whole
+  step on the caller's frame and answer in the coroutine protocol; a
+  stepper something else started is refused with the reuse error.
+- **Iterators written as classes.** A class whose `__iter__`,
+  `__aiter__`, `__next__` or `__anext__` is a Koskari callable has the
+  method called in the running evaluator by every iteration site: the
+  acquire (`KosContext_IterResume`) and the fetch's instance kinds
+  (`kos_iter_request_set_next`, `kos_iter_fetch`), and `send`,
+  `throw`, `close` and their async twins found by name by the verbs.
+  The class builder wraps the sync methods in Demand, so they refuse a
+  suspension for a Koskari caller as for a Python one. A
+  generator-function `__iter__` is wrapped in `KosIterFunction`, whose
+  install is the function's own: the call returns the
+  `AsyncGenerator`, which then splices as above.
+- **Collection.** The UNPACK family, the star calls, `PAIR_SPLICE`,
+  `BRACKET_SPLICE`, `COMBINE_ARGS`, `BUILD_LIST_EXTEND` and `apply`
+  hand an operand whose steps may be Koskari code (a provider, an
+  async iterator, a class with Koskari iterator methods:
+  `kos_collect_wanted`) to the collector, which takes one element per
+  request on the frame that wants the sequence (`eval/eval_iter.c`).
+  Any other iterable is materialised in C as before.
+- **`demand-call` and `demand-apply`.** Native functions whose install
+  makes the call on the calling evaluator under the demand mark, as a
+  `Demand` wrapper's install does (`demand.c`).
 - **Transform callbacks.** `map`, `filter`, `starmap`, `accumulate`,
   `takewhile`, `dropwhile` call their function through
   `KosContext_Call` from a code-less resume frame.
@@ -98,16 +126,12 @@ Current corrective work:
   repr handler or `__kos_repr__` (`KosUtils_Repr` ->
   `Koskari_DemandSync`, `utils.c`). Tracked in Future. The demand path
   is forced today.
-- **Opcodes that materialise a Koskari generator.** The UNPACK family
-  (`KosContext_PopUnpackSequence` -> `PySequence_Fast`,
-  `eval/eval_drive.c`) and the star-call family (`kos_op_call_star` ->
-  `PySequence_Tuple`, `eval.c`) go through the generator's `tp_iter`
-  into a `KosPyIter`, a nested evaluator per element on the demand
-  path, so a generator whose body awaits fails as a sync violation
-  where `for-each` over it flattens. The demand path is forced today.
-  The collecting row, one next request per element under the row resume,
-  is section 7 of
-  [interpreter/resumable-reads.md](interpreter/resumable-reads.md).
+- **A `Coroutine`'s methods called from Koskari.** `send`, `throw`,
+  `__next__` and `demand` on a `koskari.lib.Coroutine` held as a value
+  (`coro.c`, through `coroutine_step`) are the methods a Python caller
+  reaches, and step the coroutine on its own context. A Koskari call
+  of a Koskari function makes no `Coroutine`; one exists when Python
+  made the call.
 
 ## Not expected to flatten
 
@@ -122,7 +146,10 @@ and is counted by `Py_EnterRecursiveCall` at `koskari_eval` entry.
   `tp_richcompare`, `tp_hash`, `tp_as_number`, `tp_as_sequence`,
   `tp_as_mapping`, `tp_iter`, `tp_iternext`, `tp_getattro`, `tp_descr_*`,
   and the rest of `demand_dunders` (`object.c:~90-130`), including when a
-  Koskari operator (`==`, `str`, `len`, ...) reaches them.
+  Koskari operator (`==`, `str`, `len`, ...) reaches them. The
+  iteration sites are the exception: they call a Koskari `__iter__`,
+  `__aiter__`, `__next__` or `__anext__` in the running evaluator and
+  never through the slot (Flattens, above).
 - **Python callables invoking Koskari callables.** `sorted(key=...)`,
   `functools`, `operator`, any Python library given a Koskari callable
   (`demand_vectorcall` -> `Koskari_DemandSyncVector`, `demand.c`;

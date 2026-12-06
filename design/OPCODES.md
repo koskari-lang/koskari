@@ -808,12 +808,30 @@ When adding or changing an opcode:
   first binding in source order can use `VAR_STORE` / `FAST_STORE` on TOS
   first). Implementation: pop TOS and materialize it through
   `KosContext_PopUnpackSequence` (an exact tuple or list is used as is,
-  anything else goes through `PySequence_Fast`), require `len(seq) == n`, then `KosStack_PushRef` for indices `n-1` down to `0`,
-  then `Py_DECREF(seq)`.
+  an operand the collector takes is collected, below, and anything else is
+  materialised in C), require `len(seq) == n`, then `KosStack_PushRef` for
+  indices `n-1` down to `0`, then `Py_DECREF(seq)`.
 - **Invariants**: `n >= 0`. For `n == 0`, TOS must be an empty sequence after
   realization.
 - **Errors**: `ValueError` if length ≠ `n`; `TypeError` when TOS is not
   iterable.
+- **Collected operands**: an operand whose steps may be Koskari code --
+  a KosIter provider, an async iterator or iterable, a class whose
+  `__next__` or `__iter__` is a Koskari callable (`kos_collect_wanted`)
+  -- is not materialised in C. `KosContext_PopUnpackSequence` leaves it
+  on the stack and answers NULL with no error, and the handler hands it
+  to the collector (`eval/eval_iter.c`): the iterator is acquired as
+  `iter` acquires it and one element is taken per request on this
+  frame, so a step that awaits suspends the frame. At the end the
+  elements, as a tuple, replace the operand in its stack slot and the
+  instruction is threaded into again, where it finds a tuple. An exact
+  unpack refuses the element past `n` where it arrives. The record
+  (`KosCollect`) is the resume's state; its clone copies the elements
+  so far, so each application of a continuation captured during the
+  collection goes on from the elements collected before the capture,
+  and the iterator is shared. The star calls, `PAIR_SPLICE`,
+  `BRACKET_SPLICE`, `COMBINE_ARGS` and `BUILD_LIST_EXTEND` hand such
+  an operand to the same collector.
 - **Compiler form:** Pre-compile / post-compile arg = `n` (uint16).
 
 **Example:** Unpack `(1, 2, 3)` so TOS is `1`, then return three values (stack
@@ -1007,7 +1025,9 @@ bottom to top matches push order).
 - **Stack**: `[..., seg_0, ..., seg_{count-1}] → [..., result]` where result is
   the concatenation of all segments as a single proper list. Each segment may be:
   nil (contributes nothing), a pair (proper or improper; its elements are
-  appended), a Python tuple (its elements are appended), or any iterable.
+  appended), a Python tuple (its elements are appended), or any iterable; a
+  segment the collector takes is collected first, as
+  [UNPACK](#kos_op_unpack) collects its operand.
   count 0 → push nil.
 - **Invariants**: All segments must be iterable; non-iterable values raise
   TypeError. The result is always a proper pair list (or nil if all segments are
@@ -1231,12 +1251,12 @@ bottom to top matches push order).
 ### KOS_OP_YIELD_FROM
 
 - **Style**: NOARG.
-- **Stack**: Consume TOS (subexpr_result) and hop into the delegate kind's drive with a plain next; the handler runs once per delegation. The delegating frame's resume is the delegation: its state is the delegate, its kind is the delegate's kind and the phase (a drive waiting on the consumer's next or send, a throw kind waiting on a throw, the emit kind waiting on an installed provider's element, an await kind waiting on a python async step). Each delivery runs the phase, which sets the next; the opcode itself is not re-entered. At the end the delegate is released and the frame threads on with nothing pushed; the delegate's return value (the StopIteration or StopAsyncIteration value) is discarded. The pc sits past the instruction from first entry.
+- **Stack**: Consume TOS (subexpr_result) and hop into the drive the delegate elects with a plain next; the handler runs once per delegation. The delegating frame's resume is the delegation: its state is the delegate and its kind is the phase (a drive kind waiting on the consumer's next or send, the throw kind taking a throw at a waiting drive, an element kind waiting on the delegate's answer to a request, the closing kinds waiting on its close, the acquired kind waiting on the operand's iterator). Each delivery runs the phase, which sets the next; the opcode itself is not re-entered. At the end the delegate is released and the frame threads on with nothing pushed; the delegate's return value (the StopIteration or StopAsyncIteration value) is discarded. The pc sits past the instruction from first entry.
 - **Execution model**: Single-opcode delegation primitive (conduit); not loop sugar. Full send/throw/close propagation; async flattening for Python and Koskari async gens. No chain node: the delegation lives in the frame's resume slot pair, and the kind's clear closes the delegate on a teardown with no delivery coming.
-- **Delegate kinds** (chosen at first entry by normalizing TOS): **sync iterator** (PyIter_Next); **sync generator** (send/throw/close); **Python async iterator** (__anext__); **Python async generator** (__anext__/asend/athrow/aclose); **Koskari async generator** (driven in-process via koskari_eval). Callables are called once; the return value is classified as above. Fallback: `iter(obj)` for sync iteration.
+- **Delegates**: an iterator is the delegate as it is. A callable (a generator function) is called in the running evaluator for its iterator, and anything else is asked for one as `iter` asks (`KosContext_IterResume`), a method that is a Koskari callable called in the running evaluator. What the delegate is -- a KosIter provider, a python sync or async iterator, a class whose methods are Koskari callables -- is the request layer's to tell (`kos_iter_request_set_next`). The drive is elected by type (`yf_drive_of`): a python generator, or a sync iterator whose type has a send slot, answers a next and a send in hand through that slot (`yf_drive_send_kind`); a plain python sync iterator answers a next in hand through its next slot (`yf_drive_next_kind`); every other delegate takes a request made on the delegating frame (`yf_drive_kind`, `KosContext_SendResumeRequest`), so a provider's frames and a delegate's Koskari method run in the running evaluator. A throw is `KosContext_ThrowResumeRequest`. A GeneratorExit thrown at a waiting drive closes the delegate through `KosContext_CloseResumeRequest`, with the close awaited where it awaits, and is then raised at the delegating frame.
 - **Rejected**: Coroutines (Koskari or Python). Normalization raises `TypeError: "coroutine object is not async iterable"`. Yielded values are never re-awaited; they are emitted as yields only.
 - **Invariants**: TOS on first entry must be an iterable or async-iterable (or callable returning one). The frame keeps a resume set, one phase succeeding the next, until the delegate ends; every yield of an element (boundary **`KOS_RES_YIELD`**) and every suspension on an await (boundary **`KOS_RES_AWAIT`**) leaves the next phase set. The frame is never suspended toward the consumer while the delegate's frames are installed, which is what lets one resume slot carry both directions.
-- **Implementation**: Handler and every YIELD_FROM helper (normalize and classify; five drive kinds, one per delegate kind, each naming its throw kind; the emit kind and the two await kinds; the kind's clear and clone) live in `koskari/lib/opcode/YIELD_FROM.c` (included into `eval.c`). See [koskari/lib/opcode/README.md](../../koskari/lib/opcode/README.md) for the opcode-fragment layout.
+- **Implementation**: Handler and every YIELD_FROM helper (the acquired kind; three drive kinds, each naming the one throw kind; two element kinds, the second for the answer to a throw; the closing and closed kinds; the kinds' clear, which closes the delegate at a teardown with no delivery coming; no kind clones) live in `koskari/lib/opcode/YIELD_FROM.c` (included into `eval.c`). See [koskari/lib/opcode/README.md](../../koskari/lib/opcode/README.md) for the opcode-fragment layout.
 - **Design**: [design/archive/yield-from-execution-model.md](archive/yield-from-execution-model.md) (archived narrative; see [EVALUATOR.md](EVALUATOR.md) §5)
 - **Covered by**: `tests/lib/opcode/test_yield_from.py` (sync/async delegates, Koskari async gen, send/throw/close, final values, type errors).
 
@@ -3955,7 +3975,7 @@ feeder key names what it can.
 ### KOS_OP_BUILD_LIST_EXTEND
 
 - **Style**: NOARG.
-- **Stack**: `[..., list, iterable] → [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list.
+- **Stack**: `[..., list, iterable] → [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list. An iterable the collector takes is collected first, as [UNPACK](#kos_op_unpack) collects its operand.
 - **Compiler form:** `compile/#list` `*:` splat segment.
 
 ### KOS_OP_BUILD_LIST_EXTEND_CONST
@@ -4030,7 +4050,7 @@ popped.
 ### KOS_OP_COMBINE_ARGS
 
 - **Style**: COUNT. Arg = count of sequences to combine.
-- **Stack**: `[..., t_0, ..., t_{m-1}] → [..., tuple]`. Concatenate the m sequences (each via iteration) into a single tuple. Non-tuple values are converted with PySequence_Tuple when m == 1.
+- **Stack**: `[..., t_0, ..., t_{m-1}] → [..., tuple]`. Concatenate the m sequences (each via iteration) into a single tuple. Non-tuple values are converted with PySequence_Tuple when m == 1. A sequence the collector takes is collected first, as [UNPACK](#kos_op_unpack) collects its operand.
 
 ### KOS_OP_COMBINE_KWDS
 
@@ -4080,7 +4100,7 @@ popped.
 ### KOS_OP_CALL_STAR {#kos_op_call_star}
 
 - **Style**: STAR. Arg = bitflags (1 = has *args, 2 = has **kwargs).
-- **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. `kos_op_call_star` pops the operands the flags name, coerces pos to a tuple and kwd to a dict (TypeError naming the type otherwise), and calls through the shared core.
+- **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. `kos_op_call_star` pops the operands the flags name, coerces pos to a tuple and kwd to a dict (TypeError naming the type otherwise), and calls through the shared core. A pos the collector takes is collected first, as [UNPACK](#kos_op_unpack) collects its operand, on the calling frame.
 - **Invariants**: Stack height per opa; pos converted to tuple when *args present.
 
 **Example:** Call with *args and **kwargs. Pool: 0 = fn, 1 = (1,2), 2 = {"x": 3}.
