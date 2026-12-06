@@ -128,6 +128,116 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['next-leveled'](it), 42)
 
 
+    # === a method found where it is used, however the class got it ===
+
+
+    async def check_steps(self, ns, make, expected):
+        """
+        Every way a caller steps make()'s iterator runs its method on
+        the caller's evaluator, shown by the caller's level reaching
+        it. expected is the whole iteration under that level
+        """
+
+        self.assertEqual(await ns['next-leveled'](make()), expected[0])
+        self.assertEqual(await ns['collect-leveled'](make()), expected)
+        self.assertEqual(await ns['relay-leveled'](make()), expected)
+        self.assertEqual(await ns['unpack-leveled'](make()), expected)
+
+
+    async def test_koskari_next_set_on_the_class_later(self):
+        ns = await self.load()
+        cls = ns['Inherits']
+        cls.__next__ = ns['late-next']
+        await self.check_steps(ns, lambda: cls(ns['idle']), [1000, 2000])
+
+
+    async def test_koskari_next_replaced_after_a_step(self):
+        ns = await self.load()
+        cls = ns['Inherits']
+        it = cls(ns['idle'])
+        self.assertEqual(await ns['next-leveled'](it), 10)
+        cls.__next__ = ns['late-next']
+        self.assertEqual(await ns['next-leveled'](it), 2000)
+
+
+    async def test_python_subclass_inherits_next(self):
+        ns = await self.load()
+
+        class Declared(ns['Sync']):
+            pass
+
+        await self.check_steps(
+            ns, lambda: Declared(ns['idle']), [10, 20, 30])
+
+
+    async def test_python_subclass_overrides_next(self):
+        ns = await self.load()
+
+        class Declared(ns['Sync']):
+            def __next__(self):
+                if self.n >= 2:
+                    raise StopIteration
+                self.n += 1
+                return 42
+
+        await self.check_steps(ns, lambda: Declared(ns['idle']), [42, 42])
+
+
+    async def test_python_class_holding_a_koskari_next(self):
+        ns = await self.load()
+
+        class Declared:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+        Declared.__next__ = ns['late-next']
+        await self.check_steps(ns, Declared, [1000, 2000])
+
+
+    async def test_koskari_anext_set_on_the_class_later(self):
+        ns = await self.load()
+        cls = ns['Async']
+        cls.__anext__ = ns['late-anext']
+        await self.check_steps(ns, lambda: cls(ns['nap']), [1000, 2000])
+
+
+    async def test_python_class_holding_a_koskari_anext(self):
+        ns = await self.load()
+        nap = ns['nap']
+
+        class Declared:
+            def __init__(self):
+                self.n = 0
+                self.pause = nap
+
+            def __aiter__(self):
+                return self
+
+        Declared.__anext__ = ns['late-anext']
+        await self.check_steps(ns, Declared, [1000, 2000])
+
+
+    async def test_koskari_iter_set_on_the_class_later(self):
+        ns = await self.load()
+        cls = ns['Acquired']
+        cls.__iter__ = ns['late-iter']
+        src = cls(ns['idle'])
+        self.assertEqual(await ns['collect-leveled'](src), [10, 20, 30])
+        self.assertEqual(src.seen, 10)
+
+
+    async def test_koskari_aiter_set_on_the_class_later(self):
+        ns = await self.load()
+        cls = ns['AsyncAcquired']
+        cls.__aiter__ = ns['late-aiter']
+        src = cls(ns['idle'])
+        self.assertEqual(await ns['collect-leveled'](src), [10, 20, 30])
+        self.assertEqual(src.seen, 10)
+
+
     async def test_send(self):
         ns = await self.load()
         it = ns['Sync'](ns['idle'])

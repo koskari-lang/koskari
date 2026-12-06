@@ -206,7 +206,8 @@ static const KosResumeKind *yf_drive_of(PyObject *delegate) {
     return &yf_drive_kind;
   if (tp->tp_as_async && tp->tp_as_async->am_anext)
     return &yf_drive_kind;
-  if (! PyIter_Check(delegate) || tp->tp_iternext == kos_instance_iternext)
+  if (! PyIter_Check(delegate)
+      || kos_instance_iter_is_koskari(delegate, KOS_INSTANCE_NEXT))
     return &yf_drive_kind;
   if (kos_type_has_am_send(tp))
     return &yf_drive_send_kind;

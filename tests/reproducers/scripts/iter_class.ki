@@ -140,11 +140,53 @@ class Broken []:
         5
 
 
+;; Methods a test sets on a class after it is built, or gives to a
+;; class declared in Python.
+
+
+def late-next [self]:
+    when (>= self.n 2):
+        raise (StopIteration)
+    set! self.n (+ self.n 1)
+    (* 100 self.n level)
+
+
+def late-anext [self]:
+    (self.pause)
+    when (>= self.n 2):
+        raise (StopAsyncIteration)
+    set! self.n (+ self.n 1)
+    (* 100 self.n level)
+
+
+def late-iter [self]:
+    set! self.seen level
+    (Sync idle)
+
+
+def late-aiter [self]:
+    set! self.seen level
+    (Async nap)
+
+
 def collect [it]:
     var out #[]
     for-each [x it]:
         out.append x
     out
+
+
+def relay [it]:
+    (yield-from it)
+
+
+def relay-leveled [it]:
+    (collect-leveled (relay it))
+
+
+def unpack-leveled [it]:
+    (parameterize [[level 10]]
+      #[*: it])
 
 
 def collect-mapped [it]:

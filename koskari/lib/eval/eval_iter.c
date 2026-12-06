@@ -378,7 +378,7 @@ static KosIterRequestStatus iter_fetch_async(
 /* === A Koskari method of an iterator, called in the running evaluator ===
 
    A class written in Koskari steps through methods that are Koskari
-   callables: __next__ and __anext__ behind the slot sentinels, and
+   callables: __next__ and __anext__ found on the type, and
    send, throw, close and their async twins found by name. The fetch
    and the verbs call one in the running evaluator, under a native
    frame whose resume settles what the method returned, as any call's
@@ -480,13 +480,13 @@ static inline int iter_request_steps_sync(
 
 
 /* The sync step of an iterator classified as async, taken under
-   demand: the Koskari __next__ behind the sentinel, or the slot. */
+   demand: the Koskari __next__ its type holds, or the slot. */
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
     KosContext *ctx,
     PyObject *iter,
     PyObject **out) {
 
-  if (Py_TYPE(iter)->tp_iternext == kos_instance_iternext) {
+  if (Py_TYPE(iter)->tp_flags & Py_TPFLAGS_HEAPTYPE) {
     int binds;
     PyObject *meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
 
@@ -1140,6 +1140,24 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
 
 
 /**
+   KosContext_NextResume for the three next instructions, inlined
+   into each handler: the iterator classified into a record on the
+   handler's stack and the request made from there.
+*/
+KOS_OP_INLINE KosOpResult kos_next_resume(
+    KosContext *ctx,
+    PyObject *iter,
+    const KosResumeKind *resume,
+    void *state) {
+
+  KosIterRequest req;
+
+  kos_iter_request_set_next(&req, iter);
+  return KosContext_NextResumeRequest(ctx, &req, resume, state);
+}
+
+
+/**
    The kind's clear: a resume cleared without its delivery, as a
    transfer arriving at the frame clears it, abandons the step in
    flight. The provider is finished as not exhausted so it can be
@@ -1182,30 +1200,11 @@ static inline KosOpResult next_step_deliver(
     unsigned n,
     PyObject *value) {
 
-  KosIterSlots *islots;
-  int ended;
-
-  if (! value) {
-    if (unlikely(! PyErr_Occurred())) {
-      Py_DECREF(iter);
-      PyErr_SetString(PyExc_SystemError, "next resume with no delivery");
-      return EVAL_RAISE();
-    }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
-  } else {
-    ended = 0;
-  }
-
   /* The step is over: the instruction's iterator, owned by the
      resume's state, is finished when it is a provider and released. */
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, ended);
-  Py_DECREF(iter);
-  if (! value && ! ended)
-    return EVAL_RAISE();
+  int ended = iter_frame_step_end(iter, value, "next resume");
 
-  if (! ended) {
+  if (likely(value != NULL)) {
     if (n == 2) {
       PyObject *dflt = KosContext_StackPopRef(ctx);
       if (unlikely(! dflt)) {
@@ -1218,6 +1217,8 @@ static inline KosOpResult next_step_deliver(
       return EVAL_RAISE();
     return EVAL_NORMAL();
   }
+  if (ended <= 0)
+    return EVAL_RAISE();
 
   if (n == 2) {
     /* the default already sits where the result goes */
@@ -1423,8 +1424,8 @@ int kos_collect_wanted(PyObject *obj) {
   if (tp->tp_as_async
       && (tp->tp_as_async->am_anext || tp->tp_as_async->am_aiter))
     return 1;
-  return tp->tp_iternext == kos_instance_iternext
-      || tp->tp_iter == kos_instance_iter;
+  return kos_instance_iter_is_koskari(obj, KOS_INSTANCE_NEXT)
+      || kos_instance_iter_is_koskari(obj, KOS_INSTANCE_ITER);
 }
 
 

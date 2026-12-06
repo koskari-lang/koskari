@@ -193,8 +193,8 @@ typedef enum KosDynFlags {
 /** What a request's iterator is, so the step calls the one entry it needs.
     Async wins over sync when a type offers both; a step made under
     demand takes the sync method of such a type instead. The instance
-    kinds are a class whose method is a Koskari callable behind the
-    slot's sentinel (object.h): the step calls it in the running
+    kinds are an object whose type holds the method as a Koskari
+    callable (kos_instance_iter_target): the step calls it in the running
     evaluator, never through the slot. */
 #define KOS_IREQ_KIND_NONE            0u  /* no iterator set, or not one */
 #define KOS_IREQ_KIND_PROVIDER        1u  /* KosIter provider; islots set */
