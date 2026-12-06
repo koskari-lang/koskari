@@ -33,6 +33,7 @@ import unittest
 
 import pytest
 
+from koskari.asyncio import coroutine_fn
 from koskari.compile import Compiler
 from koskari.lib import Module, ModuleNamespace
 from koskari.reader import default_reader, source_str
@@ -72,6 +73,21 @@ class _RecorderInstance:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.log.append("exit")
         return False
+
+
+class Unsigned:
+    """
+    An async callable that reports no signature: inspect.signature
+    raises ValueError for it on every supported Python
+    """
+
+    @property
+    def __signature__(self):
+        raise ValueError("no signature found")
+
+
+    async def __call__(self, *args, **kwargs):
+        return args, kwargs
 
 
 class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
@@ -678,6 +694,23 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
                 expr, _mod = self.compile_expr(src)
                 with self.assertRaises((ValueError, SyntaxError)):
                     await expr()
+
+
+    async def test_coroutine_fn_over_callable_with_no_signature(self):
+        """
+        A callable that reports no signature gets variadic parameters
+        alone: any call returns a coroutine, and the arguments reach
+        the callable when it is awaited
+        """
+
+        co = coroutine_fn(Unsigned())
+
+        self.assertTrue(inspect.iscoroutinefunction(co))
+        self.assertEqual(
+            "(*args, **kwargs)",
+            str(inspect.signature(co, follow_wrapped=False)))
+        self.assertEqual(((), {}), await co())
+        self.assertEqual(((1, 2), {"k": 3}), await co(1, 2, k=3))
 
 
     async def test_coroutine_fn_over_call_with_checks_on_await(self):
