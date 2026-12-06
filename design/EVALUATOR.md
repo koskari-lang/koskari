@@ -370,7 +370,9 @@ its `__anext__` coroutine created and immediately advanced one send,
 so a coroutine that finishes without suspending completes right here;
 a class whose `__next__` or `__anext__` is a Koskari callable has the
 method called in the running evaluator, under a native frame whose
-return is the element, and never through its slot.
+return is the element, and never through its slot. The method is
+found on the type at the site (`kos_instance_iter_target`); a static
+type answers on its flags with no lookup, and no class is marked.
 The sites that step:
 
 - `ITER_NEXT` and its fused twins step the innermost FOREACH region's
@@ -383,6 +385,7 @@ The sites that step:
   finishing the request and threading to the else target, a deferred
   element reaching the step resume set on the loop's frame.
 - The next instructions (`OBJECT_NEXT`, `VAR_NEXT`, `FAST_NEXT`) call
+  `kos_next_resume`, the entry inlined into each handler, which is
   **`KosContext_NextResume(ctx, iter, kind, iter)`**: the resume set
   on the frame owns the iterator as its state, the arity picks the
   kind, and a default stays on the operand stack under the halt. The
@@ -2321,10 +2324,10 @@ into it and counts its frames (§6.3, §6.4).
 
 **KosCoroutine** (coro.c):
 - Wraps `KosContext` for Python coroutine protocol
-- Implements `__await__`, `send`, `throw`, `close`
+- Implements `__await__`, `send`, `throw`, `close`. `__await__` returns a `KosAwaitIter` (`coro.c`), a separate iterator that holds the coroutine and forwards `send`, `throw` and `close` to it; a defer's `__await__` returns the same type. The coroutine has no iter or next slot, so it is no iterator to `next`, `for-each`, unpacking or Python's `iter`.
 - State machine: NEW → RUNNING → WAITING_PY / YIELDED → DONE. WAITING_PY is a chain at rest on the coroutine's own context at a Python await; YIELDED, a chain at rest at a yield. Either belongs to whoever stepped it, and its own Python protocol drives it. RUNNING with `in_send` set is active, on its own context under a Python drive, and every send, throw and close is refused while it lasts, with ValueError "coroutine already executing", as CPython refuses a running coroutine; `in_send` stays set through a forward into the inner awaitable, where the state reads WAITING_PY. A coroutine whose program moved to an awaiter, taken fresh, is DONE from that moment.
 - Created by an Expression (`KosCoroutine_NewFromCode`) or by a Function call from Python (`KosCoroutine_NewFromFrame` over the function's ready frame); the record holds the frame until the first send wraps it in a context, or a Koskari await takes it (`KosCoroutine_TakeFresh`, swapped into the await frame); send and throw call `koskari_eval()`. (Continuation invocation from Python raises; it does not create a KosCoroutine.)
-- A Koskari await of a coroutine already started (WAITING_PY, YIELDED, RUNNING or DONE) goes to its Python protocol, which refuses it: "coroutine is being awaited already" for a suspended one, as CPython refuses a second awaiter with `cr_await` set, ValueError "coroutine already executing" for a running one (its `__await__` returns it, and the step that follows refuses it, as CPython's send refuses a running coroutine), "cannot reuse already awaited coroutine" for a finished one. The refused coroutine stays on its own context, with whoever started it. The Python-side `__await__` refuses a suspended one the same way, unless `in_send` is set: a coroutine forwarding into its awaitable is running, not suspended.
+- A Koskari await of a coroutine already started (WAITING_PY, YIELDED, RUNNING or DONE) goes to its Python protocol, which refuses it: "coroutine is being awaited already" for a suspended one, as CPython refuses a second awaiter with `cr_await` set, ValueError "coroutine already executing" for a running one (its `__await__` returns its iterator, and the step that follows refuses it, as CPython's send refuses a running coroutine), "cannot reuse already awaited coroutine" for a finished one. The refused coroutine stays on its own context, with whoever started it. The Python-side `__await__` refuses a suspended one the same way, unless `in_send` is set: a coroutine forwarding into its awaitable is running, not suspended.
 
 **KosPyAsyncGen** (iter.c):
 - Wraps `KosContext` for async generator protocol

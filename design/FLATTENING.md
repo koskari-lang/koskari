@@ -90,6 +90,11 @@ Current corrective work:
   acquire (`KosContext_IterResume`) and the fetch's instance kinds
   (`kos_iter_request_set_next`, `kos_iter_fetch`), and `send`,
   `throw`, `close` and their async twins found by name by the verbs.
+  The method is looked up on the receiver's type where it is used
+  (`kos_instance_iter_target`, `object.c`), so one set on the class
+  later, or held by a class declared in Python, is found the same
+  way; a static type answers on its flags with no lookup. Nothing is
+  written onto the class.
   The class builder wraps the sync methods in Demand, so they refuse a
   suspension for a Koskari caller as for a Python one. A
   generator-function `__iter__` is wrapped in `KosIterFunction`, whose
@@ -126,8 +131,8 @@ Current corrective work:
   repr handler or `__kos_repr__` (`KosUtils_Repr` ->
   `Koskari_DemandSync`, `utils.c`). Tracked in Future. The demand path
   is forced today.
-- **A `Coroutine`'s methods called from Koskari.** `send`, `throw`,
-  `__next__` and `demand` on a `koskari.lib.Coroutine` held as a value
+- **A `Coroutine`'s methods called from Koskari.** `send`, `throw`
+  and `demand` on a `koskari.lib.Coroutine` held as a value
   (`coro.c`, through `coroutine_step`) are the methods a Python caller
   reaches, and step the coroutine on its own context. A Koskari call
   of a Koskari function makes no `Coroutine`; one exists when Python
@@ -161,7 +166,10 @@ and is counted by `Py_EnterRecursiveCall` at `koskari_eval` entry.
 - **Python drives of Koskari generators.** `next` / `send` / `throw` /
   `close` / `list` / `for` from Python through the sync adapter;
   `__anext__` / `asend` / `athrow` / `aclose` through the async steppers
-  (`iterate.c`); coroutine `send` / `throw` / `close` (`coro.c`). A
+  (`iterate.c`); coroutine `send` / `throw` / `close` (`coro.c`), and
+  the iterator a coroutine's or a defer's `__await__` returns
+  (`KosAwaitIter`, `coro.c`), which forwards to them. Neither
+  awaitable is an iterator: it has no iter or next slot. A
   Python `await` of a Koskari coroutine suspended at an inner await is
   refused at `__await__`, as CPython refuses its own, and so is a
   Koskari await of it (Flattens, above).

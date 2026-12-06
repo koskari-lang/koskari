@@ -1334,7 +1334,7 @@ bottom to top matches push order).
 
 - **Style**: COUNT. Arg = 1 or 2: 1 = TOS is iterator or async iterator (StopIteration raises on exhaustion); 2 = TOS = default, below = iterator or async iterator (StopIteration pushes default).
 - **Stack**: Stack-based next from iterator or async iterator. May suspend on async iterator.
-- **Invariants**: TOS (or below-TOS for arg=2) must be a sync iterator or an async iterator. A bare iterable (e.g. list, tuple) is not acceptable; use OBJECT_ITER or equivalent to obtain an iterator first. Stack layout per arg (1 or 2 elements as described).
+- **Invariants**: TOS (or below-TOS for arg=2) must be a sync iterator or an async iterator. A bare iterable (e.g. list, tuple) is not acceptable; use OBJECT_ITER or equivalent to obtain an iterator first. A coroutine or a defer is an awaitable and no iterator: it has no next slot and is refused with TypeError, unstarted. Stack layout per arg (1 or 2 elements as described).
 
 **Example (arg=1):** TOS = iterator or async iterator; push next or raise StopIteration.
 
@@ -1383,7 +1383,7 @@ bottom to top matches push order).
 ### KOS_OP_VAR_NEXT {#kos_op_var_next}
 
 - **Style**: EXTRA (VAR, COUNT). Row = iterator name (pool), n (1 or 2).
-- **Stack**: n=1: `[...] -> [..., value]`; n=2: `[..., default] -> [..., value-or-default]`. Fused VAR + OBJECT_NEXT: resolve the iterator name and make the next request (**`KosContext_NextResume`**, the arity picking the resume's kind; the iterator is the resume's owned state, the default stays on the stack under the halted instruction). A Koskari async generator runs flattened; an awaited step suspends the frame and completes the instruction when it resumes. 1-arg raises StopIteration on exhaustion; 2-arg delivers the default.
+- **Stack**: n=1: `[...] -> [..., value]`; n=2: `[..., default] -> [..., value-or-default]`. Fused VAR + OBJECT_NEXT: resolve the iterator name and make the next request (`kos_next_resume`, the inlined form of **`KosContext_NextResume`**, the arity picking the resume's kind; the iterator is the resume's owned state, the default stays on the stack under the halted instruction). A Koskari async generator runs flattened; an awaited step suspends the frame and completes the instruction when it resumes. 1-arg raises StopIteration on exhaustion; 2-arg delivers the default.
 - **Invariants**: The fused name resolution runs after the default row (the fusion requires a bare default feeder, so the reorder is unobservable beyond NameError timing).
 - **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` when OBJECT_NEXT's iterator feeder is a bare VAR load (the 2-arg form also requires a bare VAR/CONST default). Lowers to FAST_NEXT through the generic schema-driven `convert_fast` path.
 - **Implementation**: `koskari/lib/opcode/VAR_NEXT.c`
