@@ -218,6 +218,13 @@ defines.
 `__aiter__` is the exception in the second row: Python calls it as a
 plain method, so it runs on the demand path too.
 
+The demand path of the first row is given to the methods written in
+the class body. A function assigned to the class afterwards is called
+as it is, under its caller's own path; wrap it with `demand` before
+assigning it to keep the row's behaviour. Either way the method is
+found when the iterator is used, so the one in place at that moment is
+the one called.
+
 ```koskari
 (import-from asyncio sleep)
 
