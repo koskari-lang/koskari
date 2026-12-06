@@ -120,8 +120,8 @@ void kos_demand_set_sync_violation(const char *msg);
 
 /**
    Refuse an await the demand path stepped and found suspended: the
-   await iterator, the awaitable's own __await__ iterator, which is the
-   coroutine itself for a coroutine, is closed through its close(), so
+   await iterator, what the awaitable's __await__ returned (for a Koskari
+   coroutine, an iterator forwarding to it), is closed through its close(), so
    what was started is finished as if it had run and failed
    asynchronously, and KoskariSyncViolation with msg is set. An error
    the close raises is set in its place, with the violation as its

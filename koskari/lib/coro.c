@@ -403,9 +403,9 @@ static PyObject *coroutine_await(PyObject *self) {
      at a yield, is that awaiter's to advance: a second await is refused
      here, as CPython refuses one, rather than sending into the first
      awaiter's inner awaitable from another task. A running one,
-     forwarding into its awaitable included, is returned as CPython
-     returns its own: the step that follows refuses it as already
-     executing. */
+     forwarding into its awaitable included, is given its iterator as
+     CPython gives its own: the step that follows refuses it as
+     already executing. */
   if (! coro->in_send &&
       (coro->state == KOS_CORO_WAITING_PY ||
        coro->state == KOS_CORO_YIELDED)) {
@@ -414,14 +414,7 @@ static PyObject *coroutine_await(PyObject *self) {
     return NULL;
   }
 
-  Py_INCREF(self);
-  return self;
-}
-
-
-static PyObject *coroutine_iternext(PyObject *self) {
-
-  return coroutine_send(self, Py_None);
+  return KosAwaitIter_New(self);
 }
 
 
@@ -539,7 +532,7 @@ static PyObject *coroutine_raise_at_await(KosCoroutine *coro) {
 
 
 /**
-   One step of the coroutine, shared by the send method, tp_iternext,
+   One step of the coroutine, shared by the send method
    and the send slot: the reuse and re-entry guards, the forward into a
    Python awaitable the coroutine is waiting on, the drive, and the
    settle. Returns coroutine_settle's code with *out as it describes.
@@ -1038,8 +1031,6 @@ KosEvaluatedTypeObject KosCoroutineType = {
     .tp_doc = "Koskari coroutine wrapper",
     .tp_traverse = coroutine_traverse,
     .tp_clear = coroutine_clear,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = coroutine_iternext,
     .tp_methods = coroutine_methods,
     .tp_getset = coroutine_getsets,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
@@ -1071,6 +1062,176 @@ int KosCoroutine_TakeFresh(PyObject *self, KosDynFrame **frame) {
 }
 
 
+/* === KosAwaitIter: the iterator an __await__ returns === */
+
+
+/**
+   What a Python awaiter steps: the iterator a coroutine's and a
+   defer's __await__ return. It holds its awaitable and carries
+   nothing else: a step is a send into the awaitable, through its send
+   slot where the version has one, and throw and close are the
+   awaitable's methods of those names. The awaitable is the one that
+   knows its state, so every refusal is its own. With the iterator a
+   separate object, the awaitable has no next slot and is no iterator
+   to anything that asks.
+*/
+typedef struct {
+  PyObject_HEAD
+  PyObject *awaitable;
+} KosAwaitIter;
+
+
+static PyTypeObject KosAwaitIterType;
+
+
+PyObject *KosAwaitIter_New(PyObject *awaitable) {
+
+  KosAwaitIter *self = PyObject_GC_New(KosAwaitIter, &KosAwaitIterType);
+
+  if (! self)
+    return NULL;
+  self->awaitable = Py_NewRef(awaitable);
+  PyObject_GC_Track((PyObject *) self);
+  return (PyObject *) self;
+}
+
+
+static void await_iter_dealloc(PyObject *self) {
+
+  PyObject_GC_UnTrack(self);
+  Py_CLEAR(((KosAwaitIter *) self)->awaitable);
+  PyObject_GC_Del(self);
+}
+
+
+static int await_iter_traverse(PyObject *self, visitproc visit, void *arg) {
+  Py_VISIT(((KosAwaitIter *) self)->awaitable);
+  return 0;
+}
+
+
+static int await_iter_clear(PyObject *self) {
+  Py_CLEAR(((KosAwaitIter *) self)->awaitable);
+  return 0;
+}
+
+
+/* One send into the awaitable, reported as an iterator reports it: a
+   yield is the result, a return raises StopIteration carrying it. */
+static PyObject *await_iter_send(PyObject *self, PyObject *value) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+  PyObject *result = NULL;
+
+  if (! awaitable) {
+    PyErr_SetNone(PyExc_StopIteration);
+    return NULL;
+  }
+
+  switch (kos_iter_send(awaitable, value, &result)) {
+    case PYGEN_NEXT:
+      return result;
+    case PYGEN_RETURN:
+      return kos_raise_stop_iteration(result);
+    default:
+      return NULL;
+  }
+}
+
+
+static PyObject *await_iter_iternext(PyObject *self) {
+
+  return await_iter_send(self, Py_None);
+}
+
+
+#if PY_MINOR_VERSION >= 10
+static PySendResult await_iter_am_send(
+    PyObject *self,
+    PyObject *value,
+    PyObject **result) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+
+  if (! awaitable) {
+    *result = Py_NewRef(Py_None);
+    return PYGEN_RETURN;
+  }
+  return kos_iter_send(awaitable, value, result);
+}
+#endif
+
+
+static PyObject *await_iter_throw(PyObject *self, PyObject *args) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+  PyObject *meth, *result;
+
+  if (! awaitable) {
+    PyErr_SetNone(PyExc_StopIteration);
+    return NULL;
+  }
+
+  meth = PyObject_GetAttrString(awaitable, "throw");
+  if (! meth)
+    return NULL;
+  result = PyObject_Call(meth, args, NULL);
+  Py_DECREF(meth);
+  return result;
+}
+
+
+static PyObject *await_iter_close(PyObject *self, PyObject *ignored) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+
+  (void) ignored;
+
+  if (! awaitable)
+    Py_RETURN_NONE;
+  return PyObject_CallMethodNoArgs(awaitable, coro_str_close);
+}
+
+
+static PyMethodDef await_iter_methods[] = {
+  { "send", (PyCFunction) await_iter_send, METH_O,
+    "Send a value into the awaitable" },
+
+  { "throw", (PyCFunction) await_iter_throw, METH_VARARGS,
+    "Throw an exception into the awaitable" },
+
+  { "close", (PyCFunction) await_iter_close, METH_NOARGS,
+    "Close the awaitable" },
+
+  { NULL, NULL, 0, NULL },
+};
+
+
+static PyAsyncMethods await_iter_async_methods = {
+#if PY_MINOR_VERSION >= 10
+  .am_send = await_iter_am_send,
+#endif
+};
+
+
+static PyTypeObject KosAwaitIterType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.await_iterator",
+  .tp_basicsize = sizeof(KosAwaitIter),
+  .tp_itemsize = 0,
+  .tp_dealloc = await_iter_dealloc,
+  .tp_as_async = &await_iter_async_methods,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_doc = "The iterator a Koskari awaitable's __await__ returns",
+  .tp_traverse = await_iter_traverse,
+  .tp_clear = await_iter_clear,
+  .tp_iter = PyObject_SelfIter,
+  .tp_iternext = await_iter_iternext,
+  .tp_methods = await_iter_methods,
+};
+
+
 /* === Unit lifecycle === */
 
 
@@ -1082,7 +1243,8 @@ int koskari_coro_init(PyObject *mod) {
 
   STR_CONST(coro_str_close, "close");
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosCoroutineType)))
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosCoroutineType))
+      || PyType_Ready(&KosAwaitIterType))
     return -1;
 
   if (PyDict_SetItemString(dict, "Coroutine",

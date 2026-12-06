@@ -1,0 +1,46 @@
+;; Reproducer: a coroutine and a defer are awaitables, not iterators.
+;; What steps one from Python is the iterator its __await__ returns.
+
+
+(import-from asyncio sleep)
+
+
+def nap []:
+    ;; a pause that suspends
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+def work [pause]:
+    (pause)
+    7
+
+
+def deferred [pause]:
+    (defer work pause)
+
+
+def next-of [x]:
+    (iter-next x)
+
+
+def iter-of [x]:
+    (iter x)
+
+
+def collect [x]:
+    var out #[]
+    for-each [v x]:
+        out.append v
+    out
+
+
+def unpack [x]:
+    #[*: x]
+
+
+;; The end.

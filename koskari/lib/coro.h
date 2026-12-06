@@ -124,6 +124,17 @@ typedef struct {
 int KosCoroutine_TakeFresh(PyObject *coro, KosDynFrame **frame);
 
 
+/**
+   The iterator an awaitable's __await__ returns to a Python awaiter:
+   one type for a coroutine and a defer, holding awaitable and
+   stepping it through its send slot or send method, with throw and
+   close its methods of those names. awaitable is borrowed and a
+   reference taken. Returns a new reference, or NULL with the error
+   set.
+*/
+PyObject *KosAwaitIter_New(PyObject *awaitable);
+
+
 /* === Unit lifecycle === */
 
 

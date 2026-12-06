@@ -446,16 +446,19 @@ class TestDeferCoroutineProtocol(unittest.IsolatedAsyncioTestCase):
         d.close()
 
 
-    def test_iter_raises_next_drives(self):
+    def test_iter_and_next_raise_and_the_await_iterator_drives(self):
         """
-        iter(d) is a TypeError (no tp_iter); next(d) drives the handle
+        iter(d) and next(d) are a TypeError: a defer is no iterator. The
+        iterator its __await__ returns drives the handle
         """
 
         d = lib.defer(lambda: 42)
         with self.assertRaises(TypeError):
             iter(d)
-        with self.assertRaises(StopIteration) as caught:
+        with self.assertRaises(TypeError):
             next(d)
+        with self.assertRaises(StopIteration) as caught:
+            next(d.__await__())
         self.assertEqual(caught.exception.value, 42)
         self.assertIn("spent", repr(d))
 
@@ -754,7 +757,7 @@ class TestDeferCoroutineProtocol(unittest.IsolatedAsyncioTestCase):
             return 11
 
         d1 = lib.defer(work)
-        self.assertIs(d1.__await__(), d1)
+        self.assertIsNot(d1.__await__(), d1)
         self.assertIn("iterating", repr(d1))
 
         d2 = lib.defer(lambda: d1)
