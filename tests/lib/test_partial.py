@@ -554,6 +554,58 @@ class TestKosPartialSignature(unittest.TestCase):
         self.assertEqual("(*args, **kwargs)", str(inspect.signature(wrapper)))
 
 
+    def test_assigned_signature_is_reported(self):
+        kp = KosPartial(_pyadd, 1)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        self.assertIs(given, kp.__signature__)
+        self.assertEqual(given, inspect.signature(kp))
+        self.assertEqual({"__signature__": given}, kp.__dict__)
+
+
+    def test_deleting_assigned_signature_restores_derived(self):
+        kp = KosPartial(_pyadd, 1)
+        kp.__signature__ = inspect.signature(_pyadd)
+        del kp.__signature__
+
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+        self.assertEqual({}, kp.__dict__)
+        with self.assertRaises(AttributeError):
+            del kp.__signature__
+
+
+    def test_deleting_signature_never_assigned(self):
+        kp = KosPartial(_pyadd, 1)
+        with self.assertRaises(AttributeError):
+            del kp.__signature__
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+
+
+    def test_assigned_signature_where_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        self.assertTrue(hasattr(kp, "__signature__"))
+        self.assertEqual(given, inspect.signature(kp))
+
+
+    def test_derived_signature_is_not_stored(self):
+        kp = KosPartial(_pyadd, 1)
+        inspect.signature(kp)
+        self.assertEqual({}, kp.__dict__)
+
+
+    def test_assigned_signature_survives_pickle(self):
+        kp = KosPartial(_pyadd, 1)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        restored = pickle.loads(pickle.dumps(kp))
+        self.assertEqual(given, inspect.signature(restored))
+
+
     def test_over_callable_with_no_signature(self):
         kp = KosPartial(Unsigned(), 1)
         self.assertFalse(hasattr(kp, "__signature__"))

@@ -471,6 +471,10 @@ static PyObject *kospartial_setstate(PyObject *self, PyObject *state) {
    from the inner callable's own signature. When the inner has none or
    the bound arguments do not fit it there is nothing to report, and
    the read raises AttributeError as for an attribute that is absent.
+
+   A signature assigned to the partial is kept in its instance __dict__
+   and is returned ahead of the derived one. A derived signature is
+   never stored there.
 */
 static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
 
@@ -484,6 +488,21 @@ static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
   PyObject *result = NULL;
 
   (void) closure;
+
+  if (p->dict) {
+    PyObject *key = PyUnicode_FromString("__signature__");
+    if (! key)
+      return NULL;
+
+    PyObject *assigned = PyDict_GetItemWithError(p->dict, key);
+    Py_DECREF(key);
+    if (assigned) {
+      Py_INCREF(assigned);
+      return assigned;
+    }
+    if (PyErr_Occurred())
+      return NULL;
+  }
 
   /* The imports run Python, and a __setstate__ from there replaces the
      fields; build from the ones held at entry */
@@ -540,6 +559,46 @@ done:
   Py_DECREF(args);
   Py_DECREF(func);
   return result;
+}
+
+
+/**
+   Assigning __signature__ stores the value in the instance __dict__,
+   where the getter finds it. Deleting removes that entry, so reads
+   derive again, and raises AttributeError when nothing was assigned.
+*/
+static int kospartial_set_signature(
+    PyObject *self,
+    PyObject *value,
+    void *closure) {
+
+  KosPartialObject *p = (KosPartialObject *) self;
+
+  (void) closure;
+
+  if (! value) {
+    if (p->dict) {
+      if (PyDict_DelItemString(p->dict, "__signature__") == 0)
+        return 0;
+      if (! PyErr_ExceptionMatches(PyExc_KeyError))
+        return -1;
+      PyErr_Clear();
+    }
+
+    PyErr_Format(
+        PyExc_AttributeError,
+        "'%.100s' object has no attribute '__signature__'",
+        Py_TYPE(self)->tp_name);
+    return -1;
+  }
+
+  if (! p->dict) {
+    p->dict = PyDict_New();
+    if (! p->dict)
+      return -1;
+  }
+
+  return PyDict_SetItemString(p->dict, "__signature__", value);
 }
 
 
@@ -602,7 +661,8 @@ static PyMemberDef kospartial_members[] = {
 
 static PyGetSetDef kospartial_getset[] = {
   {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, NULL, NULL},
-  {"__signature__", kospartial_get_signature, NULL, NULL, NULL},
+  {"__signature__", kospartial_get_signature, kospartial_set_signature,
+   NULL, NULL},
   {NULL},
 };
 

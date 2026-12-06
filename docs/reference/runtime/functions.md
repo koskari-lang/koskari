@@ -270,7 +270,9 @@ may await; `functools.partial` over a Koskari function returns an
 unawaited coroutine when Python calls it. `inspect.signature` reports
 the parameters a call can still supply, as it does for
 `functools.partial`. When the given arguments do not fit **`FUNC`**, or
-**`FUNC`** reports no signature, it reports `(*args, **kwargs)`.
+**`FUNC`** reports no signature, it reports `(*args, **kwargs)`. A
+signature assigned to the partial's `__signature__` replaces what it
+reports.
 
 ```koskari
 ((partial + 10) 5)                                 ; 15
