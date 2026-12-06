@@ -386,27 +386,6 @@ and no message on every version. Match the 3.14 form behind the
 version gate and split the tests that read a report's `object`.
 Ref: `kos_close_report` (`koskari/lib/eval/eval_iter.c`); `tests/lib/test_kosmap.py` (`test_suspending_cleanup_is_reported`).
 
-### Flattening generator methods and the native iterator (investigate)
-
-`(next it)` runs a generator on the caller's own evaluator, but a
-Koskari call of `send`, `throw`, `close` or `__next__` on a generator's
-step awaitable, or on the iterator `iter()` returns over one, starts a
-second evaluator. On the iterator that evaluator is synchronous, so an
-await in the generator raises KoskariSyncViolation under an async
-caller. Investigate flattening these calls like any other.
-Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
-
-### `iter-close`, `iter-send`, `iter-throw` (design)
-
-A special form and a runtime function for each, beside `next`: one
-way to close, send into, or throw into an iterator whether it is a
-sync Python iterator, an async one, or a Koskari generator. The forms
-abstract the three interactions, so a program does not pick between
-`close` and `aclose` by the kind of iterator it holds. Depends on the
-flattening of generator methods in the entry above.
-
-Ref: [interpreter/generator-method-flattening.md](interpreter/generator-method-flattening.md).
-
 ---
 
 ## Recorded proposals (evaluate / implement)

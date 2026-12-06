@@ -106,9 +106,9 @@ the deliberately separate `kos_dyn_settle_top` hook.
 **Where we are not there yet (honest gaps):**
 
 - **Large opcodes.** **YIELD_FROM** is a family of resume kinds over
-  the delegate as the resume's state -- five `yf_drive_*` kinds, one per
-  delegate kind, each naming its throw kind, an emit kind and two
-  await kinds -- but the stepping logic still lives in the opcode
+  the delegate as the resume's state -- three drive kinds sharing one
+  throw kind, two element kinds, the closing kinds and the acquired
+  kind -- but the stepping logic still lives in the opcode
   fragment.
 
 - **CPS entries still bounce on two paths.** A resume tail-calls the
@@ -363,12 +363,15 @@ Opcode handlers have the **`KosThreadFn`** prototype: `op_NAME(KosContext *ctx, 
 A **KosIter provider** (a type whose `kos_iter` suite carries `ki_step`;
 `evaluated.h`) is stepped **inside** the same **`koskari_eval`**
 invocation -- no intermediary coroutine objects. Every step chooses
-among the three iterator protocols: a KosIter provider goes through
+among the iterator kinds: a KosIter provider goes through
 its `ki_step` slot, which may install frames on the chain; a plain
 sync iterator goes through `tp_iternext`; a python async iterator has
 its `__anext__` coroutine created and immediately advanced one send,
-so a coroutine that finishes without suspending completes right here.
-Three sites step:
+so a coroutine that finishes without suspending completes right here;
+a class whose `__next__` or `__anext__` is a Koskari callable has the
+method called in the running evaluator, under a native frame whose
+return is the element, and never through its slot.
+The sites that step:
 
 - `ITER_NEXT` and its fused twins step the innermost FOREACH region's
   **`KosIterRequest`** (`{iter, islots, send, kind}`, embedded only in the
@@ -397,15 +400,32 @@ Three sites step:
   answer to the GeneratorExit and one reading a python iterator's
   close, each pushing None.
 - The same verbs called as values (`iter-next`, `iter-send`,
-  `iter-throw`, `iter-close`, native functions in `callable.c`) and
+  `iter-throw`, `iter-close`, native functions in `iterate.c`) and
   `send`, `throw`, `close` and `__next__` called by name on the Python
   iterator (native methods) make those requests from a native frame:
   the install puts the frame on the calling chain with an entry kind
-  as its resume and the iterator as that resume's state, stages what
+  as its resume and the iterator as that resume's state, delivers what
   the call carries, and the entry makes the request with a finishing
   kind that returns from the frame (`eval/eval_iter.c`).
-- `YIELD_FROM` steps its delegate from its `yf_drive_*` kind, the delegate
-  being the resume's state (§8.2).
+- `YIELD_FROM` steps its delegate from its drive kind, the delegate
+  being the resume's state (§8.2): in hand through the type's send or
+  next slot for a python generator or sync iterator, and for every
+  other delegate by a send, throw or close request made on the
+  delegating frame.
+- The instructions that take an iterable whole (the UNPACK family, the
+  star calls, the splices, `COMBINE_ARGS`, `BUILD_LIST_EXTEND`) and
+  `apply` hand an operand whose steps may be Koskari code
+  (`kos_collect_wanted`) to the collector (`eval/eval_iter.c`): one
+  next request per element on the frame that wants the sequence, the
+  record (`KosCollect`) being the resume's state. At the end the tuple
+  goes to the record's finish, or replaces the operand in its stack
+  slot with the instruction threaded into again.
+- `send`, `throw`, `close` and `__next__` called by name on an
+  unstarted step awaitable (native methods, `iterate.c`) spend the
+  awaitable and make its next or throw request from the native frame,
+  with a finishing kind that answers in the coroutine protocol:
+  StopIteration carrying the element, StopAsyncIteration at the end.
+  `close` hops to the close entry of any iterator.
 
 Every fetch is **`kos_iter_fetch(ctx, req, &out)`**, keyed by
 `req->kind`; a site without a record binds one on the way in
@@ -1089,15 +1109,16 @@ the find phase before unwind if no loop exists in-frame (§6.5).
 - **kos_dyn_unwind_raise() / kos_dyn_unwind_return() / kos_dyn_unwind_to_node()** -- the RAISE, RETURN and targeted walks; each takes the running context and tears nodes down with the matching event.
 - **kos_dyn_unwind_to_loop()** -- BREAK / CONTINUE targeting.
 - **KOS_DYN_GEN** -- Generator node; intercepts RETURN/RAISE; frozen by YIELD; denies ABORT.
-- **Yield-from kinds** (`opcode/YIELD_FROM.c`) -- five `yf_drive_*`
-  kinds, one per delegate kind, each naming a `yf_throw_*` kind;
-  `yf_emit_kos_iter` after a flattened inner yield; `yf_await_py_async_iter`
-  and `yf_await_py_async_gen` after an await on a Python async
-  delegate; `yf_emit_thrown_kos_iter` and `yf_athrow_py_async_gen` for
-  the same waits after a throw, whose failure they raise again at the
-  delegating generator's yield before taking it as the plain kind
-  does (`yf_thrown_back`). The delegate is the state of each; the kind
-  is the phase.
+- **Yield-from kinds** (`opcode/YIELD_FROM.c`) -- `yf_acquired_kind`
+  waits on the operand's iterator; `yf_drive_kind`,
+  `yf_drive_send_kind` and `yf_drive_next_kind` wait on the consumer,
+  each naming `yf_throw_kind`; `yf_element_kind` waits on the
+  delegate's answer to a request, in hand, through installed frames or
+  at the revive of an awaited step; `yf_element_thrown_kind` is the
+  same wait after a throw, whose failure it raises again at the
+  delegating generator's yield (`yf_thrown_back`); `yf_closing_kind`
+  and `yf_closed_kind` wait on the delegate's close. The delegate is
+  the state of each; the kind is the phase.
   YIELD_FROM emits only YIELD or AWAIT boundary events (no
   `KOS_SUSP_YIELD_FROM` or `revive_yield_from`).
 
@@ -1587,7 +1608,7 @@ flowchart LR
 | `KOS_SUSP_WIND` | -- (`kos_xfer_goal_take_entry`) | A generator installed on a context that is not running, up to its outermost winder: the winding goal takes the sent value or the thrown exception and delivers it after the last enter (§6.6). |
 | `KOS_SUSP_NONE` | -- with no send value and no throw; `revive_await` otherwise | Fresh start. A send value or a throw on a context with no suspension tag takes the `revive_await` path. |
 
-YIELD_FROM emits only YIELD or AWAIT: an emitted yield leaves the delegate's `yf_drive_*` kind set on the delegating frame, an await on a Python async delegate sets an await kind. There is no `KOS_SUSP_YIELD_FROM` or `revive_yield_from`; the revive delivers to whichever resume is set.
+YIELD_FROM emits only YIELD or AWAIT: an emitted yield leaves a drive kind set on the delegating frame, an await on a delegate's step leaves the element kind set. There is no `KOS_SUSP_YIELD_FROM` or `revive_yield_from`; the revive delivers to whichever resume is set.
 
 If `throw_typ`/`throw_exc` are set: `revive_yield` hands the exception to a resume whose kind names a throw kind (`KosContext_ThrowAtYield`, not for GeneratorExit) and continues in `KOS_MODE_NORMAL`, or the same call raises it at the yield, chained to the generator's own handled exception if it has one, and the revive yields `KOS_MODE_EXCEPTION`; `revive_await` throws into a stored Python await iterator first, and otherwise calls `PyErr_SetObject` and yields `KOS_MODE_EXCEPTION`, which triggers `process_raise` at entry.
 
