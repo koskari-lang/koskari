@@ -655,6 +655,31 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([1, 2, 3], await fn(1, kwargs=2, more=3))
 
 
+    async def test_coroutine_fn_refuses_reserved_names(self):
+        """
+        A function Python could not define, one named __debug__ or
+        requiring a parameter of that name, is refused when coroutine-fn
+        is applied, and is an ordinary function without it
+        """
+
+        src = """
+        (begin
+          (def plain [__debug__] __debug__)
+          plain)
+        """
+        expr, _mod = self.compile_expr(src)
+        plain = await expr()
+        self.assertEqual(4, await plain(4))
+
+        for src in (
+                "(decorate [coroutine-fn] (def co [__debug__] __debug__))",
+                "(decorate [coroutine-fn] (def __debug__ [n] n))"):
+            with self.subTest(src=src):
+                expr, _mod = self.compile_expr(src)
+                with self.assertRaises((ValueError, SyntaxError)):
+                    await expr()
+
+
     async def test_coroutine_fn_over_call_with_checks_on_await(self):
         """
         A call-with wrapper takes any arguments, so coroutine-fn over

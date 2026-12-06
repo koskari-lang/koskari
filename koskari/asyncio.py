@@ -83,8 +83,15 @@ def coroutine_fn(fn):
     function it wraps, and a fn that reports no signature gets variadic
     parameters alone. fn is kept as __wrapped__ on the result.
 
+    Python allows no function named None, True, False or __debug__, and
+    no parameter named __debug__, so a fn with one of those names, or
+    with __debug__ as a required parameter, is refused.
+
     :param fn: the callable the result awaits a call of
     :return: a coroutine function carrying the metadata of fn
+    :raises ValueError: when fn is named None, True or False
+    :raises SyntaxError: when fn is named __debug__ or requires a
+      parameter of that name
     """
 
     import ast

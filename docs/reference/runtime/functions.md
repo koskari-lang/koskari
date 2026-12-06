@@ -342,6 +342,11 @@ function it wraps, and a **`FUNC`** that reports no signature is given
 `*args` and `**kwargs` alone. **`FUNC`** is kept as the result's
 `__wrapped__`.
 
+Python allows no function named `None`, `True`, `False` or `__debug__`,
+and no parameter named `__debug__`. `coroutine-fn` raises when it is
+applied to a **`FUNC`** with one of those names or with `__debug__` as
+a required parameter.
+
 Apply `coroutine-fn` once, as the topmost decorator, since it marks the
 point where Python calls in. A decorator written above it is handed the
 Python function: `call-with` or `call-parameterize` there delivers a
