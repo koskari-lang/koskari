@@ -885,21 +885,20 @@ static PyObject *stepper_send(PyObject *self, PyObject *value) {
 }
 
 
-static PyObject *stepper_throw(PyObject *self, PyObject *args) {
+/* The coroutine protocol's throw: typ and exc are the normalized
+   pair, both consumed. */
+static PyObject *stepper_throw(PyObject *self, PyObject *typ, PyObject *exc) {
 
   KosIterStepper *st = (KosIterStepper *) self;
-
-  PyObject *typ = NULL, *exc = NULL;
 
   /* A throw from the body this stepper is driving: refused before the
      fields are written, as in stepper_send. */
   if (st->running) {
+    Py_DECREF(typ);
+    Py_DECREF(exc);
     PyErr_SetString(PyExc_ValueError, "generator already executing");
     return NULL;
   }
-
-  if (KosExc_NormalizeThrowArgs(args, "O|OO:throw", &typ, &exc) < 0)
-    return NULL;
 
   st->is_throw = 1;
   Py_CLEAR(st->send_value);
@@ -1003,16 +1002,12 @@ static PyObject *stepper_close(PyObject *self) {
 }
 
 
+/* The names the native methods take in the type's dict
+   (stepper_native_methods); __next__ is there from the slot. */
 static PyMethodDef stepper_methods[] = {
-  { "send", (PyCFunction) stepper_send, METH_O,
-    "Send a value" },
-
-  { "throw", (PyCFunction) stepper_throw, METH_VARARGS,
-    "Throw an exception" },
-
-  { "close", (PyCFunction) stepper_close, METH_NOARGS,
-    "Close" },
-
+  KOS_NATIVE_RESERVE("send"),
+  KOS_NATIVE_RESERVE("throw"),
+  KOS_NATIVE_RESERVE("close"),
   { NULL, NULL, 0, NULL },
 };
 
@@ -1028,6 +1023,61 @@ static PyAsyncMethods stepper_async_methods = {
 static PyObject *stepper_repr(PyObject *self) {
 
   return PyUnicode_FromFormat("<async_generator_asend at %p>", self);
+}
+
+
+/**
+   Take the step of a stepper not yet started as a request on the live
+   frame, with kind as the request's resume: a next, or a throw of what
+   the stepper was primed with. The provider reference moves to the
+   resume's state, returned in *provider, and the stepper is spent, so
+   a later use of it meets the reuse guard. A caller answers the
+   result through RESULT_ENTRY with kind and *provider, after
+   RESULT_REPROLOGUE for a REPROLOGUE.
+*/
+static inline KosOpResult stepper_request_step(
+    KosContext *ctx,
+    KosIterStepper *st,
+    const KosResumeKind *kind,
+    PyObject **provider) {
+
+  KosIterRequest req;
+  KosOpResult r;
+
+  *provider = st->provider;
+  st->provider = NULL;
+  kos_iter_request_set_next(&req, *provider);
+  req.send = st->send_value;
+
+  if (st->is_throw) {
+    r = KosContext_ThrowResumeRequest(ctx, &req, st->throw_typ,
+                                    st->throw_exc, kind, *provider);
+    /* A throw that found the provider already finished did nothing:
+       the end is in hand, StopIteration pending for the resume set on
+       the frame. An athrow completes quietly with None there, as
+       CPython's does, staged for that resume; a provider that took the
+       throw and then ended raises StopAsyncIteration through it; aclose
+       answers at either end through its own kind. */
+    if (! st->closing && r.kind == KOS_RES_RESUME
+        && PyErr_ExceptionMatches(PyExc_StopIteration)) {
+      PyErr_Clear();
+      KosContext_StageDelivery(ctx, Py_NewRef(Py_None));
+      r = EVAL_REPROLOGUE();
+    }
+  } else {
+    r = KosContext_NextResumeRequest(ctx, &req, kind, *provider);
+  }
+
+  Py_CLEAR(st->send_value);
+  Py_CLEAR(st->throw_typ);
+  Py_CLEAR(st->throw_exc);
+
+  /* a request that failed before it deferred (the provider busy, a
+     throw into no provider) set no resume, so the provider reference
+     that moved here has no owner but this frame: release it */
+  if (r.kind == KOS_RES_RAISE)
+    Py_DECREF(*provider);
+  return r;
 }
 
 
@@ -1051,7 +1101,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
 
   KosIterStepper *st = (KosIterStepper *) value;
   const KosResumeKind *kind;
-  KosIterRequest req;
   PyObject *provider;
   KosOpResult r;
 
@@ -1069,41 +1118,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
   if (! st->provider)
     TAILCALL(kos_await_python, ctx, state, value);
 
-  provider = st->provider;
-  st->provider = NULL;
-  kos_iter_request_set_next(&req, provider);
-  req.send = st->send_value;
   kind = st->closing ? &kos_aclose_resume_kind : &kos_astep_resume_kind;
-
-  if (st->is_throw) {
-    r = KosContext_ThrowResumeRequest(ctx, &req, st->throw_typ,
-                                    st->throw_exc, kind, provider);
-    /* A throw that found the provider already finished did nothing:
-       the end is in hand, StopIteration pending for the resume set on
-       the frame. An athrow completes quietly with None there, as
-       CPython's does, staged for that resume; a provider that took the
-       throw and then ended raises StopAsyncIteration through it; aclose
-       answers None at either end through its own kind. */
-    if (! st->closing && r.kind == KOS_RES_RESUME
-        && PyErr_ExceptionMatches(PyExc_StopIteration)) {
-      PyErr_Clear();
-      KosContext_StageDelivery(ctx, Py_NewRef(Py_None));
-      r = EVAL_REPROLOGUE();
-    }
-  } else {
-    r = KosContext_NextResumeRequest(ctx, &req, kind, provider);
-  }
-
-  Py_CLEAR(st->send_value);
-  Py_CLEAR(st->throw_typ);
-  Py_CLEAR(st->throw_exc);
+  r = stepper_request_step(ctx, st, kind, &provider);
   Py_DECREF(value);
 
-  /* a request that failed before it deferred (the provider busy, a
-     throw into no provider) set no resume, so the provider reference
-     that moved here has no owner but this frame: release it */
-  if (r.kind == KOS_RES_RAISE)
-    Py_DECREF(provider);
   if (r.kind == KOS_RES_REPROLOGUE)
     RESULT_REPROLOGUE(ctx);
   RESULT_ENTRY(ctx, r, kind, provider);
@@ -1111,6 +1129,352 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
 
 KOS_RESUME_KIND_AS_IS(stepper_await_kind, "await step",
                       stepper_await_resume, NULL, NULL);
+
+
+/* === The stepper's methods called by name ===
+
+   send, throw, close and __next__ are native methods (callable.h).
+   Called from Koskari each puts its entry on the calling evaluator
+   with the stepper as its state: a stepper not yet started has its
+   step taken there as the await kind takes it, with a kind that
+   answers in the coroutine protocol, so an await in the provider
+   suspends the caller and the call completes when the step does.
+   Called from Python each is the stepper's own drive, which hands the
+   caller what the step awaits. */
+
+
+/**
+   Refuse an entry on a stepper that has no step to give: one whose
+   step is on the C stack, as CPython refuses a running generator; one
+   already spent, or started and left in flight under whoever stepped
+   it, with the reuse error. Returns 1 with the error set.
+*/
+static int stepper_entry_refused(KosIterStepper *st) {
+
+  if (st->running) {
+    PyErr_SetString(PyExc_ValueError, "generator already executing");
+    return 1;
+  }
+  if (! st->provider || st->started || st->awaiting) {
+    stepper_set_reuse_error(st);
+    return 1;
+  }
+  return 0;
+}
+
+
+/**
+   The step kind of an entry: the answer of the awaited step's kind in
+   the coroutine protocol's words. An element raises StopIteration
+   carrying it; the end raises StopAsyncIteration; any other failure
+   declines. The state is the owned provider.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_stepped_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  int ended = iter_frame_step_end((PyObject *) state, value, "stepped");
+
+  (void) ctx;
+
+  if (value) {
+    PyObject *exc = PyObject_CallOneArg(PyExc_StopIteration, value);
+
+    Py_DECREF(value);
+    if (exc)
+      kos_raise_stop_instance(exc);
+  } else if (ended > 0) {
+    iter_frame_raise_async_end();
+  }
+  return EVAL_RAISE();
+}
+
+
+/**
+   The close-step kind of an entry: the answer of the awaited close's
+   kind in the coroutine protocol's words. The end, or a GeneratorExit
+   the body let through, raises StopIteration; an element is a refused
+   close; any other failure declines.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_closed_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  (void) ctx;
+
+  if (iter_frame_close_end((PyObject *) state, value, "stepped close",
+                           "async generator ignored GeneratorExit"))
+    PyErr_SetNone(PyExc_StopIteration);
+  return EVAL_RAISE();
+}
+
+
+/**
+   The two kinds' clear: a resume cleared without its delivery
+   abandons the step in flight. The provider is finished as not
+   exhausted, so it can be stepped again, and released.
+*/
+static void stepper_stepped_state_clear(void *state) {
+
+  PyObject *iter = (PyObject *) state;
+  KosIterSlots *islots;
+
+  if (! iter)
+    return;
+  if (KosIter_CheckSlots(iter, &islots))
+    kos_iter_finish(iter, islots, 0);
+  Py_DECREF(iter);
+}
+
+
+/* Every stepper kind's traverse: the state is one owned object. */
+static int stepper_state_traverse(void *state, visitproc visit, void *arg) {
+  Py_VISIT((PyObject *) state);
+  return 0;
+}
+
+
+static const KosResumeKind stepper_stepped_kind = {
+  "send", stepper_stepped_resume, stepper_stepped_state_clear,
+  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+
+static const KosResumeKind stepper_closed_kind = {
+  "send", stepper_closed_resume, stepper_stepped_state_clear,
+  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+
+
+/**
+   The send and __next__ entry. The delivery is the value sent, NULL
+   with nothing pending for none; the priming rules are stepper_send's.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_send_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosIterStepper *st = (KosIterStepper *) state;
+  const KosResumeKind *kind;
+  PyObject *provider;
+  KosOpResult r;
+
+  if ((! value && PyErr_Occurred()) || stepper_entry_refused(st)) {
+    Py_XDECREF(value);
+    Py_DECREF(st);
+    return EVAL_RAISE();
+  }
+
+  if (value && value != Py_None) {
+    if (st->is_throw) {
+      Py_DECREF(value);
+      Py_DECREF(st);
+      PyErr_SetString(PyExc_RuntimeError,
+                      "can't send non-None value to a just-started"
+                      " coroutine");
+      return EVAL_RAISE();
+    }
+    Py_XSETREF(st->send_value, value);
+  } else {
+    Py_XDECREF(value);
+  }
+
+  kind = st->closing
+      ? &stepper_closed_kind : &stepper_stepped_kind;
+  r = stepper_request_step(ctx, st, kind, &provider);
+  Py_DECREF(st);
+
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, kind, provider);
+}
+
+
+/* The throw entry: the delivery, an exception instance, takes the
+   place of what the stepper was primed with. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_throw_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosIterStepper *st = (KosIterStepper *) state;
+  const KosResumeKind *kind;
+  PyObject *provider;
+  KosOpResult r;
+
+  if (! value || stepper_entry_refused(st)) {
+    Py_XDECREF(value);
+    Py_DECREF(st);
+    return EVAL_RAISE();
+  }
+
+  st->is_throw = 1;
+  Py_CLEAR(st->send_value);
+  Py_XSETREF(st->throw_typ, Py_NewRef((PyObject *) Py_TYPE(value)));
+  Py_XSETREF(st->throw_exc, value);
+
+  kind = st->closing
+      ? &stepper_closed_kind : &stepper_stepped_kind;
+  r = stepper_request_step(ctx, st, kind, &provider);
+  Py_DECREF(st);
+
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, kind, provider);
+}
+
+
+/**
+   The close entry. A stepper not yet started is spent and its
+   provider closed from the calling frame, as the close entry of any
+   iterator closes it; a spent one answers None. One started under
+   another owner holds its chain on that owner's context and is
+   refused with the reuse error.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_close_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosIterStepper *st = (KosIterStepper *) state;
+  PyObject *provider;
+
+  if (! value && PyErr_Occurred()) {
+    Py_DECREF(st);
+    return EVAL_RAISE();
+  }
+  Py_XDECREF(value);
+
+  if (! st->provider && ! st->running) {
+    Py_DECREF(st);
+    RESULT_FRAME_RETURN(ctx, Py_NewRef(Py_None), NULL);
+  }
+  if (stepper_entry_refused(st)) {
+    Py_DECREF(st);
+    return EVAL_RAISE();
+  }
+
+  provider = st->provider;
+  st->provider = NULL;
+  Py_CLEAR(st->send_value);
+  Py_CLEAR(st->throw_typ);
+  Py_CLEAR(st->throw_exc);
+  Py_DECREF(st);
+
+  RESUME_HOP(&kos_iter_close_entry_kind, ctx, provider, NULL);
+}
+
+
+/* An entry kind's clear: no step is in flight until the entry has
+   made its request, so the stepper is only released. */
+static void stepper_entry_state_clear(void *state) {
+  Py_XDECREF((PyObject *) state);
+}
+
+
+static const KosResumeKind stepper_send_entry_kind = {
+  "send", stepper_send_entry_resume, stepper_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+
+static const KosResumeKind stepper_throw_entry_kind = {
+  "throw", stepper_throw_entry_resume, stepper_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+
+static const KosResumeKind stepper_close_entry_kind = {
+  "close", stepper_close_entry_resume, stepper_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+
+
+/**
+   The receiver of a native method called from Python: the count is
+   checked against the definition and the receiver against owner, as a
+   method descriptor checks them. Returns NULL with the error set.
+*/
+static PyObject *iterate_py_receiver(
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    PyTypeObject *owner) {
+
+  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+    return NULL;
+  if (! PyObject_TypeCheck(args[0], owner)) {
+    PyErr_Format(PyExc_TypeError,
+                 "descriptor \"%U\" for \"%s\" objects does not apply to a"
+                 " \"%s\" object",
+                 KosNative_Name(callable), owner->tp_name,
+                 Py_TYPE(args[0])->tp_name);
+    return NULL;
+  }
+  return args[0];
+}
+
+
+static PyObject *stepper_py_send(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames,
+      KOS_EVALUATED_PYTYPE(KosIterStepperType));
+
+  return self ? stepper_send(self, args[1]) : NULL;
+}
+
+
+static PyObject *stepper_py_next(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames,
+      KOS_EVALUATED_PYTYPE(KosIterStepperType));
+
+  return self ? stepper_iternext(self) : NULL;
+}
+
+
+static PyObject *stepper_py_throw(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames,
+      KOS_EVALUATED_PYTYPE(KosIterStepperType));
+  PyObject *typ = NULL, *exc = NULL;
+
+  if (! self)
+    return NULL;
+  if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
+                            nargs > 3 ? args[3] : NULL, &typ, &exc) < 0)
+    return NULL;
+  return stepper_throw(self, typ, exc);
+}
+
+
+static PyObject *stepper_py_close(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames,
+      KOS_EVALUATED_PYTYPE(KosIterStepperType));
+
+  return self ? stepper_close(self) : NULL;
+}
 
 
 static KosEvaluatedTypeObject KosIterStepperType = {
@@ -1731,9 +2095,9 @@ PyObject *KosIterAdapt_PyIter(PyObject *self) {
    iter-send, iter-throw and iter-close, are native functions
    (callable.h): each puts its entry resume on the calling evaluator
    with the iterator as its state, and the entry makes its request
-   from there. Called from Python each is that same install evaluated
-   under demand, but for the adapter's close. tp_iternext is the
-   adapter's own. */
+   from there. Called from Python a verb is that same install
+   evaluated under demand, and an adapter method is the step the
+   adapter's tp_iternext makes (pyiter_step). */
 
 
 /**
@@ -1763,34 +2127,78 @@ static KosOpResult iterate_throw_install(
 }
 
 
-/**
-   close called from Python. Unlike the close a Koskari caller makes on
-   its own evaluator, this one owns the adapter's state: a generator
-   that yields in answer to GeneratorExit has ignored the close and is
-   released with its cleanup unfinished, and a closed adapter holds
-   its provider no longer. So the close method has a Python call of
-   its own.
-*/
-static PyObject *pyiter_close(
+/* The adapter's methods called from Python: each is the step the
+   slot makes (pyiter_step), on the adapter's own context under
+   demand. */
+
+
+static PyObject *pyiter_py_send(
     PyObject *callable,
     PyObject *const *args,
     size_t nargsf,
     PyObject *kwnames) {
 
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-  KosPyIter *gen;
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
 
-  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+  if (! self)
     return NULL;
-  if (! PyObject_TypeCheck(args[0], KOS_EVALUATED_PYTYPE(KosPyIterType))) {
-    PyErr_Format(PyExc_TypeError,
-                 "descriptor \"close\" for \"%s\" objects does not apply"
-                 " to a \"%s\" object",
-                 KosPyIterType.type.tp_name, Py_TYPE(args[0])->tp_name);
+  return pyiter_step((KosPyIter *) self, nargs > 1 ? args[1] : NULL, NULL,
+                     NULL);
+}
+
+
+/* A throw into a closed adapter raises what was thrown. */
+static PyObject *pyiter_py_throw(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  KosPyIter *gen = (KosPyIter *) iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
+  PyObject *typ = NULL, *exc = NULL;
+  PyObject *res;
+
+  if (! gen)
     return NULL;
+  if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
+                            nargs > 3 ? args[3] : NULL, &typ, &exc) < 0)
+    return NULL;
+
+  if (! gen->provider) {
+    PyErr_SetObject(typ, exc);
+    res = NULL;
+  } else {
+    res = pyiter_step(gen, NULL, typ, exc);
   }
-  gen = (KosPyIter *) args[0];
+  Py_DECREF(typ);
+  Py_DECREF(exc);
+  return res;
+}
 
+
+/**
+   close called from Python. Unlike the close a Koskari caller makes on
+   its own evaluator, this one owns the adapter's state: a generator
+   that yields in answer to GeneratorExit has ignored the close and is
+   released with its cleanup unfinished, and a closed adapter holds
+   its provider no longer.
+*/
+static PyObject *pyiter_py_close(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  KosPyIter *gen = (KosPyIter *) iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
+
+  if (! gen)
+    return NULL;
   if (! gen->provider)
     Py_RETURN_NONE;
 
@@ -1835,15 +2243,32 @@ static PyObject *pyiter_close(
 
 
 static const KosNativeDef pyiter_native_methods[] = {
-  KOS_NATIVE_RESUME("send", &kos_iter_send_entry_kind, 2, 2,
-                    "Send a value into the generator"),
+  KOS_NATIVE_DEF("send", KosNative_InstallResume, &kos_iter_send_entry_kind,
+                 2, 2, pyiter_py_send, "Send a value into the generator"),
   KOS_NATIVE_DEF("throw", iterate_throw_install, &kos_iter_throw_entry_kind,
-                 2, 4, NULL, "Throw an exception into the generator"),
+                 2, 4, pyiter_py_throw,
+                 "Throw an exception into the generator"),
   KOS_NATIVE_DEF("close", KosNative_InstallResume,
-                 &kos_iter_close_entry_kind, 1, 1, pyiter_close,
+                 &kos_iter_close_entry_kind, 1, 1, pyiter_py_close,
                  "Close the generator"),
-  KOS_NATIVE_RESUME("__next__", &kos_iter_send_entry_kind, 1, 1,
-                    "Implement next(self)"),
+  KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
+                 &kos_iter_send_entry_kind, 1, 1, pyiter_py_send,
+                 "Implement next(self)"),
+  KOS_NATIVE_END,
+};
+
+
+static const KosNativeDef stepper_native_methods[] = {
+  KOS_NATIVE_DEF("send", KosNative_InstallResume, &stepper_send_entry_kind,
+                 2, 2, stepper_py_send, "Send a value"),
+  KOS_NATIVE_DEF("throw", iterate_throw_install, &stepper_throw_entry_kind,
+                 2, 4, stepper_py_throw, "Throw an exception"),
+  KOS_NATIVE_DEF("close", KosNative_InstallResume,
+                 &stepper_close_entry_kind, 1, 1, stepper_py_close,
+                 "Close"),
+  KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
+                 &stepper_send_entry_kind, 1, 1, stepper_py_next,
+                 "Implement next(self)"),
   KOS_NATIVE_END,
 };
 
@@ -1878,7 +2303,9 @@ int koskari_iterate_init(PyObject *mod) {
       PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyIterType)))
     return -1;
 
-  if (KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
+  if (KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosIterStepperType),
+                           stepper_native_methods) ||
+      KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
                            pyiter_native_methods) ||
       KosNative_AddFunctions(mod, iterate_native_functions))
     return -1;
@@ -1889,7 +2316,9 @@ int koskari_iterate_init(PyObject *mod) {
 
 int koskari_iterate_clear(PyObject *mod) {
 
-  if (KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
+  if (KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosIterStepperType),
+                              stepper_native_methods) ||
+      KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
                               pyiter_native_methods))
     return -1;
 

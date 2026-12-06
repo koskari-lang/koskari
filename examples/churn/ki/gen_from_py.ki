@@ -1,0 +1,14 @@
+;; churn_gen_from_py -- a Koskari generator stepped by a Python for
+;; loop, so every element crosses from Python into the generator and
+;; back.
+
+def counted [n]:
+    for-each [i (range n)]:
+        yield i
+
+
+def churn_gen_from_py [n consume]:
+    (consume (counted n))
+
+
+;; The end.

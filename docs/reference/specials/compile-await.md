@@ -12,6 +12,8 @@ With **no arguments**, `compile/await` emits a **bare** cooperative suspend (`AW
 
 A coroutine, or a step of an async generator (`__anext__`, `asend`, `athrow`, `aclose`), can be awaited once, before anything has started it. Awaiting one that something else has already started -- an asyncio task running it, a Python coroutine awaiting it, a `send` from Python -- raises `RuntimeError`, as in Python ("coroutine is being awaited already", or, for a step, "cannot reuse already awaited __anext__()/asend()" or "cannot reuse already awaited aclose()/athrow()"), and the coroutine or step stays with whoever started it. Await the task instead of the coroutine it runs. Awaiting a coroutine from inside its own run -- by itself or by something it called -- raises `ValueError` ("coroutine already executing"), as in Python.
 
+A step that nothing has started can also be taken by calling its `send`, `throw`, `close` or `__next__` from Koskari. The call takes the whole step where it is written: an await inside the generator suspends the caller, and the call never returns what the generator awaited. It answers as the coroutine protocol does once the step is over: `send`, `throw` and `__next__` raise `StopIteration` carrying the element, or `StopAsyncIteration` at the generator's end, and `close` closes the generator and returns `None`. The step is then spent. A step something else has started is refused with the same `RuntimeError` an await of it gets. On the demand path a step that has to wait raises `KoskariSyncViolation`.
+
 **Examples:**
 
 ```koskari
