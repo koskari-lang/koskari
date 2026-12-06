@@ -403,15 +403,15 @@ KOS_RESUME_KIND_AS_IS(defer_await_kind, "await defer",
 
 /* === Coroutine protocol ===
 
-   defer carries the full coroutine protocol (__await__ returning self,
-   __next__, send, throw, close), so it passes the structural
+   defer carries the coroutine protocol (__await__ returning its
+   iterator, send, throw, close), so it passes the structural
    collections.abc.Coroutine subclass hook and asyncio.iscoroutine, and
    asyncio.Task drives it directly. Driving transitions DELEGATING ->
    ITERATING (holding the iterator from inner.__await__()) and forwards
    with yield-from delegation rules; completion, failure, or close
-   consumes the handle (SPENT). There is deliberately no tp_iter:
-   iter(d) stays a TypeError so iteration constructs cannot silently
-   drive a defer.
+   consumes the handle (SPENT). The defer has no iter or next slot of
+   its own (the iterator is KosAwaitIter, coro.h), so iter(d) and
+   next(d) are a TypeError and no iteration form can step a defer.
 */
 
 
@@ -659,11 +659,6 @@ static PySendResult defer_am_send(
 #endif
 
 
-static PyObject *defer_iternext(PyObject *self) {
-  return defer_do_send((KosDefer *) self, Py_None);
-}
-
-
 static PyObject *defer_throw(PyObject *self, PyObject *args) {
   KosDefer *d = (KosDefer *) self;
 
@@ -740,7 +735,7 @@ static PyObject *defer_close(PyObject *self, PyObject *ignored) {
 
 
 /**
-   defer.__await__(): return self as the drivable iterator, starting the
+   defer.__await__(): the iterator a Python awaiter steps, starting the
    delegation (DELEGATING -> ITERATING) if needed. Reuse raises.
 */
 static PyObject *defer_await(PyObject *self) {
@@ -750,13 +745,11 @@ static PyObject *defer_await(PyObject *self) {
     case KOS_DEFER_DELEGATING:
       if (defer_start_iterating(d) < 0)
         return NULL;
-      Py_INCREF(self);
-      return self;
+      return KosAwaitIter_New(self);
 
     case KOS_DEFER_DONE:
     case KOS_DEFER_ITERATING:
-      Py_INCREF(self);
-      return self;
+      return KosAwaitIter_New(self);
 
     case KOS_DEFER_SPENT:
     case KOS_DEFER_MOVED_FROM:
@@ -803,9 +796,6 @@ KosEvaluatedTypeObject KosDeferType = {
     .tp_repr = defer_repr,
     .tp_as_async = &defer_async_methods,
     .tp_methods = defer_methods,
-    /* tp_iternext without tp_iter: satisfies GET_AWAITABLE's iterator
-       check while keeping iter(d) a TypeError */
-    .tp_iternext = defer_iternext,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
   },
   .kos_await = {

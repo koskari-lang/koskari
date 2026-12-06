@@ -52,6 +52,12 @@ dynamic extents open around it.
   generator suspends the caller, where `send` returned what the
   generator awaited before. See
   [await](reference/specials/compile-await.md).
+- A coroutine and a `defer` are awaitables and not iterators. `next`,
+  `iter`, `for-each` and unpacking raise `TypeError` for one, where
+  `next` stepped it and a `for-each` over a coroutine ran no iterations
+  before. From Python, `__await__` returns a separate iterator, as
+  Python's own coroutines do, and `next(coroutine)` raises `TypeError`.
+  See [await](reference/specials/compile-await.md).
 - Closing a generator at a `yield-from` closes its delegate first, and
   a delegate cleanup that awaits completes within the close.
   `yield-from` takes an operand that has `__aiter__` alone, and a value
