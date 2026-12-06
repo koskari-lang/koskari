@@ -465,18 +465,15 @@ static PyObject *kospartial_setstate(PyObject *self, PyObject *state) {
 
 
 /**
-   __signature__: what inspect reports for a functools.partial over the
-   same callable and bound arguments, so the parameters a call can
-   still supply read alike through either partial. inspect derives it
-   from the inner callable's own signature. When the inner has none or
-   the bound arguments do not fit it there is nothing to report, and
-   the read raises AttributeError as for an attribute that is absent.
-
-   A signature assigned to the partial is kept in its instance __dict__
-   and is returned ahead of the derived one. A derived signature is
-   never stored there.
+   The signature of a partial instance: what inspect reports for a
+   functools.partial over the same callable and bound arguments, so the
+   parameters a call can still supply read alike through either
+   partial. inspect derives it from the inner callable's own signature.
+   When the inner has none or the bound arguments do not fit it there
+   is nothing to report, and AttributeError is raised as for an
+   attribute that is absent.
 */
-static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
+static PyObject *kospartial_derive_signature(PyObject *self) {
 
   KosPartialObject *p = (KosPartialObject *) self;
   PyObject *functools = NULL;
@@ -486,23 +483,6 @@ static PyObject *kospartial_get_signature(PyObject *self, void *closure) {
   PyObject *call_args = NULL;
   PyObject *stand_in = NULL;
   PyObject *result = NULL;
-
-  (void) closure;
-
-  if (p->dict) {
-    PyObject *key = PyUnicode_FromString("__signature__");
-    if (! key)
-      return NULL;
-
-    PyObject *assigned = PyDict_GetItemWithError(p->dict, key);
-    Py_DECREF(key);
-    if (assigned) {
-      Py_INCREF(assigned);
-      return assigned;
-    }
-    if (PyErr_Occurred())
-      return NULL;
-  }
 
   /* The imports run Python, and a __setstate__ from there replaces the
      fields; build from the ones held at entry */
@@ -563,42 +543,26 @@ done:
 
 
 /**
-   Assigning __signature__ stores the value in the instance __dict__,
-   where the getter finds it. Deleting removes that entry, so reads
-   derive again, and raises AttributeError when nothing was assigned.
+   Attribute read on an instance. Ordinary lookup comes first, so a
+   __signature__ assigned to the partial, kept in its instance __dict__
+   like any other attribute, is the one returned. Only when that lookup
+   finds nothing is the signature derived, and a derived one is never
+   stored. The type itself carries no __signature__: the attribute
+   belongs to each partial, not to the class.
 */
-static int kospartial_set_signature(
-    PyObject *self,
-    PyObject *value,
-    void *closure) {
+static PyObject *kospartial_getattro(PyObject *self, PyObject *name) {
 
-  KosPartialObject *p = (KosPartialObject *) self;
+  PyObject *result = PyObject_GenericGetAttr(self, name);
 
-  (void) closure;
+  if (result || ! PyErr_ExceptionMatches(PyExc_AttributeError))
+    return result;
 
-  if (! value) {
-    if (p->dict) {
-      if (PyDict_DelItemString(p->dict, "__signature__") == 0)
-        return 0;
-      if (! PyErr_ExceptionMatches(PyExc_KeyError))
-        return -1;
-      PyErr_Clear();
-    }
+  if (! PyUnicode_Check(name)
+      || PyUnicode_CompareWithASCIIString(name, "__signature__") != 0)
+    return NULL;
 
-    PyErr_Format(
-        PyExc_AttributeError,
-        "'%.100s' object has no attribute '__signature__'",
-        Py_TYPE(self)->tp_name);
-    return -1;
-  }
-
-  if (! p->dict) {
-    p->dict = PyDict_New();
-    if (! p->dict)
-      return -1;
-  }
-
-  return PyDict_SetItemString(p->dict, "__signature__", value);
+  PyErr_Clear();
+  return kospartial_derive_signature(self);
 }
 
 
@@ -661,8 +625,6 @@ static PyMemberDef kospartial_members[] = {
 
 static PyGetSetDef kospartial_getset[] = {
   {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, NULL, NULL},
-  {"__signature__", kospartial_get_signature, kospartial_set_signature,
-   NULL, NULL},
   {NULL},
 };
 
@@ -688,7 +650,7 @@ KosEvaluatedTypeObject KosPartialCallableType = {
     .tp_repr = kospartial_repr,
     .tp_call = PyVectorcall_Call,
     .tp_vectorcall_offset = offsetof(KosPartialObject, vectorcall),
-    .tp_getattro = PyObject_GenericGetAttr,
+    .tp_getattro = kospartial_getattro,
     .tp_setattro = PyObject_GenericSetAttr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_BASETYPE
         | Py_TPFLAGS_HAVE_VECTORCALL,

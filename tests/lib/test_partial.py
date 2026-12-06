@@ -606,6 +606,20 @@ class TestKosPartialSignature(unittest.TestCase):
         self.assertEqual(given, inspect.signature(restored))
 
 
+    def test_type_has_no_signature_attribute(self):
+        self.assertFalse(hasattr(KosPartial, "__signature__"))
+        self.assertNotIn("__signature__", vars(KosPartial))
+
+
+    def test_subclass_instance_reports_signature(self):
+        class Narrowed(KosPartial):
+            pass
+
+        kp = Narrowed(_pyadd, 1)
+        self.assertFalse(hasattr(Narrowed, "__signature__"))
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+
+
     def test_over_callable_with_no_signature(self):
         kp = KosPartial(Unsigned(), 1)
         self.assertFalse(hasattr(kp, "__signature__"))
