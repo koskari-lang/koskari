@@ -267,7 +267,14 @@ ignores its arguments and returns **`VALUE`**.
 A function that calls **`FUNC`** with the given arguments followed by
 its own. A Koskari function passed to it runs inside the evaluator and
 may await; `functools.partial` over a Koskari function returns an
-unawaited coroutine when Python calls it.
+unawaited coroutine when Python calls it. `inspect.signature` reports
+the parameters a call can still supply, as it does for
+`functools.partial`. When the given arguments do not fit **`FUNC`**, or
+**`FUNC`** reports no signature, the partial has no `__signature__` and
+`inspect.signature` answers as it does for any callable without one:
+`(*args, **kwargs)` on Python 3.11 and later, `ValueError` on earlier
+versions. A signature assigned to the partial's `__signature__`
+replaces what it reports.
 
 ```koskari
 ((partial + 10) 5)                                 ; 15
@@ -303,8 +310,7 @@ var [a b] (values 1 2)
 
 Copy the name, docstring, and other metadata of **`INNER`** onto
 **`WRAPPER`** and return **`WRAPPER`**, as `functools.update_wrapper`
-does. When **`INNER`** is a coroutine function, **`WRAPPER`** is first
-passed through `coroutine-fn`. See [Decorators](../../guide/decorators.md).
+does. See [Decorators](../../guide/decorators.md).
 
 ## Async
 
@@ -323,7 +329,46 @@ Passing a defer consumes it.
 **Syntax:** `(coroutine-fn FUNC)`
 
 Wrap **`FUNC`** so `asyncio.iscoroutinefunction` accepts it. Usable as
-a decorator, `@coroutine-fn`.
+a decorator, `@coroutine-fn`. The result is a Python function with the
+required parameters of **`FUNC`**, so a call that leaves one out raises
+`TypeError` when it is made, before any coroutine exists. A library that
+probes a callable by calling it, as an ASGI server does to tell an
+application from an application factory, gets that answer from the call
+itself.
+
+Any other argument is passed through to **`FUNC`**, which checks it
+when the result of the call is awaited. The result takes extra
+positional arguments only where **`FUNC`** has an optional positional
+parameter or a `*` parameter, and extra keywords only where **`FUNC`**
+has an optional parameter that can be passed by keyword or a `**`
+parameter. An excess positional argument or an unknown keyword of a
+kind the result does not take raises `TypeError` at the call; one of a
+kind it does take is refused by **`FUNC`** on await.
+
+The parameters are the ones **`FUNC`** itself reports, never those of a
+function it wraps, and a **`FUNC`** that reports no signature is given
+`*args` and `**kwargs` alone. **`FUNC`** is kept as the result's
+`__wrapped__`.
+
+Python allows no function named `None`, `True`, `False` or `__debug__`,
+and no parameter named `__debug__`. `coroutine-fn` raises when it is
+applied to a **`FUNC`** with one of those names or with `__debug__` as
+a required parameter.
+
+Apply `coroutine-fn` once, as the topmost decorator, since it marks the
+point where Python calls in. A decorator written above it is handed the
+Python function: `call-with` or `call-parameterize` there delivers a
+plain function that is no longer a coroutine function, and each call
+passes through Python between the extent and the body. Written below
+`coroutine-fn`, those two deliver a function that takes any arguments,
+so the result requires none and every argument is checked on await.
+
+```koskari
+@coroutine-fn
+@call-with [lock]
+def handle [msg]:
+    ...
+```
 
 **Syntax:** `(run-process ARG ...)`
 

@@ -18,9 +18,11 @@ extent form, `let`, `with`, or `parameterize`, takes the subject as its
 body, so the extent spans the subject's evaluation. The `call-` forms instead wrap the subject in a forwarding
 function that establishes the extent per invocation and copies the
 callable's metadata through `decorate-wraps`, which is
-`functools.update_wrapper`. When the subject is a coroutine function,
-the `call-` wrapper is one too, so `inspect.iscoroutinefunction`
-reports True for it. [`entry-point`](compile-entry-point.md) binds the
+`functools.update_wrapper`. The wrapper is a plain function whatever
+the subject is, a coroutine function included: write
+[`coroutine-fn`](../runtime/functions.md#async) above the `call-` form,
+not below it.
+[`entry-point`](compile-entry-point.md) binds the
 subject as the module's `__entry__`, the function the launcher calls
 when the module runs as a program, and delivers it unchanged. Any other
 decorator expression is evaluated and called on the subject.

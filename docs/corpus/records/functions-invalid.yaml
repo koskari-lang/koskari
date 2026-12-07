@@ -326,3 +326,26 @@ tags:
   - pitfall
   - destructure
 notes: "corrective: (var [a b] #(1 2)) or (define-values [a b] #(1 2)) to unpack into a and b"
+---
+id: function-decorate-call-with-over-coroutine-fn-invalid-001
+feature: macro/compile/decorate
+source: (begin (import inspect) (import contextlib) (decorate [(call-with [(contextlib.nullcontext)]) coroutine-fn] (def handle [msg] msg)) (inspect.iscoroutinefunction handle))
+verify:
+  read: (begin (import inspect) (import contextlib) (decorate [(call-with [((attr contextlib nullcontext))]) coroutine-fn] (def handle [msg] msg)) ((attr inspect iscoroutinefunction) handle))
+  eval: "false"
+  invalid: call-with written above coroutine-fn wraps the coroutine function in a plain function, so handle is no longer a coroutine function and Python machinery that gates on inspect.iscoroutinefunction rejects it; each call also passes through Python between the with extent and the body
+references:
+  - reference/runtime/functions.md
+  - guide/decorators.md
+  - reference/macros/compile-decorate-subject.md
+stability: evolving
+tags:
+  - function
+  - decorate
+  - coroutine-fn
+  - call-with
+  - await
+  - invalid
+  - surprising
+  - pitfall
+notes: "corrective: (decorate [coroutine-fn (call-with [(contextlib.nullcontext)])] (def handle [msg] msg)), written in block form as @coroutine-fn on the top line. The same holds for call-parameterize. Order is the programmer's to get right; nothing reorders the stack."

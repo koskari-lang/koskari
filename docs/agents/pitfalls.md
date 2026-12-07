@@ -62,6 +62,23 @@ There is no `define-demanding` macro. The name is unbound, so
 fails at run time with a `NameError` for `some_fn`. There is no
 `define-coroutine` either; use `@coroutine-fn` above `def`.
 
+**`@coroutine-fn` goes on the top line of a decorator stack, once.** It
+marks where Python calls in. `@call-with` or `@call-parameterize`
+written above it delivers a plain function, which
+`inspect.iscoroutinefunction` rejects.
+
+```koskari
+@coroutine-fn                               ; right: topmost
+@call-with [lock]
+def handle [msg]:
+  ...
+
+@call-with [lock]                           ; WRONG: handle is a plain
+@coroutine-fn                               ; function, not a coroutine
+def handle [msg]:                           ; function
+  ...
+```
+
 `sorted` is a known exception: Koskari's `sorted` demand-wraps a
 callable `key:` itself, so no wrap is needed there. The exception does
 not extend to `list.sort`, `min`, `max`, or any other python

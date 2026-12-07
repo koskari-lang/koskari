@@ -179,6 +179,20 @@ One connection captured at definition; the lock taken and released per
 call. Stacked decorator lines read top to bottom as the nested blocks
 would.
 
+A call arm delivers a plain function. To hand the result to a Python
+API that requires a coroutine function, put `@coroutine-fn` on the top
+line, above the call arms, and nowhere else in the stack:
+
+```koskari
+@coroutine-fn
+@call-with [lock]
+def handle [msg]:
+    ...
+```
+
+With `@coroutine-fn` below a call arm, the function bound is the call
+arm's plain wrapper, which `asyncio.iscoroutinefunction` refuses.
+
 ## Adding a decorator shape
 
 Shape arms are macro arms on `compile/decorate-subject`, added with

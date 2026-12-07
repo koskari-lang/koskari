@@ -4713,3 +4713,21 @@ tags:
   - pair
   - iterate
   - surface:sexpr
+---
+id: builtin-partial-signature-001
+feature: builtin/partial
+source: (begin (import inspect) (str (inspect.signature (partial (lambda [a b c] a) 1))))
+verify:
+  read: (begin (import inspect) (str ((attr inspect signature) (partial (lambda [a b c] a) 1))))
+  expand: (begin (import inspect) (str ((attr inspect signature) (partial (lambda [a b c] a) 1))))
+  eval: '"(b, c)"'
+references:
+  - reference/runtime/functions.md
+stability: evolving
+tags:
+  - builtin
+  - partial
+  - higher-order
+  - python-interop
+  - surface:sexpr
+notes: "inspect.signature of a partial reports the parameters a call can still supply, as it does for functools.partial: a is bound positionally and drops out."

@@ -279,6 +279,17 @@ first -- that auto-awaits to the value (see the caveat above).
 `(coroutine-fn (function work [x] ...))`. See
 [`compile/decorate`](../reference/macros/compile-decorate.md).
 
+The result takes the function's required parameters, so a Python
+caller that leaves one out gets `TypeError` from the call itself, not
+from the await. An ASGI server that calls an application with no
+arguments to see whether it is a factory relies on that. Optional
+arguments are checked by the function when the coroutine is awaited.
+
+`@coroutine-fn` goes on the top line of a decorator stack, once. It
+marks the point where Python calls in, and a decorator above it would
+wrap the Python function instead of the Koskari one. See
+[Decorators](decorators.md).
+
 Without the wrapper, `inspect.iscoroutinefunction`,
 `asyncio.iscoroutinefunction` and `inspect.isasyncgenfunction` answer False
 for a Koskari function, even though a call from Python returns a coroutine.

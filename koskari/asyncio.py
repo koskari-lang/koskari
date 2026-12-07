@@ -22,7 +22,7 @@ asyncio loops which specifically check for the Python coroutine type.
 """
 
 
-from functools import wraps
+from functools import update_wrapper
 from json import loads as _json_loads
 
 from koskari.bootstrap import add_builtin_type, builtin
@@ -68,15 +68,141 @@ async def as_coroutine(awaitable):
 @builtin("coroutine-fn")
 def coroutine_fn(fn):
     """
-    Convert an async function into a Python coroutine function. This is
-    a compatibility layer for asyncio loops which specifically check
-    for the coroutine type.
+    Convert an async function into a Python coroutine function with the
+    same required parameters. This is a compatibility layer for asyncio
+    loops which specifically check for the coroutine type.
+
+    The result is compiled from a Python syntax tree built for those
+    parameters, so a call that leaves one of them out raises TypeError
+    when it is made, before any coroutine exists, as a call of fn itself
+    does. Whatever else fn takes is passed through variadic parameters,
+    present only when fn has optional or variadic parameters of that
+    kind, and is checked by fn when the result is awaited.
+
+    The parameters are those fn itself reports, never those of a
+    function it wraps, and a fn that reports no signature gets variadic
+    parameters alone. fn is kept as __wrapped__ on the result.
+
+    Python allows no function named None, True, False or __debug__, and
+    no parameter named __debug__, so a fn with one of those names, or
+    with __debug__ as a required parameter, is refused.
+
+    :param fn: the callable the result awaits a call of
+    :return: a coroutine function carrying the metadata of fn
+    :raises ValueError: when fn is named None, True or False
+    :raises SyntaxError: when fn is named __debug__ or requires a
+      parameter of that name
     """
 
-    @wraps(fn)
-    async def wrapper(*args, **kwargs):
-        return await fn(*args, **kwargs)
-    return wrapper
+    import ast
+    from inspect import Parameter, signature
+
+    try:
+        found = signature(fn, follow_wrapped=False)
+        params = list(found.parameters.values())
+    except (TypeError, ValueError):
+        params = [
+            Parameter("args", Parameter.VAR_POSITIONAL),
+            Parameter("kwargs", Parameter.VAR_KEYWORD),
+        ]
+
+    # A parameter name need not be a Python identifier: a syntax tree
+    # is compiled without that check, where source text would not
+    # parse. Only a required parameter is named. An optional one is
+    # left to the variadics, so that leaving it out leaves it out of
+    # the call of fn as well, and fn supplies its own default.
+    formals = ast.arguments(
+        posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
+        kw_defaults=[], kwarg=None, defaults=[])
+    passed = []
+    keywords = []
+    star = False
+    starstar = False
+    name = getattr(fn, "__name__", "coroutine_fn")
+    taken = {name}
+
+    for p in params:
+        required = p.default is Parameter.empty
+        value = ast.Name(id=p.name, ctx=ast.Load())
+
+        if p.kind is Parameter.POSITIONAL_ONLY:
+            if required:
+                taken.add(p.name)
+                formals.posonlyargs.append(ast.arg(arg=p.name))
+                passed.append(value)
+            else:
+                star = True
+
+        elif p.kind is Parameter.POSITIONAL_OR_KEYWORD:
+            if required:
+                taken.add(p.name)
+                formals.args.append(ast.arg(arg=p.name))
+                passed.append(value)
+            else:
+                star = True
+                starstar = True
+
+        elif p.kind is Parameter.VAR_POSITIONAL:
+            star = True
+
+        elif p.kind is Parameter.KEYWORD_ONLY:
+            if required:
+                taken.add(p.name)
+                formals.kwonlyargs.append(ast.arg(arg=p.name))
+                formals.kw_defaults.append(None)
+                keywords.append(ast.keyword(arg=p.name, value=value))
+            else:
+                starstar = True
+
+        else:
+            starstar = True
+
+    # the names fn and the variadics are bound under in the compiled
+    # source, kept clear of the named parameters and of the function's
+    # own name
+    fresh = []
+    for want in ("fn", "args", "kwargs"):
+        while want in taken:
+            want += "_"
+        fresh.append(want)
+    target, rest, extra = fresh
+
+    if star:
+        formals.vararg = ast.arg(arg=rest)
+        passed.append(ast.Starred(
+            value=ast.Name(id=rest, ctx=ast.Load()), ctx=ast.Load()))
+    if starstar:
+        formals.kwarg = ast.arg(arg=extra)
+        keywords.append(ast.keyword(
+            arg=None, value=ast.Name(id=extra, ctx=ast.Load())))
+
+    # def factory(fn):
+    #     async def name(...):
+    #         return await fn(...)
+    #     return name
+    call = ast.Call(
+        func=ast.Name(id=target, ctx=ast.Load()),
+        args=passed, keywords=keywords)
+    wrapper = ast.AsyncFunctionDef(
+        name=name, args=formals,
+        body=[ast.Return(value=ast.Await(value=call))],
+        decorator_list=[], returns=None, type_comment=None)
+    factory = ast.FunctionDef(
+        name="factory",
+        args=ast.arguments(
+            posonlyargs=[], args=[ast.arg(arg=target)], vararg=None,
+            kwonlyargs=[], kw_defaults=[], kwarg=None, defaults=[]),
+        body=[wrapper, ast.Return(value=ast.Name(id=name, ctx=ast.Load()))],
+        decorator_list=[], returns=None, type_comment=None)
+    if "type_params" in ast.FunctionDef._fields:
+        wrapper.type_params = []
+        factory.type_params = []
+    module = ast.Module(body=[factory], type_ignores=[])
+    ast.fix_missing_locations(module)
+
+    scope = {}
+    exec(compile(module, "<coroutine-fn>", "exec"), scope)
+    return update_wrapper(scope["factory"](fn), fn)
 
 
 @builtin("create-task")

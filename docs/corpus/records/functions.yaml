@@ -1692,3 +1692,45 @@ tags:
   - define
   - annotate
 notes: "type: is the keyword twin of :: in the bundled head"
+---
+id: function-decorate-coroutine-fn-over-call-with-004
+feature: macro/compile/decorate
+source: (begin (import inspect) (import contextlib) (decorate [coroutine-fn (call-with [(contextlib.nullcontext)])] (def handle [msg] msg)) (inspect.iscoroutinefunction handle))
+verify:
+  read: (begin (import inspect) (import contextlib) (decorate [coroutine-fn (call-with [((attr contextlib nullcontext))])] (def handle [msg] msg)) ((attr inspect iscoroutinefunction) handle))
+  expand: (begin (import inspect) (import contextlib) (decorate [coroutine-fn (call-with [((attr contextlib nullcontext))])] (def handle [msg] msg)) ((attr inspect iscoroutinefunction) handle))
+  eval: "true"
+references:
+  - reference/runtime/functions.md
+  - guide/decorators.md
+  - reference/macros/compile-decorate-subject.md
+stability: evolving
+tags:
+  - function
+  - macro
+  - decorate
+  - coroutine-fn
+  - call-with
+  - await
+  - idiom
+notes: coroutine-fn is written first, the top line of a block-form stack (@coroutine-fn above @call-with [...] above def), so it is applied last and Python is handed a coroutine function. It goes on a stack once. call-with below it takes any arguments, so the result requires none and every argument is checked when the call is awaited.
+---
+id: function-coroutine-fn-signature-002
+feature: builtin/coroutine-fn
+source: (begin (import inspect) (decorate [coroutine-fn] (def fetch [url (retries 3)] url)) (str (inspect.signature fetch)))
+verify:
+  read: (begin (import inspect) (decorate [coroutine-fn] (def fetch [url (retries 3)] url)) (str ((attr inspect signature) fetch)))
+  expand: (begin (import inspect) (decorate [coroutine-fn] (def fetch [url (retries 3)] url)) (str ((attr inspect signature) fetch)))
+  eval: '"(url, retries=3)"'
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - function
+  - decorate
+  - coroutine-fn
+  - async
+  - python-interop
+  - default-value
+notes: "the wrapped function reports the parameters of the function it wraps. The required one, url, is required of the Python caller too: (fetch) raises TypeError when the call is made, before any coroutine exists, which is what a library that probes a callable by calling it with no arguments relies on. An optional argument such as retries is checked by the function when the call is awaited."

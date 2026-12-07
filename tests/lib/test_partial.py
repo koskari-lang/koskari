@@ -26,6 +26,7 @@ through the install slot and merges bound + call-site args.
 
 import functools
 import gc
+import inspect
 import pickle
 import sys
 import unittest
@@ -48,6 +49,21 @@ def _pyadd(a, b):
     """
 
     return a + b
+
+
+class Unsigned:
+    """
+    A callable that reports no signature: inspect.signature raises
+    ValueError for it on every supported Python
+    """
+
+    @property
+    def __signature__(self):
+        raise ValueError("no signature found")
+
+
+    def __call__(self, *args):
+        return args
 
 
 def _make_concat_fn():
@@ -476,6 +492,152 @@ class TestKosPartialDispatch(unittest.TestCase):
         self.assertTrue(gc.is_tracked(kps[0]))
         del kps
         gc.collect()
+
+
+class TestKosPartialSignature(unittest.TestCase):
+    """
+    inspect.signature of a KosPartial reports the parameters a call can
+    still supply, as it does for a functools.partial
+    """
+
+    def assert_signature_of_callable_without_one(self, obj):
+        """
+        inspect.signature answers for obj as it does for a callable
+        object that has no __signature__ and whose __call__ is native:
+        variadic parameters from Python 3.11, ValueError before
+        """
+
+        if sys.version_info >= (3, 11):
+            self.assertEqual("(*args, **kwargs)", str(inspect.signature(obj)))
+        else:
+            with self.assertRaises(ValueError):
+                inspect.signature(obj)
+
+
+    def test_positional_bound_is_dropped(self):
+        sig = inspect.signature(KosPartial(_pyadd, 1))
+        self.assertEqual("(b)", str(sig))
+
+
+    def test_keyword_bound_becomes_keyword_only_default(self):
+        sig = inspect.signature(KosPartial(_pyadd, b=2))
+        self.assertEqual("(a, *, b=2)", str(sig))
+
+
+    def test_matches_functools_partial(self):
+        for args, kwds in (((), {}), ((1,), {}), ((), {"b": 2}),
+                           ((1,), {"b": 2}), ((1, 2), {})):
+            with self.subTest(args=args, kwds=kwds):
+                self.assertEqual(
+                    inspect.signature(functools.partial(_pyadd, *args, **kwds)),
+                    inspect.signature(KosPartial(_pyadd, *args, **kwds)))
+
+
+    def test_over_koskari_function(self):
+        fn = _make_concat_fn()
+        self.assertEqual(
+            list(inspect.signature(fn).parameters)[1:],
+            list(inspect.signature(KosPartial(fn, "x")).parameters))
+
+
+    def test_nested_partial(self):
+        sig = inspect.signature(KosPartial(KosPartial(_pyadd, 1), 2))
+        self.assertEqual("()", str(sig))
+
+
+    def test_bound_arguments_that_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        self.assert_signature_of_callable_without_one(kp)
+
+
+    def test_no_signature_attribute_when_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        self.assertFalse(hasattr(kp, "__signature__"))
+        self.assertIsNone(getattr(kp, "__signature__", None))
+        with self.assertRaises(AttributeError):
+            kp.__signature__
+
+
+    def test_wrapper_over_partial_whose_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+
+        @functools.wraps(kp)
+        def wrapper(*args, **kwargs):
+            return kp(*args, **kwargs)
+
+        self.assert_signature_of_callable_without_one(wrapper)
+
+
+    def test_assigned_signature_is_reported(self):
+        kp = KosPartial(_pyadd, 1)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        self.assertIs(given, kp.__signature__)
+        self.assertEqual(given, inspect.signature(kp))
+        self.assertEqual({"__signature__": given}, kp.__dict__)
+
+
+    def test_deleting_assigned_signature_restores_derived(self):
+        kp = KosPartial(_pyadd, 1)
+        kp.__signature__ = inspect.signature(_pyadd)
+        del kp.__signature__
+
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+        self.assertEqual({}, kp.__dict__)
+        with self.assertRaises(AttributeError):
+            del kp.__signature__
+
+
+    def test_deleting_signature_never_assigned(self):
+        kp = KosPartial(_pyadd, 1)
+        with self.assertRaises(AttributeError):
+            del kp.__signature__
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+
+
+    def test_assigned_signature_where_arguments_do_not_fit(self):
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        self.assertTrue(hasattr(kp, "__signature__"))
+        self.assertEqual(given, inspect.signature(kp))
+
+
+    def test_derived_signature_is_not_stored(self):
+        kp = KosPartial(_pyadd, 1)
+        inspect.signature(kp)
+        self.assertEqual({}, kp.__dict__)
+
+
+    def test_assigned_signature_survives_pickle(self):
+        kp = KosPartial(_pyadd, 1)
+        given = inspect.signature(_pyadd)
+        kp.__signature__ = given
+
+        restored = pickle.loads(pickle.dumps(kp))
+        self.assertEqual(given, inspect.signature(restored))
+
+
+    def test_type_has_no_signature_attribute(self):
+        self.assertFalse(hasattr(KosPartial, "__signature__"))
+        self.assertNotIn("__signature__", vars(KosPartial))
+
+
+    def test_subclass_instance_reports_signature(self):
+        class Narrowed(KosPartial):
+            pass
+
+        kp = Narrowed(_pyadd, 1)
+        self.assertFalse(hasattr(Narrowed, "__signature__"))
+        self.assertEqual("(b)", str(inspect.signature(kp)))
+
+
+    def test_over_callable_with_no_signature(self):
+        kp = KosPartial(Unsigned(), 1)
+        self.assertFalse(hasattr(kp, "__signature__"))
+        self.assert_signature_of_callable_without_one(kp)
 
 
 class TestKosPartialSubclassDispatch(unittest.TestCase):

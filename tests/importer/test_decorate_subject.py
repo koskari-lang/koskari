@@ -27,11 +27,13 @@ forwarding function that enters the extent per invocation.
 """
 
 
+import functools
 import inspect
 import unittest
 
 import pytest
 
+from koskari.asyncio import coroutine_fn
 from koskari.compile import Compiler
 from koskari.lib import Module, ModuleNamespace
 from koskari.reader import default_reader, source_str
@@ -71,6 +73,21 @@ class _RecorderInstance:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.log.append("exit")
         return False
+
+
+class Unsigned:
+    """
+    An async callable that reports no signature: inspect.signature
+    raises ValueError for it on every supported Python
+    """
+
+    @property
+    def __signature__(self):
+        raise ValueError("no signature found")
+
+
+    async def __call__(self, *args, **kwargs):
+        return args, kwargs
 
 
 class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
@@ -328,18 +345,18 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["loud", "quiet"], await expr())
 
 
-    async def test_call_with_wrapper_keeps_coroutine_function(self):
+    async def test_coroutine_fn_over_call_with(self):
         """
-        call-with over a coroutine function delivers a coroutine function
-        whose Python call returns an awaitable, while a plain subject
-        keeps a plain wrapper
+        coroutine-fn over a call-with wrapper delivers a coroutine
+        function whose Python call returns an awaitable, while the
+        call-with wrapper on its own is a plain function
         """
 
         log = []
         made = []
         src = """
         (begin
-          (decorate [(call-with [(cm)]) coroutine-fn]
+          (decorate [coroutine-fn (call-with [(cm)])]
             (def co [n] (* n 2)))
           (decorate [(call-with [(cm)])]
             (def pl [n] n))
@@ -356,17 +373,40 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(inspect.iscoroutinefunction(pl))
 
 
-    async def test_call_parameterize_wrapper_keeps_coroutine_function(self):
+    async def test_call_with_over_coroutine_fn_is_plain(self):
         """
-        call-parameterize over a coroutine function delivers a coroutine
-        function whose Python call returns an awaitable, while a plain
-        subject keeps a plain wrapper
+        call-with wraps a coroutine function as it wraps any other: the
+        wrapper is a plain function, not a second coroutine function
+        """
+
+        log = []
+        made = []
+        src = """
+        (begin
+          (decorate [(call-with [(cm)]) coroutine-fn]
+            (def co [n] (* n 2)))
+          co)
+        """
+        expr, _mod = self.compile_expr(
+            src, cm=ContextRecorder(log, made), log=log)
+        co = await expr()
+        self.assertFalse(inspect.iscoroutinefunction(co))
+        self.assertEqual("co", co.__name__)
+        self.assertEqual(8, await co(4))
+        self.assertEqual(["enter", "exit"], log)
+
+
+    async def test_coroutine_fn_over_call_parameterize(self):
+        """
+        coroutine-fn over a call-parameterize wrapper delivers a
+        coroutine function whose Python call returns an awaitable, while
+        the call-parameterize wrapper on its own is a plain function
         """
 
         src = """
         (begin
           (define-parameter deco-vol-d "quiet")
-          (decorate [(call-parameterize [[deco-vol-d "loud"]]) coroutine-fn]
+          (decorate [coroutine-fn (call-parameterize [[deco-vol-d "loud"]])]
             (def co [n] #[n deco-vol-d]))
           (decorate [(call-parameterize [[deco-vol-d "loud"]])]
             (def pl [n] n))
@@ -379,6 +419,327 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(inspect.isawaitable(r))
         self.assertEqual([4, "loud"], await r)
         self.assertFalse(inspect.iscoroutinefunction(pl))
+
+
+    async def test_coroutine_fn_refuses_call_when_made(self):
+        """
+        A coroutine-fn function is a Python function and a coroutine
+        function. Over a function whose parameters are all required, a
+        call they do not admit raises TypeError when it is made, with
+        no coroutine returned
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def app [scope receive send] (+ scope receive send)))
+          app)
+        """
+        expr, _mod = self.compile_expr(src)
+        app = await expr()
+        self.assertTrue(inspect.isfunction(app))
+        self.assertTrue(inspect.iscoroutinefunction(app))
+
+        with self.assertRaises(TypeError):
+            app()
+        with self.assertRaises(TypeError):
+            app(1, 2)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, 4)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, extra=4)
+        with self.assertRaises(TypeError):
+            app(1, 2, 3, scope=4)
+
+        self.assertEqual(6, await app(1, 2, 3))
+        self.assertEqual(6, await app(1, 2, send=3))
+
+
+    async def test_coroutine_fn_passes_every_parameter_kind(self):
+        """
+        Defaulted, rest, keyword-only and extra-keyword parameters all
+        reach the function through a coroutine-fn wrapper, and a missing
+        required keyword-only argument raises when the call is made
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def opt [a (b 10) flag: True *: rest only: 5 need **: kw]
+              #[a b flag rest only need kw]))
+          opt)
+        """
+        expr, _mod = self.compile_expr(src)
+        opt = await expr()
+
+        with self.assertRaises(TypeError):
+            opt()
+        with self.assertRaises(TypeError):
+            opt(1)
+
+        self.assertEqual(
+            [1, 10, True, (), 5, 2, {}],
+            await opt(1, need=2))
+        self.assertEqual(
+            [1, 7, True, (), 8, 2, {}],
+            await opt(1, need=2, b=7, only=8))
+        self.assertEqual(
+            [1, 2, 3, (4, 5), 5, 6, {"z": 9}],
+            await opt(1, 2, 3, 4, 5, need=6, z=9))
+
+
+    async def test_coroutine_fn_parameter_name_not_an_identifier(self):
+        """
+        A parameter whose name is no Python identifier keeps that name
+        through a coroutine-fn wrapper, and is passed by it as a keyword
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def dash [left-side right-side: 2] #[left-side right-side]))
+          dash)
+        """
+        expr, _mod = self.compile_expr(src)
+        dash = await expr()
+
+        with self.assertRaises(TypeError):
+            dash()
+
+        self.assertEqual([1, 2], await dash(1))
+        self.assertEqual(
+            [1, 3], await dash(**{"left-side": 1, "right-side": 3}))
+
+
+    async def test_coroutine_fn_optional_parameters_checked_on_await(self):
+        """
+        Past the required parameters a coroutine-fn wrapper passes its
+        arguments through: an excess positional or an unknown keyword
+        returns a coroutine, and raises TypeError when that is awaited
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def co [n (scale 2)] (* n scale)))
+          co)
+        """
+        expr, _mod = self.compile_expr(src)
+        co = await expr()
+
+        with self.assertRaises(TypeError):
+            co()
+
+        coro = co(1, 2, 3)
+        with self.assertRaises(TypeError):
+            await coro
+        coro = co(1, extra=2)
+        with self.assertRaises(TypeError):
+            await coro
+
+
+    async def test_coroutine_fn_by_ref_default_left_out(self):
+        """
+        A by-ref parameter with a default can be left out through a
+        coroutine-fn wrapper, and the function binds its own default
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def tally [n &total: 5]
+              (set! total (+ total n))
+              total))
+          tally)
+        """
+        expr, _mod = self.compile_expr(src)
+        tally = await expr()
+
+        self.assertEqual(7, await tally(2))
+        self.assertEqual(8, await tally(3))
+
+
+    async def test_coroutine_fn_over_partial_refuses_call_when_made(self):
+        """
+        coroutine-fn over a partial names the required parameters the
+        partial leaves open, and a call that leaves one of those out
+        raises TypeError when it is made
+        """
+
+        src = """
+        (begin
+          (def app [scope receive send] (+ scope receive send))
+          (coroutine-fn (partial app 1)))
+        """
+        expr, _mod = self.compile_expr(src)
+        app = await expr()
+        self.assertTrue(inspect.iscoroutinefunction(app))
+
+        with self.assertRaises(TypeError):
+            app()
+        with self.assertRaises(TypeError):
+            app(2)
+        with self.assertRaises(TypeError):
+            app(2, 3, 4)
+
+        self.assertEqual(6, await app(2, 3))
+        self.assertEqual(6, await app(2, send=3))
+
+
+    async def test_coroutine_fn_own_parameters_over_wrapped(self):
+        """
+        A function that names parameters of its own keeps them under
+        coroutine-fn, whatever the function it wraps takes
+        """
+
+        async def inner(x, y):
+            return [x, y]
+
+        @functools.wraps(inner)
+        async def outer(y, x):
+            return await inner(x, y)
+
+        src = "(coroutine-fn outer)"
+        expr, _mod = self.compile_expr(src, outer=outer)
+        co = await expr()
+
+        self.assertEqual([1, 2], await co(x=1, y=2))
+        self.assertEqual([2, 1], await co(1, 2))
+        with self.assertRaises(TypeError):
+            co(1)
+
+
+    async def test_coroutine_fn_variadic_wrapper_not_looked_through(self):
+        """
+        A variadic function that supplies an argument to the function
+        it wraps is taken as variadic by coroutine-fn, which requires
+        nothing of the caller on the wrapped function's behalf
+        """
+
+        async def inner(db, x):
+            return [db, x]
+
+        @functools.wraps(inner)
+        async def outer(*args, **kwds):
+            return await inner("db", *args, **kwds)
+
+        src = "(coroutine-fn outer)"
+        expr, _mod = self.compile_expr(src, outer=outer)
+        co = await expr()
+
+        self.assertEqual(["db", 1], await co(1))
+        self.assertEqual(["db", 2], await co(x=2))
+
+
+    async def test_coroutine_fn_keeps_original_as_wrapped(self):
+        """
+        The function coroutine-fn was given is the result's __wrapped__,
+        and inspect.signature reports that function's whole signature
+        """
+
+        src = """
+        (begin
+          (def plain [n (scale 2)] (* n scale))
+          #[plain (coroutine-fn plain)])
+        """
+        expr, _mod = self.compile_expr(src)
+        plain, co = await expr()
+
+        self.assertIs(plain, co.__wrapped__)
+        self.assertEqual("plain", co.__name__)
+        self.assertEqual(
+            inspect.signature(plain), inspect.signature(co))
+
+
+    async def test_coroutine_fn_names_kept_clear(self):
+        """
+        A function or parameter named as the wrapper names its own
+        bindings is still the one called and the one passed
+        """
+
+        src = """
+        (begin
+          (decorate [coroutine-fn]
+            (def fn [args kwargs (more 1)] #[args kwargs more]))
+          fn)
+        """
+        expr, _mod = self.compile_expr(src)
+        fn = await expr()
+
+        self.assertEqual("fn", fn.__name__)
+        self.assertEqual([1, 2, 1], await fn(1, 2))
+        self.assertEqual([1, 2, 3], await fn(1, kwargs=2, more=3))
+
+
+    async def test_coroutine_fn_refuses_reserved_names(self):
+        """
+        A function Python could not define, one named __debug__ or
+        requiring a parameter of that name, is refused when coroutine-fn
+        is applied, and is an ordinary function without it
+        """
+
+        src = """
+        (begin
+          (def plain [__debug__] __debug__)
+          plain)
+        """
+        expr, _mod = self.compile_expr(src)
+        plain = await expr()
+        self.assertEqual(4, await plain(4))
+
+        for src in (
+                "(decorate [coroutine-fn] (def co [__debug__] __debug__))",
+                "(decorate [coroutine-fn] (def __debug__ [n] n))"):
+            with self.subTest(src=src):
+                expr, _mod = self.compile_expr(src)
+                with self.assertRaises((ValueError, SyntaxError)):
+                    await expr()
+
+
+    async def test_coroutine_fn_over_callable_with_no_signature(self):
+        """
+        A callable that reports no signature gets variadic parameters
+        alone: any call returns a coroutine, and the arguments reach
+        the callable when it is awaited
+        """
+
+        co = coroutine_fn(Unsigned())
+
+        self.assertTrue(inspect.iscoroutinefunction(co))
+        self.assertEqual(
+            "(*args, **kwargs)",
+            str(inspect.signature(co, follow_wrapped=False)))
+        self.assertEqual(((), {}), await co())
+        self.assertEqual(((1, 2), {"k": 3}), await co(1, 2, k=3))
+
+
+    async def test_coroutine_fn_over_call_with_checks_on_await(self):
+        """
+        A call-with wrapper takes any arguments, so coroutine-fn over
+        one requires none: a call the wrapped function does not admit
+        returns a coroutine, and raises TypeError when that is awaited
+        """
+
+        log = []
+        made = []
+        src = """
+        (begin
+          (decorate [coroutine-fn (call-with [(cm)])]
+            (def co [n (scale 2)] (* n scale)))
+          co)
+        """
+        expr, _mod = self.compile_expr(
+            src, cm=ContextRecorder(log, made), log=log)
+        co = await expr()
+
+        coro = co()
+        self.assertEqual([], log)
+        with self.assertRaises(TypeError):
+            await coro
+        self.assertEqual(["enter", "exit"], log)
+
+        self.assertEqual(8, await co(4))
+        self.assertEqual(12, await co(4, scale=3))
 
 
     async def test_call_with_wrapper_answers_for_original(self):
