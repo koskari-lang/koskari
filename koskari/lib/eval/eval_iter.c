@@ -292,9 +292,9 @@ int KosEval_ResultIsValue(PyObject *result) {
    StopIteration there is exhaustion. A provider steps through its
    suite, a python async iterator through the eager __anext__ step,
    and a class whose method is a Koskari callable through a call in
-   the running evaluator. The fetch records nothing: a step that defers leaves the caller's
-   own record holding the iterator, and the resume that takes the
-   delivery finishes it. */
+   the running evaluator. The fetch records nothing: a step that
+   defers leaves the caller's own record holding the iterator, and
+   the resume that takes the delivery finishes it. */
 
 
 /* The cold end of kos_iter_next_sync (evaluated.h): a sync step
@@ -1951,7 +1951,7 @@ const KosResumeKind kos_aclose_resume_kind = {
    A native method's install (callable.c) puts a native frame on the
    calling chain with one of the entry kinds as its resume, the
    receiver as the resume's owned state, and what the call carries
-   staged as its delivery. The entry makes a next or throw request on
+   delivered to it at once. The entry makes a next or throw request on
    the receiver, any provider, from that frame, with one of the two
    finishing kinds as the request's resume. The element or the end
    reaches that resume on the frame and it completes the frame in the
