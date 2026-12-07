@@ -500,6 +500,20 @@ class TestKosPartialSignature(unittest.TestCase):
     still supply, as it does for a functools.partial
     """
 
+    def assert_signature_of_callable_without_one(self, obj):
+        """
+        inspect.signature answers for obj as it does for a callable
+        object that has no __signature__ and whose __call__ is native:
+        variadic parameters from Python 3.11, ValueError before
+        """
+
+        if sys.version_info >= (3, 11):
+            self.assertEqual("(*args, **kwargs)", str(inspect.signature(obj)))
+        else:
+            with self.assertRaises(ValueError):
+                inspect.signature(obj)
+
+
     def test_positional_bound_is_dropped(self):
         sig = inspect.signature(KosPartial(_pyadd, 1))
         self.assertEqual("(b)", str(sig))
@@ -532,8 +546,8 @@ class TestKosPartialSignature(unittest.TestCase):
 
 
     def test_bound_arguments_that_do_not_fit(self):
-        sig = inspect.signature(KosPartial(_pyadd, 1, 2, 3))
-        self.assertEqual("(*args, **kwargs)", str(sig))
+        kp = KosPartial(_pyadd, 1, 2, 3)
+        self.assert_signature_of_callable_without_one(kp)
 
 
     def test_no_signature_attribute_when_arguments_do_not_fit(self):
@@ -551,7 +565,7 @@ class TestKosPartialSignature(unittest.TestCase):
         def wrapper(*args, **kwargs):
             return kp(*args, **kwargs)
 
-        self.assertEqual("(*args, **kwargs)", str(inspect.signature(wrapper)))
+        self.assert_signature_of_callable_without_one(wrapper)
 
 
     def test_assigned_signature_is_reported(self):
@@ -623,7 +637,7 @@ class TestKosPartialSignature(unittest.TestCase):
     def test_over_callable_with_no_signature(self):
         kp = KosPartial(Unsigned(), 1)
         self.assertFalse(hasattr(kp, "__signature__"))
-        self.assertEqual("(*args, **kwargs)", str(inspect.signature(kp)))
+        self.assert_signature_of_callable_without_one(kp)
 
 
 class TestKosPartialSubclassDispatch(unittest.TestCase):
