@@ -497,21 +497,79 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
 }
 
 
+/* defined in eval/eval_cache.c, included after this file */
+static int method_guard_ok(PyTypeObject *tp, KosCacheSlot *slot);
+static void method_slot_clear(KosCacheSlot *slot);
+static void method_slot_populate(
+    KosCacheSlot *slot,
+    PyTypeObject *tp,
+    uint64_t ver,
+    KosMethodMode mode,
+    PyObject *descr,
+    uint8_t misses);
+
+
+/**
+   Does a site's method slot hold what it remembered for iter's type
+   at the type's current version? The guard of every iteration site
+   that remembers how its receiver is stepped.
+*/
+KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
+
+  return slot->kind == KOS_CACHE_METHOD
+      && slot->u.method.mode != KOS_METHOD_MEGAMORPHIC
+      && method_guard_ok(Py_TYPE(iter), slot);
+}
+
+
+/**
+   Have a site's method slot remember meth, or nothing when meth is
+   NULL, for iter's type at its current version. meth is borrowed.
+*/
+static void kos_iter_site_remember(
+    KosCacheSlot *slot,
+    PyObject *iter,
+    PyObject *meth) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+
+  if (slot->kind == KOS_CACHE_METHOD)
+    method_slot_clear(slot);
+  method_slot_populate(slot, tp, kos_type_version_assign(tp),
+                       KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
+}
+
+
 /* The instance kinds: the Koskari __next__ or __anext__ called in the
-   running evaluator. A type that lost the method since it was
-   classified is stepped through its slot. */
+   running evaluator. A site with a method slot remembers the method
+   for the iterator's type and skips the lookup while the type is
+   unchanged. A type that lost the method since it was classified is
+   stepped through its slot. */
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     KosContext *ctx,
     PyObject *iter,
     int is_async,
+    KosCacheSlot *slot,
     PyObject **out) {
 
   int binds;
-  PyObject *meth = kos_instance_iter_target(
+  PyObject *meth;
+
+  if (slot && kos_iter_site_guard_ok(slot, iter)
+      && slot->u.method.resolved) {
+    meth = slot->u.method.resolved;
+    binds = Py_TYPE(meth)->tp_descr_get != NULL;
+    return iter_method_call(ctx, meth, binds, iter, NULL, out);
+  }
+
+  meth = kos_instance_iter_target(
       iter, is_async ? KOS_INSTANCE_ANEXT : KOS_INSTANCE_NEXT, &binds);
 
-  if (meth)
+  if (meth) {
+    if (slot)
+      kos_iter_site_remember(slot, iter, meth);
     return iter_method_call(ctx, meth, binds, iter, NULL, out);
+  }
   if (is_async)
     return iter_fetch_async(ctx, iter, out);
   return kos_iter_next_sync(iter, out);
@@ -524,6 +582,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_other(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
     PyObject **out) {
 
   switch (req->kind) {
@@ -535,10 +594,10 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_other(
     case KOS_IREQ_KIND_INSTANCE_ASYNC:
       if (unlikely(iter_request_steps_sync(ctx, req)))
         return iter_fetch_sync_preferred(ctx, req->iter, out);
-      return iter_fetch_instance(ctx, req->iter, 1, out);
+      return iter_fetch_instance(ctx, req->iter, 1, slot, out);
 
     case KOS_IREQ_KIND_INSTANCE_SYNC:
-      return iter_fetch_instance(ctx, req->iter, 0, out);
+      return iter_fetch_instance(ctx, req->iter, 0, slot, out);
 
     default:
       PyErr_SetString(PyExc_TypeError, "not an iterator");
@@ -548,12 +607,18 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_other(
 
 
 /**
-   The next element of the iterator req holds, by its kind.
+   The next element of the iterator req holds, by its kind, for a
+   site that remembers a class's Koskari method between steps in a
+   method slot: slot when the caller has it in hand, else the first
+   slot of the instruction site, read only on the arm that uses it;
+   both NULL for a caller with no site.
    *out is NULL on entry's behalf and set as KosIterRequestStatus says.
 */
-KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
+KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
     KosContext *ctx,
     const KosIterRequest *req,
+    KosCacheSlot *slot,
+    const KosOp *site,
     PyObject **out) {
 
   *out = NULL;
@@ -594,8 +659,19 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
       }
 
     default:
-      return iter_fetch_other(ctx, req, out);
+      return iter_fetch_other(
+          ctx, req, (slot || ! site) ? slot : KosOp_SLOT(site), out);
   }
+}
+
+
+/** kos_iter_fetch_at for a caller with no site of its own. */
+KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    PyObject **out) {
+
+  return kos_iter_fetch_at(ctx, req, NULL, NULL, out);
 }
 
 
@@ -1083,7 +1159,9 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
    the raise walks as any instruction's does. The region is at
    dyn_top when a step runs: the step sits at the loop's continue
    target and every node the body pushes is gone before CONTINUE,
-   whose poll is the loop's cooperation point. The calling handler
+   whose poll is the loop's cooperation point. A step instruction has
+   one cache slot, where the fetch remembers the method of an
+   iterator written as a class (kos_iter_fetch_at). The calling handler
    must have the KosThreadFn prototype.
 */
 #define KOS_ITER_STEP(ctx, insn, deliver, resume, else_target)          \
@@ -1098,7 +1176,9 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
       RESULT_RAISE();                                                   \
     }                                                                   \
     kos_is_req_ = KosDynForeach_REQ(kos_is_region_);                    \
-    switch (kos_iter_fetch((ctx), kos_is_req_, &kos_is_out_)) {         \
+    switch (kos_iter_fetch_at((ctx), kos_is_req_,                       \
+                              NULL, (const KosOp *) (insn),             \
+                              &kos_is_out_)) {                          \
       case KOS_IREQ_DELIVERED:                                          \
         if (kos_is_req_->islots)                                        \
           kos_iter_finish(kos_is_req_->iter, kos_is_req_->islots, 0);   \
@@ -1123,11 +1203,11 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
   } while (0)
 
 
-/* === The next request: KosContext_NextResume, the arity as kind ===
+/* === The next request: the arity as kind ===
 
    OBJECT_NEXT and its fused twins VAR_NEXT and FAST_NEXT make their
-   request through KosContext_NextResume with one of two kinds, the
-   instruction's arity picking it: kos_next_resume_kind for the
+   request (the next family, eval/eval_electors.c) with one of two
+   kinds, the instruction's arity picking it: kos_next_resume_kind for the
    one-argument form, kos_next_default_resume_kind for the
    two-argument form. The iterator is the resume's owned state. The
    element reaches that resume and nothing else: in hand the handler
@@ -1137,24 +1217,6 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
    the operand stack under the halt and is the result at the end. A
    resume cleared without a delivery, as a transfer arriving at the
    frame clears it, finishes the step. */
-
-
-/**
-   KosContext_NextResume for the three next instructions, inlined
-   into each handler: the iterator classified into a record on the
-   handler's stack and the request made from there.
-*/
-KOS_OP_INLINE KosOpResult kos_next_resume(
-    KosContext *ctx,
-    PyObject *iter,
-    const KosResumeKind *resume,
-    void *state) {
-
-  KosIterRequest req;
-
-  kos_iter_request_set_next(&req, iter);
-  return KosContext_NextResumeRequest(ctx, &req, resume, state);
-}
 
 
 /**

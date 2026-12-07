@@ -1,0 +1,148 @@
+;; Reproducer: the iteration instructions remember, per site, how
+;; their receiver is stepped. Each function here is one site, run
+;; enough times to settle on a way, and then shown receivers that
+;; agree with it and receivers that do not.
+
+
+(import-from asyncio sleep)
+
+;; the iterator take-var reads by name; a test sets it on the module
+(var held None)
+
+
+def nap []:
+    (sleep 0)
+    None
+
+
+def count-to [n]:
+    var i 0
+    while (< i n):
+        set! i (+ i 1)
+        yield i
+
+
+class Sync []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        set! self.n (+ self.n 1)
+        (* 10 self.n)
+
+    def send [self value]:
+        #["sent" value]
+
+
+class Async []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (nap)
+        set! self.n (+ self.n 1)
+        (* 100 self.n)
+
+
+class Both [Sync]:
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (nap)
+        set! self.n (+ self.n 1)
+        #["async" self.n]
+
+
+def late-next [self]:
+    set! self.n (+ self.n 1)
+    (* 1000 self.n)
+
+
+def take-fast [it n]:
+    ;; the iterator is a local of this frame
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (next it)
+    out
+
+
+def take-or-stop [it]:
+    ;; one step, with the end caught where it is raised
+    try:
+        return #["value" (next it)]
+    except [e StopIteration]:
+        return #["stop" e.value]
+
+
+def take-fast-default [it n]:
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (next it "end")
+    out
+
+
+def take-var [n]:
+    ;; the iterator is read by name from the module
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (next held)
+    out
+
+
+def take-object [box n]:
+    ;; the iterator is the value of an expression
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (next (box.get "it"))
+    out
+
+
+def take-value [it n]:
+    ;; the verb as a value: no site of its own
+    var f iter-next
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (f it)
+    out
+
+
+def send-all [it values]:
+    var out #[]
+    for-each [v values]:
+        out.append (iter-send it v)
+    out
+
+
+def send-value [it values]:
+    var f iter-send
+    var out #[]
+    for-each [v values]:
+        out.append (f it v)
+    out
+
+
+def collect [it]:
+    var out #[]
+    for-each [x it]:
+        out.append x
+    out
+
+
+def collect-some [it n]:
+    ;; a for-each left early, so the same iterator can be stepped again
+    var out #[]
+    for-each [x it]:
+        out.append x
+        when (>= (len out) n):
+            break
+    out
+
+
+;; The end.

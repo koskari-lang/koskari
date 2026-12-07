@@ -80,7 +80,7 @@ OP(YIELD_FROM, 1, NOARG)       // iterable: delegate to it; cache: elector
 
 // iteration (the FOREACH region step; the stack-based step is
 // OBJECT_NEXT in the object interface section)
-OP(ITER_NEXT, 0, LABEL)
+OP(ITER_NEXT, 1, LABEL)  // cache: method
 
 // unconditional and conditional jumps
 OP(JUMP, 0, LABEL)
@@ -190,7 +190,7 @@ OP(VAR_ITEM_VAR_STORE_VAR, 0, EXTRA, VAR, VAR, VAR, NOARG)
 OP(VAR_ITEM_VAR_INPLACE, 0, EXTRA, OPCOUNT, VAR, VAR, NOARG)
 OP(VAR_ITEM_VAR_INPLACE_CONST, 0, EXTRA, OPERAND, VAR, VAR, CONST)
 OP(VAR_ITER, 0, VAR)
-OP(VAR_NEXT, 0, EXTRA, VAR, COUNT, NOARG, NOARG)
+OP(VAR_NEXT, 2, EXTRA, VAR, COUNT, NOARG, NOARG)  // cache: method, elector
 OP(VAR_FORMAT, 0, VAR)
 OP(VAR_FORMAT_CONST, 0, EXTRA, VAR, CONST, NOARG, NOARG)
 OP(RETURN_VAR, 0, VAR)
@@ -257,7 +257,7 @@ OP(FAST_ITEM_FAST_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, FASTVAR, NOARG)  // ca
 OP(FAST_ITEM_FAST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, FASTVAR, NOARG)  // cache: elector
 OP(FAST_ITEM_FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, CONST)  // cache: elector
 OP(FAST_ITER, 0, FASTVAR)
-OP(FAST_NEXT, 0, EXTRA, FASTVAR, COUNT, NOARG, NOARG)
+OP(FAST_NEXT, 2, EXTRA, FASTVAR, COUNT, NOARG, NOARG)  // cache: method, elector
 OP(FAST_FORMAT, 0, FASTVAR)
 OP(FAST_FORMAT_CONST, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
 OP(RETURN_FAST, 0, FASTVAR)
@@ -411,7 +411,7 @@ OP(OBJECT_DIR, 0, NOARG)
 OP(OBJECT_DIVMOD, 0, COUNT)
 OP(OBJECT_ITER, 0, NOARG)
 OP(OBJECT_LEN, 0, NOARG)
-OP(OBJECT_NEXT, 0, COUNT)
+OP(OBJECT_NEXT, 2, COUNT)       // iter: -> the next element; cache: method, elector
 OP(OBJECT_NOT, 0, NOARG)
 OP(OBJECT_REPR, 0, NOARG)
 OP(OBJECT_SEND, 2, NOARG)      // iter value: -> the next element, value sent in; cache: method, elector
@@ -510,8 +510,8 @@ OP(FAST_OPERAND_FAST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, NOARG)  // fast OP fa
 // the for-each step with its element store: the region's next element
 // stored under the row's name or into its fast slot, else jump; the
 // ITER_NEXT + VAR_STORE fusion, lowered to the FAST twin
-OP(ITER_NEXT_STORE_VAR, 0, EXTRA, VAR, LABEL, NOARG, NOARG)
-OP(ITER_NEXT_STORE_FAST, 0, EXTRA, FASTVAR, LABEL, NOARG, NOARG)
+OP(ITER_NEXT_STORE_VAR, 1, EXTRA, VAR, LABEL, NOARG, NOARG)  // cache: method
+OP(ITER_NEXT_STORE_FAST, 1, EXTRA, FASTVAR, LABEL, NOARG, NOARG)  // cache: method
 
 // the truth-test branches with their feeder: the tested value read
 // from the row's name or fast slot instead of popped; the VAR +

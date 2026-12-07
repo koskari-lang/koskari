@@ -1,0 +1,29 @@
+;; churn_iter_next_py -- next over a Python range iterator and over an
+;; iterator written as a class, one element of each per step, so the
+;; choice of how to step each receiver dominates.
+
+(var MASK32 0xffffffff)
+
+
+class Count []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        set! self.n (+ self.n 1)
+        self.n
+
+
+def churn_iter_next_py [n]:
+    var it (iter (range n))
+    var c (Count)
+    var acc 0
+    for-each [_ (range n)]:
+        set! acc (& (+ (* acc 31) (next it) (next c)) MASK32)
+    acc
+
+
+;; The end.

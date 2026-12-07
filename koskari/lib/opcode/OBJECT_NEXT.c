@@ -15,7 +15,7 @@
 
 /**
    OBJECT_NEXT: arg = 1 or 2. Stack: [iter] or [iter, default]. One
-   request for the next element of iter (KosContext_NextResume, the
+   request for the next element of iter (the
    arity picking the resume's kind), the element pushed by the
    request's resume, which runs at once when the element is in hand
    and when it arrives otherwise. The iterator comes off the stack and
@@ -23,46 +23,18 @@
    the halted instruction and is the result at the end, and the
    one-argument form raises StopIteration there. A request that fails
    before it defers sets no resume, so the iterator is released here.
-   Auto-await.
+   Prologue only: tail-call the body the site's elector slot elected
+   (the next family, eval/eval_electors.c), which makes the request;
+   an empty slot takes the generic body, which elects. Two cache
+   slots: what the site remembers of the iterator's type, then
+   KOS_CACHE_ELECTOR. Auto-await.
 */
 KOS_OP_HANDLER(OBJECT_NEXT) {
-  KOS_SYNC_PC(ctx, insn);
-  uint16_t n = KosOp_ARG(insn);
-  const KosResumeKind *kind;
-  PyObject *iter;
-  KosOpResult r;
+  KosCacheSlot *slot = KosOp_SLOT(insn);
 
-  if (unlikely(n != 1 && n != 2)) {
-    PyErr_Format(PyExc_ValueError, "OBJECT_NEXT arg must be 1 or 2, got %u", n);
-    RESULT_RAISE();
-  }
-
-  if (n == 2) {
-    /* [iter, default] -> [default]: the iterator comes out from under
-       the default */
-    PyObject *dflt = KosContext_StackPopRef(ctx);
-    if (unlikely(! dflt))
-      RESULT_RAISE();
-    iter = KosContext_StackPopRef(ctx);
-    if (unlikely(! iter)) {
-      Py_DECREF(dflt);
-      RESULT_RAISE();
-    }
-    if (unlikely(KosContext_StackPUSH(ctx, dflt) < 0)) {
-      Py_DECREF(iter);
-      RESULT_RAISE();
-    }
-  } else {
-    iter = KosContext_StackPopRef(ctx);
-    if (unlikely(! iter))
-      RESULT_RAISE();
-  }
-
-  kind = (n == 2) ? &kos_next_default_resume_kind : &kos_next_resume_kind;
-  r = kos_next_resume(ctx, iter, kind, iter);
-  if (unlikely(r.kind == KOS_RES_RAISE))
-    Py_DECREF(iter);
-  RESULT_ENTRY(ctx, r, kind, iter);
+  if (likely(slot && slot[1].kind == KOS_CACHE_ELECTOR))
+    TAILCALL(slot[1].u.elector.fn, ctx, insn, NULL);
+  TAILCALL(el_object_next_generic, ctx, insn, NULL);
 }
 
 

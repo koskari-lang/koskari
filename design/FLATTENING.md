@@ -95,7 +95,9 @@ Current corrective work:
   The method is looked up on the receiver's type where it is used
   (`kos_instance_iter_target`, `object.c`), so one set on the class
   later, or held by a class declared in Python, is found the same
-  way; a static type answers on its flags with no lookup. Nothing is
+  way; a static type answers on its flags with no lookup. A next,
+  send or for-each step instruction remembers the answer for the
+  receiver's type in its cache slots. Nothing is
   written onto the class.
   The class builder wraps the sync methods in Demand, so they refuse a
   suspension for a Koskari caller as for a Python one. A

@@ -19,7 +19,8 @@
    body the site's elector slot elected (eval/eval_electors.c); an
    empty slot or an ungated site takes the electing function. A python
    generator, or a type with an am_send slot, is answered in hand by
-   its body; every other iterator takes the request
+   its body; one stepped through its methods takes a body that keeps
+   its kind at the site; every other iterator takes the request
    (KosContext_SendResumeRequest), a provider through its suite and a
    python iterator through send or asend, with the element pushed by
    the next kind's resume. The end raises StopIteration as it arrived,

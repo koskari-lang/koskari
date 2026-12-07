@@ -2303,7 +2303,10 @@ KosOpResult KosContext_NextResume(
     const KosResumeKind *resume,
     void *state) {
 
-  return kos_next_resume(ctx, iter, resume, state);
+  KosIterRequest req;
+
+  kos_iter_request_set_next(&req, iter);
+  return KosContext_NextResumeRequest(ctx, &req, resume, state);
 }
 
 
@@ -2375,6 +2378,90 @@ KosOpResult KosContext_NextResumeRequest(
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
   KosIterRequestStatus status = kos_iter_fetch(ctx, req, &out);
+
+  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+}
+
+
+int KosContext_NextSiteElect(
+    KosCacheSlot *slot,
+    PyObject *iter,
+    unsigned kind) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+  int heap = (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0;
+  PyObject *meth = NULL;
+  int binds;
+
+  switch (kind) {
+    case KOS_IREQ_KIND_PROVIDER:
+      /* the suite is read off the type itself, so the type is ours */
+      if (heap)
+        return 0;
+      break;
+
+    case KOS_IREQ_KIND_PY_SYNC:
+      /* a python function is called as it is, past the slot function
+         that would look it up again */
+      if (heap) {
+        meth = kos_instance_iter_lookup(tp, KOS_INSTANCE_NEXT);
+        if (meth && ! PyFunction_Check(meth))
+          meth = NULL;
+      }
+      break;
+
+    case KOS_IREQ_KIND_PY_ASYNC:
+      break;
+
+    case KOS_IREQ_KIND_INSTANCE_SYNC:
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
+      if (! meth)
+        return 0;
+      break;
+
+    case KOS_IREQ_KIND_INSTANCE_ASYNC:
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_ANEXT, &binds);
+      if (! meth)
+        return 0;
+      break;
+
+    default:
+      return 0;
+  }
+
+  kos_iter_site_remember(slot, iter, meth);
+  slot[1].u.elector.index = (long long) kind;
+  return 1;
+}
+
+
+KosOpResult KosContext_NextResumeSite(
+    KosContext *ctx,
+    PyObject *iter,
+    KosCacheSlot *slot,
+    const KosResumeKind *resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *meth = slot->u.method.resolved;
+  KosIterRequest req;
+  KosIterRequestStatus status;
+  PyObject *out = NULL;
+
+  req.iter = iter;
+  req.send = NULL;
+  req.islots = NULL;
+  req.kind = (uint8_t) slot[1].u.elector.index;
+
+  if (req.kind == KOS_IREQ_KIND_PROVIDER) {
+    req.islots = &((KosEvaluatedTypeObject *) Py_TYPE(iter))->kos_iter;
+    status = kos_iter_fetch(ctx, &req, &out);
+  } else if (req.kind == KOS_IREQ_KIND_PY_SYNC && meth) {
+    out = PyObject_CallOneArg(meth, iter);
+    status = out ? KOS_IREQ_DELIVERED : kos_iter_next_sync_ended(1);
+  } else {
+    status = kos_iter_fetch_at(ctx, &req, slot, NULL, &out);
+  }
 
   return kos_iter_route_status(ctx, frame, status, out, resume, state);
 }
