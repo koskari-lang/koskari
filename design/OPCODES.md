@@ -1276,6 +1276,7 @@ bottom to top matches push order).
 - **Style**: LABEL. Arg = else branch pc (post-compile).
 - **Stack**: Uses region iterator (PUSH_FOREACH). If next available: push value; else jump to `arg`. Auto-await if iterator is async.
 - **Invariants**: Must be inside a PUSH_FOREACH extent. Jump target `arg` must be local.
+- **Cache**: one method slot. The loop's request keeps the iterator's kind for the whole loop; the slot is read only when that kind is a class whose `__next__` or `__anext__` is a Koskari callable, where the fetch (`kos_iter_fetch_at`) remembers the method for the iterator's type and version and calls it with no lookup while the guard holds. `ITER_NEXT_STORE_FAST` and `ITER_NEXT_STORE_VAR` have the same slot.
 - **Compiler form:** Pre-compile arg = string label (else / exhausted target); post-compile arg = pc.
 
 **Example:** For-each body: get next from region iterator; if exhausted jump to 6.
@@ -1335,6 +1336,7 @@ bottom to top matches push order).
 - **Style**: COUNT. Arg = 1 or 2: 1 = TOS is iterator or async iterator (StopIteration raises on exhaustion); 2 = TOS = default, below = iterator or async iterator (StopIteration pushes default).
 - **Stack**: Stack-based next from iterator or async iterator. May suspend on async iterator.
 - **Invariants**: TOS (or below-TOS for arg=2) must be a sync iterator or an async iterator. A bare iterable (e.g. list, tuple) is not acceptable; use OBJECT_ITER or equivalent to obtain an iterator first. A coroutine or a defer is an awaitable and no iterator: it has no next slot and is refused with TypeError, unstarted. Stack layout per arg (1 or 2 elements as described).
+- **Cache**: two slots, a method slot then an elector. The handler is a prologue that tail-calls the elected body (the next family, `eval/eval_electors.c`); an empty slot takes the generic body. The generic body classifies the iterator, makes the request (**`KosContext_NextResumeRequest`**), and has the site remember what it found (`KosContext_NextSiteElect`): the iterator's type and version in the method slot, with the method to call when the step is a call of one (a class's Koskari `__next__` or `__anext__`, or a python function `__next__`), and the request kind in the elector slot. A static provider type elects the provider body, guarded on the type alone, whose request reads the suite off the type with no classification. Any other kept type elects the site body, guarded on type and version (`kos_iter_site_guard_ok`), which makes the request from what the site kept (**`KosContext_NextResumeSite`**): no classification, a remembered Koskari method called with no lookup, a remembered python function called directly past the slot function. A heap subclass of a provider, and an object that is no iterator, elect the generic body. A guard miss has the site remember the new type in place of the old; a site that keeps missing is demoted to the generic body until its run count empties the slot for a new election. VAR_NEXT and FAST_NEXT have the same slots and bodies, each over its own load of the iterator.
 
 **Example (arg=1):** TOS = iterator or async iterator; push next or raise StopIteration.
 
@@ -1358,7 +1360,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator, value] -> [..., element]`. One step of the iterator with the value sent in. May suspend.
 - **Semantics**: Both operands come off the stack; the iterator is set into a request carrying the value and **`KosContext_SendResumeRequest`** makes it with the next kind (`kos_next_resume_kind`), the iterator being the resume's owned state. A provider takes the value through `ki_step`; a python sync iterator through `send`, an async one through `asend`, stepped eagerly; a value of None is a fetch for every kind. The element is pushed by the resume, at once when it is in hand and on delivery otherwise. The end raises StopIteration as it arrived, carrying a generator's return value. A python iterator with no method for a value that is not None raises TypeError. A request that fails before it defers sets no resume and the handler releases the iterator.
 - **Compiler form:** `(iter-send IT VALUE)`.
-- **Cache**: two slots, a method slot then an elector. The handler is a prologue that tail-calls the elected body (`eval/eval_electors.c`). A python generator (`el_send_gen`, guarded on the exact type) and a sync iterator whose type has an `am_send` slot (`el_send_slot`) are answered in hand through `kos_iter_send`: the operand pair is read in place and replaced by the element, a return raises StopIteration carrying it, and no request, resume or classification is made. An async generator's type has the slot too and is not elected. Every other iterator takes `el_send_generic`, the request above, which resolves a python iterator's `send` or `asend` through the method slot once per type and calls it unbound.
+- **Cache**: two slots, a method slot then an elector. The handler is a prologue that tail-calls the elected body (`eval/eval_electors.c`). A python generator (`el_send_gen`, guarded on the exact type) and a sync iterator whose type has an `am_send` slot (`el_send_slot`) are answered in hand through `kos_iter_send`: the operand pair is read in place and replaced by the element, a return raises StopIteration carrying it, and no request, resume or classification is made. An async generator's type has the slot too and is not elected. An iterator stepped through its methods (a class, a python iterator with a `send` method and no slot, an async iterator) takes `el_send_methods`: the same request, with the kind its classification gave kept in the elector slot once the method slot holds its type, so later sends into that type skip the classification while the method slot's guard holds. Every other iterator takes `el_send_generic`, the request above, which resolves a python iterator's `send` or `asend` through the method slot once per type and calls it unbound.
 - **Implementation**: `koskari/lib/opcode/OBJECT_SEND.c`
 
 ### KOS_OP_OBJECT_THROW {#kos_op_object_throw}
@@ -1383,7 +1385,8 @@ bottom to top matches push order).
 ### KOS_OP_VAR_NEXT {#kos_op_var_next}
 
 - **Style**: EXTRA (VAR, COUNT). Row = iterator name (pool), n (1 or 2).
-- **Stack**: n=1: `[...] -> [..., value]`; n=2: `[..., default] -> [..., value-or-default]`. Fused VAR + OBJECT_NEXT: resolve the iterator name and make the next request (`kos_next_resume`, the inlined form of **`KosContext_NextResume`**, the arity picking the resume's kind; the iterator is the resume's owned state, the default stays on the stack under the halted instruction). A Koskari async generator runs flattened; an awaited step suspends the frame and completes the instruction when it resumes. 1-arg raises StopIteration on exhaustion; 2-arg delivers the default.
+- **Stack**: n=1: `[...] -> [..., value]`; n=2: `[..., default] -> [..., value-or-default]`. Fused VAR + OBJECT_NEXT: resolve the iterator name and make the next request (the arity picking the resume's kind; the iterator is the resume's owned state, the default stays on the stack under the halted instruction). A Koskari async generator runs flattened; an awaited step suspends the frame and completes the instruction when it resumes. 1-arg raises StopIteration on exhaustion; 2-arg delivers the default.
+- **Cache**: as [`OBJECT_NEXT`](#kos_op_object_next).
 - **Invariants**: The fused name resolution runs after the default row (the fusion requires a bare default feeder, so the reorder is unobservable beyond NameError timing).
 - **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` when OBJECT_NEXT's iterator feeder is a bare VAR load (the 2-arg form also requires a bare VAR/CONST default). Lowers to FAST_NEXT through the generic schema-driven `convert_fast` path.
 - **Implementation**: `koskari/lib/opcode/VAR_NEXT.c`
@@ -1394,6 +1397,7 @@ bottom to top matches push order).
 
 - **Style**: EXTRA (FASTVAR, COUNT). Row = iterator slot, n (1 or 2).
 - **Stack**: As VAR_NEXT, with the iterator loaded from its fast slot.
+- **Cache**: as [`OBJECT_NEXT`](#kos_op_object_next).
 - **Compiler form:** Post-compile only: the generic `convert_fast` lowering of VAR_NEXT when the iterator name has a fast slot.
 - **Implementation**: `koskari/lib/opcode/FAST_NEXT.c`
 - **Covered by**: `tests/compile/test_fuse_feeders.py`,

@@ -694,6 +694,39 @@ KosOpResult KosContext_NextResumeRequest(
 
 
 /**
+   Have a next site remember how iter is stepped, kind being what the
+   classifier made of it (kos_iter_request_set_next). slot is the
+   site's pair of cache slots: the first takes iter's type, its
+   version, and the method to call when there is one, a class's
+   Koskari __next__ or __anext__ or a python function __next__; the
+   second, the site's elector slot, takes the kind. Returns 1 when
+   the site remembers, 0 when iter is stepped by nothing a site can
+   keep: no iterator, a heap subclass of a provider, a class that lost
+   its method. iter is borrowed.
+*/
+int KosContext_NextSiteElect(
+    KosCacheSlot *slot,
+    PyObject *iter,
+    unsigned kind);
+
+
+/**
+   KosContext_NextResumeRequest for a next site that remembered how
+   iter is stepped (KosContext_NextSiteElect) and whose guard on
+   iter's type holds (kos_iter_site_guard_ok): the request is made
+   with the kind the site kept and no classification, a provider's
+   suite read off its type, a remembered method called with no lookup.
+   The outcomes are KosContext_NextResumeRequest's. iter is borrowed.
+*/
+KosOpResult KosContext_NextResumeSite(
+    KosContext *ctx,
+    PyObject *iter,
+    KosCacheSlot *slot,
+    const KosResumeKind *resume,
+    void *state);
+
+
+/**
    KosContext_NextResumeRequest for an iterator with no record: iter is
    set into one on the way in (kos_iter_request_set_next).
 */

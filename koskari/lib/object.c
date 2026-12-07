@@ -910,6 +910,14 @@ PyObject *kos_instance_iter_target(
 }
 
 
+PyObject *kos_instance_iter_lookup(
+    PyTypeObject *tp,
+    KosInstanceIterMethod which) {
+
+  return PyType_Lookup(tp, iter_method_names[which]);
+}
+
+
 int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which) {
 
   int binds;

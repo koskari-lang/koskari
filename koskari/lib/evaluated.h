@@ -554,6 +554,15 @@ PyObject *kos_instance_iter_target(
 
 
 /**
+   What tp holds under the name of which, whatever it is: the type's
+   own lookup, a borrowed reference or NULL.
+*/
+PyObject *kos_instance_iter_lookup(
+    PyTypeObject *tp,
+    KosInstanceIterMethod which);
+
+
+/**
    Does self's type hold the method which names as a Koskari callable
    the evaluator calls: kos_instance_iter_target as a yes or no.
 */

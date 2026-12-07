@@ -384,14 +384,24 @@ The sites that step:
   hand finished and delivered by the handler itself, the end in hand
   finishing the request and threading to the else target, a deferred
   element reaching the step resume set on the loop's frame.
-- The next instructions (`OBJECT_NEXT`, `VAR_NEXT`, `FAST_NEXT`) call
-  `kos_next_resume`, the entry inlined into each handler, which is
-  **`KosContext_NextResume(ctx, iter, kind, iter)`**: the resume set
-  on the frame owns the iterator as its state, the arity picks the
-  kind, and a default stays on the operand stack under the halt. The
-  entry classifies the iterator into a stack record and continues as
+- The next instructions (`OBJECT_NEXT`, `VAR_NEXT`, `FAST_NEXT`) make
+  a next request with the resume set on the frame owning the iterator
+  as its state; the arity picks the kind, and a default stays on the
+  operand stack under the halt. Each is a prologue over two cache
+  slots (the next family, `eval/eval_electors.c`). The generic body
+  classifies the iterator into a stack record and continues as
   **`KosContext_NextResumeRequest(ctx, req, kind, state)`**, the form a
-  site with a bound kind calls directly.
+  site with a kind in hand calls directly, and has the site remember
+  the iterator's type with what was decided for it. An elected body
+  skips the classification while the type is the one remembered: the
+  provider body reads the suite off a type of ours, and the site body
+  (**`KosContext_NextResumeSite`**) takes the kind, and a class's
+  method when there is one, from the slots. A native with no site
+  uses **`KosContext_NextResume(ctx, iter, kind, state)`**, which
+  classifies every time.
+- The for-each step instructions carry one method slot. The loop's
+  kind lives on its FOREACH node; the slot is where the fetch
+  remembers a class iterator's Koskari method between steps.
 - The send, throw and close instructions (`OBJECT_SEND`,
   `OBJECT_THROW`, `OBJECT_CLOSE`) make their requests the same way,
   from the instruction's own frame with the iterator as the resume's
