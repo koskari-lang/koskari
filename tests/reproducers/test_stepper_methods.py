@@ -14,7 +14,7 @@
 """
 A step awaitable's methods called from Koskari
 
-send, throw, close and __next__ on the awaitable a generator's
+send, throw and close on the awaitable a generator's
 __anext__, asend, athrow or aclose returns take the step on the
 calling evaluator: an await in the generator suspends the caller, the
 demand path refuses it, and the call answers in the coroutine protocol
@@ -60,11 +60,11 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
             await ns['send-it'](agen.__anext__(), None), ["end"])
 
 
-    async def test_next_raises_the_element(self):
+    async def test_a_step_has_no_next_method(self):
         ns = await self.load()
-        agen = ns['plain']()
-        self.assertEqual(await ns['next-it'](agen.__anext__()), ["stop", 1])
-        self.assertEqual(await ns['next-it'](agen.__anext__()), ["end"])
+        step = ns['plain']().__anext__()
+        self.assertFalse(hasattr(step, '__next__'))
+        step.close()
 
 
     async def test_send_completes_a_step_that_awaits(self):
@@ -147,8 +147,6 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await step, 1)
         self.assertEqual(
             await ns['send-it'](step, None), ["RuntimeError", _REUSE])
-        self.assertEqual(
-            await ns['next-it'](step), ["RuntimeError", _REUSE])
         self.assertEqual(await ns['close-it'](step), ["returned", None])
 
 
@@ -212,7 +210,7 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stop.exception.value, 1)
         step = agen.__anext__()
         with self.assertRaises(StopAsyncIteration):
-            next(step)
+            step.send(None)
         self.assertIsNone(step.close())
 
 

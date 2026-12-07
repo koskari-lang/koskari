@@ -171,6 +171,64 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await (await ns['deferred'](ns['idle'])), 7)
 
 
+    # === a step of an async generator ===
+
+
+    async def test_step_await_returns_the_same_iterator_type(self):
+        ns = await self.load()
+        coro = ns['work'](ns['idle'])
+        step = ns['ticks'](ns['nap']).__anext__()
+        it = step.__await__()
+        self.assertIsNot(it, step)
+        self.assertIs(type(it), type(coro.__await__()))
+        coro.close()
+        it.close()
+
+
+    async def test_step_is_not_an_iterator(self):
+        ns = await self.load()
+        step = ns['ticks'](ns['idle']).__anext__()
+        with self.assertRaises(TypeError):
+            next(step)
+        with self.assertRaises(TypeError):
+            iter(step)
+        self.assertFalse(hasattr(step, '__next__'))
+        step.close()
+
+
+    async def test_python_awaits_a_step(self):
+        ns = await self.load()
+        agen = ns['ticks'](ns['nap'])
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.asend(None), 2)
+        with self.assertRaises(StopAsyncIteration):
+            await agen.__anext__()
+
+
+    async def test_python_async_for(self):
+        ns = await self.load()
+        out = []
+        async for x in ns['ticks'](ns['nap']):
+            out.append(x)
+        self.assertEqual(out, [1, 2])
+
+
+    async def test_step_iterator_send(self):
+        ns = await self.load()
+        step = ns['ticks'](ns['nap']).__anext__()
+        it = step.__await__()
+        self.assertIsNone(it.send(None))
+        with self.assertRaises(StopIteration) as stop:
+            it.send(None)
+        self.assertEqual(stop.exception.value, 1)
+
+
+    async def test_iteration_refuses_a_step(self):
+        ns = await self.load()
+        await self.check_refused(
+            ns, lambda: ns['ticks'](ns['idle']).__anext__())
+
+
     # === the iteration forms refuse both ===
 
 

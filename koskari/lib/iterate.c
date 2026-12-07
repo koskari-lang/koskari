@@ -358,10 +358,12 @@ static int stepper_clear(PyObject *self) {
 }
 
 
+/* The iterator a Python awaiter steps (KosAwaitIter, coro.h): the
+   stepper is an awaitable and no iterator, with no iter or next slot
+   of its own. */
 static PyObject *stepper_await(PyObject *self) {
 
-  Py_INCREF(self);
-  return self;
+  return KosAwaitIter_New(self);
 }
 
 
@@ -402,7 +404,7 @@ static PyObject *stepper_finish_exhausted(
 /**
    Complete an __anext__ step. An am_send caller takes the yielded
    element through its result slot, reported as PYGEN_RETURN with no
-   exception. For a __next__ caller the element, None included, is
+   exception. For a send method caller the element, None included, is
    carried by a StopIteration instance built here and raised by
    kos_raise_stop_instance, as CPython's async_gen_unwrap_value raises
    every yielded element through _PyGen_SetStopIterationValue. val
@@ -1003,7 +1005,7 @@ static PyObject *stepper_close(PyObject *self) {
 
 
 /* The names the native methods take in the type's dict
-   (stepper_native_methods); __next__ is there from the slot. */
+   (stepper_native_methods). */
 static PyMethodDef stepper_methods[] = {
   KOS_NATIVE_RESERVE("send"),
   KOS_NATIVE_RESERVE("throw"),
@@ -1133,7 +1135,7 @@ KOS_RESUME_KIND_AS_IS(stepper_await_kind, "await step",
 
 /* === The stepper's methods called by name ===
 
-   send, throw, close and __next__ are native methods (callable.h).
+   send, throw and close are native methods (callable.h).
    Called from Koskari each puts its entry on the calling evaluator
    with the stepper as its state: a stepper not yet started has its
    step taken there as the await kind takes it, with a kind that
@@ -1246,7 +1248,7 @@ static const KosResumeKind stepper_closed_kind = {
 
 
 /**
-   The send and __next__ entry. The delivery is the value sent, NULL
+   The send entry. The delivery is the value sent, NULL
    with nothing pending for none; the priming rules are stepper_send's.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_send_entry_resume(
@@ -1426,21 +1428,6 @@ static PyObject *stepper_py_send(
 }
 
 
-static PyObject *stepper_py_next(
-    PyObject *callable,
-    PyObject *const *args,
-    size_t nargsf,
-    PyObject *kwnames) {
-
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-  PyObject *self = iterate_py_receiver(
-      callable, args, nargs, kwnames,
-      KOS_EVALUATED_PYTYPE(KosIterStepperType));
-
-  return self ? stepper_iternext(self) : NULL;
-}
-
-
 static PyObject *stepper_py_throw(
     PyObject *callable,
     PyObject *const *args,
@@ -1491,8 +1478,6 @@ static KosEvaluatedTypeObject KosIterStepperType = {
     .tp_doc = "KosIter provider step awaitable",
     .tp_traverse = stepper_traverse,
     .tp_clear = stepper_clear,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = stepper_iternext,
     .tp_methods = stepper_methods,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
   },
@@ -2266,9 +2251,6 @@ static const KosNativeDef stepper_native_methods[] = {
   KOS_NATIVE_DEF("close", KosNative_InstallResume,
                  &stepper_close_entry_kind, 1, 1, stepper_py_close,
                  "Close"),
-  KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
-                 &stepper_send_entry_kind, 1, 1, stepper_py_next,
-                 "Implement next(self)"),
   KOS_NATIVE_END,
 };
 

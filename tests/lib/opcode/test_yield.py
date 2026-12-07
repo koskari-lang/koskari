@@ -450,7 +450,7 @@ def context_of_step(agen):
     except ValueError:
         step = agen.__anext__()
         try:
-            step.__next__()
+            step.send(None)
         except StopIteration as stop:
             return stop.value, stop.__context__
     return None

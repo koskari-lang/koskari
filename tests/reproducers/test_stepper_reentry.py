@@ -90,9 +90,9 @@ class TestStepperReentry(unittest.IsolatedAsyncioTestCase):
         step = agen.asend(None)
         box.step = step
 
-        self.assertEqual("suspended", next(step))
+        self.assertEqual("suspended", step.send(None))
         with self.assertRaises(StopIteration) as caught:
-            next(step)
+            step.send(None)
         return caught.exception.value, susp.got
 
     async def test_throw_from_the_body_does_not_reach_the_resume(self):

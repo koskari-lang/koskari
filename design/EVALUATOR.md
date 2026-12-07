@@ -423,7 +423,7 @@ The sites that step:
   record (`KosCollect`) being the resume's state. At the end the tuple
   goes to the record's finish, or replaces the operand in its stack
   slot with the instruction threaded into again.
-- `send`, `throw`, `close` and `__next__` called by name on an
+- `send`, `throw` and `close` called by name on an
   unstarted step awaitable (native methods, `iterate.c`) spend the
   awaitable and make its next or throw request from the native frame,
   with a finishing kind that answers in the coroutine protocol:
