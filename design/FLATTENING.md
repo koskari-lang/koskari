@@ -80,10 +80,12 @@ Current corrective work:
   (`callable.h`): the install puts a native frame on the calling chain
   with an entry kind as its resume, and the entry makes the request
   the instruction of the same verb makes (`iterate.c`,
-  `eval/eval_iter.c`). The same four methods on an unstarted
+  `eval/eval_iter.c`). `send`, `throw` and `close` on an unstarted
   `__anext__`, `asend`, `athrow` or `aclose` stepper take the whole
   step on the caller's frame and answer in the coroutine protocol; a
-  stepper something else started is refused with the reuse error.
+  stepper something else started is refused with the reuse error. A
+  stepper has no iter or next slot and no `__next__`: its `__await__`
+  returns the shared await iterator, as a coroutine's does.
 - **Iterators written as classes.** A class whose `__iter__`,
   `__aiter__`, `__next__` or `__anext__` is a Koskari callable has the
   method called in the running evaluator by every iteration site: the

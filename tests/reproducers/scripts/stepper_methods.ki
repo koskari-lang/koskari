@@ -1,4 +1,4 @@
-;; Reproducer: send, throw, close and __next__ called by name from
+;; Reproducer: send, throw and close called by name from
 ;; Koskari on the awaitable a generator's __anext__, asend, athrow or
 ;; aclose returns. Each takes the awaitable's step on the caller's own
 ;; evaluator, so an await in the generator suspends the caller and the
@@ -64,10 +64,6 @@ def send-it [step value]:
 
 def raw-send [step value]:
     (step.send value)
-
-
-def next-it [step]:
-    (outcome (lambda [] (step.__next__)))
 
 
 def throw-it [step exc]:

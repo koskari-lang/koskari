@@ -1,4 +1,5 @@
-;; Reproducer: a coroutine and a defer are awaitables, not iterators.
+;; Reproducer: a coroutine, a defer and a step of an async generator
+;; are awaitables, not iterators.
 ;; What steps one from Python is the iterator its __await__ returns.
 
 
@@ -18,6 +19,12 @@ def idle []:
 def work [pause]:
     (pause)
     7
+
+
+def ticks [pause]:
+    (pause)
+    yield 1
+    yield 2
 
 
 def deferred [pause]:
