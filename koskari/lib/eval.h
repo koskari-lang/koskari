@@ -678,19 +678,39 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
    (a yield-from in flight), REPROLOGUE otherwise; an
    awaitable in-flight (EXIT) sets resume and reports EVAL_AWAIT, and
    the AWAITED revive delivers into it. Exhaustion sets resume and
-   raises StopIteration, which reaches resume as a RESUME answer, NULL
-   with StopIteration pending, that RESULT_ENTRY relays; a request
-   that fails before it defers raises at the caller with no resume
-   set, since nothing is in flight for the resume to finish. Caller
-   must have a current frame, and resume is required: every outcome
-   but a settled element in hand and a synchronous failure reaches
-   the caller through it.
+   raises the end of the protocol the step took, which reaches resume
+   as a RESUME answer, NULL with the end pending, that RESULT_ENTRY
+   relays; a request that fails before it defers raises at the caller
+   with no resume set, since nothing is in flight for the resume to
+   finish. Caller must have a current frame, and resume is required:
+   every outcome but a settled element in hand and a synchronous
+   failure reaches the caller through it.
+
+   The protocol a step takes is recorded in the kind it sets: resume
+   for a sync step (StopIteration its end), async_resume for an async
+   one (StopAsyncIteration its end, kos_iter_request_end), so a
+   resume that judges the end takes only its own protocol's. A caller
+   with no such judgment, or one that records the protocol itself,
+   passes NULL and resume takes both.
 */
 KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
+
+
+/**
+   The end exception of a step of req made from the current frame:
+   StopIteration for a step that takes the sync protocol, a provider's
+   included, StopAsyncIteration for one that takes the async protocol.
+   A step's own end is the only exception that ends it; the other
+   protocol's propagates as raised. Read at the time of the request,
+   or by a site whose request record and frame are those of the step,
+   as a for-each region's are. The result is borrowed.
+*/
+PyObject *kos_iter_request_end(KosContext *ctx, const KosIterRequest *req);
 
 
 /**
@@ -717,13 +737,15 @@ int KosContext_NextSiteElect(
    iter's type holds (kos_iter_site_guard_ok): the request is made
    with the kind the site kept and no classification, a provider's
    suite read off its type, a remembered method called with no lookup.
-   The outcomes are KosContext_NextResumeRequest's. iter is borrowed.
+   The outcomes, and resume and async_resume, are
+   KosContext_NextResumeRequest's. iter is borrowed.
 */
 KosOpResult KosContext_NextResumeSite(
     KosContext *ctx,
     PyObject *iter,
     KosCacheSlot *slot,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
 
 
@@ -748,13 +770,17 @@ KosOpResult KosContext_NextResume(
    generator's end carries its return value in the StopIteration that
    reaches resume. slot, when given, is the calling instruction's
    method cache, through which a python iterator's method is resolved
-   once per type; NULL resolves it on every call.
+   once per type; NULL resolves it on every call. async_resume takes
+   the answer of an async step as KosContext_NextResumeRequest's does,
+   a python iterator's asend among them, the demand fallback's
+   included.
 */
 KosOpResult KosContext_SendResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
 
 
@@ -764,7 +790,8 @@ KosOpResult KosContext_SendResumeRequest(
    iterator through throw and an async one through athrow, and what
    comes back is routed to resume the same way. A python iterator with
    no such method gets the exception raised at the caller. The pair is
-   borrowed.
+   borrowed. async_resume takes an athrow's answer, as
+   KosContext_SendResumeRequest's takes an asend's.
 */
 KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
@@ -772,6 +799,7 @@ KosOpResult KosContext_ThrowResumeRequest(
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
 
 
@@ -784,6 +812,7 @@ KosOpResult KosContext_ThrowResumeCached(
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
 
 
@@ -899,9 +928,9 @@ KosOpResult KosContext_CollectCall(
    asend, athrow or aclose on the await frame (the stepper's await
    kind, iterate.c): the state is the owned provider.
    kos_astep_resume_kind returns the element from the frame and raises
-   StopAsyncIteration with the payload at the end;
-   kos_aclose_resume_kind returns None at the end or on a GeneratorExit
-   and refuses an element.
+   StopAsyncIteration with the payload at the provider's end, its
+   StopIteration; kos_aclose_resume_kind returns None at that end or on
+   a GeneratorExit and refuses an element.
 */
 extern const KosResumeKind kos_astep_resume_kind;
 extern const KosResumeKind kos_aclose_resume_kind;
@@ -1726,10 +1755,12 @@ void kos_iter_close(PyObject *iter);
    Judge a delivery to a resume that waits on the close of the
    iterator req holds: a yield-from closing its delegate. value is
    consumed. A provider is finished as exhausted. The close is done
-   when the delivery is a python close's result, or a NULL with
-   GeneratorExit, StopIteration or StopAsyncIteration pending, which
-   is cleared. An element from a provider is a yield under
-   GeneratorExit, a RuntimeError; any other failure stands.
+   when the delivery is a python close's result, or, for a provider,
+   a NULL with GeneratorExit or the provider's StopIteration pending,
+   which is cleared, as CPython's close of a generator is done on its
+   GeneratorExit or its return. An element from a provider is a yield
+   under GeneratorExit, a RuntimeError; any other failure stands, a
+   close method's StopIteration or StopAsyncIteration among it.
 
    :return: 0 with no error set, or -1 with the cleanup's error set
 */

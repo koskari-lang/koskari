@@ -1053,7 +1053,7 @@ static inline KosOpResult stepper_request_step(
 
   if (st->is_throw) {
     r = KosContext_ThrowResumeRequest(ctx, &req, st->throw_typ,
-                                    st->throw_exc, kind, *provider);
+                                      st->throw_exc, kind, NULL, *provider);
     /* A throw that found the provider already finished did nothing:
        the end is in hand, StopIteration pending for the resume set on
        the frame. An athrow completes quietly with None there, as
@@ -1067,7 +1067,7 @@ static inline KosOpResult stepper_request_step(
       r = EVAL_REPROLOGUE();
     }
   } else {
-    r = KosContext_NextResumeRequest(ctx, &req, kind, *provider);
+    r = KosContext_NextResumeRequest(ctx, &req, kind, NULL, *provider);
   }
 
   Py_CLEAR(st->send_value);
@@ -1168,15 +1168,17 @@ static int stepper_entry_refused(KosIterStepper *st) {
 /**
    The step kind of an entry: the answer of the awaited step's kind in
    the coroutine protocol's words. An element raises StopIteration
-   carrying it; the end raises StopAsyncIteration; any other failure
-   declines. The state is the owned provider.
+   carrying it; the end, the provider's StopIteration, raises
+   StopAsyncIteration; any other failure declines. The state is the
+   owned provider.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_stepped_resume(
     KosContext *ctx,
     void *state,
     PyObject *value) {
 
-  int ended = iter_frame_step_end((PyObject *) state, value, "stepped");
+  int ended = iter_frame_step_end((PyObject *) state, value,
+                                  PyExc_StopIteration, "stepped");
 
   (void) ctx;
 

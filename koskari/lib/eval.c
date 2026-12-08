@@ -2306,7 +2306,7 @@ KosOpResult KosContext_NextResume(
   KosIterRequest req;
 
   kos_iter_request_set_next(&req, iter);
-  return KosContext_NextResumeRequest(ctx, &req, resume, state);
+  return KosContext_NextResumeRequest(ctx, &req, resume, NULL, state);
 }
 
 
@@ -2314,15 +2314,24 @@ KosOpResult KosContext_NextResume(
    Route one fetch's answer to resume, the shared tail of the next and
    throw entries: see KosContext_NextResumeRequest for what each status
    reports. out is the fetch's element or awaitable when the status
-   carries one.
+   carries one. stepped_async says the step that did not deliver took
+   the async protocol: the resume set is async_resume when there is
+   one, the twin of resume that reads StopAsyncIteration as the end,
+   and exhaustion raises StopAsyncIteration; otherwise exhaustion
+   raises StopIteration carrying out, the end's payload.
 */
 static KosOpResult kos_iter_route_status(
     KosContext *ctx,
     KosDynFrame *frame,
     KosIterRequestStatus status,
     PyObject *out,
+    int stepped_async,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
+
+  if (stepped_async && async_resume)
+    resume = async_resume;
 
   switch (status) {
     case KOS_IREQ_DELIVERED:
@@ -2348,12 +2357,18 @@ static KosOpResult kos_iter_route_status(
 
     case KOS_IREQ_EXHAUSTED:
       /* Exhaustion reaches the resume the way any failed delivery
-         does: set on the frame with StopIteration pending, answered
-         as RESUME with NULL, which the caller's RESULT_ENTRY relays to
-         the resume by tail call. out is the end's payload when the
-         step kept one, a python generator's return value, and is
-         carried by the StopIteration. */
-      (void) kos_raise_stop_iteration(out);
+         does: set on the frame with the protocol's end pending,
+         answered as RESUME with NULL, which the caller's RESULT_ENTRY
+         relays to the resume by tail call. out is the end's payload
+         when the step kept one, a python generator's return value,
+         and is carried by the StopIteration; an async step's end
+         carries none. */
+      if (! stepped_async) {
+        (void) kos_raise_stop_iteration(out);
+      } else {
+        Py_XDECREF(out);
+        PyErr_SetNone(PyExc_StopAsyncIteration);
+      }
       KosDynFrame_RESUME_KIND(frame) = resume;
       KosDynFrame_RESUME_STATE(frame) = state;
       return EVAL_RESUME(NULL);
@@ -2373,13 +2388,16 @@ KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
   KosIterRequestStatus status = kos_iter_fetch(ctx, req, &out);
 
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  return kos_iter_route_status(
+      ctx, frame, status, out, iter_request_stepped_async(frame, req, status),
+      resume, async_resume, state);
 }
 
 
@@ -2443,6 +2461,7 @@ KosOpResult KosContext_NextResumeSite(
     PyObject *iter,
     KosCacheSlot *slot,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
@@ -2466,7 +2485,9 @@ KosOpResult KosContext_NextResumeSite(
     status = kos_iter_fetch_at(ctx, &req, slot, NULL, &out);
   }
 
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  return kos_iter_route_status(
+      ctx, frame, status, out, iter_request_stepped_async(frame, &req, status),
+      resume, async_resume, state);
 }
 
 
@@ -2476,10 +2497,11 @@ KosOpResult KosContext_ThrowResumeRequest(
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   return KosContext_ThrowResumeCached(ctx, req, NULL, throw_typ, throw_exc,
-                                      resume, state);
+                                      resume, async_resume, state);
 }
 
 
@@ -2490,6 +2512,7 @@ KosOpResult KosContext_ThrowResumeCached(
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
@@ -2497,8 +2520,12 @@ KosOpResult KosContext_ThrowResumeCached(
   KosIterRequestStatus status;
 
   if (req->kind != KOS_IREQ_KIND_PROVIDER) {
-    status = iter_throw_python(ctx, req, slot, throw_exc, &out);
-    return kos_iter_route_status(ctx, frame, status, out, resume, state);
+    int stepped_async;
+
+    status = iter_throw_python(ctx, req, slot, throw_exc, &out,
+                               &stepped_async);
+    return kos_iter_route_status(ctx, frame, status, out, stepped_async,
+                                 resume, async_resume, state);
   }
 
   switch (kos_iter_throw_provider(ctx, req->iter, req->islots, throw_typ,
@@ -2528,7 +2555,9 @@ KosOpResult KosContext_ThrowResumeCached(
       status = KOS_IREQ_ERROR;
       break;
   }
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  /* a provider steps the sync protocol */
+  return kos_iter_route_status(ctx, frame, status, out, 0, resume,
+                               async_resume, state);
 }
 
 
@@ -2537,21 +2566,26 @@ KosOpResult KosContext_SendResumeRequest(
     const KosIterRequest *req,
     KosCacheSlot *slot,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
   KosIterRequestStatus status;
+  int stepped_async;
 
   /* a provider's suite takes the value itself, and a send of nothing
      is a next for any iterator */
   if (KOS_IREQ_KIND_HAS_METHODS(req->kind)
-      && req->send && req->send != Py_None)
-    status = iter_send_python(ctx, req, slot, &out);
-  else
+      && req->send && req->send != Py_None) {
+    status = iter_send_python(ctx, req, slot, &out, &stepped_async);
+  } else {
     status = kos_iter_fetch(ctx, req, &out);
+    stepped_async = iter_request_stepped_async(frame, req, status);
+  }
 
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  return kos_iter_route_status(ctx, frame, status, out, stepped_async,
+                               resume, async_resume, state);
 }
 
 
@@ -2577,7 +2611,7 @@ KosOpResult KosContext_CloseResumeRequest(
 
     *used = closing;
     r = KosContext_ThrowResumeRequest(ctx, req, PyExc_GeneratorExit, exc,
-                                    closing, state);
+                                      closing, NULL, state);
     Py_DECREF(exc);
 
     /* refused before it deferred with the GeneratorExit thrown: the
@@ -2591,9 +2625,11 @@ KosOpResult KosContext_CloseResumeRequest(
     return r;
   }
 
+  /* a close method's answer is no step: it never ends in exhaustion */
   *used = closed;
   status = iter_close_python(ctx, req, slot, &out);
-  return kos_iter_route_status(ctx, frame, status, out, closed, state);
+  return kos_iter_route_status(ctx, frame, status, out, 0, closed, NULL,
+                               state);
 }
 
 
@@ -2622,7 +2658,8 @@ static KOS_NOINLINE KosOpResult iter_acquire_method(
       KosIterRequestStatus status = iter_method_call(
           ctx, meth, binds, iterable, NULL, &out);
 
-      return kos_iter_route_status(ctx, frame, status, out, resume, state);
+      return kos_iter_route_status(ctx, frame, status, out, 0, resume, NULL,
+                                   state);
     }
   }
 

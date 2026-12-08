@@ -328,35 +328,40 @@ KOS_OP_INLINE KosIterStepResult kos_transform_step(
 
 
 /**
-   Is the pending exception a source running out? A provider that
-   carries on past one source's end (chain, cycle, batched,
-   zip-longest) asks this of a NULL delivery before handling it; any
-   other exception, or none, propagates.
-*/
-int kos_transform_source_spent(void);
-
-
-/**
    A fetch resume's first act: the source's step, deferred or not, is
-   over. An async source that suspended before its end delivers that
-   end as StopAsyncIteration; the transform is a provider on the sync
-   protocol, whose end is StopIteration, so the source's end is
-   restated as the transform's own here, before the finish, the spent
-   test and the consumer judge it. A provider is finished (ki_finish),
-   exhausted when the delivery is its end; a plain iterator needs
-   nothing. The transform owns its source, so the finish is its own.
+   over. Only the end of the protocol the source steps ends the fetch
+   (kos_iter_request_end): StopIteration from a sync source,
+   StopAsyncIteration from an async one; the other protocol's end
+   propagates as any failure does. The transform is a provider on the
+   sync protocol, whose end is StopIteration, so an async source's end
+   is restated as the transform's own here, before the finish and the
+   consumer judge it. A provider is finished (ki_finish), exhausted
+   when the delivery is its end; a plain iterator needs nothing. The
+   transform owns its source, so the finish is its own.
+
+   :return: 1 when the delivery is the source's end, StopIteration
+     pending, which a provider that carries on past one source's end
+     (chain, cycle, batched, zip-longest) clears; else 0
 */
-static inline void kos_transform_fetched(
+static inline int kos_transform_fetched(
+    KosContext *ctx,
     const KosIterRequest *req,
     PyObject *element) {
 
-  if (! element && PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
-    PyErr_Clear();
-    PyErr_SetNone(PyExc_StopIteration);
+  int spent = 0;
+
+  if (! element && PyErr_Occurred()) {
+    PyObject *end = kos_iter_request_end(ctx, req);
+
+    spent = PyErr_ExceptionMatches(end);
+    if (spent && end == PyExc_StopAsyncIteration) {
+      PyErr_Clear();
+      PyErr_SetNone(PyExc_StopIteration);
+    }
   }
   if (req->islots)
-    kos_iter_finish(req->iter, req->islots,
-                    ! element && kos_transform_source_spent());
+    kos_iter_finish(req->iter, req->islots, spent);
+  return spent;
 }
 
 

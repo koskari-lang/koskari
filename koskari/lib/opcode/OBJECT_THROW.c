@@ -76,7 +76,8 @@ KOS_OP_HANDLER(OBJECT_THROW) {
 
   kos_iter_request_set_next(&req, iter);
   r = KosContext_ThrowResumeCached(ctx, &req, slot, typ, exc,
-                                   &kos_next_resume_kind, iter);
+                                   &kos_next_resume_kind,
+                                   &kos_next_async_resume_kind, iter);
   if (req.kind == KOS_IREQ_KIND_PROVIDER
       && r.kind == KOS_RES_RESUME && ! r.val
       && PyErr_ExceptionMatches(PyExc_StopIteration)) {

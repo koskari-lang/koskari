@@ -149,6 +149,96 @@ def nest [depth]:
     it
 
 
+class WrongSync []:
+    ;; two elements, then StopAsyncIteration from each sync method
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 2):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+    def send [self value]:
+        raise (StopAsyncIteration)
+
+    def throw [self exc]:
+        raise (StopAsyncIteration)
+
+    def close [self]:
+        raise (StopAsyncIteration)
+
+
+class WrongAsync []:
+    ;; two elements, then StopIteration from each async method
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        when (>= self.n 2):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+    def asend [self value]:
+        raise (StopIteration)
+
+    def athrow [self exc]:
+        raise (StopIteration)
+
+    def aclose [self]:
+        raise (StopIteration)
+
+
+def relay-caught [src]:
+    ;; what the delegation raised, yielded as one more element
+    try:
+        (yield-from src)
+    except [e Exception]:
+        (yield #["raised" (type e)])
+
+
+def relay-noted [src log]:
+    ;; what the delegation raised, recorded
+    try:
+        (yield-from src)
+    except [e Exception]:
+        log.append (type e)
+
+
+def send-caught [src]:
+    var g (relay-caught src)
+    (iter-next g)
+    try:
+        (iter-send g 5)
+    except [e StopIteration]:
+        "ended"
+
+
+def throw-caught [src]:
+    var g (relay-caught src)
+    (iter-next g)
+    try:
+        (iter-throw g (ValueError "thrown"))
+    except [e StopIteration]:
+        "ended"
+
+
+def close-noted [src]:
+    var log #[]
+    var g (relay-noted src log)
+    (iter-next g)
+    (iter-close g)
+    log
+
+
 def collect [it]:
     var out #[]
     for-each [x it]:

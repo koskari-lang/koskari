@@ -102,8 +102,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_fill(
      pending, and re-entered from batched_resume_deliver: every fetch
      here is a request. */
   while (b->filled < b->n) {
-    KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
-                                            &batched_resume_deliver_kind, b);
+    KosOpResult r = KosContext_NextResumeRequest(
+        ctx, &t->src, &batched_resume_deliver_kind, NULL, b);
     RESULT_ENTRY(ctx, r, &batched_resume_deliver_kind, b);
   }
 
@@ -129,12 +129,12 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_deliver(
   KosBatched *b = (KosBatched *) state;
   KosTransform *t = &b->base;
 
-  kos_transform_fetched(&t->src, element);
+  int spent = kos_transform_fetched(ctx, &t->src, element);
 
   if (! element) {
     PyObject *shorter;
 
-    if (! b->filled || ! kos_transform_source_spent())
+    if (! b->filled || ! spent)
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();

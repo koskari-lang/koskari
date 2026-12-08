@@ -136,7 +136,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_fetch(
        consumer's step resume, and the partial row is cleared by
        ki_finish */
     KosOpResult r = KosContext_NextResumeRequest(
-        ctx, &t->reqs[t->idx], &zip_resume_deliver_kind, z);
+        ctx, &t->reqs[t->idx], &zip_resume_deliver_kind, NULL, z);
     RESULT_ENTRY(ctx, r, &zip_resume_deliver_kind, z);
   }
 
@@ -161,10 +161,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_deliver(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element) {
-    if (! ((KosZip *) z)->strict || ! kos_transform_source_spent())
+    if (! ((KosZip *) z)->strict || ! spent)
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();
@@ -205,7 +205,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_fetch(
 
   if (t->idx < t->nsrc) {
     KosOpResult r = KosContext_NextResumeRequest(
-        ctx, &t->reqs[t->idx], &zip_resume_tail_deliver_kind, z);
+        ctx, &t->reqs[t->idx], &zip_resume_tail_deliver_kind, NULL, z);
     RESULT_ENTRY(ctx, r, &zip_resume_tail_deliver_kind, z);
   }
 
@@ -226,7 +226,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_deliver(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (element) {
     Py_DECREF(element);
@@ -234,7 +234,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_deliver(
     return kos_transform_decline(ctx, t);
   }
 
-  if (! kos_transform_source_spent())
+  if (! spent)
     return kos_transform_decline(ctx, t);
 
   PyErr_Clear();

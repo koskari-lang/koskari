@@ -484,4 +484,79 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             demand_call(ns['send-one'], it, 5), ["sent", 5])
 
 
+    # === the other protocol's end is no end ===
+
+
+    async def assert_wrong_end(self, form):
+        ns = await self.load()
+        for cls, end in (('WrongSync', StopAsyncIteration),
+                         ('WrongAsync', StopIteration)):
+            with self.subTest(form=form, cls=cls):
+                self.assertEqual(
+                    await ns['caught'](ns[form], ns[cls]()),
+                    ["raised", end])
+
+
+    async def test_for_each_wrong_end(self):
+        await self.assert_wrong_end('collect')
+
+
+    async def test_next_wrong_end(self):
+        await self.assert_wrong_end('third')
+
+
+    async def test_next_default_wrong_end(self):
+        await self.assert_wrong_end('third-or')
+
+
+    async def test_called_next_wrong_end(self):
+        await self.assert_wrong_end('apply-third')
+
+
+    async def test_called_next_default_wrong_end(self):
+        await self.assert_wrong_end('apply-third-or')
+
+
+    async def test_send_wrong_end(self):
+        await self.assert_wrong_end('send-five')
+        await self.assert_wrong_end('apply-send-five')
+
+
+    async def test_throw_wrong_end(self):
+        await self.assert_wrong_end('throw-value-error')
+        await self.assert_wrong_end('apply-throw-value-error')
+
+
+    async def test_close_method_end_propagates(self):
+        await self.assert_wrong_end('close-one')
+        await self.assert_wrong_end('apply-close')
+        ns = await self.load()
+        for form in ('close-one', 'apply-close'):
+            with self.subTest(form=form):
+                self.assertEqual(
+                    await ns['caught'](ns[form], ns['StopClose'](ns['idle'])),
+                    ["raised", StopIteration])
+
+
+    async def test_generator_close_is_clean(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['closed-generator'](None), [None, None, "done"])
+
+
+    async def test_transform_source_wrong_end(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['caught'](ns['collect-mapped'], ns['WrongSync']()),
+            ["raised", StopAsyncIteration])
+
+
+    async def test_send_under_demand_takes_the_async_end(self):
+        ns = await self.load()
+        self.assertEqual(
+            demand_call(ns['caught'], ns['send-five'],
+                        ns['AsyncSendOnly']()),
+            ["raised", StopIteration])
+
+
 # The end.
