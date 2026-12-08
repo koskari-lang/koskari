@@ -499,8 +499,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
 
 /* defined in eval/eval_cache.c, included after this file */
 static int method_guard_ok(PyTypeObject *tp, KosCacheSlot *slot);
-static void method_slot_clear(KosCacheSlot *slot);
-static void method_slot_populate(
+static int method_slot_keep(
     KosCacheSlot *slot,
     PyTypeObject *tp,
     uint64_t ver,
@@ -519,40 +518,6 @@ KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
   return slot->kind == KOS_CACHE_METHOD
       && slot->u.method.mode != KOS_METHOD_MEGAMORPHIC
       && method_guard_ok(Py_TYPE(iter), slot);
-}
-
-
-/**
-   Have a site's method slot remember meth, or nothing when meth is
-   NULL, for iter's type at ver, its version taken before the lookup
-   that found meth. A type that can change is remembered only under a
-   version that still holds: with none, or one that moved, the slot
-   is left empty. A type that cannot change is remembered under
-   whatever version it has, since its identity guards it. meth is
-   borrowed.
-
-   :return: 1 when the slot remembers, 0 when it was left empty
-*/
-static int kos_iter_site_remember(
-    KosCacheSlot *slot,
-    PyObject *iter,
-    PyObject *meth,
-    uint64_t ver) {
-
-  PyTypeObject *tp = Py_TYPE(iter);
-
-  if (slot->kind == KOS_CACHE_METHOD)
-    method_slot_clear(slot);
-
-  if ((! ver && ! kos_type_is_immutable(tp))
-      || kos_type_version(tp) != ver) {
-    slot->kind = KOS_CACHE_EMPTY;
-    return 0;
-  }
-
-  method_slot_populate(slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED,
-                       meth, 0);
-  return 1;
 }
 
 
@@ -586,7 +551,8 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
 
   if (meth) {
     if (slot)
-      (void) kos_iter_site_remember(slot, iter, meth, ver);
+      (void) method_slot_keep(
+          slot, Py_TYPE(iter), ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
     return iter_method_call(ctx, meth, binds, iter, NULL, out);
   }
   if (is_async)

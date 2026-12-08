@@ -302,16 +302,35 @@ static void method_slot_clear(KosCacheSlot *slot) {
 
 
 /**
-   Fill a slot with a fresh method resolution. Sets kind last, after every
-   field is valid. tp and descr become owned refs (descr may be NULL).
+   Replace a slot's entry with descr resolved on tp in mode, where ver
+   is tp's version taken before the resolution could run user code.
+   Only an entry a guard can hold is kept: a generic lookup is not,
+   and a type that can change is kept only under a version that still
+   holds -- with none, or one that moved, the slot is left empty. A
+   type that cannot change is kept under whatever version it has,
+   since its identity guards it. descr is borrowed and may be NULL;
+   a kept entry owns tp and descr, and its kind is set last, after
+   every field is valid.
+
+   :return: 1 when the entry is kept, 0 when the slot was left empty
 */
-static void method_slot_populate(
+static int method_slot_keep(
     KosCacheSlot *slot,
     PyTypeObject *tp,
     uint64_t ver,
     KosMethodMode mode,
     PyObject *descr,
     uint8_t misses) {
+
+  if (slot->kind == KOS_CACHE_METHOD)
+    method_slot_clear(slot);
+
+  if (mode == KOS_METHOD_GENERIC_LOOKUP
+      || kos_type_version(tp) != ver
+      || (! ver && ! kos_type_is_immutable(tp))) {
+    slot->kind = KOS_CACHE_EMPTY;
+    return 0;
+  }
 
   Py_INCREF(tp);
   slot->u.method.type = tp;
@@ -324,6 +343,7 @@ static void method_slot_populate(
   slot->u.method.values_nentries = 0;
   slot->u.method.value_ix = KOS_VALUE_ABSENT;
   slot->kind = KOS_CACHE_METHOD;
+  return 1;
 }
 
 
@@ -523,34 +543,20 @@ KOS_NOINLINE static int kos_resolve_named_attr_cold(
     return -1;
 
   /* Update the slot. The version was taken before resolution could run
-     user code; one that moved since cannot guard this result. */
+     user code; one that moved since cannot guard this result. An
+     occupied miss counts toward churn; a cold slot or a guard-ok
+     fall-through starts the count over. */
   if (caching) {
-    int cacheable = (mode != KOS_METHOD_GENERIC_LOOKUP)
-                    && ver != 0 && kos_type_version(tp) == ver;
+    uint8_t n = occupied_miss ? (uint8_t) (slot->u.method.misses + 1) : 0;
 
-    if (! cacheable) {
-      /* Cannot guard this result: drop any stale entry, leave the slot cold. */
-      if (slot->kind == KOS_CACHE_METHOD) {
-        method_slot_clear(slot);
-        slot->kind = KOS_CACHE_EMPTY;
-      }
-    } else if (occupied_miss) {
-      uint8_t n = (uint8_t) (slot->u.method.misses + 1);
-      if (n >= KOS_METHOD_MISS_LIMIT) {
-        /* Churn: stop caching this site. */
-        method_slot_clear(slot);
-        slot->u.method.type_version = 0;
-        slot->u.method.mode = KOS_METHOD_MEGAMORPHIC;
-        slot->u.method.misses = 0;
-        slot->kind = KOS_CACHE_METHOD;
-      } else {
-        method_slot_clear(slot);
-        method_slot_populate(slot, tp, ver, mode, descr, n);
-      }
-    } else {
-      /* Cold, or a guard-ok fall-through: (re)populate fresh. */
+    if (method_slot_keep(slot, tp, ver, mode, descr, n)
+        && n >= KOS_METHOD_MISS_LIMIT) {
+      /* Churn: stop caching this site. */
       method_slot_clear(slot);
-      method_slot_populate(slot, tp, ver, mode, descr, 0);
+      slot->u.method.type_version = 0;
+      slot->u.method.mode = KOS_METHOD_MEGAMORPHIC;
+      slot->u.method.misses = 0;
+      slot->kind = KOS_CACHE_METHOD;
     }
   }
 

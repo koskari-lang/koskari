@@ -2430,7 +2430,8 @@ int KosContext_NextSiteElect(
       return 0;
   }
 
-  if (! kos_iter_site_remember(slot, iter, meth, ver))
+  if (! method_slot_keep(
+      slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0))
     return 0;
   slot[1].u.elector.index = (long long) kind;
   return 1;
