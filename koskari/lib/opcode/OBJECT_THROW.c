@@ -36,14 +36,17 @@ KOS_OP_HANDLER(OBJECT_THROW) {
   PyObject *exc = NULL;
   KosOpResult r;
 
-  /* a python sync iterator of the type the site cached, thrown an
-     instance: its throw answers in hand, so the pair is replaced by
-     what it yields with no request made; its end stays the
-     StopIteration it raised */
+  /* a python sync iterator of the type the site cached, with no
+     instance throw of its own, thrown an instance: its throw answers
+     in hand, so the pair is replaced by what it yields with no request
+     made; its end stays the StopIteration it raised */
   if (likely(pair) && PyExceptionInstance_Check(pair[1])) {
-    PyObject *meth = kos_iter_cached_sync_method(slot, pair[0]);
+    PyObject *meth;
+    int hit = kos_iter_cached_sync_method(slot, pair[0], str_throw, &meth);
 
-    if (meth) {
+    if (unlikely(hit < 0))
+      RESULT_RAISE();
+    if (hit) {
       PyObject *argv[2] = { pair[0], pair[1] };
       PyObject *res = PyObject_Vectorcall(meth, argv, 2, NULL);
 

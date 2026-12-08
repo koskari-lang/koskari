@@ -108,6 +108,31 @@ class Counter:
         return self.n
 
 
+class Verbs:
+    """
+    A sync iterator with its own throw and close
+    """
+
+    def __init__(self, log):
+        self.log = log
+
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        return 1
+
+
+    def throw(self, exc):
+        return "class"
+
+
+    def close(self):
+        self.log.append("class")
+
+
 class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
     """
     The iteration verbs over each kind of iterator
@@ -376,6 +401,26 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         its.append(iter([1]))
         self.assertEqual(await ns['close-each'](its), [None] * 7)
         self.assertEqual(log, ["cleaned"] * 6)
+
+
+    async def test_throw_site_honours_an_instance_throw(self):
+        ns = await self.load()
+        log = []
+        shadowed = Verbs(log)
+        shadowed.throw = lambda exc: "instance"
+        self.assertEqual(
+            await ns['throw-each']([Verbs(log), shadowed], ValueError("boom")),
+            ["class", "instance"])
+
+
+    async def test_close_site_honours_an_instance_close(self):
+        ns = await self.load()
+        log = []
+        shadowed = Verbs(log)
+        shadowed.close = lambda: log.append("instance")
+        self.assertEqual(
+            await ns['close-each']([Verbs(log), shadowed]), [None, None])
+        self.assertEqual(log, ["class", "instance"])
 
 
     # === the verbs as values ===

@@ -32,12 +32,16 @@ KOS_OP_HANDLER(OBJECT_CLOSE) {
   PyObject *iter;
   KosOpResult r;
 
-  /* a python sync iterator of the type the site cached: its close
-     answers in hand, so None replaces it with no request made */
+  /* a python sync iterator of the type the site cached, with no
+     instance close of its own: its close answers in hand, so None
+     replaces it with no request made */
   if (likely(top)) {
-    PyObject *meth = kos_iter_cached_sync_method(slot, top[0]);
+    PyObject *meth;
+    int hit = kos_iter_cached_sync_method(slot, top[0], str_close, &meth);
 
-    if (meth) {
+    if (unlikely(hit < 0))
+      RESULT_RAISE();
+    if (hit) {
       PyObject *res = PyObject_Vectorcall(meth, top, 1, NULL);
 
       Py_DECREF(meth);
