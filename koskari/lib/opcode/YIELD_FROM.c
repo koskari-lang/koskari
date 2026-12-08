@@ -152,7 +152,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     KosContext *ctx, void *state, PyObject *exc);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element(
     KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_async(
+    KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_thrown(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_thrown_async(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
     KosContext *ctx, void *state, PyObject *value);
@@ -165,7 +169,8 @@ YF_KIND(yf_acquired_kind, yf_acquired);
 
 /* The waits on a delegate's close, begun by a GeneratorExit thrown at
    a waiting drive: closing reads an element as a close the delegate
-   refused, closed reads any value as the close done. */
+   refused, closed reads any value as the close done and any failure
+   as the close's own. */
 YF_KIND(yf_closing_kind, yf_closing);
 YF_KIND(yf_closed_kind, yf_closed);
 
@@ -182,9 +187,14 @@ YF_KIND_THROWABLE(yf_drive_next_kind, yf_drive_next, &yf_throw_kind);
 /* The waits on the delegate's answer to a request: its element or its
    end. After a throw, a failure the delegate raises comes back as the
    throw's own outcome, raised again at the delegating generator's
-   yield (yf_thrown_back). */
+   yield (yf_thrown_back). Each has an async twin that the request
+   sets when its step took the async protocol, so the kind records
+   which end is the delegate's: StopIteration for a sync step,
+   StopAsyncIteration for an async one. */
 YF_KIND(yf_element_kind, yf_element);
+YF_KIND(yf_element_async_kind, yf_element_async);
 YF_KIND(yf_element_thrown_kind, yf_element_thrown);
+YF_KIND(yf_element_thrown_async_kind, yf_element_thrown_async);
 
 
 /**
@@ -253,26 +263,28 @@ static inline void yf_set_phase(
   } while (0)
 
 
-/* Whether the pending exception is a delegate's end, as the request
-   layer reads one that arrives through a frame. */
-static inline int yf_is_end(void) {
-  return PyErr_ExceptionMatches(PyExc_StopIteration)
-      || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
+/* Whether the pending exception is a delegate's end: end, the end of
+   the protocol the step took as the answering kind records it. NULL
+   where no step answers, so nothing is the end. */
+static inline int yf_is_end(PyObject *end) {
+  return end && PyErr_ExceptionMatches(end);
 }
 
 
 /**
    A delivery of NULL with an exception pending, at any phase: a
-   failure delivered to the delegating frame while it waited.
+   failure delivered to the delegating frame while it waited, or the
+   failure of a step, end being that step's end (yf_is_end).
    GeneratorExit closes the delegate first (PEP 380) and propagates;
-   the delegate's end ends the delegation; anything else propagates
-   with the delegate released, as it would have past the node. Returns
-   1 when the delegation ended and the frame threads on, else 0 with
-   the exception standing and the delegate released.
+   the delegate's end ends the delegation; anything else, the other
+   protocol's end among it, propagates with the delegate released, as
+   it would have past the node. Returns 1 when the delegation ended
+   and the frame threads on, else 0 with the exception standing and
+   the delegate released.
 */
-static int yf_take_failure(PyObject *delegate) {
+static int yf_take_failure(PyObject *delegate, PyObject *end) {
 
-  if (yf_is_end()) {
+  if (yf_is_end(end)) {
     PyObject *exc = PyErr_GetRaisedException();
     Py_DECREF(exc);
     return 1;
@@ -294,25 +306,25 @@ static int yf_take_failure(PyObject *delegate) {
    it as a throw of its own, so it is raised again at the delegating
    generator's yield (KosContext_RaiseThrownAtYield), chained to that
    generator's own handled exception when it has one. The end of the
-   delegate, which ends the delegation, is no failure and stays as it
-   is. A send that fails is not passed here: its exception propagates
-   as it was raised.
+   delegate, end pending (yf_is_end), ends the delegation, is no
+   failure and stays as it is. A send that fails is not passed here:
+   its exception propagates as it was raised.
 */
-static KOS_NOINLINE void yf_thrown_back(KosContext *ctx) {
+static KOS_NOINLINE void yf_thrown_back(KosContext *ctx, PyObject *end) {
 
-  if (! yf_is_end())
+  if (! yf_is_end(end))
     KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
 }
 
 
 /* The drive kinds' common entry: a NULL delivery with an error
-   pending is a failure delivered to the waiting frame. Relays it or
-   finishes the delegation; falls through on a delivery to step on. */
+   pending is a failure delivered to the waiting frame, no step's
+   answer, so no exception is the delegate's end. Relays it; falls
+   through on a delivery to step on. */
 #define YF_DRIVE_ENTRY(ctx, delegate, value)                            \
   do {                                                                  \
     if (! (value) && PyErr_Occurred()) {                                \
-      if (yf_take_failure(delegate))                                    \
-        YF_FINISH((ctx), (delegate));                                   \
+      yf_take_failure((delegate), NULL);                                \
       RESULT_RAISE();                                                   \
     }                                                                   \
   } while (0)
@@ -324,13 +336,6 @@ static KOS_NOINLINE void yf_thrown_back(KosContext *ctx) {
 /* Whether exc, the delivery of the throw kind, closes the delegation. */
 static inline int yf_closes(PyObject *exc) {
   return PyErr_GivenExceptionMatches(exc, PyExc_GeneratorExit);
-}
-
-
-/* Whether the pending exception is a close that finished: the
-   GeneratorExit come back, or the delegate's end. */
-static inline int yf_close_finished(void) {
-  return PyErr_ExceptionMatches(PyExc_GeneratorExit) || yf_is_end();
 }
 
 
@@ -383,9 +388,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
 /**
    The closed kind's resume: a delegate's close or aclose method has
    answered, or a provider had nothing left to close. Any value is the
-   close done, and so is a failure that is the close finishing; what
-   the cleanup raised otherwise is raised at the delegating
-   generator's yield-from point. The delegate is released either way.
+   close done. Whatever the method raised, StopIteration and
+   StopAsyncIteration among it, is raised at the delegating
+   generator's yield-from point in place of the GeneratorExit, as
+   CPython's close raises a delegate's failing close. The delegate is
+   released either way.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closed(
     KosContext *ctx, void *state, PyObject *value) {
@@ -397,9 +404,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closed(
     yf_raise_closed(ctx);
   } else if (! PyErr_Occurred()) {
     PyErr_SetString(PyExc_SystemError, "yield-from close with no delivery");
-  } else if (yf_close_finished()) {
-    PyErr_Clear();
-    yf_raise_closed(ctx);
   } else {
     KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
   }
@@ -490,7 +494,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive(
   kos_iter_request_set_next(&req, delegate);
   req.send = value;
   r = KosContext_SendResumeRequest(ctx, &req, NULL, &yf_element_kind,
-                                   delegate);
+                                   &yf_element_async_kind, delegate);
   Py_XDECREF(value);
 
   if (r.kind == KOS_RES_RAISE)
@@ -524,8 +528,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
                       "yield-from throw with no exception");
       RESULT_RAISE();
     }
-    if (yf_take_failure(delegate))
-      YF_FINISH(ctx, delegate);
+    yf_take_failure(delegate, NULL);
     RESULT_RAISE();
   }
 
@@ -538,13 +541,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     r = KosContext_CloseResumeRequest(ctx, &req, NULL, &yf_closing_kind,
                                       &yf_closed_kind, delegate, &used);
     if (r.kind == KOS_RES_RAISE) {
-      /* the close answered in hand with a failure */
-      if (yf_close_finished()) {
-        PyErr_Clear();
-        yf_raise_closed(ctx);
-      } else {
-        KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
-      }
+      /* the close answered in hand with a failure, the close's own */
+      KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
       Py_DECREF(delegate);
       RESULT_RAISE();
     }
@@ -561,11 +559,13 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
   }
 
   r = KosContext_ThrowResumeRequest(ctx, &req, (PyObject *) Py_TYPE(exc),
-                                    exc, &yf_element_thrown_kind, delegate);
+                                    exc, &yf_element_thrown_kind,
+                                    &yf_element_thrown_async_kind, delegate);
   Py_DECREF(exc);
 
+  /* a throw refused before it deferred is no step: nothing is its end */
   if (r.kind == KOS_RES_RAISE) {
-    yf_thrown_back(ctx);
+    yf_thrown_back(ctx, NULL);
     Py_DECREF(delegate);
   }
   if (r.kind == KOS_RES_REPROLOGUE)
@@ -576,10 +576,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
 
 /* The delegate's answer to a request, delivered to the delegating
    frame: the step is over, so a provider is finished. An element is
-   re-yielded with drive set; the end ends the delegation; any other
-   failure is taken as a drive would take it. A thread function's
-   tail. */
-#define YF_ELEMENT(ctx, state, value, drive)                            \
+   re-yielded with drive set; the end, end pending, ends the
+   delegation; any other failure, the other protocol's end among it,
+   propagates (yf_take_failure). A thread function's tail. */
+#define YF_ELEMENT(ctx, state, value, drive, end)                       \
   do {                                                                  \
     PyObject *kos_ye_delegate_ = (PyObject *) (state);                  \
     KosDynFrame *kos_ye_frame_ = KosContext_FRAME(ctx);                 \
@@ -593,11 +593,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     }                                                                   \
     if (KosIter_CheckSlots(kos_ye_delegate_, &kos_ye_islots_))          \
       kos_iter_finish(kos_ye_delegate_, kos_ye_islots_,                 \
-                      ! (value) && yf_is_end());                        \
+                      ! (value) && yf_is_end(end));                     \
     if (value)                                                          \
       YF_EMIT((ctx), kos_ye_frame_, (drive), kos_ye_delegate_,          \
               (value));                                                 \
-    if (yf_take_failure(kos_ye_delegate_))                              \
+    if (yf_take_failure(kos_ye_delegate_, (end)))                       \
       YF_FINISH((ctx), kos_ye_delegate_);                               \
     RESULT_RAISE();                                                     \
   } while (0)
@@ -608,19 +608,44 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element(
     KosContext *ctx, void *state, PyObject *value) {
 
-  YF_ELEMENT(ctx, state, value, &yf_drive_kind);
+  YF_ELEMENT(ctx, state, value, &yf_drive_kind, PyExc_StopIteration);
+}
+
+
+/* The answer to an async step. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_async(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  YF_ELEMENT(ctx, state, value, &yf_drive_kind, PyExc_StopAsyncIteration);
 }
 
 
 /* The answer to a throw: a failure is the throw's own
    (yf_thrown_back), and an element goes back to the drive the
    delegate elects, since any drive's throw comes here. */
+#define YF_ELEMENT_THROWN(ctx, state, value, end)                       \
+  do {                                                                  \
+    const KosResumeKind *kos_yt_drive_ =                                \
+        yf_drive_of((PyObject *) (state));                              \
+                                                                        \
+    if (! (value) && PyErr_Occurred())                                  \
+      yf_thrown_back((ctx), (end));                                     \
+    YF_ELEMENT((ctx), (state), (value), kos_yt_drive_, (end));          \
+  } while (0)
+
+
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_thrown(
     KosContext *ctx, void *state, PyObject *value) {
 
-  if (! value && PyErr_Occurred())
-    yf_thrown_back(ctx);
-  YF_ELEMENT(ctx, state, value, yf_drive_of((PyObject *) state));
+  YF_ELEMENT_THROWN(ctx, state, value, PyExc_StopIteration);
+}
+
+
+/* The answer to an athrow. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_thrown_async(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  YF_ELEMENT_THROWN(ctx, state, value, PyExc_StopAsyncIteration);
 }
 
 

@@ -119,10 +119,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult cycle_resume_deliver(
   KosCycle *c = (KosCycle *) state;
   KosTransform *t = &c->base;
 
-  kos_transform_fetched(&t->src, element);
+  int spent = kos_transform_fetched(ctx, &t->src, element);
 
   if (! element) {
-    if (! kos_transform_source_spent())
+    if (! spent)
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();
@@ -164,7 +164,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult cycle_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   r = KosContext_NextResumeRequest(
-      ctx, &t->src, &cycle_resume_deliver_kind, t);
+      ctx, &t->src, &cycle_resume_deliver_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &cycle_resume_deliver_kind, t);
 }
 

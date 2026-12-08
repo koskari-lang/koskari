@@ -412,4 +412,31 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             ["(a 1 2 3 z)", "(a 1 2 30 z)", "(a 1 2 40 z)"])
 
 
+    # === the other protocol's end is no end ===
+
+
+    async def test_wrong_end_propagates(self):
+        ns = await self.load()
+        for form in ('each', 'unpack-pair', 'star', 'splat', 'apply-it',
+                     'splice'):
+            for cls, end in (('WrongSync', StopAsyncIteration),
+                             ('WrongAsync', StopIteration)):
+                with self.subTest(form=form, cls=cls):
+                    self.assertEqual(
+                        await ns['caught'](ns[form], ns[cls]()),
+                        ["raised", end])
+
+
+    async def test_mapped_function_end(self):
+        ns = await self.load()
+        with self.subTest(fn='stop-async'):
+            self.assertEqual(
+                await ns['caught'](ns['splat-mapped'], ns['stop-async']),
+                ["raised", StopAsyncIteration])
+        with self.subTest(fn='stop-sync'):
+            self.assertEqual(
+                await ns['caught'](ns['splat-mapped'], ns['stop-sync']),
+                ["value", [0]])
+
+
 # The end.

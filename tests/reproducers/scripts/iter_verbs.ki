@@ -77,6 +77,10 @@ def next-or [it default]:
     (iter-next it default)
 
 
+def apply-next-or [it default]:
+    (apply iter-next #[it default])
+
+
 def old-next [it]:
     (next it)
 

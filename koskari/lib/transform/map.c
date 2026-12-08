@@ -135,7 +135,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_after_fetch(
   KosTransform *m = (KosTransform *) state;
   KosOpResult r;
 
-  kos_transform_fetched(&m->src, element);
+  kos_transform_fetched(ctx, &m->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, m);
@@ -172,7 +172,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_start_fetch(
     return kos_transform_decline(ctx, t);
 
   r = KosContext_NextResumeRequest(
-      ctx, &t->src, &map_resume_after_fetch_kind, t);
+      ctx, &t->src, &map_resume_after_fetch_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &map_resume_after_fetch_kind, t);
 }
 
@@ -202,7 +202,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_fetch_row(
     /* a spent source's StopIteration reaches the consumer's step
        resume from the deliver and ends the map */
     r = KosContext_NextResumeRequest(
-        ctx, &t->reqs[t->idx], &map_resume_deliver_row_kind, z);
+        ctx, &t->reqs[t->idx], &map_resume_deliver_row_kind, NULL, z);
     RESULT_ENTRY(ctx, r, &map_resume_deliver_row_kind, z);
   }
 
@@ -227,7 +227,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

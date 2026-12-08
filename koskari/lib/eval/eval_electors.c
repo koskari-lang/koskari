@@ -2307,7 +2307,8 @@ KOS_ELECTOR(send_generic) {
   kos_iter_request_set_next(&req, iter);
   req.send = sent;
   r = KosContext_SendResumeRequest(ctx, &req, slot, &kos_next_resume_kind,
-                                 iter);
+                                   &kos_next_async_resume_kind,
+                                   iter);
   Py_DECREF(sent);
   if (unlikely(r.kind == KOS_RES_RAISE))
     Py_DECREF(iter);
@@ -2362,6 +2363,7 @@ KOS_ELECTOR(send_methods) {
   tp = Py_TYPE(iter);
 
   r = KosContext_SendResumeRequest(ctx, &req, slot, &kos_next_resume_kind,
+                                   &kos_next_async_resume_kind,
                                    iter);
   Py_DECREF(sent);
 
@@ -2471,9 +2473,14 @@ KOS_ELECTOR(send_elect) {
    written once over a load. */
 
 
-/* The resume kind of a next of arity n. */
+/* The resume kind of a next of arity n, and its twin for a step that
+   takes the async protocol, whose end is StopAsyncIteration. */
 #define KOS_NEXT_KIND(n)                                                \
   ((n) == 2 ? &kos_next_default_resume_kind : &kos_next_resume_kind)
+
+#define KOS_NEXT_ASYNC_KIND(n)                                          \
+  ((n) == 2 ? &kos_next_default_async_resume_kind                      \
+   : &kos_next_async_resume_kind)
 
 
 /* OBJECT_NEXT's load: the iterator off the stack, from under the
@@ -2646,6 +2653,7 @@ static inline void kos_next_site_missed(
                            el_##NAME##_provider, el_##NAME##_generic,   \
                            iter, req.kind);                             \
     r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),       \
+                                     KOS_NEXT_ASYNC_KIND(n),            \
                                      iter);                             \
     KOS_NEXT_FINISH(ctx, r, n, iter);                                   \
   }                                                                     \
@@ -2661,6 +2669,7 @@ static inline void kos_next_site_missed(
     LOAD(ctx, insn, iter, n);                                           \
     if (likely(kos_iter_site_guard_ok(slot, iter))) {                   \
       r = KosContext_NextResumeSite(ctx, iter, slot, KOS_NEXT_KIND(n),  \
+                                    KOS_NEXT_ASYNC_KIND(n),             \
                                     iter);                              \
     } else {                                                            \
       KosIterRequest req;                                               \
@@ -2670,6 +2679,7 @@ static inline void kos_next_site_missed(
                            el_##NAME##_provider, el_##NAME##_generic,   \
                            iter, req.kind);                             \
       r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),     \
+                                       KOS_NEXT_ASYNC_KIND(n),          \
                                        iter);                           \
     }                                                                   \
     KOS_NEXT_FINISH(ctx, r, n, iter);                                   \
@@ -2698,6 +2708,7 @@ static inline void kos_next_site_missed(
                            iter, req.kind);                             \
     }                                                                   \
     r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),       \
+                                     KOS_NEXT_ASYNC_KIND(n),            \
                                      iter);                             \
     KOS_NEXT_FINISH(ctx, r, n, iter);                                   \
   }
@@ -2711,6 +2722,7 @@ KOS_NEXT_ELECTORS(fast_next, KOS_NEXT_LOAD_FAST)
 #undef KOS_NEXT_LOAD_FAST
 #undef KOS_NEXT_LOAD_VAR
 #undef KOS_NEXT_LOAD_OBJECT
+#undef KOS_NEXT_ASYNC_KIND
 #undef KOS_NEXT_KIND
 
 

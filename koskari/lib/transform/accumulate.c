@@ -102,7 +102,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult accumulate_resume_fold(
   KosAccumulate *a = (KosAccumulate *) state;
   KosTransform *t = &a->base;
 
-  kos_transform_fetched(&t->src, element);
+  kos_transform_fetched(ctx, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);
@@ -155,7 +155,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult accumulate_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   r = KosContext_NextResumeRequest(
-      ctx, &t->src, &accumulate_resume_fold_kind, t);
+      ctx, &t->src, &accumulate_resume_fold_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &accumulate_resume_fold_kind, t);
 }
 

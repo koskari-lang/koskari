@@ -398,14 +398,17 @@ static inline int kos_iter_check(PyObject *obj) {
 
 /**
    A step taken from a native frame is over: tell the provider and
-   release the state's reference to it. Returns 1 when the step was
-   the provider's end, StopIteration or StopAsyncIteration pending; 0
-   for an element or any other failure; -1 for a delivery with neither
-   a value nor an error, raised as a SystemError naming what.
+   release the state's reference to it. end is the end exception of
+   the protocol the step took, as the caller's resume kind records it.
+   Returns 1 when the step was the iterator's end, end pending; 0 for
+   an element or any other failure, the other protocol's end among
+   them; -1 for a delivery with neither a value nor an error, raised
+   as a SystemError naming what.
 */
 KOS_OP_INLINE int iter_frame_step_end(
     PyObject *iter,
     PyObject *value,
+    PyObject *end,
     const char *what) {
 
   KosIterSlots *islots;
@@ -417,8 +420,7 @@ KOS_OP_INLINE int iter_frame_step_end(
       PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
       return -1;
     }
-    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration);
+    ended = PyErr_ExceptionMatches(end);
   }
 
   if (KosIter_CheckSlots(iter, &islots))
@@ -429,12 +431,14 @@ KOS_OP_INLINE int iter_frame_step_end(
 
 
 /**
-   A close taken from a native frame is over: the provider is finished
-   as exhausted and the state's reference to it released. Returns 1
-   when the close succeeded, the end or the GeneratorExit having come
-   back, with the error cleared; 0 with the error to raise otherwise.
-   An element means the body yielded under GeneratorExit, which the
-   protocol refuses with ignored as the message.
+   A provider's close taken from a native frame is over: the provider
+   is finished as exhausted and the state's reference to it released.
+   Returns 1 when the close succeeded, as CPython's close of a
+   generator does: the GeneratorExit come back, or the provider
+   returned while closing, its StopIteration pending; the error is
+   cleared. 0 with the error to raise otherwise. An element means the
+   body yielded under GeneratorExit, which the protocol refuses with
+   ignored as the message.
 */
 static inline int iter_frame_close_end(
     PyObject *iter,
@@ -452,7 +456,6 @@ static inline int iter_frame_close_end(
       return 0;
     }
     ended = PyErr_ExceptionMatches(PyExc_StopIteration)
-        || PyErr_ExceptionMatches(PyExc_StopAsyncIteration)
         || PyErr_ExceptionMatches(PyExc_GeneratorExit);
   }
 
@@ -474,16 +477,14 @@ static inline int iter_frame_close_end(
 
 
 /**
-   Raise the end of an async generator's step from the end in hand:
-   StopAsyncIteration pending is left as it is, and StopIteration
-   pending becomes StopAsyncIteration carrying its payload.
+   Raise the end of an async generator's step from the provider's end
+   in hand, StopIteration pending: it becomes StopAsyncIteration
+   carrying its payload.
 */
 static inline void iter_frame_raise_async_end(void) {
 
   PyObject *payload = NULL;
 
-  if (! PyErr_ExceptionMatches(PyExc_StopIteration))
-    return;
   if (PyGen_FetchStopIterationValue(&payload) < 0)
     return;
 

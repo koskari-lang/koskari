@@ -110,8 +110,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult filter_resume_do_fetch(
     return kos_transform_decline(ctx, f);
 
   {
-    KosOpResult r = KosContext_NextResumeRequest(ctx, &f->src,
-                                            &filter_resume_do_invoke_kind, f);
+    KosOpResult r = KosContext_NextResumeRequest(
+        ctx, &f->src, &filter_resume_do_invoke_kind, NULL, f);
     RESULT_ENTRY(ctx, r, &filter_resume_do_invoke_kind, f);
   }
 }
@@ -128,7 +128,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult filter_resume_do_invoke(
 
   KosTransform *f = (KosTransform *) state;
 
-  kos_transform_fetched(&f->src, element);
+  kos_transform_fetched(ctx, &f->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, f);

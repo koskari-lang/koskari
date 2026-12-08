@@ -98,7 +98,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_invoke(
   PyObject *args;
   KosOpResult r;
 
-  kos_transform_fetched(&t->src, element);
+  kos_transform_fetched(ctx, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);
@@ -133,7 +133,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_start_fetch(
     return kos_transform_decline(ctx, t);
 
   r = KosContext_NextResumeRequest(
-      ctx, &t->src, &starmap_resume_invoke_kind, t);
+      ctx, &t->src, &starmap_resume_invoke_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &starmap_resume_invoke_kind, t);
 }
 

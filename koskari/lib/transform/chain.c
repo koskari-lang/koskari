@@ -121,7 +121,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(
       /* the next iterable is requested from the series; its
          delivery goes to chain_resume_series */
       KosOpResult r = KosContext_NextResumeRequest(
-          ctx, &c->srcs[CHAIN_SERIES], &chain_resume_series_kind, c);
+          ctx, &c->srcs[CHAIN_SERIES], &chain_resume_series_kind, NULL, c);
       RESULT_ENTRY(ctx, r, &chain_resume_series_kind, c);
     }
 
@@ -129,7 +129,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(
        released there and the walk re-enters here */
     {
       KosOpResult r = KosContext_NextResumeRequest(
-          ctx, &c->srcs[CHAIN_SOURCE], &chain_resume_deliver_kind, c);
+          ctx, &c->srcs[CHAIN_SOURCE], &chain_resume_deliver_kind, NULL, c);
       RESULT_ENTRY(ctx, r, &chain_resume_deliver_kind, c);
     }
   }
@@ -148,10 +148,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_deliver(
   KosChain *c = (KosChain *) state;
   KosTransform *t = &c->base;
 
-  kos_transform_fetched(&c->srcs[CHAIN_SOURCE], element);
+  int spent = kos_transform_fetched(ctx, &c->srcs[CHAIN_SOURCE], element);
 
   if (! element) {
-    if (! kos_transform_source_spent())
+    if (! spent)
       return kos_transform_decline(ctx, t);
 
     PyErr_Clear();
@@ -175,10 +175,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_series(
   KosChain *c = (KosChain *) state;
   int r;
 
-  kos_transform_fetched(&c->srcs[CHAIN_SERIES], iterable);
+  int spent = kos_transform_fetched(ctx, &c->srcs[CHAIN_SERIES], iterable);
 
   if (! iterable) {
-    if (! kos_transform_source_spent())
+    if (! spent)
       return kos_transform_decline(ctx, &c->base);
 
     /* the series is spent, and with it the chain: the StopIteration

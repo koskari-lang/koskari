@@ -140,8 +140,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_skip(
     return kos_transform_decline(ctx, t);
 
   if (s->cnt < s->next) {
-    KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
-                                            &islice_resume_discard_kind, s);
+    KosOpResult r = KosContext_NextResumeRequest(
+        ctx, &t->src, &islice_resume_discard_kind, NULL, s);
     RESULT_ENTRY(ctx, r, &islice_resume_discard_kind, s);
   }
 
@@ -153,7 +153,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_skip(
 
   {
     KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
-                                            &islice_resume_emit_kind, s);
+                                            &islice_resume_emit_kind, NULL, s);
     RESULT_ENTRY(ctx, r, &islice_resume_emit_kind, s);
   }
 }
@@ -169,7 +169,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_discard(
 
   KosISlice *s = (KosISlice *) state;
 
-  kos_transform_fetched(&s->base.src, element);
+  kos_transform_fetched(ctx, &s->base.src, element);
 
   if (! element)
     return kos_transform_decline(ctx, &s->base);
@@ -190,7 +190,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_emit(
 
   KosISlice *s = (KosISlice *) state;
 
-  kos_transform_fetched(&s->base.src, element);
+  kos_transform_fetched(ctx, &s->base.src, element);
 
   if (! element)
     return kos_transform_decline(ctx, &s->base);

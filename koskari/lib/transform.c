@@ -168,12 +168,6 @@ int kos_transform_init_multi(KosTransformMulti *m, PyObject *iterables) {
 /* === the step's shared pieces === */
 
 
-int kos_transform_source_spent(void) {
-
-  return PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_StopIteration);
-}
-
-
 int kos_transform_busy(PyObject *self, const char *method) {
 
   KosTransform *t = (KosTransform *) self;

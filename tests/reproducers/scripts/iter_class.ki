@@ -237,4 +237,142 @@ def close-one [it]:
     (iter-close it)
 
 
+;; Iterators whose methods raise the other protocol's end, and the
+;; forms that step them, each run through caught.
+
+
+class WrongSync []:
+    ;; two elements, then StopAsyncIteration from each sync method
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 2):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+    def send [self value]:
+        raise (StopAsyncIteration)
+
+    def throw [self exc]:
+        raise (StopAsyncIteration)
+
+    def close [self]:
+        raise (StopAsyncIteration)
+
+
+class WrongAsync []:
+    ;; two elements, then StopIteration from each async method
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        when (>= self.n 2):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+    def asend [self value]:
+        raise (StopIteration)
+
+    def athrow [self exc]:
+        raise (StopIteration)
+
+    def aclose [self]:
+        raise (StopIteration)
+
+
+class StopClose [Sync]:
+    ;; a close that raises the sync protocol's end
+    def close [self]:
+        raise (StopIteration)
+
+
+class AsyncSendOnly []:
+    ;; both protocols and asend, with no send: a send under demand
+    ;; takes asend, whose end is StopAsyncIteration
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        raise (StopIteration)
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        raise (StopAsyncIteration)
+
+    def asend [self value]:
+        raise (StopAsyncIteration)
+
+
+def caught [f it]:
+    try:
+        #["value" (f it)]
+    except [e Exception]:
+        #["raised" (type e)]
+
+
+def third [it]:
+    (iter-next it)
+    (iter-next it)
+    (iter-next it)
+
+
+def third-or [it]:
+    (iter-next it)
+    (iter-next it)
+    (iter-next it "end")
+
+
+def apply-third [it]:
+    (apply iter-next #[it])
+    (apply iter-next #[it])
+    (apply iter-next #[it])
+
+
+def apply-third-or [it]:
+    (apply iter-next #[it])
+    (apply iter-next #[it])
+    (apply iter-next #[it "end"])
+
+
+def send-five [it]:
+    (iter-send it 5)
+
+
+def apply-send-five [it]:
+    (apply iter-send #[it 5])
+
+
+def throw-value-error [it]:
+    (iter-throw it (ValueError "thrown"))
+
+
+def apply-throw-value-error [it]:
+    (apply iter-throw #[it (ValueError "thrown")])
+
+
+def apply-close [it]:
+    (apply iter-close #[it])
+
+
+def closed-generator [it]:
+    ;; a Koskari generator stepped once, then closed
+    def gen []:
+        (yield 1)
+        (yield 2)
+    var g (gen)
+    (iter-next g)
+    #[(iter-close g) (apply iter-close #[g]) (iter-next g "done")]
+
+
 ;; The end.

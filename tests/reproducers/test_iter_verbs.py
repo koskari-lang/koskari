@@ -33,6 +33,7 @@ import koskari.builtins
 from koskari.cli.host import run_file_async
 from koskari.lib import KoskariSyncViolation, demand_call
 from koskari.module import new_module
+from tests import SlowAIter
 
 
 pytestmark = pytest.mark.phase_reproducers
@@ -106,6 +107,26 @@ class Counter:
         await asyncio.sleep(0)
         self.n += 1
         return self.n
+
+
+class Ending:
+    """
+    An async iterator of one element whose __anext__ never suspends
+    """
+
+    def __init__(self):
+        self.done = False
+
+
+    def __aiter__(self):
+        return self
+
+
+    async def __anext__(self):
+        if self.done:
+            raise StopAsyncIteration
+        self.done = True
+        return 1
 
 
 class Verbs:
@@ -349,6 +370,16 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
     async def test_python_async_iterator_without_aclose(self):
         ns = await self.load()
         self.assertIsNone(await ns['close-one'](Counter()))
+
+
+    async def test_python_async_iterator_next_default(self):
+        ns = await self.load()
+        for form in ('next-or', 'apply-next-or'):
+            for make in (Ending, lambda: SlowAIter([1])):
+                with self.subTest(form=form, make=make):
+                    it = make()
+                    self.assertEqual(await ns[form](it, "end"), 1)
+                    self.assertEqual(await ns[form](it, "end"), "end")
 
 
     # === one site, several iterators ===

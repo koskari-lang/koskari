@@ -72,8 +72,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult pairwise_resume_fetch(
     return kos_transform_decline(ctx, t);
 
   {
-    KosOpResult r = KosContext_NextResumeRequest(ctx, &t->src,
-                                            &pairwise_resume_deliver_kind, t);
+    KosOpResult r = KosContext_NextResumeRequest(
+        ctx, &t->src, &pairwise_resume_deliver_kind, NULL, t);
     RESULT_ENTRY(ctx, r, &pairwise_resume_deliver_kind, t);
   }
 }
@@ -96,15 +96,13 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult pairwise_resume_deliver(
   KosTransform *t = &p->base;
   PyObject *row;
 
-  kos_transform_fetched(&t->src, element);
-
-  if (! element) {
-    if (kos_transform_source_spent()) {
-      Py_CLEAR(p->held);
-      t->closed = 1;
-    }
-    return kos_transform_decline(ctx, t);
+  if (kos_transform_fetched(ctx, &t->src, element)) {
+    Py_CLEAR(p->held);
+    t->closed = 1;
   }
+
+  if (! element)
+    return kos_transform_decline(ctx, t);
 
   if (! p->held) {
     p->held = element;  /* steals */

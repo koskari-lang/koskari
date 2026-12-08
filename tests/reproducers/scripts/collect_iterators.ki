@@ -212,6 +212,57 @@ def apply-tail [src]:
     (apply take src)
 
 
+class WrongSync []:
+    ;; two elements, then StopAsyncIteration from __next__
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 2):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+
+class WrongAsync []:
+    ;; two elements, then StopIteration from __anext__
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        when (>= self.n 2):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+
+def caught [f it]:
+    try:
+        #["value" (f it)]
+    except [e Exception]:
+        #["raised" (type e)]
+
+
+def stop-async [x]:
+    raise (StopAsyncIteration)
+
+
+def stop-sync [x]:
+    when (> x 0):
+        raise (StopIteration)
+    x
+
+
+def splat-mapped [f]:
+    #[*: (map f #[0 1 2])]
+
+
 def reapply [form]:
     ;; collect through form with a continuation captured at the third
     ;; element, then apply that continuation twice more

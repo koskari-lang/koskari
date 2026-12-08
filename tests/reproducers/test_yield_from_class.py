@@ -240,4 +240,46 @@ class TestYieldFromClass(unittest.IsolatedAsyncioTestCase):
                 await ns['send-through'](relay(echo()), n), ("sent", n))
 
 
+    # === the other protocol's end is no end ===
+
+
+    WRONG = (('WrongSync', StopAsyncIteration),
+             ('WrongAsync', StopIteration))
+
+
+    async def test_wrong_end_raises_at_the_delegation(self):
+        ns = await self.load()
+        relay = ns['relay-caught']
+        for cls, end in self.WRONG:
+            with self.subTest(cls=cls):
+                self.assertEqual(
+                    await ns['collect'](relay(ns[cls]())),
+                    [0, 1, ["raised", end]])
+
+
+    async def test_wrong_end_of_a_send(self):
+        ns = await self.load()
+        for cls, end in self.WRONG:
+            with self.subTest(cls=cls):
+                self.assertEqual(
+                    await ns['send-caught'](ns[cls]()), ["raised", end])
+
+
+    async def test_wrong_end_of_a_throw(self):
+        ns = await self.load()
+        for cls, end in self.WRONG:
+            with self.subTest(cls=cls):
+                self.assertEqual(
+                    await ns['throw-caught'](ns[cls]()), ["raised", end])
+
+
+    async def test_delegate_close_error_replaces_the_exit(self):
+        ns = await self.load()
+        for cls, end in self.WRONG:
+            with self.subTest(cls=cls):
+                self.assertEqual(await ns['close-noted'](ns[cls]()), [end])
+        self.assertEqual(
+            await ns['close-noted'](ns['Sync'](ns['idle'])), [])
+
+
 # The end.

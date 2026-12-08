@@ -91,7 +91,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult compress_resume_fetch(
      compress through its StopIteration */
   {
     KosOpResult r = KosContext_NextResumeRequest(
-        ctx, &t->reqs[t->idx], &compress_resume_deliver_kind, c);
+        ctx, &t->reqs[t->idx], &compress_resume_deliver_kind, NULL, c);
     RESULT_ENTRY(ctx, r, &compress_resume_deliver_kind, c);
   }
 }
@@ -107,7 +107,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult compress_resume_deliver(
   KosTransformMulti *c = (KosTransformMulti *) state;
   KosTransform *t = &c->base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element)
     return kos_transform_decline(ctx, t);
