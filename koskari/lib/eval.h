@@ -702,7 +702,8 @@ KosOpResult KosContext_NextResumeRequest(
    second, the site's elector slot, takes the kind. Returns 1 when
    the site remembers, 0 when iter is stepped by nothing a site can
    keep: no iterator, a heap subclass of a provider, a class that lost
-   its method. iter is borrowed.
+   its method, a type that can change and has no version to guard it.
+   iter is borrowed.
 */
 int KosContext_NextSiteElect(
     KosCacheSlot *slot,

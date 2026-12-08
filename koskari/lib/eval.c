@@ -2390,6 +2390,7 @@ int KosContext_NextSiteElect(
 
   PyTypeObject *tp = Py_TYPE(iter);
   int heap = (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0;
+  uint64_t ver = kos_type_version_assign(tp);
   PyObject *meth = NULL;
   int binds;
 
@@ -2429,7 +2430,8 @@ int KosContext_NextSiteElect(
       return 0;
   }
 
-  kos_iter_site_remember(slot, iter, meth);
+  if (! kos_iter_site_remember(slot, iter, meth, ver))
+    return 0;
   slot[1].u.elector.index = (long long) kind;
   return 1;
 }

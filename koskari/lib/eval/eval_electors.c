@@ -2463,9 +2463,10 @@ KOS_ELECTOR(send_elect) {
    The runs that follow take the site body, which makes the request
    from what the site kept (KosContext_NextResumeSite) while the
    iterator's type is the one remembered; a type of ours takes a
-   lighter body of its own. An iterator of another type
-   has the site remember it in place of the first, and a site that
-   keeps changing is left to the generic body. The three instructions
+   lighter body of its own. An iterator of another type has the site
+   remember it in place of the first, and a site that keeps changing
+   is left to the generic body, as is a site whose iterator's type
+   can change and has no version to guard it. The three instructions
    differ only in where the iterator comes from, so each body is
    written once over a load. */
 
