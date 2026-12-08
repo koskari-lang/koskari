@@ -1471,8 +1471,12 @@ int kos_collect_wanted(PyObject *obj) {
   if (tp->tp_as_async
       && (tp->tp_as_async->am_anext || tp->tp_as_async->am_aiter))
     return 1;
-  return kos_instance_iter_is_koskari(obj, KOS_INSTANCE_NEXT)
-      || kos_instance_iter_is_koskari(obj, KOS_INSTANCE_ITER);
+  if (likely(! (tp->tp_flags & Py_TPFLAGS_HEAPTYPE)))
+    return 0;
+  /* a generator function's __iter__ evaluates nothing when called,
+     but its generator's steps are Koskari code */
+  return kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT)
+      || KosCallable_Check(kos_instance_iter_lookup(tp, KOS_INSTANCE_ITER));
 }
 
 
@@ -1652,9 +1656,10 @@ static KOS_NOINLINE void collect_no_state(PyObject *value) {
 
 
 /**
-   Begin: the operand is an iterator as it is, or is asked for one as
-   iter asks (KosContext_IterResume), a method that is a Koskari
-   callable called in the running evaluator.
+   Begin: the operand is asked for its iterator as iter and for-each
+   ask (KosContext_IterResume), an operand that is already an iterator
+   included, as Python's tuple asks; a method that is a Koskari
+   callable is called in the running evaluator.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_start_resume(
     KosContext *ctx,
@@ -1662,7 +1667,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_start_resume(
     PyObject *value) {
 
   KosCollect *rec = (KosCollect *) state;
-  KosIterRequest req;
   KosOpResult r;
 
   if (unlikely(! rec)) {
@@ -1677,10 +1681,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_start_resume(
       PyErr_SetString(PyExc_SystemError, "collect start with a delivery");
     RESULT_RAISE();
   }
-
-  kos_iter_request_set_next(&req, rec->iter);
-  if (req.kind != KOS_IREQ_KIND_NONE)
-    KOS_COLLECT_STEP(ctx, rec);
 
   r = KosContext_IterResume(ctx, rec->iter, &kos_collect_acquired_kind, rec);
   if (r.kind == KOS_RES_RAISE)

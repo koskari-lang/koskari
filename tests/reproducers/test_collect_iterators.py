@@ -209,6 +209,65 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                     await ns[name](ns['Source'](ns['nap'])), want)
 
 
+    async def test_generator_iter_class(self):
+        ns = await self.load()
+
+        def src():
+            return ns['Yielding'](ns['nap'])
+
+        for name, want in (
+                ('star', (0, 1, 2)),
+                ('star-tail', (0, 1, 2)),
+                ('star-method', (0, 1, 2)),
+                ('star-local', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('unpack-rest', [0, (1, 2)]),
+                ('splat', [9, 0, 1, 2, 8]),
+                ('apply-it', (0, 1, 2)),
+                ('apply-tail', (0, 1, 2))):
+            with self.subTest(form=name):
+                self.assertEqual(await ns[name](src()), want)
+
+        with self.subTest(form='star-two'):
+            self.assertEqual(
+                await ns['star-two'](src(), src()),
+                ("head", 0, 1, 2, 0, 1, 2))
+
+        for name, want in (
+                ('splice', "(a 0 1 2 z)"),
+                ('splice-tail', "(a 0 1 2 . z)"),
+                ('splice-bracket', "[a 0 1 2]")):
+            with self.subTest(form=name):
+                self.assertEqual(str(await ns[name](src())), want)
+
+        with self.subTest(form='splice-two'):
+            res = await ns['splice-two'](src(), src())
+            self.assertEqual(str(res), "(0 1 2 mid 0 1 2)")
+
+
+    async def test_generator_iter_class_from_python(self):
+        ns = await self.load()
+        obj = ns['Yielding'](ns['idle'])
+        self.assertEqual(tuple(obj), (0, 1, 2))
+        self.assertEqual(list(obj), [0, 1, 2])
+        a, b, c = obj
+        self.assertEqual([a, b, c], [0, 1, 2])
+        self.assertEqual([x for x in obj], [0, 1, 2])
+        with self.assertRaises(KoskariSyncViolation):
+            tuple(ns['Yielding'](ns['nap']))
+
+
+    async def test_iterator_with_another_iter(self):
+        ns = await self.load()
+        want = tuple(ns['Twin']())
+        self.assertEqual(want, (10, 20, 30))
+        self.assertEqual(await ns['each'](ns['Twin']()), list(want))
+        self.assertEqual(await ns['star'](ns['Twin']()), want)
+        self.assertEqual(await ns['apply-it'](ns['Twin']()), want)
+        self.assertEqual(
+            await ns['splat'](ns['Twin']()), [9, *want, 8])
+
+
     # === what stays as it was ===
 
 
@@ -218,6 +277,8 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             with self.subTest(form=name):
                 with self.assertRaises(KoskariSyncViolation):
                     demand_call(ns[name], ns['gen'](ns['nap'], 3))
+                with self.assertRaises(KoskariSyncViolation):
+                    demand_call(ns[name], ns['Yielding'](ns['nap']))
 
 
     async def test_demand_path_collects(self):

@@ -74,6 +74,39 @@ class Source []:
         (gen self.pause 3)
 
 
+class Yielding []:
+    ;; an iterable whose __iter__ is a generator function
+    def __init__ [self pause]:
+        set! self.pause pause
+
+    def __iter__ [self]:
+        for-each [i (range 3)]:
+            (self.pause)
+            yield i
+
+
+class Twin []:
+    ;; an iterator whose __iter__ hands out another iterator
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        (iter #[10 20 30])
+
+    def __next__ [self]:
+        when (>= self.n 3):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        (- self.n 1)
+
+
+def each [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+
 def take [*: xs]:
     xs
 
