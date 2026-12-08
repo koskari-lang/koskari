@@ -66,6 +66,16 @@ class Declared:
         return ("py-sent", value)
 
 
+class Unversioned(type):
+    """
+    A metaclass with its own mro. CPython gives its classes no type
+    version tag on 3.9 and from 3.13
+    """
+
+    def mro(cls):
+        return super().mro()
+
+
 def python_generator():
     """
     A Python generator that answers a send with what was sent
@@ -365,6 +375,69 @@ class TestIterElectors(unittest.IsolatedAsyncioTestCase):
         cls.__next__ = ns['late-next']
         self.assertEqual(
             await ns['collect-some'](it, 2),
+            [1000 * (_RUN + 1), 1000 * (_RUN + 2)])
+
+
+    # === a method replaced on a class with no version tag ===
+
+
+    def next_sites(self, ns):
+        """
+        Each next site and for-each: a name and a taker of n elements
+        """
+
+        return [
+            ("take-fast", ns['take-fast']),
+            ("take-var", lambda it, n: self.take_var(ns, it, n)),
+            ("take-object",
+             lambda it, n: ns['take-object']({"it": it}, n)),
+            ("collect-some", ns['collect-some']),
+        ]
+
+
+    async def test_unversioned_koskari_method_replaced(self):
+        ns = await self.load()
+        for site, take in self.next_sites(ns):
+            with self.subTest(site=site):
+                cls = Unversioned('Local', (ns['Sync'],), {})
+                it = cls()
+                self.assertEqual(
+                    await take(it, _RUN),
+                    [10 * i for i in range(1, _RUN + 1)])
+                cls.__next__ = ns['late-next']
+                self.assertEqual(
+                    await take(it, 2),
+                    [1000 * (_RUN + 1), 1000 * (_RUN + 2)])
+                cls.__next__ = lambda self: "python"
+                self.assertEqual(await take(it, 2), ["python"] * 2)
+
+
+    async def test_unversioned_python_method_replaced(self):
+        ns = await self.load()
+        for site, take in self.next_sites(ns):
+            with self.subTest(site=site):
+                cls = Unversioned('Local', (Declared,), {})
+                it = cls()
+                self.assertEqual(
+                    await take(it, _RUN), [-i for i in range(1, _RUN + 1)])
+                cls.__next__ = lambda self: "python"
+                self.assertEqual(await take(it, 2), ["python"] * 2)
+                cls.__next__ = ns['late-next']
+                self.assertEqual(
+                    await take(it, 2),
+                    [1000 * (_RUN + 1), 1000 * (_RUN + 2)])
+
+
+    async def test_unversioned_async_method_replaced(self):
+        ns = await self.load()
+        cls = Unversioned('Local', (ns['Async'],), {})
+        it = cls()
+        self.assertEqual(
+            await ns['take-fast'](it, _RUN),
+            [100 * i for i in range(1, _RUN + 1)])
+        cls.__anext__ = ns['late-next']
+        self.assertEqual(
+            await ns['take-fast'](it, 2),
             [1000 * (_RUN + 1), 1000 * (_RUN + 2)])
 
 

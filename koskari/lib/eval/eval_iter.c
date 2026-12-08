@@ -524,19 +524,35 @@ KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
 
 /**
    Have a site's method slot remember meth, or nothing when meth is
-   NULL, for iter's type at its current version. meth is borrowed.
+   NULL, for iter's type at ver, its version taken before the lookup
+   that found meth. A type that can change is remembered only under a
+   version that still holds: with none, or one that moved, the slot
+   is left empty. A type that cannot change is remembered under
+   whatever version it has, since its identity guards it. meth is
+   borrowed.
+
+   :return: 1 when the slot remembers, 0 when it was left empty
 */
-static void kos_iter_site_remember(
+static int kos_iter_site_remember(
     KosCacheSlot *slot,
     PyObject *iter,
-    PyObject *meth) {
+    PyObject *meth,
+    uint64_t ver) {
 
   PyTypeObject *tp = Py_TYPE(iter);
 
   if (slot->kind == KOS_CACHE_METHOD)
     method_slot_clear(slot);
-  method_slot_populate(slot, tp, kos_type_version_assign(tp),
-                       KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
+
+  if ((! ver && ! kos_type_is_immutable(tp))
+      || kos_type_version(tp) != ver) {
+    slot->kind = KOS_CACHE_EMPTY;
+    return 0;
+  }
+
+  method_slot_populate(slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED,
+                       meth, 0);
+  return 1;
 }
 
 
@@ -552,6 +568,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     KosCacheSlot *slot,
     PyObject **out) {
 
+  uint64_t ver = 0;
   int binds;
   PyObject *meth;
 
@@ -562,12 +579,14 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     return iter_method_call(ctx, meth, binds, iter, NULL, out);
   }
 
+  if (slot)
+    ver = kos_type_version_assign(Py_TYPE(iter));
   meth = kos_instance_iter_target(
       iter, is_async ? KOS_INSTANCE_ANEXT : KOS_INSTANCE_NEXT, &binds);
 
   if (meth) {
     if (slot)
-      kos_iter_site_remember(slot, iter, meth);
+      (void) kos_iter_site_remember(slot, iter, meth, ver);
     return iter_method_call(ctx, meth, binds, iter, NULL, out);
   }
   if (is_async)

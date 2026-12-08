@@ -299,7 +299,7 @@ static inline int kos_gen_is_iterable_coroutine(PyObject *gen) {
 
 
 /* The type's version for a cache guard: 0 means no valid version, so
-   an entry always carries a nonzero one and a cleared tag never
+   an entry of a mutable type carries a nonzero one and a cleared tag never
    matches it. From 3.12 the validity flag is deprecated (3.14 stops
    setting it) and a nonzero tp_version_tag is itself the signal;
    PyType_Modified zeroes it on change. */
