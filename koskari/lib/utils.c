@@ -246,11 +246,11 @@ static int kos_apply_build_args_tuple(
     *out_args = PySequence_Tuple(iter);
     Py_DECREF(iter);
 
-  } else if (PyTuple_Check(arglist)) {
+  } else if (PyTuple_CheckExact(arglist)) {
     *out_args = arglist;
     Py_INCREF(*out_args);
 
-  } else if (PyList_Check(arglist)) {
+  } else if (PyList_CheckExact(arglist)) {
     *out_args = PyList_AsTuple(arglist);
 
   } else {
@@ -282,7 +282,7 @@ static KosOpResult kos_apply_install_core(
   /* an argument list whose steps are not plain C is collected by
      requests on a frame of its own, and the call made from there */
   if (arglist && arglist != Py_None && ! KosPair_Check(arglist)
-      && ! PyTuple_Check(arglist) && ! PyList_Check(arglist)
+      && ! PyTuple_CheckExact(arglist) && ! PyList_CheckExact(arglist)
       && kos_collect_wanted(arglist)) {
     if (kwds && ! PyDict_Check(kwds)) {
       PyErr_SetString(PyExc_TypeError,
@@ -419,11 +419,11 @@ PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
     seq_args = PySequence_Tuple(iter);
     Py_DECREF(iter);
 
-  } else if (PyTuple_Check(args)) {
+  } else if (PyTuple_CheckExact(args)) {
     seq_args = args;
     Py_INCREF(seq_args);
 
-  } else if (PyList_Check(args)) {
+  } else if (PyList_CheckExact(args)) {
     seq_args = PyList_AsTuple(args);
 
   } else {

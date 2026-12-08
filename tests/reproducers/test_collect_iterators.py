@@ -29,7 +29,7 @@ import unittest
 import pytest
 
 from koskari.cli.host import run_file_async
-from koskari.lib import KoskariSyncViolation, demand_call
+from koskari.lib import KoskariSyncViolation, apply, demand_call
 from koskari.module import new_module
 
 
@@ -47,6 +47,32 @@ def pylogged(log, n):
     for i in range(n):
         log.append(["py", i])
         yield i
+
+
+class PyTuple(tuple):
+    """
+    A tuple whose __iter__ yields other than what it holds
+    """
+
+    def __iter__(self):
+        return iter((0, 1, 2))
+
+
+class PyList(list):
+    """
+    A list whose __iter__ yields other than what it holds
+    """
+
+    def __iter__(self):
+        return iter((0, 1, 2))
+
+
+def pytake(*xs):
+    """
+    The positionals it was called with
+    """
+
+    return xs
 
 
 class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
@@ -255,6 +281,36 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([x for x in obj], [0, 1, 2])
         with self.assertRaises(KoskariSyncViolation):
             tuple(ns['Yielding'](ns['nap']))
+
+
+    async def test_tuple_subclass_with_generator_iter(self):
+        ns = await self.load()
+
+        def src():
+            return ns['Stacked']((7, 8, 9))
+
+        for name, want in (
+                ('apply-it', (0, 1, 2)),
+                ('apply-tail', (0, 1, 2)),
+                ('star', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('splat', [9, 0, 1, 2, 8])):
+            with self.subTest(form=name):
+                self.assertEqual(await ns[name](src()), want)
+
+        with self.subTest(form='splice'):
+            self.assertEqual(str(await ns['splice'](src())), "(a 0 1 2 z)")
+
+
+    async def test_apply_honours_a_python_iter_on_a_subclass(self):
+        ns = await self.load()
+        for cls in (PyTuple, PyList):
+            for name in ('apply-it', 'apply-tail'):
+                with self.subTest(cls=cls.__name__, form=name):
+                    self.assertEqual(
+                        await ns[name](cls((7, 8, 9))), (0, 1, 2))
+            with self.subTest(cls=cls.__name__, form='python apply'):
+                self.assertEqual(apply(pytake, cls((7, 8, 9))), (0, 1, 2))
 
 
     async def test_iterator_with_another_iter(self):

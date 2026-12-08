@@ -85,6 +85,14 @@ class Yielding []:
             yield i
 
 
+class Stacked [tuple]:
+    ;; a tuple whose __iter__ is a generator function that awaits
+    def __iter__ [self]:
+        for-each [i (range 3)]:
+            (nap)
+            yield i
+
+
 class Twin []:
     ;; an iterator whose __iter__ hands out another iterator
     def __init__ [self]:
