@@ -1210,6 +1210,8 @@ static PyMethodDef await_iter_methods[] = {
 static PyAsyncMethods await_iter_async_methods = {
 #if PY_MINOR_VERSION >= 10
   .am_send = await_iter_am_send,
+#else
+  0
 #endif
 };
 
