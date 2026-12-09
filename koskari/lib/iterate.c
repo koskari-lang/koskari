@@ -2229,9 +2229,34 @@ static PyObject *pyiter_py_close(
 }
 
 
+/**
+   iter-next's install: the default is the second positional or the
+   keyword named default, and is delivered to the entry resume; with
+   neither, nothing is delivered and the end raises StopIteration.
+*/
+static KosOpResult iterate_next_install(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  static const char *const names[] = { "", "default", NULL };
+  PyObject *given[2];
+
+  if (KosArgs_Parse(args, nargs, kwnames, "iter-next", names, 1, given) < 0)
+    return EVAL_RAISE();
+
+  return KosNative_StartResume(ctx, KosNative_DEF(callable)->resume,
+                               given[0], Py_XNewRef(given[1]), tail_call);
+}
+
+
 static const KosNativeDef pyiter_native_methods[] = {
   KOS_NATIVE_DEF("send", KosNative_InstallResume, &kos_iter_send_entry_kind,
-                 2, 2, pyiter_py_send, "Send a value into the generator"),
+                 2, 2, pyiter_py_send,
+                 "Send a value into the generator"),
   KOS_NATIVE_DEF("throw", iterate_throw_install, &kos_iter_throw_entry_kind,
                  2, 4, pyiter_py_throw,
                  "Throw an exception into the generator"),
@@ -2241,7 +2266,7 @@ static const KosNativeDef pyiter_native_methods[] = {
   KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
                  &kos_iter_send_entry_kind, 1, 1, pyiter_py_send,
                  "Implement next(self)"),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 
@@ -2253,14 +2278,15 @@ static const KosNativeDef stepper_native_methods[] = {
   KOS_NATIVE_DEF("close", KosNative_InstallResume,
                  &stepper_close_entry_kind, 1, 1, stepper_py_close,
                  "Close"),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 
 static const KosNativeDef iterate_native_functions[] = {
-  KOS_NATIVE_RESUME("iter-next", &kos_iter_next_entry_kind, 1, 2,
-                    "iter-next(iterator[, default])\n\n"
-                    "The next element of iterator, or default at its end"),
+  KOS_NATIVE_DEF("iter-next", iterate_next_install,
+                 &kos_iter_next_entry_kind, 1, 2, NULL,
+                 "iter-next(iterator[, default])\n\n"
+                 "The next element of iterator, or default at its end"),
   KOS_NATIVE_RESUME("iter-send", &kos_iter_send_entry_kind, 2, 2,
                     "iter-send(iterator, value)\n\n"
                     "Send value into iterator and return its next element"),
@@ -2272,7 +2298,7 @@ static const KosNativeDef iterate_native_functions[] = {
   KOS_NATIVE_RESUME("iter-close", &kos_iter_close_entry_kind, 1, 1,
                     "iter-close(iterator)\n\n"
                     "Close iterator"),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 

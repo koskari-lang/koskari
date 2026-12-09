@@ -168,7 +168,8 @@ and on the demand path a step of it that has to wait raises
 in Koskari is covered in
 [Iterators written as classes](../../../guide/demand-async-and-defer.md#iterators-written-as-classes).
 
-- `iter-next` returns **`DEFAULT`** at the end when given, and
+- `iter-next` returns **`DEFAULT`** at the end when given, as the
+  second argument or as `default:`, and
   otherwise raises `StopIteration`. `next` is the same form.
 - `iter-send` makes **`VALUE`** the result of the `yield` the generator
   is waiting at. A **`VALUE`** of `None` is a plain next. At the end it

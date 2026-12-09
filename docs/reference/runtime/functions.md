@@ -410,7 +410,8 @@ var it (iter #[1])
 `(iter-close ITERATOR)`
 
 The iteration verbs as functions, for use as values. `next` is
-`iter-next`. Each steps any iterator, Koskari or Python, sync or
+`iter-next`, and takes **`DEFAULT`** as its second argument or as
+`default:`. Each steps any iterator, Koskari or Python, sync or
 async, and behaves as its
 [special form](../specials/object-operators/index.md#iteration-verbs)
 does. An iterator with both the sync and the async methods is stepped

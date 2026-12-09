@@ -310,6 +310,10 @@ static KosOpResult kos_apply_install_core(
 }
 
 
+/* apply's parameters, each by position or by name. */
+static const char *const apply_names[] = { "func", "args", "kwargs", NULL };
+
+
 static KosOpResult kos_vinstall_apply(
     KosContext *ctx,
     PyObject *callable,
@@ -318,19 +322,16 @@ static KosOpResult kos_vinstall_apply(
     PyObject *kwnames,
     int tail_call) {
 
-  (void) callable;
-  (void) kwnames;  /* mirrored from the tuple install, which ignores kwds */
-  if (nargs < 1 || nargs > 3) {
-    PyErr_SetString(PyExc_TypeError, "apply expects 1, 2, or 3 arguments");
-    return EVAL_RAISE();
-  }
+  PyObject *given[3];
 
-  return kos_apply_install_core(
-      ctx,
-      args[0],
-      (nargs >= 2) ? args[1] : NULL,
-      (nargs >= 3) ? args[2] : NULL,
-      tail_call);
+  (void) callable;
+
+  if (KosArgs_Parse(args, nargs, kwnames, "apply", apply_names, 1,
+                    given) < 0)
+    return EVAL_RAISE();
+
+  return kos_apply_install_core(ctx, given[0], given[1], given[2],
+                                tail_call);
 }
 
 
@@ -346,51 +347,25 @@ static PyObject *apply_vectorcall(
     size_t nargsf,
     PyObject *kwnames) {
 
-  static const char *const names[3] = { "func", "args", "kwargs" };
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-  Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
-  PyObject *given[3] = { NULL, NULL, NULL };
+  PyObject *given[3];
 
   (void) self;
 
-  if (nargs > 3) {
-    PyErr_Format(PyExc_TypeError,
-                 "apply() takes at most 3 arguments (%zd given)", nargs);
+  if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames, "apply",
+                    apply_names, 1, given) < 0)
     return NULL;
-  }
-  for (Py_ssize_t i = 0; i < nargs; i++)
-    given[i] = args[i];
-
-  for (Py_ssize_t j = 0; j < nkw; j++) {
-    PyObject *name = PyTuple_GET_ITEM(kwnames, j);
-    int at = 0;
-
-    while (at < 3 && PyUnicode_CompareWithASCIIString(name, names[at]))
-      at++;
-    if (at == 3) {
-      PyErr_Format(PyExc_TypeError,
-                   "apply() got an unexpected keyword argument \"%U\"",
-                   name);
-      return NULL;
-    }
-    if (given[at]) {
-      PyErr_Format(PyExc_TypeError,
-                   "apply() got multiple values for argument \"%U\"", name);
-      return NULL;
-    }
-    given[at] = args[nargs + j];
-  }
 
   return KosUtils_Apply(given[0], given[1], given[2]);
 }
 
 
 static const KosNativeDef utils_native_functions[] = {
-  KOS_NATIVE_INSTALL("apply", kos_vinstall_apply, 1, 3, apply_vectorcall,
+  KOS_NATIVE_INSTALL("apply", kos_vinstall_apply, 1, 3,
+                     apply_vectorcall,
                      "apply(func, args=(), kwargs=None)\n\n"
                      "Call func with the positionals of args and the"
                      " keywords of kwargs"),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 

@@ -112,8 +112,33 @@ def too_few []:
     (snd (echo))
 
 def with_keyword []:
+    var snd iter-send
+    (snd (echo) value: 2)
+
+def next_named_default []:
     var nxt iter-next
-    (nxt (iter #[1]) default: 2)
+    var it (iter #[1])
+    #[(nxt it default: "end") (nxt it default: "end") (nxt it "end")]
+
+def next_default_twice []:
+    var nxt iter-next
+    (nxt (iter #[1]) 2 default: 3)
+
+def next_unknown_keyword []:
+    var nxt iter-next
+    (nxt (iter #[1]) fallback: 2)
+
+def next_named_through_apply []:
+    (apply iter-next #[(iter #[])] (dict default: "empty"))
+
+def apply_named []:
+    #[(apply max args: #[1 3 2]) (apply func: dict kwargs: (dict a: 1))]
+
+def apply_unknown_keyword []:
+    (apply max nope: 1)
+
+def apply_nothing []:
+    (apply)
 """
 
 
@@ -157,6 +182,15 @@ class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
         mod = await load()
         self.assertEqual(list(await mod["as_values"]()), [1, 15, 27, "end"])
 
+    async def test_apply_takes_named_arguments(self):
+        mod = await load()
+        self.assertEqual(list(demand_call(mod["apply_named"])),
+                         [3, {"a": 1}])
+        with self.assertRaisesRegex(TypeError, "unexpected keyword"):
+            demand_call(mod["apply_unknown_keyword"])
+        with self.assertRaisesRegex(TypeError, "missing positional"):
+            demand_call(mod["apply_nothing"])
+
     async def test_methods_as_values(self):
         mod = await load()
         it = iter(mod["echo"]())
@@ -178,6 +212,28 @@ class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
         mod = await load()
         with self.assertRaisesRegex(TypeError, "no keyword arguments"):
             demand_call(mod["with_keyword"])
+
+    async def test_next_default_by_name(self):
+        mod = await load()
+        self.assertEqual(list(demand_call(mod["next_named_default"])),
+                         [1, "end", "end"])
+        self.assertEqual(list(await mod["next_named_default"]()),
+                         [1, "end", "end"])
+
+    async def test_next_default_by_name_through_apply(self):
+        mod = await load()
+        self.assertEqual(
+            demand_call(mod["next_named_through_apply"]), "empty")
+
+    async def test_next_default_given_twice(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, "multiple values"):
+            demand_call(mod["next_default_twice"])
+
+    async def test_next_unknown_keyword(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, "unexpected keyword"):
+            demand_call(mod["next_unknown_keyword"])
 
 
 class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
@@ -230,7 +286,18 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
 
     def test_keywords_are_refused(self):
         with self.assertRaisesRegex(TypeError, "no keyword arguments"):
-            lib.iter_next(iter([1]), default=2)
+            lib.iter_send(iter([1]), value=2)
+
+    def test_next_default_by_name(self):
+        it = iter([1])
+        self.assertEqual(lib.iter_next(it, default=2), 1)
+        self.assertEqual(lib.iter_next(it, default=2), 2)
+        self.assertEqual(lib.iter_next(it, 3), 3)
+        self.assertIsNone(lib.iter_next(it, default=None))
+        with self.assertRaisesRegex(TypeError, "multiple values"):
+            lib.iter_next(it, 2, default=3)
+        with self.assertRaisesRegex(TypeError, "unexpected keyword"):
+            lib.iter_next(it, fallback=3)
 
     def test_names_and_docs(self):
         self.assertEqual(lib.iter_next.__name__, "iter-next")
@@ -266,6 +333,9 @@ def called []:
 
 def applied []:
     #[(demand-apply add #(1)) (demand-apply add #(1) (dict b: 2))]
+
+def applied_by_name []:
+    (demand-apply add args: #(1) kwargs: (dict b: 2))
 
 def suspends [awaitable]:
     (await awaitable)
@@ -303,6 +373,7 @@ class TestDemandCallFromKoskari(unittest.IsolatedAsyncioTestCase):
     async def test_apply_with_a_tuple_and_a_dict(self):
         mod = await load_demand()
         self.assertEqual(list(await mod["applied"]()), [11, 3])
+        self.assertEqual(await mod["applied_by_name"](), 3)
 
     async def test_as_a_value(self):
         mod = await load_demand()

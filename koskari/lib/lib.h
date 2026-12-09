@@ -70,6 +70,7 @@ struct KosTlsState;         typedef struct KosTlsState         KosTlsState;
 
 
 #include "arena.h"
+#include "args.h"
 #include "atom.h"
 #include "bytecode.h"
 #include "evaluated.h"
