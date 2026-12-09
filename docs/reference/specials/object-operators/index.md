@@ -174,11 +174,15 @@ in Koskari is covered in
 - `iter-send` makes **`VALUE`** the result of the `yield` the generator
   is waiting at. A **`VALUE`** of `None` is a plain next. At the end it
   raises `StopIteration`, whose `value` is the generator's return
-  value. A Python iterator that takes no sent value raises `TypeError`
-  for any other **`VALUE`**.
+  value. A transform -- `map`, `filter`, `zip`, or one from
+  `koskari.itertools` -- takes no value, and like a Python iterator
+  that takes no sent value raises `TypeError` for any other
+  **`VALUE`**.
 - `iter-throw` raises **`EXCEPTION`**, an instance or a class, at that
   `yield`. A Python iterator with no `throw` gets it raised at the
-  form. A finished iterator raises it too.
+  form. A transform gets it raised at the form too and stays open,
+  except that `GeneratorExit` closes it. A finished iterator raises it
+  too.
 - `iter-close` raises `GeneratorExit` at that `yield` and waits for the
   cleanup, one that awaits included. A generator that yields in answer
   raises `RuntimeError`. A closed or unstarted generator runs nothing.

@@ -5,6 +5,7 @@
   (same as `VAR_STORE` / `KosNamespace_Store` through `frame_ns_store`): `seq[0]`
   into the first name, `seq[1]` into the second. Pop TOS, `PySequence_List`,
   require `len == 2`, then store; release the temporary list.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Both names must already be bound in the frame namespace (see
   §1.9 STORE vs BIND).
 - **Errors**: `ValueError` if length ≠ 2.
