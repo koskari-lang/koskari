@@ -27,6 +27,7 @@ disagree with what it settled on.
 
 import os
 import unittest
+import weakref
 
 import pytest
 
@@ -439,6 +440,118 @@ class TestIterElectors(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await ns['take-fast'](it, 2),
             [1000 * (_RUN + 1), 1000 * (_RUN + 2)])
+
+
+    # === a site's old method dropped as it remembers another ===
+
+
+    async def test_python_method_deleted_as_a_next_site_refills(self):
+        ns = await self.load()
+        dropped = []
+
+        class Fresh:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                self.n += 1
+                return 100 * self.n
+
+        class Dropper:
+            def __del__(self):
+                del Fresh.__next__
+                dropped.append(True)
+
+        class Settled(Declared):
+            pass
+
+        def old_next(self, keep=Dropper()):
+            self.n += 1
+            return -self.n
+
+        Settled.__next__ = old_next
+        del old_next
+
+        self.assertEqual(await ns['take-fast'](Settled(), 3), [-1, -2, -3])
+        Settled.__next__ = lambda self: "new"
+        self.assertEqual(dropped, [])
+
+        # the site forgets the old method, whose death removes the
+        # method of the iterator it is remembering in its place; the
+        # step then finds no method
+        with self.assertRaises(TypeError):
+            await ns['take-fast'](Fresh(), 2)
+        self.assertEqual(dropped, [True])
+
+
+    async def test_koskari_method_deleted_as_a_for_each_site_refills(self):
+        ns = await self.load()
+        dropped = []
+
+        class Fresh:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+        class Dropper:
+            def __del__(self):
+                del Fresh.__next__
+                dropped.append(True)
+
+        class Settled(Fresh):
+            pass
+
+        Fresh.__next__ = await ns['make-next'](100, None)
+        Settled.__next__ = await ns['make-next'](1, Dropper())
+
+        self.assertEqual(await ns['collect-some'](Settled(), 3), [1, 2, 3])
+        Settled.__next__ = await ns['make-next'](2, None)
+        self.assertEqual(dropped, [])
+
+        # the step resolved the method before the site forgot the old
+        # one, whose death removes it from the class: the step calls
+        # what it resolved
+        self.assertEqual(await ns['collect-some'](Fresh(), 1), [100])
+        self.assertEqual(dropped, [True])
+
+
+    async def test_python_method_dropped_during_its_own_call(self):
+        ns = await self.load()
+        armed = []
+
+        class Other:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return 7
+
+        class Settled:
+            def __iter__(self):
+                return self
+
+        def old_next(self):
+            if not armed:
+                return "warm"
+            Settled.__next__ = lambda self: "new"
+            return ("old", demand_call(ns['take-fast'], Other(), 1))
+
+        Settled.__next__ = old_next
+        wr = weakref.ref(old_next)
+        del old_next
+
+        self.assertEqual(
+            await ns['take-fast'](Settled(), 2), ["warm", "warm"])
+        armed.append(True)
+        self.assertEqual(
+            await ns['take-fast'](Settled(), 1), [("old", [7])])
+        self.assertIsNone(wr())
+        self.assertEqual(await ns['take-fast'](Settled(), 1), ["new"])
 
 
 # The end.

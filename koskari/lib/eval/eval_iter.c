@@ -543,6 +543,15 @@ static int method_slot_keep(
     PyObject *descr,
     uint8_t misses);
 
+/* defined below */
+static KosIterRequestStatus iter_method_call_owned(
+    KosContext *ctx,
+    PyObject *meth,
+    int binds,
+    PyObject *iter,
+    PyObject *arg,
+    PyObject **out);
+
 
 /**
    Does a site's method slot hold what it remembered for iter's type
@@ -561,7 +570,9 @@ KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
    running evaluator. A site with a method slot remembers the method
    for the iterator's type and skips the lookup while the type is
    unchanged. A type that lost the method since it was classified is
-   stepped through its slot. */
+   stepped through its slot. A method looked up is held across the
+   site's refill: dropping the slot's old entry can run a finalizer
+   that removes the method from its class. */
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     KosContext *ctx,
     PyObject *iter,
@@ -586,10 +597,11 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
       iter, is_async ? KOS_INSTANCE_ANEXT : KOS_INSTANCE_NEXT, &binds);
 
   if (meth) {
+    Py_INCREF(meth);
     if (slot)
       (void) method_slot_keep(
           slot, Py_TYPE(iter), ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
-    return iter_method_call(ctx, meth, binds, iter, NULL, out);
+    return iter_method_call_owned(ctx, meth, binds, iter, NULL, out);
   }
   if (is_async)
     return iter_fetch_async(ctx, iter, out);
@@ -795,8 +807,8 @@ static PyObject *iter_verb_method(
 }
 
 
-/* iter_method_call for a method iter_verb_method resolved: meth is
-   consumed. */
+/* iter_method_call for a method the caller holds a reference to: meth
+   is consumed. */
 static KosIterRequestStatus iter_method_call_owned(
     KosContext *ctx,
     PyObject *meth,

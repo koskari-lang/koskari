@@ -65,6 +65,16 @@ def late-next [self]:
     (* 1000 self.n)
 
 
+def make-next [scale keep]:
+    ;; a __next__ for a class written in Python, holding keep for as
+    ;; long as the method lives
+    (lambda [self]
+      (begin
+        keep
+        (set! self.n (+ self.n 1))
+        (* scale self.n)))
+
+
 def take-fast [it n]:
     ;; the iterator is a local of this frame
     var out #[]
