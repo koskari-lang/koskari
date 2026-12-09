@@ -184,7 +184,7 @@ feature: special/compile/iter-send
 source: "(iter-send (iter #[4 5]) 1)"
 verify:
   read: (iter-send (iter (#list 4 5)) 1)
-  invalid: "a list iterator has no send, so a sent value that is not None raises TypeError: iter-send: a \"list_iterator\" iterator takes no sent value. Only a generator takes a sent value. Use (iter-send it None), which is a plain next, or (iter-next it)."
+  invalid: "a list iterator has no send, so a sent value that is not None raises TypeError: iter-send: a \"list_iterator\" iterator takes no sent value. A generator, or an iterator with its own send or asend, takes a sent value. Use (iter-send it None), which is a plain next, or (iter-next it)."
 references:
   - reference/specials/object-operators/index.md
 stability: evolving
