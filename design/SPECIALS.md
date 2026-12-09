@@ -2852,7 +2852,7 @@ iterator, with any wait awaited in place.
 
 `compile/iter-next` is bound under both names, `compile/iter-next` and
 `compile/next`; its `Syntax` reports itself as `iter-next`. The default
-may also be given as `:default DEFAULT`.
+may also be given as `default: DEFAULT`.
 `iter-send` and `iter-throw` are strictly binary and `iter-close`
 strictly unary. `iter-send` takes no default: its end raises
 StopIteration carrying the iterator's return value. `iter-throw`

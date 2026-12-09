@@ -99,11 +99,11 @@ are bound in every module by the bootstrap; importing them is a
 python reflex, harmless but never needed:
 
 - from `operator`: `itemgetter`, `attrgetter`
-- the natives `map`, `filter`, `partial`, `demand` (see
+- the natives `map`, `filter`, `partial`, `demand`, `next` (see
   [Native builtins](native-builtins.md))
 - python builtins: `abs`, `chr`, `dir`, `enumerate`, `format`,
   `getattr`, `hash`, `id`, `input`, `iter`, `len`, `max`, `min`,
-  `next`, `open`, `ord`, `print`, `repr`, `reversed`, `round`,
+  `open`, `ord`, `print`, `repr`, `reversed`, `round`,
   `setattr`, `sorted`, `sum`, `super`, `vars`, `zip`
 - predicates with the `?` suffix in place of the python name:
   `instance?`, `subclass?`, `callable?`, `hasattr?`, `all?`, `any?`,
