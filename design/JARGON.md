@@ -265,8 +265,8 @@ exactly one delivery: a call's settled result, a callee's
 return, an iteration element, or an awaited value. Invoked with the
 value, or with NULL and an exception set when the operation failed.
 Set through the CPS entries `KosContext_Call` and
-`KosContext_NextResume` (`KosContext_NextResumeRequest` for a source held
-in a held request); the map and filter steps are built from them.
+`KosContext_NextResume` (`KosContext_NextResumeRequest` for an iterator
+already set in a request); the map and filter steps are built from them.
 Reference: EVALUATOR.md §8.2.
 
 ## special (special form)

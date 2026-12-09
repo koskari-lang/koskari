@@ -98,7 +98,7 @@ Every iteration delivery (a for-each step's element, a next request's,
 a yield-from delegate's, their ends and their failures) reaches the
 resume the consumer's live frame carries and nothing else: there is no
 receiving node and no finder. The FOREACH region owns the loop's
-iterator (`dynchain/dyn_iter_node.c` binds and finishes its request),
+iterator (`dynchain/dyn_iter_node.c` sets and finishes its request),
 the next instruction's resume owns its iterator, and yield-from's
 delegate is its resume's state. WIND/WITH keep
 the deliberately separate `kos_dyn_settle_top` hook.
@@ -377,7 +377,7 @@ The sites that step:
 
 - `ITER_NEXT` and its fused twins step the innermost FOREACH region's
   **`KosIterRequest`** (`{iter, islots, send, kind}`, embedded only in the
-  FOREACH node arm; the kind is bound once, at
+  FOREACH node arm; the kind is set once, by
   `kos_dyn_iter_request_set_iter`) through
   **`KOS_ITER_STEP`**, the threaded step the handler expands: the
   fetch, then each outcome threaded to its destination, an element in
@@ -440,9 +440,11 @@ The sites that step:
   StopIteration carrying the element, StopAsyncIteration at the end.
   `close` hops to the close entry of any iterator.
 
-Every fetch is **`kos_iter_fetch(ctx, req, &out)`**, keyed by
-`req->kind`; a site without a record binds one on the way in
-(`kos_iter_request_set_next`). Its status:
+A fetch is **`kos_iter_fetch_at(ctx, req, slot, site, &out)`**, keyed by
+`req->kind`, the site's method slot serving the instance kinds
+(**`kos_iter_fetch(ctx, req, &out)`** for a caller with no site); a site
+without a request sets one on the way in (`kos_iter_request_set_next`).
+Its status:
 
 - **DELIVERED** / **EXHAUSTED** -- the element (or the end of the
   iteration) is in hand and the opcode completes immediately.
@@ -1383,10 +1385,12 @@ A type whose suite carries an install slot passes
 **`KosCallable_CheckSlots(obj, &slots)`** (check-and-resolve in one; the
 single resolve serves the whole call sequence). Adopters: Function,
 Expression, BoundMethod, KosPartial, Demand, Procedure, IterFunction,
-both continuations, Values, Apply, `koskari_vars`, and the override
-suite of a heap subclass whose `__call__` is a KosCallable
-(`kos_call_override_suites`). Python callables fail the check and
-are vectorcalled.
+both continuations, Values, NativeFunction and NativeMethod (the
+runtime's native functions, among them `apply`, `koskari-vars` and the
+`iter-*` verbs, and the iterator types' native `send`, `throw`, `close`
+and `__next__`), and the override suite of a heap subclass whose
+`__call__` is a KosCallable (`kos_call_override_suites`). Python
+callables fail the check and are vectorcalled.
 
 No frame is prepared before the slot runs. The slot installs the frame
 it needs, or completes in hand and answers RETURN, so the caller never
