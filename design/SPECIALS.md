@@ -2850,8 +2850,9 @@ iterator, with any wait awaited in place.
 | `(iter-send IT VALUE)`    | `OBJECT_SEND`  | `IT.send(VALUE)` / `await IT.asend(VALUE)`    |
 | `(iter-throw IT EXC)`     | `OBJECT_THROW` | `IT.throw(EXC)` / `await IT.athrow(EXC)`      |
 
-`compile/iter-next` is the special `compile/next` used to be, bound
-under both names; the `Syntax` reports itself as `iter-next`.
+`compile/iter-next` is bound under both names, `compile/iter-next` and
+`compile/next`; its `Syntax` reports itself as `iter-next`. The default
+may also be given as `:default DEFAULT`.
 `iter-send` and `iter-throw` are strictly binary and `iter-close`
 strictly unary. `iter-send` takes no default: its end raises
 StopIteration carrying the iterator's return value. `iter-throw`

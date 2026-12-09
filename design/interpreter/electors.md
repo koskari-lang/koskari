@@ -310,13 +310,18 @@ The `*_ATTR*` members already hold a `KOS_CACHE_METHOD` slot. They request
 a run of two, and the elector's guard is on the resolved callable, not the
 receiver. The `*_STAR` members are cold and stay on the ladder.
 
-**OBJECT_NEXT, VAR_NEXT, FAST_NEXT**. `KosContext_NextResume` classifies
-the iterator per step (`kos_iter_request_set_next`: provider, sync `tp_iternext`,
-async `__anext__`) and fetches by that kind through
-`KosContext_NextResumeRequest`. The kind-accepting entry exists; what an
-elector would add is classifying once per site instead of per step,
-and the ladder it replaces is four checks. Not built: measure before
-building. The region form (`ITER_NEXT`) is node-style below.
+**OBJECT_NEXT, VAR_NEXT, FAST_NEXT**. Two cache slots: method and
+elector. At an empty site the generic body has the site remember the
+iterator's type (`KosContext_NextSiteElect`). A provider type elects
+the provider body, guarded on the type alone. Any other type elects the
+site body, guarded on type and version, which steps from the slot with
+no classification (`KosContext_NextResumeSite`): a heap type's
+Python-function `__next__` is called directly, a class's Koskari
+`__next__` or `__anext__` with no lookup. A type with nothing to
+remember elects the generic body. A guard miss counts toward demotion
+(`kos_next_site_missed`) and re-elects below the limit; at the limit
+the generic body stays, and its tick empties the slot for a later
+election. The region form (`ITER_NEXT`) is node-style below.
 
 **AWAIT**. The settle is a type-level gate, one await-suite check, a
 future probe, and the eager step; the per-type work is the suite's
@@ -431,16 +436,18 @@ node as state. The handler shrinks to: pop the subexpression, normalize,
 push the node, elect `drive`, tail-call it. The four drive bodies and the
 phase resumes are shared out-of-line functions.
 
-**FOREACH region and the next request**. Done. The request record's
-modes are gone, every deferred delivery (element, failure) reaches the
-step resume the loop's frame carries, which finishes the region's
-request; an element in hand is finished and delivered by the step
-itself, and an end in hand never reaches the resume, the step finishes
-the request and threads to the else target. The step (`KOS_ITER_STEP`)
-fetches through `kos_iter_fetch` by the kind
-`kos_dyn_iter_request_set_iter` recorded once, with no cache slot:
-the bound kind is the election. The next instruction has no node, its
-iterator is its resume's owned state.
+**FOREACH region and the next request**. Done. Every deferred delivery
+(element, failure) reaches the step resume the loop's frame carries,
+which finishes the region's request; an element in hand is finished
+and delivered by the step itself, and an end in hand never reaches the
+resume: the step finishes the request and threads to the else target.
+The step (`KOS_ITER_STEP`) fetches through `kos_iter_fetch_at` by the
+kind `kos_dyn_iter_request_set_iter` set once on the region's request;
+that kind is the election, and there is no elector slot. Each step
+instruction has one cache slot, a method slot read only for the
+instance kinds: a class's Koskari `__next__` or `__anext__` kept by
+type and version and called with no lookup while the guard holds. The
+next instruction has no node; its iterator is its resume's owned state.
 
 **FRAME return**. `RETURN` classifies its parent on every execution:
 `kos_return_is_plain`, `kos_return_is_region`, `kos_return_is_resume`, each
