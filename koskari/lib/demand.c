@@ -861,6 +861,11 @@ static int demand_apply_check(
 }
 
 
+/* demand-apply's parameters, each by position or by name. */
+static const char *const demand_apply_names[] = {
+  "callable", "args", "kwargs", NULL };
+
+
 /**
    demand-apply's install: the callable called with a tuple of
    positionals and an optional dict of keywords, under demand.
@@ -873,18 +878,19 @@ static KosOpResult demand_apply_install(
     PyObject *kwnames,
     int tail_call) {
 
-  PyObject *call_kw, *fixed;
+  PyObject *given[3];
+  PyObject *fixed;
   KosOpResult r;
 
-  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+  (void) callable;
+
+  if (KosArgs_Parse(args, nargs, kwnames, "demand-apply",
+                    demand_apply_names, 2, given) < 0
+      || demand_apply_check(given[1], &given[2], &fixed) < 0)
     return EVAL_RAISE();
 
-  call_kw = (nargs > 2) ? args[2] : NULL;
-  if (demand_apply_check(args[1], &call_kw, &fixed) < 0)
-    return EVAL_RAISE();
-
-  r = KosContext_CallArgs(ctx, args[0], args[1], call_kw, tail_call, NULL,
-                          NULL);
+  r = KosContext_CallArgs(ctx, given[0], given[1], given[2], tail_call,
+                          NULL, NULL);
   Py_XDECREF(fixed);
   return demand_outcome(ctx, r);
 }
@@ -896,50 +902,14 @@ static PyObject *demand_apply_vectorcall(
     size_t nargsf,
     PyObject *kwnames) {
 
-  static const char *const names[3] = { "callable", "args", "kwargs" };
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-  Py_ssize_t nkw = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
-  PyObject *given[3] = { NULL, NULL, NULL };
+  PyObject *given[3];
   PyObject *fixed, *result;
 
   (void) self;
 
-  if (nargs > 3) {
-    PyErr_Format(PyExc_TypeError,
-                 "demand_apply() takes at most 3 arguments (%zd given)",
-                 nargs);
+  if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames,
+                    "demand-apply", demand_apply_names, 2, given) < 0)
     return NULL;
-  }
-  for (Py_ssize_t i = 0; i < nargs; i++)
-    given[i] = args[i];
-
-  for (Py_ssize_t j = 0; j < nkw; j++) {
-    PyObject *name = PyTuple_GET_ITEM(kwnames, j);
-    int at = 0;
-
-    while (at < 3 && PyUnicode_CompareWithASCIIString(name, names[at]))
-      at++;
-    if (at == 3) {
-      PyErr_Format(PyExc_TypeError,
-                   "demand_apply() got an unexpected keyword argument"
-                   " \"%U\"", name);
-      return NULL;
-    }
-    if (given[at]) {
-      PyErr_Format(PyExc_TypeError,
-                   "demand_apply() got multiple values for argument \"%U\"",
-                   name);
-      return NULL;
-    }
-    given[at] = args[nargs + j];
-  }
-
-  if (! given[0] || ! given[1]) {
-    PyErr_SetString(PyExc_TypeError,
-                    "demand_apply() requires a callable and a tuple of"
-                    " arguments");
-    return NULL;
-  }
   if (demand_apply_check(given[1], &given[2], &fixed) < 0)
     return NULL;
 
@@ -958,7 +928,7 @@ static const KosNativeDef demand_native_functions[] = {
                      demand_apply_vectorcall,
                      "Invoke Koskari callable on the demand path with tuple"
                      " and optional dict args"),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 

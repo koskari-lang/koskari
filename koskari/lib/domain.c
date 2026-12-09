@@ -1559,22 +1559,8 @@ static PyMethodDef domain_methods[] = {
    answers the object's __dict__, as Python's vars does. */
 
 
-static int vars_check_args(Py_ssize_t nargs, PyObject *kwnames) {
-  if (kwnames && PyTuple_GET_SIZE(kwnames)) {
-    PyErr_SetString(PyExc_TypeError,
-                    "koskari-vars() takes no keyword arguments");
-    return -1;
-  }
-
-  if (nargs > 1) {
-    PyErr_Format(PyExc_TypeError,
-                 "koskari-vars() takes at most 1 argument (%zd given)",
-                 nargs);
-    return -1;
-  }
-
-  return 0;
-}
+/* The one parameter, optional, by position or by name. */
+static const char *const vars_names[] = { "obj", NULL };
 
 
 static PyObject *vars_of(PyObject *obj) {
@@ -1607,13 +1593,16 @@ static KosOpResult vars_kos_vinstall(
     PyObject *kwnames,
     int tail_call) {
 
+  PyObject *obj, *result;
+
   (void) callable;
   (void) tail_call;
 
-  if (vars_check_args(nargs, kwnames) < 0)
+  if (KosArgs_Parse(args, nargs, kwnames, "koskari-vars", vars_names, 0,
+                    &obj) < 0)
     return EVAL_RAISE();
 
-  PyObject *result = nargs ? vars_of(args[0]) : vars_of_eval(ctx);
+  result = obj ? vars_of(obj) : vars_of_eval(ctx);
   return result ? EVAL_RETURN(result) : EVAL_RAISE();
 }
 
@@ -1624,15 +1613,15 @@ static PyObject *vars_vectorcall(
     size_t nargsf,
     PyObject *kwnames) {
 
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *obj;
 
   (void) callable;
-  if (vars_check_args(nargs, kwnames) < 0)
+
+  if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames,
+                    "koskari-vars", vars_names, 0, &obj) < 0)
     return NULL;
 
-  if (nargs)
-    return vars_of(args[0]);
-  return vars_of_eval(kos_ctx_current());
+  return obj ? vars_of(obj) : vars_of_eval(kos_ctx_current());
 }
 
 
@@ -1642,7 +1631,7 @@ static const KosNativeDef domain_native_functions[] = {
                      "koskari_vars(obj=...) => dict or namespace\n"
                      "With an object, its __dict__. With no argument, the"
                      " namespace of the\ncalling frame."),
-  KOS_NATIVE_END,
+  { NULL },
 };
 
 

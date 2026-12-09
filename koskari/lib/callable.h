@@ -237,8 +237,13 @@ struct KosResumeKind;
    delivered names both (KOS_NATIVE_DEF) and starts the resume itself
    (KosNative_StartResume).
 
-   min_args and max_args bound the positional count, receiver
-   included; KosNative_CheckArgs applies them and refuses keywords.
+   min_args and max_args are the positional bounds, receiver included,
+   that KosNative_CheckArgs applies, and it refuses every keyword.
+   They are for an install or a Python call that serves several
+   definitions, as KosNative_InstallResume does, and so has no shape
+   of its own to state. An install written for one native states its
+   shape where it reads its arguments (KosArgs_Parse, args.h), names
+   included, and makes no use of the check.
 
    pycall is the call made from Python. NULL takes the one every
    KosCallable can share: the install is run on a new context under
@@ -269,8 +274,6 @@ typedef struct KosNativeDef {
   KOS_NATIVE_DEF(name, KosNative_InstallResume, resume, min_args,       \
                  max_args, NULL, doc)
 
-#define KOS_NATIVE_END  { NULL, NULL, NULL, NULL, 0, 0, NULL }
-
 
 /** The definition a native function was made from. */
 const KosNativeDef *KosNative_DEF(PyObject *callable);
@@ -289,8 +292,9 @@ int KosNativeMethod_Check(PyObject *obj);
 
 /**
    Check a native's call against its definition: no keywords, and a
-   positional count within min_args and max_args. Returns 0, or -1
-   with TypeError set.
+   positional count within min_args and max_args. For an install or a
+   Python call shared between definitions; one that parses its own
+   arguments does not call it. Returns 0, or -1 with TypeError set.
 */
 int KosNative_CheckArgs(
     PyObject *callable,
@@ -330,9 +334,9 @@ KosOpResult KosNative_InstallResume(
 
 
 /**
-   Make a native function of each definition up to KOS_NATIVE_END and
-   set it on mod, under its name with each "-" as "_". Returns 0, or
-   -1 with the error set.
+   Make a native function of each definition up to the row with no
+   name and set it on mod, under its name with each "-" as "_".
+   Returns 0, or -1 with the error set.
 */
 int KosNative_AddFunctions(PyObject *mod, const KosNativeDef *defs);
 
@@ -352,8 +356,8 @@ PyObject *KosNative_Reserved(PyObject *self, PyObject *args, PyObject *kwds);
 
 
 /**
-   Make a native method of each definition up to KOS_NATIVE_END and
-   store it in owner's dict under its name, which the type's methods
+   Make a native method of each definition up to the row with no name
+   and store it in owner's dict under its name, which the type's methods
    table reserved (KOS_NATIVE_RESERVE) or a slot of the type defined.
    owner is a ready static type; a call's first argument is the
    receiver and is checked against it before the install runs. Returns
