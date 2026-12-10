@@ -381,6 +381,55 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             await ns['iter-of'](ns['Broken']())
 
 
+    async def test_iter_as_a_value(self):
+        ns = await self.load()
+        for form in ('iter-value-of', 'iter-applied'):
+            with self.subTest(form=form):
+                it = await ns[form](ns['Acquired'](ns['idle']))
+                self.assertIsInstance(it, ns['Sync'])
+                it = await ns[form](ns['AsyncAcquired'](ns['idle']))
+                self.assertIsInstance(it, ns['Async'])
+                sync = ns['Sync'](ns['idle'])
+                self.assertIs(await ns[form](sync), sync)
+
+
+    async def test_iter_as_a_value_runs_on_the_callers_evaluator(self):
+        ns = await self.load()
+        for cls in ('Acquired', 'AsyncAcquired'):
+            with self.subTest(cls=cls):
+                src = ns[cls](ns['idle'])
+                await ns['iter-value-leveled'](src)
+                self.assertEqual(src.seen, 10)
+
+
+    async def test_iter_as_a_value_refuses_suspension(self):
+        ns = await self.load()
+        for cls in ('Acquired', 'AsyncAcquired'):
+            with self.subTest(cls=cls):
+                with self.assertRaises(KoskariSyncViolation):
+                    await ns['iter-value-of'](ns[cls](ns['nap']))
+
+
+    async def test_iter_as_a_value_must_return_an_iterator(self):
+        ns = await self.load()
+        with self.assertRaisesRegex(TypeError, "non-iterator"):
+            await ns['iter-value-of'](ns['Broken']())
+
+
+    async def test_iter_as_a_value_takes_aiter_alone(self):
+        ns = await self.load()
+
+        class Declared:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        src = Declared()
+        self.assertIs(await ns['iter-value-of'](src), src)
+
+
     async def test_aiter_runs_on_the_callers_evaluator(self):
         ns = await self.load()
         src = ns['AsyncAcquired'](ns['idle'])

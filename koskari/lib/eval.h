@@ -945,8 +945,10 @@ extern const KosResumeKind kos_aclose_resume_kind;
    delivery as the value sent, and serves __next__ with None;
    kos_iter_throw_entry_kind throws its delivery, an exception
    instance, into it; kos_iter_close_entry_kind closes it and returns
-   None.
+   None. kos_iter_acquire_entry_kind is iter's: its state is the
+   iterable, and it returns the iterator acquired from it.
 */
+extern const KosResumeKind kos_iter_acquire_entry_kind;
 extern const KosResumeKind kos_iter_next_entry_kind;
 extern const KosResumeKind kos_iter_send_entry_kind;
 extern const KosResumeKind kos_iter_throw_entry_kind;
