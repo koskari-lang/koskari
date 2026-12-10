@@ -58,21 +58,20 @@
 
 /**
    Close a delegate the delegation is leaving while it may still be
-   active, where nothing can await: a frame freed with no delivery
-   coming, or a GeneratorExit delivered to the frame as a failure. A
-   provider closes through its suite and a sync iterator through its
-   close method. An async iterator is only released: aclose would
-   make a coroutine nothing awaits, and the delegate finalizes itself
-   (a python async generator's finalizer hook runs aclose on the event
+   active, where no evaluator runs to make a request: a frame freed
+   with no delivery coming, a chain freed at a boundary. A provider
+   closes through its suite and a sync iterator through its close
+   method. An async iterator is only released: aclose would make a
+   coroutine nothing awaits, and the delegate finalizes itself (a
+   python async generator's finalizer hook runs aclose on the event
    loop).
 
    A close of the delegating generator does not come here, with a
    caller or without one: the throw kind closes the delegate through
    a request. Nor does a failing dyn-wind or dyn-with action at the
-   generator's yield, which the throw kind takes too. A provider at
-   rest that is closed here runs its cleanup in a step of its own, so
-   what comes here is kept to a chain freed at a boundary and a
-   GeneratorExit delivered as a failure.
+   generator's yield, which the throw kind takes too, nor a
+   GeneratorExit the delegate's own step raised, which propagates
+   with the delegate left open (yf_take_failure).
 */
 static void yield_from_close_delegate(PyObject *delegate) {
 
@@ -274,13 +273,15 @@ static inline int yf_is_end(PyObject *end) {
 /**
    A delivery of NULL with an exception pending, at any phase: a
    failure delivered to the delegating frame while it waited, or the
-   failure of a step, end being that step's end (yf_is_end).
-   GeneratorExit closes the delegate first (PEP 380) and propagates;
-   the delegate's end ends the delegation; anything else, the other
-   protocol's end among it, propagates with the delegate released, as
-   it would have past the node. Returns 1 when the delegation ended
-   and the frame threads on, else 0 with the exception standing and
-   the delegate released.
+   failure of a step, end being that step's end (yf_is_end). The
+   delegate's end ends the delegation; anything else, the other
+   protocol's end and a GeneratorExit among it, propagates with the
+   delegate released and not closed, as Python's yield from leaves a
+   delegate whose own step raised. A GeneratorExit thrown at the
+   delegating generator is no failure: the throw kind closes the
+   delegate through a request. Returns 1 when the delegation ended and
+   the frame threads on, else 0 with the exception standing and the
+   delegate released.
 */
 static int yf_take_failure(PyObject *delegate, PyObject *end) {
 
@@ -288,12 +289,6 @@ static int yf_take_failure(PyObject *delegate, PyObject *end) {
     PyObject *exc = PyErr_GetRaisedException();
     Py_DECREF(exc);
     return 1;
-  }
-  if (PyErr_ExceptionMatches(PyExc_GeneratorExit)) {
-    PyObject *typ, *val, *tb;
-    PyErr_Fetch(&typ, &val, &tb);
-    yield_from_close_delegate(delegate);
-    PyErr_Restore(typ, val, tb);
   }
   Py_DECREF(delegate);
   return 0;

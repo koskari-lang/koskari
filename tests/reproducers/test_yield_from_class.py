@@ -72,6 +72,44 @@ def echo():
         got = yield ("sent", got)
 
 
+class ExitPy:
+    """
+    A Python sync iterator whose second step raises GeneratorExit, and
+    whose close is recorded in log
+    """
+
+    def __init__(self, log):
+        self.log = log
+        self.n = 0
+
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        if self.n >= 1:
+            raise GeneratorExit()
+        self.n += 1
+        return 0
+
+
+    def close(self):
+        self.log.append("closed")
+
+
+def py_relay_exit(src):
+    """
+    Python's yield from over src, a GeneratorExit out of it yielded as
+    one more element
+    """
+
+    try:
+        yield from src
+    except GeneratorExit:
+        yield "exited"
+
+
 class TestYieldFromClass(unittest.IsolatedAsyncioTestCase):
 
     async def load(self):
@@ -280,6 +318,22 @@ class TestYieldFromClass(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await ns['close-noted'](ns[cls]()), [end])
         self.assertEqual(
             await ns['close-noted'](ns['Sync'](ns['idle'])), [])
+
+
+    # === a delegate's own GeneratorExit ===
+
+
+    async def test_delegate_exit_does_not_close_it(self):
+        ns = await self.load()
+        py_log = []
+        want = list(py_relay_exit(ExitPy(py_log)))
+        self.assertEqual((want, py_log), ([0, "exited"], []))
+
+        for make in (ns['ExitSync'], ExitPy):
+            with self.subTest(delegate=make.__name__):
+                log = []
+                got = await ns['collect'](ns['relay-exit'](make(log)))
+                self.assertEqual((list(got), log), (want, py_log))
 
 
 # The end.
