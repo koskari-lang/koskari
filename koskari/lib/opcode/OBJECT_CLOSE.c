@@ -14,10 +14,11 @@
 */
 
 /**
-   OBJECT_CLOSE: stack [iter] -> [None]. iter closed
+   OBJECT_CLOSE: stack [iter] -> []. iter closed
    (KosContext_CloseResumeRequest), for any iterator: a provider takes a
-   GeneratorExit through its suite and None is pushed when it ends,
-   and a python iterator is closed through close or aclose. A provider
+   GeneratorExit through its suite and the instruction completes when
+   it ends, and a python iterator is closed through close or aclose,
+   what that returns released. Nothing is pushed. A provider
    that yields under the GeneratorExit raises RuntimeError. The
    iterator comes off the stack and is the resume's owned state.
    Auto-await.

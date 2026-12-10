@@ -969,7 +969,12 @@ def special_iter_close(compiler, called_by, obj):
     None
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_CLOSE)
+    frag = emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_CLOSE)
+
+    # every expression must evaluate to something
+    frag.instruction(OpCode.CONST, None)
+
+    return frag
 
 
 @builtin("compile/~")

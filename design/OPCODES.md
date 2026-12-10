@@ -363,7 +363,7 @@ When adding or changing an opcode:
 | OBJECT_NEXT | COUNT | Stack-based next (1 or 2 args) | [§7](#kos_op_object_next) |
 | OBJECT_SEND | NOARG | Pop the value and the iterator, push the next element with the value sent in | [§7](#kos_op_object_send) |
 | OBJECT_THROW | NOARG | Pop the exception and the iterator, raise it inside and push what the iterator yields | [§7](#kos_op_object_throw) |
-| OBJECT_CLOSE | NOARG | Pop the iterator, close it, push `None` | [§7](#kos_op_object_close) |
+| OBJECT_CLOSE | NOARG | Pop the iterator and close it | [§7](#kos_op_object_close) |
 | VAR_NEXT | EXTRA | Fused VAR + OBJECT_NEXT: step the named iterator; count 2 pops a default for exhaustion | [§12](#kos_op_var_next) |
 | FAST_NEXT | EXTRA | As VAR_NEXT, with the iterator loaded from its fast slot | [§13](#kos_op_fast_next) |
 | JUMP | LABEL | Unconditional jump to pc | [§8](#kos_op_jump) |
@@ -1375,8 +1375,8 @@ bottom to top matches push order).
 ### KOS_OP_OBJECT_CLOSE {#kos_op_object_close}
 
 - **Style**: NOARG.
-- **Stack**: `[..., iterator] -> [..., None]`. The iterator closed. May suspend.
-- **Semantics**: **`KosContext_CloseResumeRequest`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back pushes None, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close and None is pushed. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which pushes None for whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
+- **Stack**: `[..., iterator] -> [...]`. The iterator closed. May suspend.
+- **Semantics**: **`KosContext_CloseResumeRequest`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back completes the close, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which releases whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
 - **Compiler form:** `(iter-close IT)`.
 - **Cache**: one method slot. A python iterator's `close` or `aclose` is resolved through it once per type and called unbound with the iterator. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_CLOSE.c`
