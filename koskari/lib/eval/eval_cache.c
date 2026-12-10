@@ -602,51 +602,6 @@ KOS_OP_INLINE int kos_resolve_named_attr(
 }
 
 
-/**
-   The method name a verb's site cached for a python sync iterator, when
-   the site's method slot answers for obj with no lookup: the slot holds
-   a method for obj's type at its current version, obj is a sync
-   iterator (PyIter_Check) and not an async one as well, the method is
-   a C method descriptor or a python function, called unbound with obj
-   and answering in hand, and obj has no instance attribute of that
-   name shadowing it. 1 with *out a new reference; 0 with no error set
-   when the site has to take its request: an empty or stale slot, an
-   iterator with the async protocol, whose request picks the family, a
-   method of another kind, an instance shadow; -1 when the shadow probe
-   raised. A provider's type is never in the slot, since its request
-   does not resolve a method.
-*/
-KOS_OP_INLINE int kos_iter_cached_sync_method(
-    KosCacheSlot *slot,
-    PyObject *obj,
-    PyObject *name,
-    PyObject **out) {
-
-  PyTypeObject *tp = Py_TYPE(obj);
-  PyObject *descr;
-  int r;
-
-  if (! slot || slot->kind != KOS_CACHE_METHOD
-      || slot->u.method.mode != KOS_METHOD_DIRECT_METHOD_GUARDED
-      || ! method_guard_ok(tp, slot)
-      || ! PyIter_Check(obj)
-      || (tp->tp_as_async && tp->tp_as_async->am_anext))
-    return 0;
-
-  descr = slot->u.method.resolved;
-  if (Py_TYPE(descr) != &PyMethodDescr_Type
-      && Py_TYPE(descr) != &PyFunction_Type)
-    return 0;
-
-  /* the hit holds the descr it read before its probe and answers with
-     it, so the gates above judged the method it returns */
-  r = method_slot_hit(slot, obj, tp, name, out);
-  if (r == KOS_CACHE_HIT_FALL)
-    return 0;
-  return r < 0 ? -1 : 1;
-}
-
-
 /* === Attribute-storage location cache (baseline) === */
 
 /*

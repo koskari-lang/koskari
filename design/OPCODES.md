@@ -1369,7 +1369,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator, exception] -> [..., element]`. The exception raised inside the iterator. May suspend.
 - **Semantics**: The exception operand, an instance or a class, is normalized to an instance (`KosExc_NormalizeThrow`) and **`KosContext_ThrowResumeRequest`** throws it with the next kind. A provider takes it through `ki_throw`; a python sync iterator through `throw`, an async one through `athrow`; a python iterator with neither gets it raised at the instruction. What the iterator yields in answer is pushed; its end raises StopIteration. A provider already finished took nothing (the request answers RESUME with StopIteration pending) and the exception is raised in place of that end.
 - **Compiler form:** `(iter-throw IT EXC)`.
-- **Cache**: one method slot. A python iterator's `throw` or `athrow` is resolved through it once per type and called unbound with the iterator. On a guard hit for a python sync iterator thrown an instance (`kos_iter_cached_sync_method`), the handler calls the cached method and replaces the pair with what it yields, with no request made. A provider does not use the slot.
+- **Cache**: one method slot. A python iterator's `throw` or `athrow` is resolved through it once per type and called unbound with the iterator. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_THROW.c`
 
 ### KOS_OP_OBJECT_CLOSE {#kos_op_object_close}
@@ -1378,7 +1378,7 @@ bottom to top matches push order).
 - **Stack**: `[..., iterator] -> [..., None]`. The iterator closed. May suspend.
 - **Semantics**: **`KosContext_CloseResumeRequest`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back pushes None, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close and None is pushed. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which pushes None for whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
 - **Compiler form:** `(iter-close IT)`.
-- **Cache**: one method slot. A python iterator's `close` or `aclose` is resolved through it once per type and called unbound with the iterator. On a guard hit for a python sync iterator, the handler calls the cached method and replaces the iterator with None, with no request made. A provider does not use the slot.
+- **Cache**: one method slot. A python iterator's `close` or `aclose` is resolved through it once per type and called unbound with the iterator. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_CLOSE.c`
 
 

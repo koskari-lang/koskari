@@ -25,33 +25,10 @@
 KOS_OP_HANDLER(OBJECT_CLOSE) {
   KOS_SYNC_PC(ctx, insn);
   KosCacheSlot *slot = KosOp_SLOT(insn);
-  KosSegment **bl = KosContext_BLOCK(ctx);
-  PyObject *const *top = kos_stack_tail_ptr_fast(*bl, 1);
   const KosResumeKind *used = &kos_closed_resume_kind;
   KosIterRequest req;
   PyObject *iter;
   KosOpResult r;
-
-  /* a python sync iterator of the type the site cached, with no
-     instance close of its own: its close answers in hand, so None
-     replaces it with no request made */
-  if (likely(top)) {
-    PyObject *meth;
-    int hit = kos_iter_cached_sync_method(slot, top[0], str_close, &meth);
-
-    if (unlikely(hit < 0))
-      RESULT_RAISE();
-    if (hit) {
-      PyObject *res = PyObject_Vectorcall(meth, top, 1, NULL);
-
-      Py_DECREF(meth);
-      if (unlikely(! res))
-        RESULT_RAISE();
-      Py_DECREF(res);
-      kos_stack_drop1_fast(bl);
-      RESULT_STEAL(ctx, Py_NewRef(Py_None));
-    }
-  }
 
   iter = KosContext_StackPopRef(ctx);
   if (unlikely(! iter))
