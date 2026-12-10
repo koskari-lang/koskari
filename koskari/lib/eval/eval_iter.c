@@ -384,13 +384,13 @@ static KosIterRequestStatus iter_fetch_async(
    callables: __next__ and __anext__ found on the type, and
    send, throw, close and their async twins found by name. The fetch
    and the verbs call one in the running evaluator, under a native
-   frame whose resume settles what the method returned, as any call's
-   result is settled, and returns it as that frame's result: the
-   element, delivered as data to the resume of the frame that asked.
-   A method wrapped in Demand runs under KOS_FRAME_DEMAND, the frame
-   and every frame installed under it, so the sync methods refuse a
-   suspension for a Koskari caller as they do for a Python one; any
-   other method runs under the demand state of its caller. */
+   frame whose resume returns what the method returned, as it is, as
+   that frame's result: the element, delivered as data to the resume
+   of the frame that asked. A method wrapped in Demand takes its
+   demand state from the Demand's own call, which marks the frames it
+   installs KOS_FRAME_DEMAND, so the sync methods refuse a suspension
+   for a Koskari caller as they do for a Python one; any other method
+   runs under the demand state of its caller. */
 
 
 /* The method's return is the native frame's result, as it is: an
@@ -435,7 +435,6 @@ static KosIterRequestStatus iter_method_call(
     PyObject **out) {
 
   KosDynFrame *caller = KosContext_FRAME(ctx);
-  uint32_t flags = KosDemand_Check(meth) ? KOS_FRAME_DEMAND : 0;
   PyObject *argv[2];
   Py_ssize_t nargs = 0;
   KosOpResult r;
@@ -448,7 +447,7 @@ static KosIterRequestStatus iter_method_call(
   *out = NULL;
   Py_INCREF(meth);
   r = KosContext_CallInto(ctx, meth, argv, nargs, NULL,
-                          &iter_method_resume_kind, NULL, flags, NULL, 0);
+                          &iter_method_resume_kind, NULL, 0, NULL, 0);
   Py_DECREF(meth);
 
   switch (r.kind) {
