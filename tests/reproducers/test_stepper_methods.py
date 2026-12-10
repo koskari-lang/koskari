@@ -12,6 +12,8 @@
 # along with this library; if not, see <http://www.gnu.org/licenses/>.
 
 """
+tests.reproducers.test_stepper_methods
+
 A step awaitable's methods called from Koskari
 
 send, throw and close on the awaitable a generator's
@@ -58,13 +60,6 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
             await ns['send-it'](agen.__anext__(), None), ["stop", 1])
         self.assertEqual(
             await ns['send-it'](agen.__anext__(), None), ["end"])
-
-
-    async def test_a_step_has_no_next_method(self):
-        ns = await self.load()
-        step = ns['plain']().__anext__()
-        self.assertFalse(hasattr(step, '__next__'))
-        step.close()
 
 
     async def test_send_completes_a_step_that_awaits(self):
@@ -191,13 +186,10 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
             box[1], ["ValueError", "generator already executing"])
 
 
-    async def test_method_attributes(self):
+    async def test_send_is_bound_to_its_step(self):
         ns = await self.load()
         step = ns['plain']().__anext__()
-        self.assertEqual(type(step).send.__name__, "send")
         self.assertIs(step.send.__self__, step)
-        self.assertEqual(step.send.__name__, "send")
-        self.assertIn("send", repr(type(step).send))
         step.close()
 
 

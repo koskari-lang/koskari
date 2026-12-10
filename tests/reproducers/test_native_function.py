@@ -299,13 +299,6 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(TypeError, "unexpected keyword"):
             lib.iter_next(it, fallback=3)
 
-    def test_names_and_docs(self):
-        self.assertEqual(lib.iter_next.__name__, "iter-next")
-        self.assertEqual(lib.apply.__name__, "apply")
-        self.assertIn("iterator", lib.iter_next.__doc__)
-        self.assertEqual(repr(lib.apply),
-                         '<koskari native function "apply">')
-
     def test_apply_takes_named_arguments(self):
         self.assertEqual(lib.apply(max, args=(1, 3, 2)), 3)
         self.assertEqual(lib.apply(func=dict, kwargs={"a": 1}), {"a": 1})

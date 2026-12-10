@@ -12,6 +12,8 @@
 # along with this library; if not, see <http://www.gnu.org/licenses/>.
 
 """
+tests.reproducers.test_collect_iterators
+
 The collecting forms over iterators whose steps are Koskari code
 
 Unpacking, a star call, a list splat, a quasiquote splice and apply

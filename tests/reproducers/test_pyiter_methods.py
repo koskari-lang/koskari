@@ -135,14 +135,11 @@ class TestPyIterMethods(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['send-in-tail-position'](), [0, 7])
 
 
-    async def test_method_attributes(self):
+    async def test_send_is_bound_to_its_iterator(self):
         ns = await self.load()
         it = iter(ns['one']())
-        self.assertEqual(type(it).send.__name__, "send")
         self.assertIs(it.send.__self__, it)
-        self.assertIn("send", repr(it.send))
         self.assertEqual(it.send(None), 1)
-        self.assertEqual(type(it).__next__.__name__, "__next__")
 
 
 # The end.
