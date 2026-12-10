@@ -197,6 +197,34 @@ class WrongAsync []:
         raise (StopIteration)
 
 
+class ExitSync []:
+    ;; one element, then GeneratorExit from its own step; a close is
+    ;; recorded in log
+    def __init__ [self log]:
+        set! self.log log
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 1):
+            raise (GeneratorExit)
+        set! self.n (+ self.n 1)
+        0
+
+    def close [self]:
+        self.log.append "closed"
+
+
+def relay-exit [src]:
+    ;; a GeneratorExit out of the delegation, yielded as one more element
+    try:
+        (yield-from src)
+    except [e GeneratorExit]:
+        (yield "exited")
+
+
 def relay-caught [src]:
     ;; what the delegation raised, yielded as one more element
     try:
