@@ -27,36 +27,12 @@
 KOS_OP_HANDLER(OBJECT_THROW) {
   KOS_SYNC_PC(ctx, insn);
   KosCacheSlot *slot = KosOp_SLOT(insn);
-  KosSegment **bl = KosContext_BLOCK(ctx);
-  PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);
   KosIterRequest req;
   PyObject *raised;
   PyObject *iter;
   PyObject *typ = NULL;
   PyObject *exc = NULL;
   KosOpResult r;
-
-  /* a python sync iterator of the type the site cached, with no
-     instance throw of its own, thrown an instance: its throw answers
-     in hand, so the pair is replaced by what it yields with no request
-     made; its end stays the StopIteration it raised */
-  if (likely(pair) && PyExceptionInstance_Check(pair[1])) {
-    PyObject *meth;
-    int hit = kos_iter_cached_sync_method(slot, pair[0], str_throw, &meth);
-
-    if (unlikely(hit < 0))
-      RESULT_RAISE();
-    if (hit) {
-      PyObject *argv[2] = { pair[0], pair[1] };
-      PyObject *res = PyObject_Vectorcall(meth, argv, 2, NULL);
-
-      Py_DECREF(meth);
-      if (unlikely(! res))
-        RESULT_RAISE();
-      kos_stack_replace2_fast(bl, res);
-      RESULT_NEXT(ctx);
-    }
-  }
 
   raised = KosContext_StackPopRef(ctx);
   if (unlikely(! raised))
