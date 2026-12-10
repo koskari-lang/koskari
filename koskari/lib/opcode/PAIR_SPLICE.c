@@ -117,6 +117,9 @@ static PyObject *pair_splice_collect(
       if (unlikely(rc < 0))
         goto failure;
       if (unlikely(rc)) {
+        /* TODO: the segments read before the collected one are
+           deposited back on the stack as a tuple for the second run;
+           maybe this can be done without depositing a tuple there */
         if (kos_collect_settle_before(ctx, count, i, coll) == 0)
           *collect = (Py_ssize_t) (count - i);
         goto failure;

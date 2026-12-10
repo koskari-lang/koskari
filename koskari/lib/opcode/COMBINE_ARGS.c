@@ -70,6 +70,9 @@ KOS_OP_HANDLER(COMBINE_ARGS) {
       /* the operands before it are settled into the tuple of what
          they gave, this one is collected into a tuple in its slot,
          and the instruction is run again over those */
+      /* TODO: the operands read before the collected one are
+         deposited back on the stack as a tuple for the second run;
+         maybe this can be done without depositing a tuple there */
       int rc = kos_collect_settle_before(ctx, (size_t) opa, (size_t) i,
                                          built);
 
