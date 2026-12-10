@@ -120,13 +120,11 @@ static int yield_from_state_traverse(void *state, visitproc visit, void *arg) {
 
 
 /* Every yield-from kind owns its delegate the same way, and none
-   clones: a capture that reached a delegating frame would be refused
-   by name, and none can, since the delegate in flight sits above the
-   frame as a generator node or a native frame, which refuse first, or
-   runs outside the evaluator with no capture point inside it. One
-   owner, so the clear's close at teardown is the delegate's only. The
-   kinds take their delivery as it is: an element is data, never
-   awaited. */
+   clones: a delegating frame is a generator's, so a capture that
+   crossed it would next reach that generator's boundary, which
+   refuses every capture. One owner, so the clear's close at teardown
+   is the delegate's only. The kinds take their delivery as it is: an
+   element is data, never awaited. */
 #define YF_KIND(ident, fnp)                                             \
   KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
                                yield_from_state_clear, NULL,            \
