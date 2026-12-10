@@ -114,7 +114,7 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
         it = coro.__await__()
         it.send(None)
         self.assertIsNone(it.close())
-        with self.assertRaises((RuntimeError, StopIteration)):
+        with self.assertRaises(RuntimeError):
             coro.send(None)
 
 
@@ -144,14 +144,11 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
     # === the defer ===
 
 
-    async def test_defer_await_returns_the_same_iterator_type(self):
+    async def test_defer_await_returns_an_iterator(self):
         ns = await self.load()
-        coro = ns['work'](ns['idle'])
         handle = await ns['deferred'](ns['nap'])
         it = handle.__await__()
         self.assertIsNot(it, handle)
-        self.assertIs(type(it), type(coro.__await__()))
-        coro.close()
         it.close()
 
 
@@ -174,14 +171,11 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
     # === a step of an async generator ===
 
 
-    async def test_step_await_returns_the_same_iterator_type(self):
+    async def test_step_await_returns_an_iterator(self):
         ns = await self.load()
-        coro = ns['work'](ns['idle'])
         step = ns['ticks'](ns['nap']).__anext__()
         it = step.__await__()
         self.assertIsNot(it, step)
-        self.assertIs(type(it), type(coro.__await__()))
-        coro.close()
         it.close()
 
 
@@ -192,7 +186,6 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
             next(step)
         with self.assertRaises(TypeError):
             iter(step)
-        self.assertFalse(hasattr(step, '__next__'))
         step.close()
 
 

@@ -12,6 +12,8 @@
 # along with this library; if not, see <http://www.gnu.org/licenses/>.
 
 """
+tests.reproducers.test_pyiter_boundary
+
 A generator's iterator stepped from Python
 
 next(it) and it.__next__() are one step, and it.send, it.throw and
