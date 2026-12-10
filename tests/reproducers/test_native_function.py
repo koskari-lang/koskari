@@ -139,6 +139,32 @@ def apply_unknown_keyword []:
 
 def apply_nothing []:
     (apply)
+
+def iter_as_value []:
+    var acquire iter
+    var a (acquire #[1 2])
+    var b (call_with iter #[#[5 6]])
+    #[(iter-next a) (iter-next b) (iter-next a)]
+
+def iter_in_tail []:
+    (iter-next (tail_call iter #[3]))
+
+def iter_through_partial []:
+    var acquire (partial iter #[7])
+    (iter-next (acquire))
+
+def iter_of_generator []:
+    var acquire iter
+    var g (echo)
+    #[g (acquire g)]
+
+def iter_too_many []:
+    var acquire iter
+    (acquire #[1] #[2])
+
+def iter_with_keyword []:
+    var acquire iter
+    (acquire iterable: #[1])
 """
 
 
@@ -235,6 +261,34 @@ class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(TypeError, "unexpected keyword"):
             demand_call(mod["next_unknown_keyword"])
 
+    async def test_iter_as_a_value(self):
+        mod = await load()
+        self.assertEqual(list(demand_call(mod["iter_as_value"])), [1, 5, 2])
+        self.assertEqual(list(await mod["iter_as_value"]()), [1, 5, 2])
+
+    async def test_iter_in_tail_position(self):
+        mod = await load()
+        self.assertEqual(demand_call(mod["iter_in_tail"]), 3)
+
+    async def test_iter_through_partial(self):
+        mod = await load()
+        self.assertEqual(demand_call(mod["iter_through_partial"]), 7)
+
+    async def test_iter_hands_a_generator_back(self):
+        mod = await load()
+        gen, acquired = await mod["iter_of_generator"]()
+        self.assertIs(acquired, gen)
+
+    async def test_iter_arity_is_checked(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, r"iter\(\) takes"):
+            demand_call(mod["iter_too_many"])
+
+    async def test_iter_refuses_keywords(self):
+        mod = await load()
+        with self.assertRaisesRegex(TypeError, "no keyword arguments"):
+            demand_call(mod["iter_with_keyword"])
+
 
 class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
 
@@ -298,6 +352,22 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
             lib.iter_next(it, 2, default=3)
         with self.assertRaisesRegex(TypeError, "unexpected keyword"):
             lib.iter_next(it, fallback=3)
+
+    def test_iter_on_a_python_iterable(self):
+        it = lib.iter([1, 2])
+        self.assertEqual(next(it), 1)
+        self.assertIs(lib.iter(it), it)
+        with self.assertRaises(TypeError):
+            lib.iter(5)
+        with self.assertRaises(TypeError):
+            lib.iter()
+        with self.assertRaisesRegex(TypeError, "no keyword arguments"):
+            lib.iter(iterable=[1])
+
+    async def test_iter_on_a_generator(self):
+        mod = await load()
+        gen = mod["echo"]()
+        self.assertIs(lib.iter(gen), gen)
 
     def test_apply_takes_named_arguments(self):
         self.assertEqual(lib.apply(max, args=(1, 3, 2)), 3)

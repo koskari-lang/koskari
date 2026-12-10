@@ -395,6 +395,12 @@ An iterator over **`ITERABLE`**, and its next item. An exhausted
 iterator returns **`DEFAULT`** when given, and otherwise raises
 `StopIteration`.
 
+`iter` as a value acquires as the special form does: a generator is its
+own iterator, an async iterable gives its `__aiter__`, and any other
+iterable its `__iter__`. An iterable with both gives `__aiter__`, and
+`__iter__` on the demand path. Python's two-argument
+`iter(callable, sentinel)` is `builtins.iter`.
+
 **Also:** special forms
 [`iter`, `next`](../specials/object-operators/index.md#unary-and-inspection-operators).
 

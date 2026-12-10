@@ -208,6 +208,22 @@ def iter-of [x]:
     (iter x)
 
 
+def iter-value-of [x]:
+    ;; iter as a value: no site of its own
+    var acquire iter
+    (acquire x)
+
+
+def iter-value-leveled [x]:
+    var acquire iter
+    (parameterize [[level 10]]
+      (acquire x))
+
+
+def iter-applied [x]:
+    (apply iter #[x])
+
+
 def next-all [it]:
     #[(iter-next it) (iter-next it) (iter-next it) (iter-next it "end")]
 

@@ -231,7 +231,8 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
         unstarted
         """
 
-        for name in ('next-of', 'iter-of', 'collect', 'unpack'):
+        for name in ('next-of', 'iter-of', 'iter-value-of', 'collect',
+                     'unpack'):
             target = make()
             with self.subTest(form=name):
                 with self.assertRaises(TypeError):
@@ -247,7 +248,7 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
     async def test_iteration_refuses_a_defer(self):
         ns = await self.load()
         handles = []
-        for _ in range(4):
+        for _ in range(5):
             handles.append(await ns['deferred'](ns['nap']))
         await self.check_refused(ns, handles.pop)
 

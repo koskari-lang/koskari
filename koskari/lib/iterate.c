@@ -2078,7 +2078,7 @@ PyObject *KosIterAdapt_PyIter(PyObject *self) {
 
 /* === The native iteration methods and verbs ===
 
-   send, throw, close and __next__ of the adapter, and iter-next,
+   send, throw, close and __next__ of the adapter, and iter, iter-next,
    iter-send, iter-throw and iter-close, are native functions
    (callable.h): each puts its entry resume on the calling evaluator
    with the iterator as its state, and the entry makes its request
@@ -2283,6 +2283,9 @@ static const KosNativeDef stepper_native_methods[] = {
 
 
 static const KosNativeDef iterate_native_functions[] = {
+  KOS_NATIVE_RESUME("iter", &kos_iter_acquire_entry_kind, 1, 1,
+                    "iter(iterable)\n\n"
+                    "An iterator over iterable"),
   KOS_NATIVE_DEF("iter-next", iterate_next_install,
                  &kos_iter_next_entry_kind, 1, 2, NULL,
                  "iter-next(iterator[, default])\n\n"

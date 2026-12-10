@@ -39,6 +39,11 @@ def iter-of [x]:
     (iter x)
 
 
+def iter-value-of [x]:
+    var acquire iter
+    (acquire x)
+
+
 def collect [x]:
     var out #[]
     for-each [v x]:

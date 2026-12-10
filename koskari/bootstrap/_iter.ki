@@ -247,12 +247,4 @@ define-global [sorted iterable key: None reverse: False]:
     reverse: reverse)
 
 
-define-global [iter val]:
-  """
-  Produce an iterator for an iterable value
-  """
-
-  iter val
-
-
 ;; The end.

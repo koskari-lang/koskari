@@ -2486,6 +2486,68 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_close_entry_resume(
 }
 
 
+/**
+   The finishing kind of iter: the iterator, in hand or returned by a
+   class's __iter__ or __aiter__ called in the running evaluator, is
+   returned from the frame. It has to be an iterator. The kind holds
+   nothing.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_acquire_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  (void) state;
+
+  if (unlikely(! value))
+    return EVAL_RAISE();
+  if (unlikely(iter_acquired_check(value) < 0)) {
+    Py_DECREF(value);
+    return EVAL_RAISE();
+  }
+  RESULT_FRAME_RETURN(ctx, value, NULL);
+}
+
+
+KOS_RESUME_KIND_AS_IS(kos_called_acquire_resume_kind, "iter",
+                       called_acquire_resume, NULL,
+                       kos_resume_clone_shared);
+
+
+/**
+   The iter entry: the iterable asked for its iterator as OBJECT_ITER
+   asks (KosContext_IterResume), with no site to remember anything.
+   The call carries nothing to deliver.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_acquire_entry_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  PyObject *iterable = (PyObject *) state;
+  KosOpResult r;
+
+  if (! value && PyErr_Occurred()) {
+    Py_DECREF(iterable);
+    return EVAL_RAISE();
+  }
+  Py_XDECREF(value);
+
+  /* the acquire borrows the iterable; a method it calls holds its own */
+  r = KosContext_IterResume(ctx, iterable, &kos_called_acquire_resume_kind,
+                            NULL);
+  Py_DECREF(iterable);
+
+  if (r.kind == KOS_RES_REPROLOGUE)
+    RESULT_REPROLOGUE(ctx);
+  RESULT_ENTRY(ctx, r, &kos_called_acquire_resume_kind, NULL);
+}
+
+
+const KosResumeKind kos_iter_acquire_entry_kind = {
+  "iter", iter_acquire_entry_resume, kos_iter_entry_state_clear,
+  kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
+
 const KosResumeKind kos_iter_next_entry_kind = {
   "next", iter_next_entry_resume, kos_iter_entry_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
