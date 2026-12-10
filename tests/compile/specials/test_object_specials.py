@@ -1312,6 +1312,20 @@ class TestObjectIterClose(SpecialsTestCase):
         self.assertEqual(0, _find_op(code, OpCode.OBJECT_CLOSE))
 
 
+    async def test_close_value_is_the_specials_none(self):
+        # OBJECT_CLOSE pushes nothing; the special loads the None
+        code = self.compile_to_code("(iter-close a)")
+        ops = _ops(code)
+        at = [op for op, _ in ops].index(OpCode.OBJECT_CLOSE)
+        op, arg = ops[at + 1]
+        if op == OpCode.RETURN:
+            # a None in tail position fuses into a bare return
+            self.assertEqual(0, arg)
+        else:
+            self.assertIn(op, (OpCode.CONST, OpCode.RETURN_CONST))
+            self.assertIsNone(code.constant(arg))
+
+
     async def test_close_requires_one_arg(self):
         with self.assertRaises(SyntaxMatchError):
             self.compile_to_code("(iter-close)")

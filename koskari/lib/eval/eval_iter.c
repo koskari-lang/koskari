@@ -2210,11 +2210,11 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_called_closed_resume_kind, "close",
    (KosContext_CloseResumeRequest) with these two kinds, as the close
    entry does with the called pair: the close kind takes a provider's
    answer to the GeneratorExit, the closed kind a python iterator's
-   close. Each pushes None and threads on. */
+   close. Each pushes nothing and threads on. */
 
 
 /* The close kind's resume: the provider's end or the GeneratorExit
-   coming back pushes None; an element is a refused close. */
+   coming back completes the close; an element is a refused close. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult close_step_resume(
     KosContext *ctx,
     void *state,
@@ -2224,14 +2224,12 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult close_step_resume(
                              "generator ignored GeneratorExit"))
     return EVAL_RAISE();
 
-  if (unlikely(KosContext_StackPUSH(ctx, Py_NewRef(Py_None)) < 0))
-    return EVAL_RAISE();
   KOS_THREAD_NEXT(ctx);
 }
 
 
 /* The closed kind's resume: whatever a python iterator's close or
-   aclose returned pushes None; whatever it raised declines, as the
+   aclose returned is released; whatever it raised declines, as the
    called closed kind's does. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult closed_step_resume(
     KosContext *ctx,
@@ -2244,8 +2242,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult closed_step_resume(
     return EVAL_RAISE();
   Py_DECREF(value);
 
-  if (unlikely(KosContext_StackPUSH(ctx, Py_NewRef(Py_None)) < 0))
-    return EVAL_RAISE();
   KOS_THREAD_NEXT(ctx);
 }
 

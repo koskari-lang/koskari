@@ -64,8 +64,8 @@ OP(CONS, 0, COUNT)
 OP(PROPER, 0, COUNT)
 OP(BRACKET_CONS, 0, COUNT)
 OP(BRACKET_PROPER, 0, COUNT)
-OP(PAIR_SPLICE, 0, EXTRA, COUNT, COUNT, NOARG, NOARG)     // count, tail flag
-OP(BRACKET_SPLICE, 0, EXTRA, COUNT, COUNT, NOARG, NOARG)  // count, tail flag
+OP(PAIR_SPLICE, 0, EXTRA, COUNT, COUNT, NOARG, NOARG)
+OP(BRACKET_SPLICE, 0, EXTRA, COUNT, COUNT, NOARG, NOARG)
 
 // mode control - all code is async, yields flag async generators
 OP(AWAIT, 0, COUNT)
@@ -76,11 +76,11 @@ OP(RETURN, 0, COUNT)
 OP(YIELD, 0, COUNT)
 OP(RETURN_CONST, 0, CONST)
 OP(YIELD_CONST, 0, CONST)
-OP(YIELD_FROM, 1, NOARG)       // iterable: delegate to it; cache: elector
+OP(YIELD_FROM, 1, NOARG)
 
 // iteration (the FOREACH region step; the stack-based step is
 // OBJECT_NEXT in the object interface section)
-OP(ITER_NEXT, 1, LABEL)  // cache: method
+OP(ITER_NEXT, 1, LABEL)
 
 // unconditional and conditional jumps
 OP(JUMP, 0, LABEL)
@@ -98,12 +98,12 @@ OP(JUMP_OR, 0, LABEL)
 // fused forms absorb their operand feeders: CMPSRC packs the selector
 // with per-operand source bits (a set bit overrides that slot from its
 // declared kind to CONST) and the same negate bit.
-OP(CHECK_COMPARE, 1, EXTRA, CMP, COUNT, LABEL, RAW)  // cache: elector
+OP(CHECK_COMPARE, 1, EXTRA, CMP, COUNT, LABEL, RAW)
 OP(CHECK_COMPARE_VAR, 0,  EXTRA, CMPSRC, VAR,     VAR,     LABEL)
 OP(CHECK_COMPARE_FAST, 0, EXTRA, CMPSRC, FASTVAR, FASTVAR, LABEL)
 
 OP(CHECK_EXCEPTION, 0, LABEL)
-OP(CHECK_NIL, 0, LABEL)        // squashed NILP + JUMP_FALSE: jump if not nil
+OP(CHECK_NIL, 0, LABEL)
 
 // switch dispatch - retain discriminant on mismatch
 OP(SWITCH_EQ, 0, LABEL)
@@ -119,10 +119,10 @@ OP(LOCALS, 0, NOARG)
 
 // module import — self-contained: each opcode imports its own module and
 // stores its own bindings; no stack effect from any of them
-OP(IMPORT, 0,      EXTRA, CONST, COUNT, COUNT, CONST)  // name, level, leaf flag, bind name
-OP(IMPORT_FROM, 0, EXTRA, CONST, COUNT, CONST, CONST)  // name, level, attr names tuple, bind names tuple
-OP(IMPORT_STAR, 0, EXTRA, CONST, COUNT, NOARG, NOARG)  // name, level; binds the module's public names
-OP(IMPORT_USE, 0,  EXTRA, CONST, COUNT, CONST, CONST)  // name, level, feature stems tuple, bind stems tuple
+OP(IMPORT, 0,      EXTRA, CONST, COUNT, COUNT, CONST)
+OP(IMPORT_FROM, 0, EXTRA, CONST, COUNT, CONST, CONST)
+OP(IMPORT_STAR, 0, EXTRA, CONST, COUNT, NOARG, NOARG)
+OP(IMPORT_USE, 0,  EXTRA, CONST, COUNT, CONST, CONST)
 
 // exception handling
 OP(EXCEPTION, 0, NOARG)
@@ -136,7 +136,7 @@ OP(VAR3, 0, EXTRA, VAR, VAR, VAR, NOARG)
 OP(VAR4, 0, EXTRA, VAR, VAR, VAR, VAR)
 OP(VAR_BIND, 0, VAR)
 OP(VAR_CLEAR, 0, VAR)
-OP(VAR_CLEAR2, 0, EXTRA, VAR, VAR, NOARG, NOARG)  // clear two names in row order
+OP(VAR_CLEAR2, 0, EXTRA, VAR, VAR, NOARG, NOARG)
 OP(VAR_CLEAR3, 0, EXTRA, VAR, VAR, VAR, NOARG)
 OP(VAR_CLEAR4, 0, EXTRA, VAR, VAR, VAR, VAR)
 OP(VAR_TAKE, 0, VAR)
@@ -190,7 +190,7 @@ OP(VAR_ITEM_VAR_STORE_VAR, 0, EXTRA, VAR, VAR, VAR, NOARG)
 OP(VAR_ITEM_VAR_INPLACE, 0, EXTRA, OPCOUNT, VAR, VAR, NOARG)
 OP(VAR_ITEM_VAR_INPLACE_CONST, 0, EXTRA, OPERAND, VAR, VAR, CONST)
 OP(VAR_ITER, 0, VAR)
-OP(VAR_NEXT, 2, EXTRA, VAR, COUNT, NOARG, NOARG)  // cache: method, elector
+OP(VAR_NEXT, 2, EXTRA, VAR, COUNT, NOARG, NOARG)
 OP(VAR_FORMAT, 0, VAR)
 OP(VAR_FORMAT_CONST, 0, EXTRA, VAR, CONST, NOARG, NOARG)
 OP(RETURN_VAR, 0, VAR)
@@ -203,92 +203,92 @@ OP(FAST3, 0, EXTRA, FASTVAR, FASTVAR, FASTVAR, NOARG)
 OP(FAST4, 0, EXTRA, FASTVAR, FASTVAR, FASTVAR, FASTVAR)
 OP(FAST_BIND, 0, FASTVAR)
 OP(FAST_CLEAR, 0, FASTVAR)
-OP(FAST_CLEAR2, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)  // clear two fast slots in row order
+OP(FAST_CLEAR2, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
 OP(FAST_CLEAR3, 0, EXTRA, FASTVAR, FASTVAR, FASTVAR, NOARG)
 OP(FAST_CLEAR4, 0, EXTRA, FASTVAR, FASTVAR, FASTVAR, FASTVAR)
 OP(FAST_TAKE, 0, FASTVAR)
 OP(FAST_REF, 0, FASTVAR)
 OP(FAST_STORE, 0, FASTVAR)
 OP(FAST_STORE_CONST, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
-OP(FAST_INPLACE, 1, EXTRA, OPERAND, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)  // cache: elector
+OP(FAST_INPLACE, 1, EXTRA, OPERAND, FASTVAR, NOARG, NOARG)
+OP(FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)
 OP(FAST_ATTR, 1, EXTRA, FASTVAR, ATTR, NOARG, NOARG)
 OP(FAST_ATTR_CLEAR, 0, EXTRA, FASTVAR, ATTR, NOARG, NOARG)
 OP(FAST_ATTR_TAKE, 0, EXTRA, FASTVAR, ATTR, NOARG, NOARG)
 OP(FAST_ATTR_REF, 0, EXTRA, FASTVAR, ATTR, NOARG, NOARG)
 OP(FAST_ATTR_STORE, 1, EXTRA, FASTVAR, ATTR, NOARG, NOARG)
-OP(FAST_ATTR_INPLACE, 2, EXTRA, OPCOUNT, FASTVAR, ATTR, NOARG)  // cache: field, elector
-OP(ITEM_STORE_FAST, 1, FASTVAR)  // cache: elector
-OP(ITEM_CONST_STORE_FAST, 1, EXTRA, CONST, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(ITEM_FAST, 1, FASTVAR)  // cache: elector
+OP(FAST_ATTR_INPLACE, 2, EXTRA, OPCOUNT, FASTVAR, ATTR, NOARG)
+OP(ITEM_STORE_FAST, 1, FASTVAR)
+OP(ITEM_CONST_STORE_FAST, 1, EXTRA, CONST, FASTVAR, NOARG, NOARG)
+OP(ITEM_FAST, 1, FASTVAR)
 OP(ITEM_FAST_CLEAR, 0, FASTVAR)
 OP(ITEM_FAST_TAKE, 0, FASTVAR)
 OP(ITEM_FAST_REF, 0, FASTVAR)
-OP(ITEM_FAST_STORE, 1, FASTVAR)  // cache: elector
-OP(ITEM_FAST_STORE_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)  // cache: elector
-OP(ITEM_FAST_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(ITEM_FAST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(ITEM_FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)  // cache: elector
-OP(FAST_ITEM, 1, FASTVAR)  // cache: elector
+OP(ITEM_FAST_STORE, 1, FASTVAR)
+OP(ITEM_FAST_STORE_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)
+OP(ITEM_FAST_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
+OP(ITEM_FAST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, NOARG, NOARG)
+OP(ITEM_FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)
+OP(FAST_ITEM, 1, FASTVAR)
 OP(FAST_ITEM_CLEAR, 0, FASTVAR)
 OP(FAST_ITEM_TAKE, 0, FASTVAR)
 OP(FAST_ITEM_REF, 0, FASTVAR)
-OP(FAST_ITEM_STORE, 1, FASTVAR)  // cache: elector
-OP(FAST_ITEM_STORE_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)  // cache: elector
-OP(FAST_ITEM_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(FAST_ITEM_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(FAST_ITEM_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)  // cache: elector
-OP(FAST_ITEM_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)  // cache: elector
+OP(FAST_ITEM_STORE, 1, FASTVAR)
+OP(FAST_ITEM_STORE_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)
+OP(FAST_ITEM_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
+OP(FAST_ITEM_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, NOARG, NOARG)
+OP(FAST_ITEM_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)
+OP(FAST_ITEM_CONST, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)
 OP(FAST_ITEM_CONST_CLEAR, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
 OP(FAST_ITEM_CONST_TAKE, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
 OP(FAST_ITEM_CONST_REF, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
-OP(FAST_ITEM_CONST_STORE, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)  // cache: elector
-OP(FAST_ITEM_CONST_STORE_CONST, 1, EXTRA, FASTVAR, CONST, CONST, NOARG)  // cache: elector
-OP(FAST_ITEM_CONST_STORE_FAST, 1, EXTRA, FASTVAR, CONST, FASTVAR, NOARG)  // cache: elector
-OP(FAST_ITEM_CONST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, CONST, NOARG)  // cache: elector
-OP(FAST_ITEM_CONST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, CONST)  // cache: elector
-OP(FAST_ITEM_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)  // cache: elector
+OP(FAST_ITEM_CONST_STORE, 1, EXTRA, FASTVAR, CONST, NOARG, NOARG)
+OP(FAST_ITEM_CONST_STORE_CONST, 1, EXTRA, FASTVAR, CONST, CONST, NOARG)
+OP(FAST_ITEM_CONST_STORE_FAST, 1, EXTRA, FASTVAR, CONST, FASTVAR, NOARG)
+OP(FAST_ITEM_CONST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, CONST, NOARG)
+OP(FAST_ITEM_CONST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, CONST)
+OP(FAST_ITEM_FAST, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
 OP(FAST_ITEM_FAST_CLEAR, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
 OP(FAST_ITEM_FAST_TAKE, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
 OP(FAST_ITEM_FAST_REF, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
-OP(FAST_ITEM_FAST_STORE, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)  // cache: elector
-OP(FAST_ITEM_FAST_STORE_CONST, 1, EXTRA, FASTVAR, FASTVAR, CONST, NOARG)  // cache: elector
-OP(FAST_ITEM_FAST_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, FASTVAR, NOARG)  // cache: elector
-OP(FAST_ITEM_FAST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, FASTVAR, NOARG)  // cache: elector
-OP(FAST_ITEM_FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, CONST)  // cache: elector
+OP(FAST_ITEM_FAST_STORE, 1, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
+OP(FAST_ITEM_FAST_STORE_CONST, 1, EXTRA, FASTVAR, FASTVAR, CONST, NOARG)
+OP(FAST_ITEM_FAST_STORE_FAST, 1, EXTRA, FASTVAR, FASTVAR, FASTVAR, NOARG)
+OP(FAST_ITEM_FAST_INPLACE, 1, EXTRA, OPCOUNT, FASTVAR, FASTVAR, NOARG)
+OP(FAST_ITEM_FAST_INPLACE_CONST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, CONST)
 OP(FAST_ITER, 0, FASTVAR)
-OP(FAST_NEXT, 2, EXTRA, FASTVAR, COUNT, NOARG, NOARG)  // cache: method, elector
+OP(FAST_NEXT, 2, EXTRA, FASTVAR, COUNT, NOARG, NOARG)
 OP(FAST_FORMAT, 0, FASTVAR)
 OP(FAST_FORMAT_CONST, 0, EXTRA, FASTVAR, CONST, NOARG, NOARG)
 OP(RETURN_FAST, 0, FASTVAR)
 OP(YIELD_FAST, 0, FASTVAR)
 
 // object attribute access
-OP(ATTR, 1, CONST)  // cache: field
+OP(ATTR, 1, CONST)
 OP(ATTR_CLEAR, 0, CONST)
 OP(ATTR_TAKE, 0, CONST)
 OP(ATTR_REF, 0, CONST)
-OP(ATTR_STORE, 1, CONST)  // cache: field
+OP(ATTR_STORE, 1, CONST)
 OP(ATTR_INPLACE, 1, EXTRA, OPCOUNT, ATTR, NOARG, NOARG)
 
 // object item indexing: object on the stack, key on the stack,
 // in the pool, or in a slot (see design/archive/item-opcode-matrix.md)
-OP(ITEM, 1, NOARG)  // cache: elector
+OP(ITEM, 1, NOARG)
 OP(ITEM_CLEAR, 0, NOARG)
 OP(ITEM_TAKE, 0, NOARG)
 OP(ITEM_REF, 0, NOARG)
-OP(ITEM_STORE, 1, NOARG)  // cache: elector
-OP(ITEM_STORE_CONST, 1, CONST)  // cache: elector
-OP(ITEM_INPLACE, 1, OPCOUNT)  // cache: elector
-OP(ITEM_INPLACE_CONST, 1, EXTRA, OPERAND, CONST, NOARG, NOARG)  // cache: elector
-OP(ITEM_CONST, 1, CONST)  // cache: elector
+OP(ITEM_STORE, 1, NOARG)
+OP(ITEM_STORE_CONST, 1, CONST)
+OP(ITEM_INPLACE, 1, OPCOUNT)
+OP(ITEM_INPLACE_CONST, 1, EXTRA, OPERAND, CONST, NOARG, NOARG)
+OP(ITEM_CONST, 1, CONST)
 OP(ITEM_CONST_CLEAR, 0, CONST)
 OP(ITEM_CONST_TAKE, 0, CONST)
 OP(ITEM_CONST_REF, 0, CONST)
-OP(ITEM_CONST_STORE, 1, CONST)  // cache: elector
-OP(ITEM_CONST_STORE_CONST, 1, EXTRA, CONST, CONST, NOARG, NOARG)  // cache: elector
-OP(ITEM_CONST_INPLACE, 1, EXTRA, OPCOUNT, CONST, NOARG, NOARG)  // cache: elector
-OP(ITEM_CONST_INPLACE_CONST, 1, EXTRA, OPERAND, CONST, CONST, NOARG)  // cache: elector
+OP(ITEM_CONST_STORE, 1, CONST)
+OP(ITEM_CONST_STORE_CONST, 1, EXTRA, CONST, CONST, NOARG, NOARG)
+OP(ITEM_CONST_INPLACE, 1, EXTRA, OPCOUNT, CONST, NOARG, NOARG)
+OP(ITEM_CONST_INPLACE_CONST, 1, EXTRA, OPERAND, CONST, CONST, NOARG)
 
 // reference dereference
 OP(DEREF, 0, NOARG)
@@ -367,12 +367,12 @@ OP(TAIL_CALL_FAST_ATTR_NAMES, 1, EXTRA, FASTVAR, ATTR, CONST, COUNT)
 OP(TAIL_CALL_FAST_ATTR_STAR, 1, EXTRA, FASTVAR, ATTR, COUNT, NOARG)
 
 // block control - all foreach/with are async in Koskari
-OP(PUSH_FOREACH, 1, NOARG)  // cache: extent close pc
-OP(PUSH_WITH, 1, CONST)  // cache: extent close pc
-OP(PUSH_DYN_WITH, 1, CONST)  // cache: extent close pc
+OP(PUSH_FOREACH, 1, NOARG)
+OP(PUSH_WITH, 1, CONST)
+OP(PUSH_DYN_WITH, 1, CONST)
 OP(PUSH_COLLECT, 0, CONST)
 OP(PUSH_FINALLY, 0, LABEL)
-OP(PUSH_LOOP, 1, NOARG)  // cache: extent close pc
+OP(PUSH_LOOP, 1, NOARG)
 OP(PUSH_NS, 0, EXTRA, CONST, CONST, NOARG, NOARG)
 OP(PUSH_TRY, 0, LABEL)
 
@@ -394,29 +394,29 @@ OP(POP_TRY, 0, NOARG)
 // (high byte) with the reducing count (low byte). The ternary fused
 // forms carry the bounds idiom (const < x < const) with a bare CMP
 // selector and schema-static slots, pushing the chain result.
-OP(OBJECT_COMPARE, 1, CMPCOUNT)  // cache: elector
+OP(OBJECT_COMPARE, 1, CMPCOUNT)
 OP(OBJECT_COMPARE_VAR, 0,  EXTRA, CMP, CONST, VAR,     CONST)
 OP(OBJECT_COMPARE_FAST, 0, EXTRA, CMP, CONST, FASTVAR, CONST)
 
 // predicates
-OP(NILP, 0, NOARG)            // pop TOS, push True if an empty-list singleton
+OP(NILP, 0, NOARG)
 
-OP(OBJECT_OPERAND, 1, OPCOUNT)  // cache: elector
-OP(OBJECT_INPLACE, 1, OPCOUNT)  // cache: elector
+OP(OBJECT_OPERAND, 1, OPCOUNT)
+OP(OBJECT_INPLACE, 1, OPCOUNT)
 
 // general object interface
 OP(OBJECT_BIT_INVERT, 0, NOARG)
-OP(OBJECT_CLOSE, 1, NOARG)     // iter: -> None, the iterator closed; cache: method
+OP(OBJECT_CLOSE, 1, NOARG)
 OP(OBJECT_DIR, 0, NOARG)
 OP(OBJECT_DIVMOD, 0, COUNT)
 OP(OBJECT_ITER, 0, NOARG)
 OP(OBJECT_LEN, 0, NOARG)
-OP(OBJECT_NEXT, 2, COUNT)       // iter: -> the next element; cache: method, elector
+OP(OBJECT_NEXT, 2, COUNT)
 OP(OBJECT_NOT, 0, NOARG)
 OP(OBJECT_REPR, 0, NOARG)
-OP(OBJECT_SEND, 2, NOARG)      // iter value: -> the next element, value sent in; cache: method, elector
+OP(OBJECT_SEND, 2, NOARG)
 OP(OBJECT_STR, 0, COUNT)
-OP(OBJECT_THROW, 1, NOARG)     // iter exc: -> the next element, exc raised inside; cache: method
+OP(OBJECT_THROW, 1, NOARG)
 OP(OBJECT_FORMAT, 0, COUNT)
 OP(OBJECT_FORMAT_CONST, 0, CONST)
 OP(OBJECT_TRUTH, 0, NOARG)
@@ -424,24 +424,24 @@ OP(OBJECT_TYPE, 0, NOARG)
 OP(OBJECT_VARS, 0, NOARG)
 
 // delimited continuation control
-OP(RESET, 0, EXTRA, COUNT, ASIDE, NOARG, NOARG)  // tag count (0, or 1 popped), the body; push the prompt and run the aside above it
-OP(ABORT, 0, EXTRA, COUNT, ASIDE, NOARG, NOARG)  // tag count, the handler; leave everything up to the prompt and run the aside above it
-OP(SHIFT, 0, EXTRA, COUNT, ASIDE_NS, NOARG, NOARG)  // tag count, the handler; capture up to the prompt, then as ABORT with the continuation on the aside's stack
+OP(RESET, 0, EXTRA, COUNT, ASIDE, NOARG, NOARG)
+OP(ABORT, 0, EXTRA, COUNT, ASIDE, NOARG, NOARG)
+OP(SHIFT, 0, EXTRA, COUNT, ASIDE_NS, NOARG, NOARG)
 
 // undelimited continuation (call/cc) block
-OP(PUSH_CC, 1, NOARG)             // cache: extent close pc
-OP(POP_CC, 0, NOARG)              // pop CC block from dynamic chain
-OP(CAPTURE_CC, 0, COUNT)          // capture undelimited continuation, push on stack; 1 = set the callee on TOS aside first
+OP(PUSH_CC, 1, NOARG)
+OP(POP_CC, 0, NOARG)
+OP(CAPTURE_CC, 0, COUNT)
 
 // dynamic wind control
-OP(PUSH_WIND, 0, EXTRA, ASIDE, ASIDE, NOARG, NOARG)  // the before and after asides, either one None; push a wind node that runs them
-OP(POP_WIND, 0, NOARG)            // pop wind from dynamic chain
+OP(PUSH_WIND, 0, EXTRA, ASIDE, ASIDE, NOARG, NOARG)
+OP(POP_WIND, 0, NOARG)
 
 // parameterize extent and parameter reads
-OP(PUSH_PARAM, 0, CONST)          // arg = constant index of names tuple
-OP(POP_PARAM, 0, NOARG)           // pop KOS_DYN_PARAM from chain
-OP(PARAM, 0, EXTRA, CONST, COUNT, NOARG, NOARG)   // name; 0 or 1 stacked default
-OP(PARAM_CONST, 0, EXTRA, CONST, CONST, NOARG, NOARG)  // name; const default
+OP(PUSH_PARAM, 0, CONST)
+OP(POP_PARAM, 0, NOARG)
+OP(PARAM, 0, EXTRA, CONST, COUNT, NOARG, NOARG)
+OP(PARAM_CONST, 0, EXTRA, CONST, CONST, NOARG, NOARG)
 
 // sequence unpack (realize TOS to PySequence, then peel or assign)
 OP(UNPACK, 0, COUNT)
@@ -459,59 +459,59 @@ OP(UNPACK_FAST, 0, EXTRA, FASTVAR, FASTVAR, NOARG, NOARG)
 // goes to the entry's own object, copied first when anything else holds
 // it, and the result is stored back at the depth. Widths and counts are
 // RAW; 0xFFFF is FITS's unbounded max.
-OP(MATCH_DESCEND, 0, LABEL)  // v -> cur: the sequence gate on v read through Datum and a cursor over it; a miss consumes v
-OP(MATCH_SINGLE, 0, NOARG)  // v -> cur: a one-element cursor over v
-OP(MATCH_FITS, 0, EXTRA, LABEL, RAW, RAW, RAW)  // cur, min, max: misses unless min <= remaining <= max
-OP(MATCH_NEXT, 0, EXTRA, LABEL, RAW, NOARG, NOARG)  // cur: -> e, the next element, a Datum over a spine cell; misses at the end
-OP(MATCH_BOUND, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // cur, w: -> cur', at cur's position, ending w before cur's end; misses when fewer than w remain
-OP(MATCH_UNBOUND, 0, EXTRA, RAW, NOARG, NOARG, NOARG)  // cur: -> c', at cur's position with its reserve removed, ending at the subject's end
-OP(MATCH_SYNC, 0, EXTRA, RAW, RAW, NOARG, NOARG)  // cur, c: cur moved to c's position
-OP(MATCH_TAIL, 0, EXTRA, LABEL, RAW, RAW, RAW)  // cur, w, min: -> span, the remaining elements less w, advancing cur; misses below min
-OP(MATCH_SCOPE, 0, EXTRA, RAW, RAW, NOARG, NOARG)  // cur, k: -> m, a mark at cur's position with k empty slots
-OP(MATCH_SCOPE_NEXT, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // cur, k: -> m e, MATCH_SCOPE cur k then MATCH_NEXT on cur under the mark; a miss leaves the mark
-OP(MATCH_RESET, 0, EXTRA, RAW, RAW, NOARG, NOARG)  // cur, m: cur moved back to m's position
-OP(MATCH_AT, 0, EXTRA, RAW, NOARG, NOARG, NOARG)  // m: -> e, the element at m's position as NEXT gave it
-OP(MATCH_SPAN, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // m, cur: -> span, from m's position to cur's; an empty span jumps, pushing nothing
-OP(MATCH_STORE, 0, EXTRA, RAW, RAW, RAW, CONST)  // s, i, cur, names: v -> ; v into slot i of the mark at s, a Datum taking names[i] as its binding when cur is a spine cursor
-OP(MATCH_CLEAR, 0, EXTRA, RAW, CONST, NOARG, NOARG)  // s, slots: empties the slots (a tuple of indices) of the mark at s
-OP(MATCH_CAPTURES, 0, EXTRA, RAW, RAW, CONST, NOARG)  // s, cur, names: -> caps, a dict, or a DatumFrame over a spine
-OP(MATCH_PASS, 0, EXTRA, RAW, RAW, CONST, RAW)  // s, cur, names, group: -> a REPEAT pass's value, the filled slots as a dict, or with group set as MATCH_CAPTURES gives them; the span when none is filled
-OP(MATCH_LOAD, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // s, i: -> v, slot i of the mark at s; jumps pushing nothing when the slot is empty
-OP(MATCH_APPEND, 0, EXTRA, RAW, NOARG, NOARG, NOARG)  // items: v -> ; appended
-OP(MATCH_MIN, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // items, n: misses below n items
-OP(MATCH_COLUMNS, 0, EXTRA, RAW, RAW, CONST, CONST)  // items, s, names, slots: per name, the list of its per-pass values stored into the slot of the mark at s
-OP(MATCH_LITERAL, 0, EXTRA, LABEL, CONST, NOARG, NOARG)  // c: e -> e; e is c
-OP(MATCH_CORE, 0, EXTRA, LABEL, RAW, NOARG, NOARG)  // n: e -> e; e is of the core type ordinal n
-OP(MATCH_TYPE_VAR, 0, EXTRA, LABEL, VAR, NOARG, NOARG)  // t: e -> e; isinstance(e, t)
+OP(MATCH_DESCEND, 0, LABEL)
+OP(MATCH_SINGLE, 0, NOARG)
+OP(MATCH_FITS, 0, EXTRA, LABEL, RAW, RAW, RAW)
+OP(MATCH_NEXT, 0, EXTRA, LABEL, RAW, NOARG, NOARG)
+OP(MATCH_BOUND, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_UNBOUND, 0, EXTRA, RAW, NOARG, NOARG, NOARG)
+OP(MATCH_SYNC, 0, EXTRA, RAW, RAW, NOARG, NOARG)
+OP(MATCH_TAIL, 0, EXTRA, LABEL, RAW, RAW, RAW)
+OP(MATCH_SCOPE, 0, EXTRA, RAW, RAW, NOARG, NOARG)
+OP(MATCH_SCOPE_NEXT, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_RESET, 0, EXTRA, RAW, RAW, NOARG, NOARG)
+OP(MATCH_AT, 0, EXTRA, RAW, NOARG, NOARG, NOARG)
+OP(MATCH_SPAN, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_STORE, 0, EXTRA, RAW, RAW, RAW, CONST)
+OP(MATCH_CLEAR, 0, EXTRA, RAW, CONST, NOARG, NOARG)
+OP(MATCH_CAPTURES, 0, EXTRA, RAW, RAW, CONST, NOARG)
+OP(MATCH_PASS, 0, EXTRA, RAW, RAW, CONST, RAW)
+OP(MATCH_LOAD, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_APPEND, 0, EXTRA, RAW, NOARG, NOARG, NOARG)
+OP(MATCH_MIN, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_COLUMNS, 0, EXTRA, RAW, RAW, CONST, CONST)
+OP(MATCH_LITERAL, 0, EXTRA, LABEL, CONST, NOARG, NOARG)
+OP(MATCH_CORE, 0, EXTRA, LABEL, RAW, NOARG, NOARG)
+OP(MATCH_TYPE_VAR, 0, EXTRA, LABEL, VAR, NOARG, NOARG)
 OP(MATCH_TYPE_FAST, 0, EXTRA, LABEL, FASTVAR, NOARG, NOARG)
-OP(MATCH_CLASS_VAR, 1, EXTRA, LABEL, VAR, RAW, NOARG)  // t, n: e -> e; isinstance(e, t), then a TypeError when t.__match_args__ holds fewer than n names
+OP(MATCH_CLASS_VAR, 1, EXTRA, LABEL, VAR, RAW, NOARG)
 OP(MATCH_CLASS_FAST, 1, EXTRA, LABEL, FASTVAR, RAW, NOARG)
-OP(MATCH_SAME, 0, EXTRA, LABEL, RAW, RAW, NOARG)  // s, i: e -> e; e equals slot i of the mark at s; misses when the slot is empty
-OP(MATCH_FIELD_POS_VAR, 1, EXTRA, LABEL, VAR, RAW, NOARG)  // t, i: o -> o a, the attribute t.__match_args__[i] names
+OP(MATCH_SAME, 0, EXTRA, LABEL, RAW, RAW, NOARG)
+OP(MATCH_FIELD_POS_VAR, 1, EXTRA, LABEL, VAR, RAW, NOARG)
 OP(MATCH_FIELD_POS_FAST, 1, EXTRA, LABEL, FASTVAR, RAW, NOARG)
-OP(MATCH_FIELD_KW, 0, EXTRA, LABEL, CONST, NOARG, NOARG)  // name: o -> o a, the attribute name
-OP(MATCH_MAPPING, 0, LABEL)  // o -> o: the mapping gate
-OP(MATCH_KEY, 0, EXTRA, LABEL, CONST, NOARG, NOARG)  // k: o -> o v, the value under the constant key
-OP(MATCH_KEY_VAR, 0, EXTRA, LABEL, VAR, NOARG, NOARG)  // k: o -> o v, the value under the key in the closure name
+OP(MATCH_FIELD_KW, 0, EXTRA, LABEL, CONST, NOARG, NOARG)
+OP(MATCH_MAPPING, 0, LABEL)
+OP(MATCH_KEY, 0, EXTRA, LABEL, CONST, NOARG, NOARG)
+OP(MATCH_KEY_VAR, 0, EXTRA, LABEL, VAR, NOARG, NOARG)
 OP(MATCH_KEY_FAST, 0, EXTRA, LABEL, FASTVAR, NOARG, NOARG)
 
 // binary operator sites with one or both operands off the stack: the
 // left operand's source is the prefix (the stack unnamed, VAR, FAST),
 // the right operand's source the suffix (CONST, VAR, FAST); the
 // operator rides the row as a bare selector since the count is two
-OP(OBJECT_OPERAND_CONST, 1, EXTRA, OPERAND, CONST, NOARG, NOARG)  // stack OP const; cache: elector
-OP(VAR_OPERAND_CONST, 0, EXTRA, OPERAND, VAR, CONST, NOARG)  // var OP const
-OP(FAST_OPERAND_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)  // fast OP const; cache: elector
-OP(OBJECT_OPERAND_VAR, 0, EXTRA, OPERAND, VAR, NOARG, NOARG)  // stack OP var
-OP(OBJECT_OPERAND_FAST, 1, EXTRA, OPERAND, FASTVAR, NOARG, NOARG)  // stack OP fast; cache: elector
-OP(VAR_OPERAND_VAR, 0, EXTRA, OPERAND, VAR, VAR, NOARG)  // var OP var
-OP(FAST_OPERAND_FAST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, NOARG)  // fast OP fast; cache: elector
+OP(OBJECT_OPERAND_CONST, 1, EXTRA, OPERAND, CONST, NOARG, NOARG)
+OP(VAR_OPERAND_CONST, 0, EXTRA, OPERAND, VAR, CONST, NOARG)
+OP(FAST_OPERAND_CONST, 1, EXTRA, OPERAND, FASTVAR, CONST, NOARG)
+OP(OBJECT_OPERAND_VAR, 0, EXTRA, OPERAND, VAR, NOARG, NOARG)
+OP(OBJECT_OPERAND_FAST, 1, EXTRA, OPERAND, FASTVAR, NOARG, NOARG)
+OP(VAR_OPERAND_VAR, 0, EXTRA, OPERAND, VAR, VAR, NOARG)
+OP(FAST_OPERAND_FAST, 1, EXTRA, OPERAND, FASTVAR, FASTVAR, NOARG)
 
 // the for-each step with its element store: the region's next element
 // stored under the row's name or into its fast slot, else jump; the
 // ITER_NEXT + VAR_STORE fusion, lowered to the FAST twin
-OP(ITER_NEXT_STORE_VAR, 1, EXTRA, VAR, LABEL, NOARG, NOARG)  // cache: method
-OP(ITER_NEXT_STORE_FAST, 1, EXTRA, FASTVAR, LABEL, NOARG, NOARG)  // cache: method
+OP(ITER_NEXT_STORE_VAR, 1, EXTRA, VAR, LABEL, NOARG, NOARG)
+OP(ITER_NEXT_STORE_FAST, 1, EXTRA, FASTVAR, LABEL, NOARG, NOARG)
 
 // the truth-test branches with their feeder: the tested value read
 // from the row's name or fast slot instead of popped; the VAR +
