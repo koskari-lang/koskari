@@ -554,4 +554,39 @@ class TestIterElectors(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['take-fast'](Settled(), 1), ["new"])
 
 
+    async def test_class_step_hands_out_awaitables(self):
+        ns = await self.load()
+        Wrap = ns['Wrap']
+        AsyncWrap = ns['AsyncWrap']
+
+        async def five():
+            return 5
+
+        async def defers(n):
+            return await ns['make-defers'](n)
+
+        async def coroutines(n):
+            return [five() for _ in range(n)]
+
+        steps = [
+            ("list", lambda d: ns['collect'](iter(d))),
+            ("for-each", lambda d: ns['collect'](Wrap(iter(d)))),
+            ("next", lambda d: ns['take-fast'](Wrap(iter(d)), _RUN)),
+            ("send", lambda d: ns['send-all'](Wrap(iter(d)), range(_RUN))),
+            ("async for-each",
+             lambda d: ns['collect-some'](AsyncWrap(iter(d)), _RUN)),
+            ("async next",
+             lambda d: ns['take-fast'](AsyncWrap(iter(d)), _RUN)),
+        ]
+        for make in (defers, coroutines):
+            for name, step in steps:
+                with self.subTest(name, element=make.__name__):
+                    elements = await make(_RUN)
+                    try:
+                        self.assertEqual(await step(elements), elements)
+                    finally:
+                        for e in elements:
+                            e.close()
+
+
 # The end.

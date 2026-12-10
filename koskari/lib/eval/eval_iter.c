@@ -393,8 +393,9 @@ static KosIterRequestStatus iter_fetch_async(
    other method runs under the demand state of its caller. */
 
 
-/* The settled result of the method is the native frame's result; a
-   failure propagates to the frame that asked. */
+/* The method's return is the native frame's result, as it is: an
+   element is a value, never awaited; a failure propagates to the
+   frame that asked. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_method_resume(
     KosContext *ctx,
     void *state,
@@ -408,8 +409,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_method_resume(
 }
 
 
-KOS_RESUME_KIND(iter_method_resume_kind, "iter-method",
-                iter_method_resume, NULL, kos_resume_clone_shared);
+KOS_RESUME_KIND_AS_IS(iter_method_resume_kind, "iter-method",
+                      iter_method_resume, NULL, kos_resume_clone_shared);
 
 
 /**

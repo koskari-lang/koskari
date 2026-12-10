@@ -60,6 +60,44 @@ class Both [Sync]:
         #["async" self.n]
 
 
+class Wrap []:
+    ;; steps another iterator, handing out its elements as they are
+    def __init__ [self inner]:
+        set! self.inner inner
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        (iter-next self.inner)
+
+    def send [self value]:
+        (iter-next self.inner)
+
+
+class AsyncWrap []:
+    ;; the async protocol over another iterator, its elements as they are
+    def __init__ [self inner]:
+        set! self.inner inner
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (iter-next self.inner)
+
+
+def five []:
+    5
+
+
+def make-defers [n]:
+    var out #[]
+    for-each [_ (range n)]:
+        out.append (defer five)
+    out
+
+
 def late-next [self]:
     set! self.n (+ self.n 1)
     (* 1000 self.n)
