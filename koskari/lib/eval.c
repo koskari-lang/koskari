@@ -2293,7 +2293,7 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
   KosIterRequest req;
 
   kos_iter_request_set_next(&req, iter);
-  return kos_iter_fetch(ctx, &req, out);
+  return kos_iter_fetch(ctx, &req, 0, out);
 }
 
 
@@ -2393,7 +2393,7 @@ KosOpResult KosContext_NextResumeRequest(
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
-  KosIterRequestStatus status = kos_iter_fetch(ctx, req, &out);
+  KosIterRequestStatus status = kos_iter_fetch(ctx, req, 1, &out);
 
   return kos_iter_route_status(
       ctx, frame, status, out, iter_request_stepped_async(frame, req, status),
@@ -2477,12 +2477,11 @@ KosOpResult KosContext_NextResumeSite(
 
   if (req.kind == KOS_IREQ_KIND_PROVIDER) {
     req.islots = &((KosEvaluatedTypeObject *) Py_TYPE(iter))->kos_iter;
-    status = kos_iter_fetch(ctx, &req, &out);
+    status = kos_iter_fetch(ctx, &req, 1, &out);
   } else if (req.kind == KOS_IREQ_KIND_PY_SYNC && meth) {
-    out = PyObject_CallOneArg(meth, iter);
-    status = out ? KOS_IREQ_DELIVERED : kos_iter_next_sync_ended(1);
+    status = iter_python_sync_result(PyObject_CallOneArg(meth, iter), &out);
   } else {
-    status = kos_iter_fetch_at(ctx, &req, slot, NULL, &out);
+    status = kos_iter_fetch_at(ctx, &req, slot, NULL, 1, &out);
   }
 
   return kos_iter_route_status(
@@ -2580,7 +2579,7 @@ KosOpResult KosContext_SendResumeRequest(
       && req->send && req->send != Py_None) {
     status = iter_send_python(ctx, req, slot, &out, &stepped_async);
   } else {
-    status = kos_iter_fetch(ctx, req, &out);
+    status = kos_iter_fetch(ctx, req, 1, &out);
     stepped_async = iter_request_stepped_async(frame, req, status);
   }
 

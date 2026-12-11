@@ -154,6 +154,49 @@ class Verbs:
         self.log.append("class")
 
 
+class Sender:
+    """
+    A sync iterator with its own send
+    """
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        return 1
+
+
+    def send(self, value):
+        return value
+
+
+class Ender:
+    """
+    A sync iterator whose end carries a value
+    """
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        raise StopIteration(9)
+
+
+class BothEnder(Ender):
+    """
+    An iterator of both protocols whose sync end carries a value
+    """
+
+    def __aiter__(self):
+        return self
+
+
+    async def __anext__(self):
+        raise StopAsyncIteration
+
+
 class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
     """
     The iteration verbs over each kind of iterator
@@ -283,6 +326,44 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         it = py_returner()
         self.assertEqual(await ns['next-or'](it, None), 1)
         self.assertEqual(await ns['send-to-end'](it, 3), ["stop", 9])
+
+
+    async def test_python_generator_send_of_none_carries_the_return_value(
+            self):
+        ns = await self.load()
+        # the site first steps an iterator through its send method
+        self.assertEqual(await ns['send-to-end'](Sender(), 3), None)
+        for name in ('send-to-end', 'value-send-to-end'):
+            with self.subTest(name=name):
+                it = py_returner()
+                self.assertEqual(await ns['next-or'](it, None), 1)
+                self.assertEqual(await ns[name](it, None), ["stop", 9])
+
+
+    async def test_python_generator_next_carries_the_return_value(self):
+        ns = await self.load()
+        for name in ('next-to-end', 'value-next-to-end'):
+            with self.subTest(name=name):
+                it = py_returner()
+                self.assertEqual(await ns['next-or'](it, None), 1)
+                self.assertEqual(await ns[name](it), ["stop", 9])
+
+
+    async def test_python_class_next_carries_the_end_value(self):
+        ns = await self.load()
+        for name in ('next-to-end', 'value-next-to-end'):
+            with self.subTest(name=name):
+                # twice, so the site's remembered method ends one too
+                self.assertEqual(await ns[name](Ender()), ["stop", 9])
+                self.assertEqual(await ns[name](Ender()), ["stop", 9])
+
+
+    async def test_sync_step_under_demand_carries_the_end_value(self):
+        ns = await self.load()
+        for name in ('next-to-end', 'value-next-to-end'):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    demand_call(ns[name], BothEnder()), ["stop", 9])
 
 
     async def test_python_iterator_send_of_none_is_a_next(self):

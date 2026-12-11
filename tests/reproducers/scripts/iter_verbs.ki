@@ -97,6 +97,32 @@ def send-to-end [it value]:
     None
 
 
+def next-to-end [it]:
+    try:
+        (next it)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def value-next-to-end [it]:
+    var step iter-next
+    try:
+        (step it)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def value-send-to-end [it value]:
+    var step iter-send
+    try:
+        (step it value)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
 def throw-one [it exc]:
     (iter-throw it exc)
 
