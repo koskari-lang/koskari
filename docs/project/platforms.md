@@ -6,8 +6,8 @@ settled than the rest.
 
 | Platform | Architectures | Python | Status |
 |---|---|---|---|
-| Linux (glibc and musl) | x86_64, aarch64 | CPython 3.9 to 3.14 | Supported, wheels on PyPI |
-| macOS 11 and newer | arm64, x86_64 | CPython 3.9 to 3.14 | Supported, wheels on PyPI |
+| Linux (glibc and musl) | x86_64, aarch64 | CPython 3.9 to 3.15 | Supported, wheels on PyPI |
+| macOS 11 and newer | arm64, x86_64 | CPython 3.9 to 3.15 | Supported, wheels on PyPI |
 | Pyodide 314 | wasm32 | CPython 3.14 | Experimental, wheel on PyPI |
 | Windows | any | any | Untested, no wheels |
 | Other 32-bit platforms | any | any | Untested, no wheels |

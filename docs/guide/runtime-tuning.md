@@ -71,7 +71,7 @@ unaccelerated.
 
 ### Python version caveats
 
-The machinery works across the whole supported range (3.9 - 3.14), but one
+The machinery works across the whole supported range (3.9 - 3.15), but one
 part of it depends on how CPython stores instance attributes, which changed
 mid-range:
 
