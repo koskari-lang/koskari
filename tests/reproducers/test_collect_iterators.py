@@ -432,6 +432,27 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             ["(a 1 2 3 z)", "(a 1 2 30 z)", "(a 1 2 40 z)"])
 
 
+    async def test_a_freed_continuation_leaves_a_running_step(self):
+        ns = await self.load()
+        cases = (
+            ('star', (1, 20, 3, 4, 5)),
+            ('apply-it', (1, 20, 3, 4, 5)),
+            ('unpack-rest', [1, (20, 3, 4, 5)]))
+        for name, result in cases:
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns['freed-in-a-step'](ns[name]),
+                    ["aborted", result, ["refused"]])
+
+
+    async def test_an_unapplied_continuation_gives_the_iterator_back(self):
+        ns = await self.load()
+        for name in ('star', 'apply-it', 'unpack-rest'):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns['discarded'](ns[name]), ["aborted", 3])
+
+
     # === the other protocol's end is no end ===
 
 

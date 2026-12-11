@@ -1695,7 +1695,9 @@ int KosCollect_Store(KosContext *ctx, KosCollect *rec, PyObject *seq) {
 
 
 /* The kinds' clear: a collection torn down with no delivery coming. A
-   provider with a step in flight is finished as not exhausted. */
+   provider with a step in flight is finished as not exhausted, by the
+   record that holds the step: a kept record whose step a copy took
+   finishes nothing. */
 static void collect_state_clear(void *state) {
 
   KosCollect *rec = (KosCollect *) state;
@@ -1712,8 +1714,10 @@ static void collect_state_clear(void *state) {
 /* The kinds' clone: the elements so far are copied, so each
    application of a continuation captured during the collection goes
    on from the elements collected before the capture. The iterator is
-   shared. NULL when the copy cannot be made, which the kinds raise
-   as. */
+   shared, and so is its one step in flight: the first copy takes it
+   from the kept record, whose clear then leaves the iterator to the
+   copy running in it. NULL when the copy cannot be made, which the
+   kinds raise as. */
 static void *collect_state_clone(void *state) {
 
   KosCollect *rec = (KosCollect *) state;
@@ -1733,6 +1737,7 @@ static void *collect_state_clone(void *state) {
   }
   Py_INCREF(copy->iter);
   Py_XINCREF(copy->held);
+  rec->stepping = 0;
   return copy;
 }
 
