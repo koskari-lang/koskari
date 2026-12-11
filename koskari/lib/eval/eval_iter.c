@@ -316,6 +316,46 @@ KOS_NOINLINE KosIterRequestStatus kos_iter_next_sync_ended(int had_next) {
 }
 
 
+/* defined below */
+static KosIterRequestStatus iter_python_sync_result(
+    PyObject *res,
+    PyObject **out);
+
+
+/* The cold end of iter_next_sync for a step whose end keeps its
+   payload: a StopIteration's value goes to *out. */
+static KOS_NOINLINE KosIterRequestStatus iter_next_sync_ended_kept(
+    int had_next,
+    PyObject **out) {
+
+  if (PyErr_Occurred())
+    return iter_python_sync_result(NULL, out);
+  return kos_iter_next_sync_ended(had_next);
+}
+
+
+/**
+   kos_iter_next_sync for a fetch that takes keep: with it set the end
+   is EXHAUSTED with *out the StopIteration's value, a new ref, for a
+   request whose end raises at its caller. A loop passes 0 and gets
+   no payload to release.
+*/
+KOS_OP_INLINE KosIterRequestStatus iter_next_sync(
+    PyObject *iter,
+    int keep,
+    PyObject **out) {
+
+  iternextfunc next = Py_TYPE(iter)->tp_iternext;
+
+  *out = likely(next) ? next(iter) : NULL;
+  if (likely(*out))
+    return KOS_IREQ_DELIVERED;
+  if (keep)
+    return iter_next_sync_ended_kept(next != NULL, out);
+  return kos_iter_next_sync_ended(next != NULL);
+}
+
+
 /**
    One awaitable of a python async iterator's step -- what __anext__,
    asend, athrow or aclose returned -- stepped once, eagerly. A
@@ -358,6 +398,7 @@ static KosIterRequestStatus iter_step_awaitable(
 static KosIterRequestStatus iter_fetch_async(
     KosContext *ctx,
     PyObject *iter,
+    int keep,
     PyObject **out) {
 
   PyObject *awaitable = get_await_next(iter);
@@ -366,7 +407,7 @@ static KosIterRequestStatus iter_fetch_async(
     /* No error: the type lost its __anext__ since it was classified;
        take the sync step, which raises for an iterator with neither. */
     if (! PyErr_Occurred())
-      return kos_iter_next_sync(iter, out);
+      return iter_next_sync(iter, keep, out);
     if (PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
       PyErr_Clear();
       return KOS_IREQ_EXHAUSTED;
@@ -520,6 +561,7 @@ static inline int iter_request_stepped_async(
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
     KosContext *ctx,
     PyObject *iter,
+    int keep,
     PyObject **out) {
 
   if (Py_TYPE(iter)->tp_flags & Py_TPFLAGS_HEAPTYPE) {
@@ -529,7 +571,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
     if (meth)
       return iter_method_call(ctx, meth, binds, iter, NULL, out);
   }
-  return kos_iter_next_sync(iter, out);
+  return iter_next_sync(iter, keep, out);
 }
 
 
@@ -578,6 +620,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     PyObject *iter,
     int is_async,
     KosCacheSlot *slot,
+    int keep,
     PyObject **out) {
 
   uint64_t ver = 0;
@@ -604,8 +647,8 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     return iter_method_call_owned(ctx, meth, binds, iter, NULL, out);
   }
   if (is_async)
-    return iter_fetch_async(ctx, iter, out);
-  return kos_iter_next_sync(iter, out);
+    return iter_fetch_async(ctx, iter, keep, out);
+  return iter_next_sync(iter, keep, out);
 }
 
 
@@ -616,21 +659,22 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_other(
     KosContext *ctx,
     const KosIterRequest *req,
     KosCacheSlot *slot,
+    int keep,
     PyObject **out) {
 
   switch (req->kind) {
     case KOS_IREQ_KIND_PY_ASYNC:
       if (unlikely(iter_request_steps_sync(ctx, req)))
-        return iter_fetch_sync_preferred(ctx, req->iter, out);
-      return iter_fetch_async(ctx, req->iter, out);
+        return iter_fetch_sync_preferred(ctx, req->iter, keep, out);
+      return iter_fetch_async(ctx, req->iter, keep, out);
 
     case KOS_IREQ_KIND_INSTANCE_ASYNC:
       if (unlikely(iter_request_steps_sync(ctx, req)))
-        return iter_fetch_sync_preferred(ctx, req->iter, out);
-      return iter_fetch_instance(ctx, req->iter, 1, slot, out);
+        return iter_fetch_sync_preferred(ctx, req->iter, keep, out);
+      return iter_fetch_instance(ctx, req->iter, 1, slot, keep, out);
 
     case KOS_IREQ_KIND_INSTANCE_SYNC:
-      return iter_fetch_instance(ctx, req->iter, 0, slot, out);
+      return iter_fetch_instance(ctx, req->iter, 0, slot, keep, out);
 
     default:
       PyErr_SetString(PyExc_TypeError, "not an iterator");
@@ -644,7 +688,10 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_other(
    site that remembers a class's Koskari method between steps in a
    method slot: slot when the caller has it in hand, else the first
    slot of the instruction site, read only on the arm that uses it;
-   both NULL for a caller with no site.
+   both NULL for a caller with no site. keep is set by a request
+   whose end raises at its caller: a python sync step's StopIteration
+   then ends EXHAUSTED with *out its value, a new ref. A loop passes
+   0 and gets no payload.
    *out is NULL on entry's behalf and set as KosIterRequestStatus says.
 */
 KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
@@ -652,6 +699,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
     const KosIterRequest *req,
     KosCacheSlot *slot,
     const KosOp *site,
+    int keep,
     PyObject **out) {
 
   *out = NULL;
@@ -670,7 +718,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
 
   switch (req->kind) {
     case KOS_IREQ_KIND_PY_SYNC:
-      return kos_iter_next_sync(req->iter, out);
+      return iter_next_sync(req->iter, keep, out);
 
     case KOS_IREQ_KIND_PROVIDER:
       /* one step through the suite; the end's payload is dropped,
@@ -693,7 +741,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
 
     default:
       return iter_fetch_other(
-          ctx, req, (slot || ! site) ? slot : KosOp_SLOT(site), out);
+          ctx, req, (slot || ! site) ? slot : KosOp_SLOT(site), keep, out);
   }
 }
 
@@ -702,9 +750,10 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
 KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch(
     KosContext *ctx,
     const KosIterRequest *req,
+    int keep,
     PyObject **out) {
 
-  return kos_iter_fetch_at(ctx, req, NULL, NULL, out);
+  return kos_iter_fetch_at(ctx, req, NULL, NULL, keep, out);
 }
 
 
@@ -1230,7 +1279,7 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
     }                                                                   \
     kos_is_req_ = KosDynForeach_REQ(kos_is_region_);                    \
     switch (kos_iter_fetch_at((ctx), kos_is_req_,                       \
-                              NULL, (const KosOp *) (insn),             \
+                              NULL, (const KosOp *) (insn), 0,          \
                               &kos_is_out_)) {                          \
       case KOS_IREQ_DELIVERED:                                          \
         if (kos_is_req_->islots)                                        \
