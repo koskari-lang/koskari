@@ -3,7 +3,7 @@
 # Linux wheels must carry manylinux/musllinux tags to be accepted by
 # PyPI, so cibuildwheel drives the builds inside the blessed images and
 # audits the results; macOS wheels are tagged by deployment target and
-# need no repair. Coverage: CPython 3.9-3.14 on manylinux + musllinux
+# need no repair. Coverage: CPython 3.9-3.15 on manylinux + musllinux
 # x86_64 and aarch64 (native runners, no QEMU), and macOS arm64 plus
 # cross-compiled x86_64.
 #
@@ -105,7 +105,7 @@ jobs:
       - name: Build wheels
         uses: pypa/cibuildwheel@v4.3
         env:
-          CIBW_BUILD: cp39-* cp310-* cp311-* cp312-* cp313-* cp314-*
+          CIBW_BUILD: cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*
           CIBW_ARCHS: ${{ matrix.archs }}
           CIBW_BEFORE_ALL_LINUX: >-
             (command -v dnf && dnf install -y clang lld)
