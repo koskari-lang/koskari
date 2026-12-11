@@ -69,9 +69,6 @@ static PyObject *str_orig_bases = NULL;
    - demand dunders: every other synchronous object dunder, wrapped in
      Demand. __aiter__ is one: Python calls it as a plain method that
      returns the async iterator itself.
-   - sync verbs: send, throw and close on a class that is a sync
-     iterator, its own __next__ or a base's; wrapped in Demand, as
-     the methods a Python caller steps a generator through.
 
    Deliberately absent: __call__ (async semantics preserved; the
    evaluator inlines it via the kos_instance_call sentinel) and the
@@ -138,13 +135,6 @@ static const char *demand_dunders[] = {
 };
 
 
-/* wrapped only on a class that is a sync iterator */
-static const char *sync_verbs[] = {
-  "send", "throw", "close",
-  NULL,
-};
-
-
 /* the iteration methods the evaluator looks for, by
    KosInstanceIterMethod */
 static const char *iter_methods[] = {
@@ -159,7 +149,6 @@ static PyObject *procedure_names[COUNT_OF(procedure_dunders)];
 static PyObject *static_names[COUNT_OF(static_dunders)];
 static PyObject *class_names[COUNT_OF(class_dunders)];
 static PyObject *demand_names[COUNT_OF(demand_dunders)];
-static PyObject *sync_verb_names[COUNT_OF(sync_verbs)];
 static PyObject *iter_method_names[COUNT_OF(iter_methods)];
 
 
@@ -625,30 +614,6 @@ static int demand_wrap_namespace(PyObject *ns_dict) {
 }
 
 
-/**
-   Wrap send, throw and close in Demand when the class is a sync
-   iterator: its namespace defines __next__, or a base does. bases is
-   the tuple the metaclass receives.
-*/
-static int wrap_sync_verbs(PyObject *ns_dict, PyObject *bases) {
-
-  PyObject *next_name = iter_method_names[KOS_INSTANCE_NEXT];
-  int found = PyDict_GetItem(ns_dict, next_name) != NULL;
-  Py_ssize_t i;
-
-  for (i = 0; ! found && i < PyTuple_GET_SIZE(bases); i++) {
-    PyObject *base = PyTuple_GET_ITEM(bases, i);
-
-    found = PyType_Check(base)
-        && PyType_Lookup((PyTypeObject *) base, next_name) != NULL;
-  }
-
-  if (! found)
-    return 0;
-  return wrap_name_list(ns_dict, sync_verb_names, KosDemand_New);
-}
-
-
 /* === MRO entry resolution === */
 
 
@@ -993,12 +958,6 @@ PyObject *kos_build_class(
     bases_tuple = resolved;
   }
 
-  if (wrap_sync_verbs(ns_dict, bases_tuple) < 0) {
-    Py_DECREF(ns_dict);
-    Py_DECREF(bases_tuple);
-    return NULL;
-  }
-
   PyObject *metaclass = resolve_metaclass(bases_tuple, metaclass_or_null);
   if (! metaclass) {
     Py_DECREF(ns_dict);
@@ -1106,7 +1065,6 @@ int koskari_object_init(PyObject *mod) {
       || intern_name_list(static_dunders, static_names) < 0
       || intern_name_list(class_dunders, class_names) < 0
       || intern_name_list(demand_dunders, demand_names) < 0
-      || intern_name_list(sync_verbs, sync_verb_names) < 0
       || intern_name_list(iter_methods, iter_method_names) < 0)
     return -1;
 
@@ -1132,7 +1090,6 @@ int koskari_object_clear(PyObject *mod) {
   clear_name_list(static_names);
   clear_name_list(class_names);
   clear_name_list(demand_names);
-  clear_name_list(sync_verb_names);
   clear_name_list(iter_method_names);
   (void) mod;
   return 0;

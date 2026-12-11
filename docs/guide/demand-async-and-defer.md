@@ -212,11 +212,16 @@ defines.
 
 | Methods | Python sees | A step may suspend |
 |---------|-------------|--------------------|
-| `__iter__`, `__next__`, `send`, `throw`, `close` | a sync iterator | No -- each runs on the demand path, for every caller |
+| `__iter__`, `__next__` | a sync iterator | No -- each runs on the demand path, for every caller |
 | `__aiter__`, `__anext__`, `asend`, `athrow`, `aclose` | an async iterator | Yes, unless the caller is already on the demand path |
 
 `__aiter__` is the exception in the second row: Python calls it as a
 plain method, so it runs on the demand path too.
+
+`send`, `throw` and `close` are ordinary methods on either kind of
+class. Written plainly they may suspend, and a Python caller gets an
+awaitable from them. Write `@demand` above one to have it run on the
+demand path and return its value to Python directly.
 
 The demand path of the first row is given to the methods written in
 the class body. A function assigned to the class afterwards is called
