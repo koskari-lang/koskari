@@ -219,38 +219,38 @@ class TestAwaitIterator(unittest.IsolatedAsyncioTestCase):
     async def test_iteration_refuses_a_step(self):
         ns = await self.load()
         await self.check_refused(
-            ns, lambda: ns['ticks'](ns['idle']).__anext__())
+            ns, lambda: ns['ticks'](ns['idle']).__anext__(), 1)
 
 
     # === the iteration forms refuse both ===
 
 
-    async def check_refused(self, ns, make):
+    async def check_refused(self, ns, make, result):
         """
         Each iteration form refuses what make() returns, and leaves it
-        unstarted
+        unstarted: awaited afterwards, it still gives its whole result
         """
 
         for name in ('next-of', 'iter-of', 'iter-value-of', 'collect',
-                     'unpack'):
+                     'unpack', 'delegate'):
             target = make()
             with self.subTest(form=name):
                 with self.assertRaises(TypeError):
                     await ns[name](target)
-            target.close()
+                self.assertEqual(await target, result)
 
 
     async def test_iteration_refuses_a_coroutine(self):
         ns = await self.load()
-        await self.check_refused(ns, lambda: ns['work'](ns['idle']))
+        await self.check_refused(ns, lambda: ns['work'](ns['idle']), 7)
 
 
     async def test_iteration_refuses_a_defer(self):
         ns = await self.load()
         handles = []
-        for _ in range(5):
+        for _ in range(6):
             handles.append(await ns['deferred'](ns['nap']))
-        await self.check_refused(ns, handles.pop)
+        await self.check_refused(ns, handles.pop, 7)
 
 
 # The end.
