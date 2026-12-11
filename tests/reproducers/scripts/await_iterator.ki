@@ -55,4 +55,15 @@ def unpack [x]:
     #[*: x]
 
 
+def delegating [x]:
+    yield-from x
+
+
+def delegate [x]:
+    var out #[]
+    for-each [v (delegating x)]:
+        out.append v
+    out
+
+
 ;; The end.

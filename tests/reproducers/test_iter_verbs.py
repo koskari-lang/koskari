@@ -311,6 +311,46 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         it = await ns['mapped']([1, 2])
         self.assertEqual(await ns['next-or'](it, None), 2)
         self.assertIsNone(await ns['close-one'](it))
+        self.assertEqual(await ns['next-or'](it, "ended"), "ended")
+
+
+    async def test_transform_send_none_is_a_next(self):
+        ns = await self.load()
+        firsts = [2, 1, (1, 3)]
+        for it, first in zip(await ns['transforms'](), firsts):
+            with self.subTest(kind=type(it).__name__):
+                self.assertEqual(await ns['send-one'](it, None), first)
+
+
+    async def test_transform_refuses_a_sent_value(self):
+        ns = await self.load()
+        firsts = [2, 1, (1, 3)]
+        for it, first in zip(await ns['transforms'](), firsts):
+            with self.subTest(kind=type(it).__name__):
+                with self.assertRaises(TypeError):
+                    await ns['send-one'](it, 5)
+                self.assertEqual(await ns['next-or'](it, "ended"), first)
+
+
+    async def test_transform_throw_raises_and_stays_open(self):
+        ns = await self.load()
+        seconds = [4, 2, (2, 4)]
+        for it, second in zip(await ns['transforms'](), seconds):
+            with self.subTest(kind=type(it).__name__):
+                await ns['next-or'](it, None)
+                with self.assertRaisesRegex(ValueError, "thrown"):
+                    await ns['throw-one'](it, ValueError("thrown"))
+                self.assertEqual(await ns['next-or'](it, "ended"), second)
+
+
+    async def test_transform_throw_of_generator_exit_closes(self):
+        ns = await self.load()
+        for it in await ns['transforms']():
+            with self.subTest(kind=type(it).__name__):
+                await ns['next-or'](it, None)
+                with self.assertRaises(GeneratorExit):
+                    await ns['throw-one'](it, GeneratorExit())
+                self.assertEqual(await ns['next-or'](it, "ended"), "ended")
 
 
     async def test_transform_aclose_returns_none(self):
