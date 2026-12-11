@@ -202,11 +202,17 @@ typedef enum KosDynFlags {
 #define KOS_IREQ_KIND_PY_SYNC         3u  /* tp_iternext */
 #define KOS_IREQ_KIND_INSTANCE_ASYNC  4u  /* a Koskari __anext__ */
 #define KOS_IREQ_KIND_INSTANCE_SYNC   5u  /* a Koskari __next__ */
+/* iter is an iterable not yet asked for its iterator, since asking
+   calls a Koskari method: a held record's first request acquires it
+   in the running evaluator (kos_iter_request_set_source) */
+#define KOS_IREQ_KIND_UNACQUIRED      6u
 
 
 /* Is the kind an iterator stepped through its methods, of either
    protocol, and not a provider? */
-#define KOS_IREQ_KIND_HAS_METHODS(kind) ((kind) >= KOS_IREQ_KIND_PY_ASYNC)
+#define KOS_IREQ_KIND_HAS_METHODS(kind)                                 \
+  ((kind) >= KOS_IREQ_KIND_PY_ASYNC                                     \
+   && (kind) <= KOS_IREQ_KIND_INSTANCE_SYNC)
 
 /* Is the kind classified by the async protocol? */
 #define KOS_IREQ_KIND_IS_ASYNC(kind)                                    \

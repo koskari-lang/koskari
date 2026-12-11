@@ -36,32 +36,6 @@ static int frame_ns_store(KosContext *ctx, PyObject *name, PyObject *val);
 
 
 /**
-   Acquire an iterator from an iterable, uniform over both protocols
-   (the PUSH_FOREACH preference order, shared with OBJECT_ITER so the
-   two cannot drift): a KosIter provider passes through as itself (a
-   KosPyIter included: its suite forwards to its provider); an object
-   with am_aiter yields its async iterator; otherwise the sync protocol
-   (PyObject_GetIter, including the sequence fallback).
-
-   :param iterable: borrowed
-   :return: new iterator reference, or NULL with PyErr set
-*/
-PyObject *kos_iter_acquire(PyObject *iterable) {
-
-  if (KosIter_Check(iterable)) {
-    Py_INCREF(iterable);
-    return iterable;
-  }
-
-  if (Py_TYPE(iterable)->tp_as_async
-      && Py_TYPE(iterable)->tp_as_async->am_aiter)
-    return Py_TYPE(iterable)->tp_as_async->am_aiter(iterable);
-
-  return PyObject_GetIter(iterable);
-}
-
-
-/**
    Report an error a close raised: there is no frame to propagate into,
    so it goes to sys.unraisablehook as a finalizer's error does. No-op
    when nothing is raised.

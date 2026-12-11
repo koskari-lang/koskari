@@ -45,6 +45,12 @@ dynamic extents open around it.
   argument is iterated is raised as itself; "argument after *: must be
   an iterable" is kept for an operand that is not iterable. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- `map`, `filter`, `zip` and the `koskari.itertools` transforms ask a
+  source for its iterator when they are built, except a source whose
+  class writes `__iter__` or `__aiter__` in Koskari: that method is
+  called at the transform's first step, where the step is made, and
+  sees that caller's dynamic bindings. See
+  [map and filter](reference/runtime/map-and-filter.md#sources).
 - `send`, `throw` and `close` called from Koskari on a
   step of an async generator (`__anext__`, `asend`, `athrow`, `aclose`)
   take the whole step where they are written. An await inside the

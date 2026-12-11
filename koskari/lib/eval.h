@@ -839,9 +839,8 @@ KosOpResult KosContext_CloseResumeRequest(
 
 
 /**
-   Acquire an iterator from iterable for an instruction, in the order
-   kos_iter_acquire takes it: a provider is its own iterator, then the
-   async protocol, then the sync one. A caller under demand takes the
+   Acquire an iterator from iterable for an instruction: a provider is
+   its own iterator, then the async protocol, then the sync one. A caller under demand takes the
    sync protocol first when the iterable has both. The iterator in
    hand reports RETURN with it and sets no resume. A class whose
    __iter__ or __aiter__ is a Koskari callable, found on the type
@@ -1728,16 +1727,22 @@ int KosEval_ResultIsValue(PyObject *result);
 
 
 /**
-   Acquire an iterator from an iterable, uniform over both protocols
-   and shared by every acquisition site (PUSH_FOREACH, the *_ITER
-   opcodes, KosMap): a KosIter provider passes through as itself, an
-   object with am_aiter yields its async iterator, otherwise the sync
-   protocol (PyObject_GetIter, including the sequence fallback).
+   Set iterable as the source a held record steps, for a holder with
+   no evaluator of its own to acquire in (a transform's constructor).
+   An iterable whose iterator is had with no Koskari code run is
+   acquired at once, in the order every acquire takes
+   (KosContext_IterResume, with no demand state: the async protocol
+   first), and the record set with the iterator, classified. An
+   iterable of a class whose __iter__ or __aiter__ is a Koskari
+   callable is held as it is, the record's kind
+   KOS_IREQ_KIND_UNACQUIRED: its first KosContext_NextResumeRequest
+   calls the method in the running evaluator, sets the iterator in
+   the iterable's place and makes the request. iterable is borrowed;
+   the record owns what it is set with.
 
-   :param iterable: borrowed
-   :return: new iterator reference, or NULL with PyErr set
+   :return: 0, or -1 with PyErr set and the record untouched
 */
-PyObject *kos_iter_acquire(PyObject *iterable);
+int kos_iter_request_set_source(KosIterRequest *req, PyObject *iterable);
 
 
 /**

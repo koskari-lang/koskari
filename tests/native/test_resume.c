@@ -175,7 +175,7 @@ static int test_next_resume_delivered_reports_in_hand(void) {
   PyObject *lst = PyList_New(1);
   TEST_ASSERT_NOT_NULL(lst, "create list");
   PyList_SET_ITEM(lst, 0, PyLong_FromLong(42));
-  PyObject *it = kos_iter_acquire(lst);
+  PyObject *it = PyObject_GetIter(lst);
   TEST_ASSERT_NOT_NULL(it, "acquire iterator");
 
   ResumeProbe probe = { 0, 0, 0, NULL };
@@ -215,7 +215,7 @@ static int test_next_resume_exhausted_sets_the_resume(void) {
 
   PyObject *lst = PyList_New(0);
   TEST_ASSERT_NOT_NULL(lst, "create list");
-  PyObject *it = kos_iter_acquire(lst);
+  PyObject *it = PyObject_GetIter(lst);
   TEST_ASSERT_NOT_NULL(it, "acquire iterator");
 
   ResumeProbe probe = { 0, 0, 0, NULL };

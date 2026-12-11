@@ -189,6 +189,58 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await ns[name](operand), [1, 2, 3])
 
 
+    # === a transform's source ===
+
+
+    async def test_transform_acquires_its_source_in_the_evaluator(self):
+        ns = await self.load()
+        cases = (
+            ('mapped-of', [10, 20, 30]),
+            ('filtered-of', [10, 20, 30]),
+            ('zipped-of', [(10, 7), (20, 8), (30, 9)]),
+            ('sliced-of', [10, 20]),
+            ('chained-of', [0, 10, 20, 30]))
+        for name, expected in cases:
+            with self.subTest(transform=name):
+                src = ns['Acquired'](ns['idle'])
+                self.assertEqual(
+                    await ns['over-leveled'](ns[name], src), expected)
+                self.assertEqual(src.seen, 10)
+
+
+    async def test_transform_acquires_an_async_source_the_same(self):
+        ns = await self.load()
+        src = ns['AsyncAcquired'](ns['idle'])
+        self.assertEqual(
+            await ns['over-leveled'](ns['mapped-of'], src), [10, 20, 30])
+        self.assertEqual(src.seen, 10)
+
+
+    async def test_transform_source_is_acquired_at_the_first_step(self):
+        ns = await self.load()
+        for name in ('mapped-of', 'filtered-of', 'zipped-of', 'sliced-of'):
+            with self.subTest(transform=name):
+                src = ns['Acquired'](ns['idle'])
+                self.assertEqual(
+                    await ns['built-then-stepped'](ns[name], src),
+                    [None, 1])
+
+
+    async def test_transform_source_that_is_no_iterator(self):
+        ns = await self.load()
+        built = await ns['mapped-of'](ns['Broken']())
+        with self.assertRaisesRegex(TypeError, "non-iterator"):
+            await ns['collect'](built)
+
+
+    async def test_transform_refuses_a_non_iterable_when_built(self):
+        ns = await self.load()
+        for name in ('mapped-of', 'filtered-of', 'zipped-of', 'sliced-of'):
+            with self.subTest(transform=name):
+                with self.assertRaises(TypeError):
+                    await ns[name](5)
+
+
     def rebinding(self, late):
         """
         An iterator whose first step sets late as its class's __next__
