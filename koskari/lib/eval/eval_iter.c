@@ -926,7 +926,7 @@ static KosIterRequestStatus iter_send_python(
   if (! meth) {
     if (! PyErr_Occurred())
       PyErr_Format(PyExc_TypeError,
-                   "iter-send: a \"%s\" iterator takes no sent value",
+                   "a \"%s\" iterator takes no sent value",
                    Py_TYPE(req->iter)->tp_name);
     return KOS_IREQ_ERROR;
   }

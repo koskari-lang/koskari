@@ -135,6 +135,17 @@ def value-send-to-end [it value]:
     None
 
 
+def delegating [it]:
+    (yield-from it)
+
+
+def delegated-send [it value]:
+    ;; a value sent through a yield-from into its delegate
+    var outer (delegating it)
+    (iter-next outer)
+    (iter-send outer value)
+
+
 def throw-one [it exc]:
     (iter-throw it exc)
 
