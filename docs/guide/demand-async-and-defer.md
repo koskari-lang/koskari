@@ -218,10 +218,36 @@ defines.
 `__aiter__` is the exception in the second row: Python calls it as a
 plain method, so it runs on the demand path too.
 
-`send`, `throw` and `close` are ordinary methods on either kind of
-class. Written plainly they may suspend, and a Python caller gets an
-awaitable from them. Write `@demand` above one to have it run on the
-demand path and return its value to Python directly.
+`send`, `throw` and `close` are ordinary methods, and Koskari does not
+put them on the demand path. On a class with `__iter__` and
+`__next__`, write `@demand` above each, so Python gets a value from
+them as it does from a generator's:
+
+```koskari
+class Counter []:
+    def __init__ [self]:
+        set! self.total 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        self.total
+
+    @demand
+    def send [self value]:
+        set! self.total (+ self.total value)
+        self.total
+```
+
+Without `@demand` the method may suspend, and a Python caller gets an
+awaitable from it.
+
+[`iter-send`, `iter-throw` and `iter-close`](../reference/specials/object-operators/index.md#iteration-verbs)
+find either spelling on either kind of class: `send` or `asend`,
+`throw` or `athrow`, `close` or `aclose`. They look for the name that
+belongs with the class's dunders first. The names matter only to
+Python code that calls them itself.
 
 The demand path of the first row is given to the methods written in
 the class body. A function assigned to the class afterwards is called
