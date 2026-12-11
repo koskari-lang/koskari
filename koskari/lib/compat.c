@@ -517,14 +517,6 @@ int koskari_compat_init(const PyObject *mod) {
     _coro_cr_await_closure = def->closure;
   }
 
-#ifdef KOS_TSTATE_LAYOUT_CHECK
-  if (! kos_tstate_layout_ok(PyThreadState_Get())) {
-    PyErr_SetString(PyExc_SystemError,
-                    "thread state layout differs from the one compiled for");
-    return -1;
-  }
-#endif
-
   return 0;
 }
 

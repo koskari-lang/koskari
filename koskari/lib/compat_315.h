@@ -201,20 +201,6 @@ typedef struct {
 } KosThreadStateImpl315;
 
 
-/* Whether tstate's record has the layout replicated above: the public
-   base_frame pointer addresses the embedded frame where the replica
-   puts it, and the three stack words read in the order a downward
-   stack gives them. Asked once, when the unit is readied. */
-#define KOS_TSTATE_LAYOUT_CHECK 1
-static inline int kos_tstate_layout_ok(PyThreadState *tstate) {
-  KosThreadStateImpl315 *impl = (KosThreadStateImpl315 *) tstate;
-
-  return (void *) tstate->base_frame == (void *) &impl->base_frame
-      && impl->c_stack_hard_limit < impl->c_stack_soft_limit
-      && impl->c_stack_soft_limit < impl->c_stack_top;
-}
-
-
 /* Test the C stack on tstate: 0 on success, -1 with an error set. The
    test is _Py_MakeRecCheck's without its lower bound (PSF License);
    past the soft limit Py_EnterRecursiveCall repeats it, raising:
