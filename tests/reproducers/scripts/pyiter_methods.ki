@@ -184,6 +184,45 @@ def next-mapped []:
     out
 
 
+class Counted []:
+    ;; a class source of 1 to 5
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        set! self.n (+ self.n 1)
+        when (> self.n 5):
+            raise (StopIteration)
+        self.n
+
+
+def counting []:
+    for-each [i (range 1 6)]:
+        (yield i)
+
+
+def map-of-class [f]:
+    (map f (Counted))
+
+
+def map-of-generator [f]:
+    (map f (counting))
+
+
+def step-of [it]:
+    (iter-next it "end")
+
+
+def rest-of [it]:
+    var out #[]
+    for-each [x it]:
+        out.append x
+    out
+
+
 def returner []:
     (yield 1)
     return 9
