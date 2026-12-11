@@ -120,11 +120,12 @@ static int yield_from_state_traverse(void *state, visitproc visit, void *arg) {
 
 
 /* Every yield-from kind owns its delegate the same way, and none
-   clones: a delegating frame is a generator's, so a capture that
-   crossed it would next reach that generator's boundary, which
-   refuses every capture. One owner, so the clear's close at teardown
-   is the delegate's only. The kinds take their delivery as it is: an
-   element is data, never awaited. */
+   clones: a capture that meets a delegating frame is refused there,
+   with the RuntimeError a step that cannot be copied gives. The
+   frame is a generator's, whose boundary refuses every capture, so
+   no capture could have gone on past it. One owner, so the clear's
+   close at teardown is the delegate's only. The kinds take their
+   delivery as it is: an element is data, never awaited. */
 #define YF_KIND(ident, fnp)                                             \
   KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
                                yield_from_state_clear, NULL,            \
