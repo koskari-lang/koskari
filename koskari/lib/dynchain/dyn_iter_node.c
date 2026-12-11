@@ -29,7 +29,20 @@
    out of line for the region. */
 void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter) {
 
+  uint64_t ver = 0;
+
+  /* the version is taken ahead of the classification it guards. A
+     type that can change and has none is given one no type holds, so
+     every step classifies it again. */
+  if (iter) {
+    PyTypeObject *tp = Py_TYPE(iter);
+
+    ver = kos_type_version_assign(tp);
+    if (! ver && ! kos_type_is_immutable(tp))
+      ver = UINT32_MAX;
+  }
   kos_iter_request_set_next(req, iter);
+  req->type_version = (uint32_t) ver;
 }
 
 

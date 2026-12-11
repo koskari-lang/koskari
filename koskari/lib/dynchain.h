@@ -420,16 +420,23 @@ typedef struct KosIterRequest {
   /* the value a provider step sends into iter, borrowed for the one
      fetch; NULL for a plain next, which every set leaves it as */
   PyObject *send;
-  /* KOS_IREQ_KIND_*: how the step drives iter, classified once at set
-     so no step probes the type again */
+  /* KOS_IREQ_KIND_*: how the step drives iter, classified at set so
+     no step probes the type again */
   uint8_t kind;
+  /* in a record held across steps (a FOREACH region's), the version
+     iter's type had when kind was classified: a step whose type no
+     longer has it classifies again (kos_dyn_iter_request_set_iter).
+     A request made for one step leaves it unset. */
+  uint32_t type_version;
 } KosIterRequest;
 
 
 /**
    Set iter (a reference the caller already owns, or NULL) as the
-   request's stepped iterator and resolve its provider suite once. Every
-   write of req->iter goes through here.
+   request's stepped iterator, classify it and note the version of its
+   type the classification holds for. Every write of req->iter goes
+   through here, and so does a held record's reclassification, with
+   the iterator it already has.
 */
 void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter);
 

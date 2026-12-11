@@ -1284,6 +1284,12 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
       RESULT_RAISE();                                                   \
     }                                                                   \
     kos_is_req_ = KosDynForeach_REQ(kos_is_region_);                    \
+    /* the iterator's type changed since the request was classified,   \
+       a __next__ set on its class as the loop runs: classify again */ \
+    if (unlikely(kos_is_req_->type_version                              \
+                 != (uint32_t) kos_type_version(                        \
+                     Py_TYPE(kos_is_req_->iter))))                      \
+      kos_dyn_iter_request_set_iter(kos_is_req_, kos_is_req_->iter);    \
     switch (kos_iter_fetch_at((ctx), kos_is_req_,                       \
                               NULL, (const KosOp *) (insn), 0,          \
                               &kos_is_out_)) {                          \

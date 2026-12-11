@@ -425,6 +425,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_send(
 
   YF_DRIVE_ENTRY(ctx, delegate, value);
 
+  /* a class given a Koskari __next__ since this drive was elected */
+  if (unlikely(kos_instance_iter_is_koskari(delegate, KOS_INSTANCE_NEXT)))
+    TAILCALL(yf_drive, ctx, state, value);
+
   sr = kos_iter_send(delegate, value ? value : Py_None, &res);
   Py_XDECREF(value);
 
@@ -454,7 +458,11 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_next(
 
   YF_DRIVE_ENTRY(ctx, delegate, value);
 
-  if (unlikely(value && value != Py_None))
+  /* a value sent, or a class given a Koskari __next__ since this
+     drive was elected */
+  if (unlikely((value && value != Py_None)
+               || kos_instance_iter_is_koskari(delegate,
+                                               KOS_INSTANCE_NEXT)))
     TAILCALL(yf_drive, ctx, state, value);
   Py_XDECREF(value);
 

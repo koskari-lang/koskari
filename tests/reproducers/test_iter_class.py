@@ -160,6 +160,62 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['next-leveled'](it), 2000)
 
 
+    def rebinding(self, late):
+        """
+        An iterator whose first step sets late as its class's __next__
+        """
+
+        class Rebinds:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                type(self).__next__ = late
+                return "python"
+
+        return Rebinds()
+
+
+    async def test_next_replaced_while_a_loop_runs(self):
+        ns = await self.load()
+        it = self.rebinding(ns['late-next'])
+        self.assertEqual(await ns['collect'](it), ["python", 100, 200])
+
+
+    async def test_next_replaced_while_a_delegation_runs(self):
+        ns = await self.load()
+        it = self.rebinding(ns['late-next'])
+        self.assertEqual(
+            await ns['collect'](ns['relay'](it)), ["python", 100, 200])
+
+
+    async def test_class_replaced_while_a_loop_runs(self):
+        ns = await self.load()
+        late = ns['late-next']
+
+        class Later:
+            def __iter__(self):
+                return self
+
+        Later.__next__ = late
+
+        class First:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                self.__class__ = Later
+                return "python"
+
+        self.assertEqual(await ns['collect'](First()), ["python", 100, 200])
+
+
     async def test_python_subclass_inherits_next(self):
         ns = await self.load()
 
