@@ -244,9 +244,15 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['send-one'](it, 5), ["sent", 5])
 
 
-    async def test_send_refuses_suspension(self):
+    async def test_send_suspends_its_caller(self):
         ns = await self.load()
         it = ns['Sync'](ns['nap'])
+        self.assertEqual(await ns['send-one'](it, 5), ["sent", 5])
+
+
+    async def test_demand_send_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Demanded'](ns['nap'])
         with self.assertRaises(KoskariSyncViolation):
             await ns['send-one'](it, 5)
 
@@ -259,9 +265,17 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             ["thrown", "boom"])
 
 
-    async def test_throw_refuses_suspension(self):
+    async def test_throw_suspends_its_caller(self):
         ns = await self.load()
         it = ns['Sync'](ns['nap'])
+        self.assertEqual(
+            await ns['throw-one'](it, ValueError("boom")),
+            ["thrown", "boom"])
+
+
+    async def test_demand_throw_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Demanded'](ns['nap'])
         with self.assertRaises(KoskariSyncViolation):
             await ns['throw-one'](it, ValueError("boom"))
 
@@ -273,9 +287,16 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(it.log, ["closed"])
 
 
-    async def test_close_refuses_suspension(self):
+    async def test_close_suspends_its_caller(self):
         ns = await self.load()
         it = ns['Sync'](ns['nap'])
+        self.assertIsNone(await ns['close-one'](it))
+        self.assertEqual(it.log, ["closed"])
+
+
+    async def test_demand_close_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Demanded'](ns['nap'])
         with self.assertRaises(KoskariSyncViolation):
             await ns['close-one'](it)
 
@@ -285,16 +306,25 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
 
     async def test_python_steps_the_sync_methods(self):
         ns = await self.load()
-        it = ns['Sync'](ns['idle'])
+        it = ns['Demanded'](ns['idle'])
         self.assertEqual(list(it), [1, 2, 3])
         self.assertEqual(it.send(5), ["sent", 5])
         self.assertEqual(it.throw(ValueError("boom")), ["thrown", "boom"])
         self.assertEqual(it.close(), "done")
 
 
-    async def test_python_next_refuses_suspension(self):
+    async def test_python_awaits_the_plain_verbs(self):
         ns = await self.load()
         it = ns['Sync'](ns['nap'])
+        self.assertEqual(await it.send(5), ["sent", 5])
+        self.assertEqual(
+            await it.throw(ValueError("boom")), ["thrown", "boom"])
+        self.assertEqual(await it.close(), "done")
+
+
+    async def test_python_next_refuses_suspension(self):
+        ns = await self.load()
+        it = ns['Demanded'](ns['nap'])
         with self.assertRaises(KoskariSyncViolation):
             next(it)
         with self.assertRaises(KoskariSyncViolation):

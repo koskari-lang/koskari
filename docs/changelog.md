@@ -34,9 +34,8 @@ dynamic extents open around it.
   `for-each` and `yield-from`, and through its sync methods on the
   demand path. `next`
   took the sync method of such an object before. A class written in
-  Koskari chooses by the methods it defines: `__next__`, `send`,
-  `throw` and `close` never suspend, while `__anext__`, `asend`,
-  `athrow` and `aclose` may. See
+  Koskari chooses by the methods it defines: `__next__` never
+  suspends, while `__anext__` may. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
 - Unpacking, a `*:` argument, a `*:` segment of a list literal, `,@`
   and `apply` take the elements of a generator, or of a class written

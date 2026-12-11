@@ -50,6 +50,25 @@ class Sync []:
         "done"
 
 
+class Demanded [Sync]:
+    ;; the verbs of Sync, each on the demand path
+    @demand
+    def send [self value]:
+        (self.pause)
+        #["sent" value]
+
+    @demand
+    def throw [self exc]:
+        (self.pause)
+        #["thrown" (str exc)]
+
+    @demand
+    def close [self]:
+        (self.pause)
+        self.log.append "closed"
+        "done"
+
+
 class Inherits [Sync]:
     def describe [self]:
         "inherits"
