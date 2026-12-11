@@ -69,6 +69,56 @@ class Demanded [Sync]:
         "done"
 
 
+class AsyncPlainNames []:
+    ;; an async iterator whose verbs carry the sync names
+    def __init__ [self pause]:
+        set! self.pause pause
+        set! self.log #[]
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        1
+
+    def send [self value]:
+        (self.pause)
+        #["send" value]
+
+    def throw [self exc]:
+        (self.pause)
+        #["throw" (str exc)]
+
+    def close [self]:
+        (self.pause)
+        self.log.append "close"
+
+
+class SyncAsyncNames []:
+    ;; a sync iterator whose verbs carry the async names
+    def __init__ [self pause]:
+        set! self.pause pause
+        set! self.log #[]
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        1
+
+    def asend [self value]:
+        (self.pause)
+        #["asend" value]
+
+    def athrow [self exc]:
+        (self.pause)
+        #["athrow" (str exc)]
+
+    def aclose [self]:
+        (self.pause)
+        self.log.append "aclose"
+
+
 class Inherits [Sync]:
     def describe [self]:
         "inherits"

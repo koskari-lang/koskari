@@ -824,13 +824,14 @@ static PyObject *iter_python_call(
 /**
    The method a verb calls on the python iterator req describes:
    sync_name when the step takes the sync family
-   (iter_request_steps_sync), async_name otherwise, with *is_async
-   saying which was found. An async iterator stepped under demand that
-   has no sync method of that name falls to its async one, which may
-   still finish without suspending. The site's cache answers only for
-   the family the request was classified by, so one slot never holds
-   two names. A new reference and *omit_self as iter_python_method
-   gives them; NULL with no error set when there is no method.
+   (iter_request_steps_sync), async_name otherwise, and the other name
+   when the iterator has no method of that one, with *is_async saying
+   which was found. The names are the author's: a class may write
+   either, whichever dunders it steps through. The site's cache
+   answers only for the family the request was classified by, so one
+   slot never holds two names. A new reference and *omit_self as
+   iter_python_method gives them; NULL with no error set when there is
+   no method of either name.
 */
 static PyObject *iter_verb_method(
     KosContext *ctx,
@@ -842,17 +843,22 @@ static PyObject *iter_verb_method(
     int *omit_self) {
 
   int kind_async = KOS_IREQ_KIND_IS_ASYNC(req->kind);
+  int first = ! iter_request_steps_sync(ctx, req);
   PyObject *meth;
 
-  *is_async = ! iter_request_steps_sync(ctx, req);
+  *is_async = first;
   meth = iter_python_method(
-      req->iter, *is_async ? async_name : sync_name,
-      (*is_async == kind_async) ? slot : NULL, omit_self);
-  if (meth || PyErr_Occurred() || *is_async || ! kind_async)
+      req->iter, first ? async_name : sync_name,
+      (first == kind_async) ? slot : NULL, omit_self);
+  if (meth || PyErr_Occurred())
     return meth;
 
-  *is_async = 1;
-  return iter_python_method(req->iter, async_name, slot, omit_self);
+  meth = iter_python_method(
+      req->iter, first ? sync_name : async_name,
+      (first != kind_async) ? slot : NULL, omit_self);
+  if (meth)
+    *is_async = ! first;
+  return meth;
 }
 
 

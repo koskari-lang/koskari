@@ -301,6 +301,54 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             await ns['close-one'](it)
 
 
+    # === a verb under the other protocol's name ===
+
+
+    async def test_verbs_find_the_sync_names_on_an_async_iterator(self):
+        ns = await self.load()
+        for pause in ('idle', 'nap'):
+            with self.subTest(pause=pause):
+                it = ns['AsyncPlainNames'](ns[pause])
+                self.assertEqual(await ns['send-one'](it, 5), ["send", 5])
+                self.assertEqual(
+                    await ns['throw-one'](it, ValueError("boom")),
+                    ["throw", "boom"])
+                self.assertIsNone(await ns['close-one'](it))
+                self.assertEqual(it.log, ["close"])
+
+
+    async def test_verbs_find_the_async_names_on_a_sync_iterator(self):
+        ns = await self.load()
+        for pause in ('idle', 'nap'):
+            with self.subTest(pause=pause):
+                it = ns['SyncAsyncNames'](ns[pause])
+                self.assertEqual(await ns['send-one'](it, 5), ["asend", 5])
+                self.assertEqual(
+                    await ns['throw-one'](it, ValueError("boom")),
+                    ["athrow", "boom"])
+                self.assertIsNone(await ns['close-one'](it))
+                self.assertEqual(it.log, ["aclose"])
+
+
+    async def test_verbs_find_the_other_name_under_demand(self):
+        ns = await self.load()
+        it = ns['AsyncPlainNames'](ns['idle'])
+        self.assertEqual(demand_call(ns['send-one'], it, 5), ["send", 5])
+        it = ns['SyncAsyncNames'](ns['idle'])
+        self.assertEqual(demand_call(ns['send-one'], it, 5), ["asend", 5])
+        self.assertIsNone(demand_call(ns['close-one'], it))
+        self.assertEqual(it.log, ["aclose"])
+
+
+    async def test_one_site_takes_both_names(self):
+        ns = await self.load()
+        its = [ns['Sync'](ns['idle']), ns['AsyncPlainNames'](ns['idle']),
+               ns['SyncAsyncNames'](ns['idle']), ns['Sync'](ns['idle'])]
+        got = [await ns['send-one'](it, 5) for it in its]
+        self.assertEqual(
+            got, [["sent", 5], ["send", 5], ["asend", 5], ["sent", 5]])
+
+
     # === the sync methods from Python ===
 
 

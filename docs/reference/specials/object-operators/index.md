@@ -164,7 +164,10 @@ where a step cannot wait, they take the sync methods instead. An object
 with only the async methods is stepped through them on either path,
 and on the demand path a step of it that has to wait raises
 `KoskariSyncViolation`. This differs from Python, whose `next` and
-`for` take only the sync methods. A class that defines these methods
+`for` take only the sync methods. An object that has a verb's method
+under only the other protocol's name -- `send` beside `__anext__`, or
+`aclose` beside `__next__` -- has that one called. A class that
+defines these methods
 in Koskari is covered in
 [Iterators written as classes](../../../guide/demand-async-and-defer.md#iterators-written-as-classes).
 
@@ -179,13 +182,21 @@ in Koskari is covered in
   that takes no sent value raises `TypeError` for any other
   **`VALUE`**.
 - `iter-throw` raises **`EXCEPTION`**, an instance or a class, at that
-  `yield`. A Python iterator with no `throw` gets it raised at the
-  form. A transform gets it raised at the form too and stays open,
+  `yield`. An iterator with no `throw` or `athrow` gets it raised at
+  the form. A transform gets it raised at the form too and stays open,
   except that `GeneratorExit` closes it. A finished iterator raises it
   too.
 - `iter-close` raises `GeneratorExit` at that `yield` and waits for the
   cleanup, one that awaits included. A generator that yields in answer
   raises `RuntimeError`. A closed or unstarted generator runs nothing.
+  An iterator with no `close` or `aclose` is left as it is.
+
+Two of these give no sign that the iterator lacked the method.
+`iter-close` returns `None` whether or not anything was closed, and
+`iter-throw` raises the same exception whether the iterator had no
+`throw` or took it and let it through. Both follow Python's
+`yield from`, and a list or range iterator has neither method. Each
+form raises `TypeError` for an object that is not an iterator.
 
 ```koskari
 def counter []:
