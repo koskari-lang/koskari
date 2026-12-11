@@ -5,6 +5,7 @@
 
 
 (import-from asyncio sleep)
+(import-from koskari.itertools chain islice)
 
 (define-parameter level 1)
 
@@ -280,6 +281,48 @@ def unpack-three [it]:
 def targets-leveled [it]:
     (parameterize [[level 10]]
       (unpack-three it))
+
+
+def ident [x]:
+    x
+
+
+def mapped-of [src]:
+    (map ident src)
+
+
+def filtered-of [src]:
+    (filter None src)
+
+
+def zipped-of [src]:
+    (zip src #[7 8 9])
+
+
+def sliced-of [src]:
+    (islice src 2)
+
+
+def chained-of [src]:
+    (chain #[0] src)
+
+
+def over-leveled [make src]:
+    ;; a transform built and consumed under a level of the caller's
+    var out #[]
+    (parameterize [[level 10]]
+      (for-each [x (make src)]
+        (out.append x)))
+    out
+
+
+def built-then-stepped [make src]:
+    ;; what the source had seen once the transform was built, and
+    ;; once it had been stepped
+    var t (make src)
+    var before src.seen
+    (iter-next t)
+    #[before src.seen]
 
 
 def collect-mapped [it]:

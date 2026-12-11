@@ -79,14 +79,10 @@ int kos_transform_init_one(
     PyObject *func,
     PyObject *iterable) {
 
-  PyObject *source = kos_iter_acquire(iterable);
-
-  if (! source)
-    return -1;
-
-  /* the source's kind and suite are classified once with it, so no step
+  /* the source's kind and suite are classified with it, so no step
      classifies it again */
-  kos_iter_request_set_next(&t->src, source);
+  if (kos_iter_request_set_source(&t->src, iterable) < 0)
+    return -1;
   t->reqs = &t->src;
   t->nsrc = 1;
   t->idx = 0;
@@ -148,15 +144,13 @@ int kos_transform_init_multi(KosTransformMulti *m, PyObject *iterables) {
   /* each source set as it is acquired; a failure releases the ones
      before it, every later slot being still clear */
   for (i = 0; i < n; i++) {
-    PyObject *source = kos_iter_acquire(PyTuple_GET_ITEM(iterables, i));
-
-    if (! source) {
+    if (kos_iter_request_set_source(
+            &srcs[i], PyTuple_GET_ITEM(iterables, i)) < 0) {
       while (i--)
         Py_CLEAR(srcs[i].iter);
       PyMem_Free(srcs);
       return -1;
     }
-    kos_iter_request_set_next(&srcs[i], source);
   }
 
   m->srcs = srcs;

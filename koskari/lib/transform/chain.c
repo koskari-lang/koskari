@@ -55,14 +55,7 @@ typedef struct KosChain {
 */
 static int chain_take_source(KosChain *c, PyObject *iterable) {
 
-  PyObject *source = kos_iter_acquire(iterable);
-
-  if (! source)
-    return -1;
-
-  kos_iter_request_set_next(&c->srcs[CHAIN_SOURCE], source);
-
-  return 0;
+  return kos_iter_request_set_source(&c->srcs[CHAIN_SOURCE], iterable);
 }
 
 
@@ -291,14 +284,9 @@ static PyObject *chain_build(PyTypeObject *type, PyObject *series) {
   if (! c)
     return NULL;
 
-  {
-    PyObject *acquired = kos_iter_acquire(series);
-
-    if (! acquired) {
-      Py_DECREF(c);
-      return NULL;
-    }
-    kos_iter_request_set_next(&c->srcs[CHAIN_SERIES], acquired);
+  if (kos_iter_request_set_source(&c->srcs[CHAIN_SERIES], series) < 0) {
+    Py_DECREF(c);
+    return NULL;
   }
 
   /* One source is live at a time: the step fills its slot as it

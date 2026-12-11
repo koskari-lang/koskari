@@ -74,6 +74,34 @@ the truthy elements -- the same convention as python's `filter`.
 
 Like map, the predicate may be a koskari function and may await.
 
+## Sources
+
+A source is asked for its iterator when the map or filter is built, as
+Python's `map` and `filter` ask, so a source that is not iterable
+raises `TypeError` there.
+
+One kind of source is asked later. An instance of a class whose
+`__iter__` or `__aiter__` is written in Koskari has that method called
+at the first step, by whatever is stepping the map or filter, so the
+method sees that caller's dynamic bindings. An error it raises is
+raised at that step, and the next step calls it again.
+
+```koskari
+(define-parameter depth 1)
+
+class Levels []:
+    def __iter__ [self]:
+        (iter #[depth (* 2 depth)])
+
+var m (map str (Levels))        ; __iter__ has not run
+
+(parameterize [[depth 10]]
+  (list-each [x m] x))           ; #["10" "20"]
+```
+
+`zip` and the `koskari.itertools` transforms treat their sources the
+same way.
+
 ## Consuming a map or filter
 
 Both are lazy single-pass iterators, usable from either surface:
