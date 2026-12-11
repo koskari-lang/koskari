@@ -866,10 +866,12 @@ typedef struct KosCollect KosCollect;
 
 /**
    Whether taking obj's elements means running a step that is not
-   plain C: a provider, an async iterator or iterable, or an iterable
-   class whose __next__ or __iter__ is a Koskari callable. Such an operand
-   is collected by requests; any other iterable is left to the C
-   sequence calls. obj is borrowed.
+   plain C, or may: a provider, an async iterator or iterable, a
+   class whose __next__ is a Koskari callable, or a class with an
+   __iter__ of its own, whose iterator is not known until it is asked
+   for. Such an operand is collected by requests; any other iterable,
+   a class that inherits a builtin's __iter__ included, is left to the
+   C sequence calls. obj is borrowed.
 */
 int kos_collect_wanted(PyObject *obj);
 

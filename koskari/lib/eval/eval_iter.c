@@ -1609,6 +1609,28 @@ struct KosCollect {
 };
 
 
+/* kos_collect_wanted for an instance of a class, tp. */
+static KOS_NOINLINE int collect_wanted_class(PyObject *obj, PyTypeObject *tp) {
+
+  PyObject *meth;
+
+  /* a class with no __iter__ is not iterable, whatever its __next__:
+     the site refuses it in its own words */
+  if (! tp->tp_iter)
+    return 0;
+  if (kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT))
+    return 1;
+  /* an __iter__ written for the class hands out an iterator nothing
+     here can know: a Koskari one evaluates, a generator function's
+     evaluates nothing but its generator's steps do, and a python one
+     may return an iterator written as a Koskari class. Only a slot
+     inherited from a builtin or an extension type, found as its
+     wrapper, is known to step in C. */
+  meth = kos_instance_iter_lookup(tp, KOS_INSTANCE_ITER);
+  return meth && Py_TYPE(meth) != &PyWrapperDescr_Type;
+}
+
+
 int kos_collect_wanted(PyObject *obj) {
 
   PyTypeObject *tp = Py_TYPE(obj);
@@ -1620,14 +1642,7 @@ int kos_collect_wanted(PyObject *obj) {
     return 1;
   if (likely(! (tp->tp_flags & Py_TPFLAGS_HEAPTYPE)))
     return 0;
-  /* a class with no __iter__ is not iterable, whatever its __next__:
-     the site refuses it in its own words */
-  if (! tp->tp_iter)
-    return 0;
-  /* a generator function's __iter__ evaluates nothing when called,
-     but its generator's steps are Koskari code */
-  return kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT)
-      || KosCallable_Check(kos_instance_iter_lookup(tp, KOS_INSTANCE_ITER));
+  return collect_wanted_class(obj, tp);
 }
 
 
