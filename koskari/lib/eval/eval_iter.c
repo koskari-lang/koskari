@@ -1614,6 +1614,10 @@ int kos_collect_wanted(PyObject *obj) {
     return 1;
   if (likely(! (tp->tp_flags & Py_TPFLAGS_HEAPTYPE)))
     return 0;
+  /* a class with no __iter__ is not iterable, whatever its __next__:
+     the site refuses it in its own words */
+  if (! tp->tp_iter)
+    return 0;
   /* a generator function's __iter__ evaluates nothing when called,
      but its generator's steps are Koskari code */
   return kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT)

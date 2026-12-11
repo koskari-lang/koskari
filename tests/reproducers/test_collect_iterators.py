@@ -392,6 +392,24 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             await ns['star'](5)
 
 
+    async def test_a_class_with_no_iter_is_refused_as_any_non_iterable(self):
+        ns = await self.load()
+
+        async def refusal(form, operand):
+            with self.assertRaises(TypeError) as caught:
+                await ns[form](operand)
+            return str(caught.exception)
+
+        for form in ('star', 'star-tail', 'splat', 'apply-it', 'apply-tail',
+                     'unpack', 'unpack-rest', 'splice'):
+            with self.subTest(form=form):
+                plain = await refusal(form, 5)
+                self.assertIn("int", plain)
+                self.assertEqual(
+                    await refusal(form, ns['NextOnly']()),
+                    plain.replace("int", "NextOnly"))
+
+
     # === a continuation captured during the collection ===
 
 

@@ -866,8 +866,8 @@ typedef struct KosCollect KosCollect;
 
 /**
    Whether taking obj's elements means running a step that is not
-   plain C: a provider, an async iterator or iterable, or a class
-   whose __next__ or __iter__ is a Koskari callable. Such an operand
+   plain C: a provider, an async iterator or iterable, or an iterable
+   class whose __next__ or __iter__ is a Koskari callable. Such an operand
    is collected by requests; any other iterable is left to the C
    sequence calls. obj is borrowed.
 */
