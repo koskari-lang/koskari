@@ -398,8 +398,19 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
 
     async def test_python_iterator_without_send(self):
         ns = await self.load()
-        with self.assertRaisesRegex(TypeError, "iter-send"):
+        with self.assertRaisesRegex(TypeError, "takes no sent value"):
             await ns['send-one'](iter([4, 5]), 1)
+
+
+    async def test_send_refusal_does_not_name_a_form(self):
+        ns = await self.load()
+        for form in ('send-one', 'delegated-send'):
+            with self.subTest(form=form):
+                with self.assertRaises(TypeError) as caught:
+                    await ns[form](iter([4, 5]), 1)
+                self.assertEqual(
+                    str(caught.exception),
+                    'a "list_iterator" iterator takes no sent value')
 
 
     async def test_python_generator_throw(self):
@@ -446,7 +457,7 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
 
     async def test_python_async_iterator_without_asend(self):
         ns = await self.load()
-        with self.assertRaisesRegex(TypeError, "iter-send"):
+        with self.assertRaisesRegex(TypeError, "takes no sent value"):
             await ns['send-one'](Counter(), 1)
 
 
