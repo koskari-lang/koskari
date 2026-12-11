@@ -140,6 +140,16 @@ def apply_unknown_keyword []:
 def apply_nothing []:
     (apply)
 
+def star_keyword_not_str []:
+    var nxt iter-next
+    (nxt (iter #[]) **: (dict #[#[1.5 2]]))
+
+def apply_keyword_not_str []:
+    (apply iter-next #[(iter #[])] (dict #[#[1.5 2]]))
+
+def demand_apply_keyword_not_str []:
+    (demand-apply iter-next #((iter #[])) (dict #[#[1.5 2]]))
+
 def iter_as_value []:
     var acquire iter
     var a (acquire #[1 2])
@@ -256,6 +266,15 @@ class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(TypeError, "multiple values"):
             demand_call(mod["next_default_twice"])
 
+    async def test_keyword_that_is_not_a_str_is_refused(self):
+        mod = await load()
+        for name in ("star_keyword_not_str", "apply_keyword_not_str",
+                     "demand_apply_keyword_not_str"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(
+                        TypeError, "keywords must be strings"):
+                    demand_call(mod[name])
+
     async def test_next_unknown_keyword(self):
         mod = await load()
         with self.assertRaisesRegex(TypeError, "unexpected keyword"):
@@ -368,6 +387,13 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
         mod = await load()
         gen = mod["echo"]()
         self.assertIs(lib.iter(gen), gen)
+
+    def test_keyword_that_is_not_a_str_is_refused(self):
+        for call in (lib.apply, lib.demand_apply):
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(
+                        TypeError, "keywords must be strings"):
+                    call(lib.iter_next, (iter([]),), {1.5: 2})
 
     def test_apply_takes_named_arguments(self):
         self.assertEqual(lib.apply(max, args=(1, 3, 2)), 3)

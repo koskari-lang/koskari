@@ -96,7 +96,14 @@ int KosArgs_Parse(
 
   for (i = 0; i < nkw; i++) {
     PyObject *keyword = PyTuple_GET_ITEM(kwnames, i);
-    Py_ssize_t at = args_index_of(keyword, names, count);
+    Py_ssize_t at;
+
+    /* a spread dict's keys come through unchecked */
+    if (! PyUnicode_Check(keyword)) {
+      PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+      return -1;
+    }
+    at = args_index_of(keyword, names, count);
 
     if (at == count) {
       PyErr_Format(PyExc_TypeError,
