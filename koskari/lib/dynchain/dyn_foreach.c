@@ -46,6 +46,7 @@ KosDynForeach *kos_dynforeach_new(
   KosDynForeach_REQ(node)->islots = NULL;
   KosDynForeach_REQ(node)->send = NULL;
   KosDynForeach_REQ(node)->kind = KOS_IREQ_KIND_NONE;
+  KosDynForeach_REQ(node)->type_version = 0;
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
