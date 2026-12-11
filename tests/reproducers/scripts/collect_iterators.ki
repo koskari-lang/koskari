@@ -5,6 +5,7 @@
 ;; suspends the caller.
 
 
+(import gc)
 (import-from asyncio sleep)
 
 
@@ -278,6 +279,47 @@ def reapply [form]:
     var first (reset (form (map step #[1 2 3])))
     var k (ks.__getitem__ 0)
     #[first (k 30) (k 40)]
+
+
+def refused-next [m]:
+    try:
+        (iter-next m)
+    except [e ValueError]:
+        return "refused"
+
+
+def freed-in-a-step [form]:
+    ;; the continuation is freed from inside a step of its own
+    ;; application, and that step then asks the iterator for more
+    var ks #[]
+    var seen #[]
+    var box #[None]
+    def step [x]:
+        (cond
+          [(== x 2) (shift k (begin (ks.append k) "aborted"))]
+          [(== x 3) (begin
+                      (ks.clear)
+                      (gc.collect)
+                      (seen.append (refused-next (box.__getitem__ 0)))
+                      x)]
+          [True x])
+    var m (map step #[1 2 3 4 5])
+    (box.__setitem__ 0 m)
+    var first (reset (form m))
+    #[first ((ks.__getitem__ 0) 20) seen]
+
+
+def discarded [form]:
+    ;; a continuation captured in a step and never applied gives the
+    ;; iterator back when it is freed
+    var ks #[]
+    def step [x]:
+        (if (== x 2) (shift k (begin (ks.append k) "aborted")) x)
+    var m (map step #[1 2 3])
+    var first (reset (form m))
+    (ks.clear)
+    (gc.collect)
+    #[first (iter-next m)]
 
 
 ;; The end.
