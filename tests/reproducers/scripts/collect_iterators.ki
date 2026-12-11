@@ -108,6 +108,12 @@ class Twin []:
         (- self.n 1)
 
 
+class NextOnly []:
+    ;; a step and no __iter__: not iterable
+    def __next__ [self]:
+        1
+
+
 def each [src]:
     var out #[]
     for-each [x src]:
