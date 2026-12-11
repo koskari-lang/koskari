@@ -23,10 +23,13 @@ evaluator; called from Python each gives the same answer.
 :license: GNU General Public License v3
 """
 
+import copy
+import pickle
 import unittest
 
 import pytest
 
+import koskari.builtins
 from koskari import lib
 from koskari.lib import demand_call
 from koskari.module import load_module_source_async, new_module
@@ -387,6 +390,27 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
         mod = await load()
         gen = mod["echo"]()
         self.assertIs(lib.iter(gen), gen)
+
+    def test_functions_copy_and_pickle_as_globals(self):
+        natives = [obj for obj in vars(lib).values()
+                   if type(obj).__name__ == "NativeFunction"]
+        self.assertIn(lib.iter_next, natives)
+        self.assertIn(lib.apply, natives)
+        for fn in natives:
+            with self.subTest(fn=fn):
+                self.assertEqual(fn.__module__, "koskari.lib")
+                self.assertIs(copy.copy(fn), fn)
+                self.assertIs(copy.deepcopy(fn), fn)
+                self.assertIs(pickle.loads(pickle.dumps(fn)), fn)
+
+
+    def test_a_structure_holding_next_deep_copies(self):
+        step = vars(koskari.builtins)["next"]
+        held = {"step": step, "others": [vars(koskari.builtins)["iter"]]}
+        copied = copy.deepcopy(held)
+        self.assertIs(copied["step"], step)
+        self.assertIs(copied["others"][0], held["others"][0])
+
 
     def test_keyword_that_is_not_a_str_is_refused(self):
         for call in (lib.apply, lib.demand_apply):

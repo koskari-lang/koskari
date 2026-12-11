@@ -659,6 +659,45 @@ static PyObject *native_get_doc(PyObject *self, void *closure) {
 }
 
 
+/* The name a function has as an attribute of koskari.lib: its own
+   with each dash an underscore, as KosNative_AddFunctions stores it. */
+static PyObject *native_attr_name(PyObject *self) {
+
+  PyObject *under = PyUnicode_FromString("_");
+  PyObject *dash = PyUnicode_FromString("-");
+  PyObject *attr = NULL;
+
+  if (under && dash)
+    attr = PyUnicode_Replace(KosNative_Name(self), dash, under, -1);
+  Py_XDECREF(under);
+  Py_XDECREF(dash);
+  return attr;
+}
+
+
+/* A function is a global of koskari.lib: a copy is the function
+   itself and a pickle names it, as for a builtin. */
+static PyObject *native_function_reduce(PyObject *self, PyObject *ignored) {
+
+  (void) ignored;
+  return native_attr_name(self);
+}
+
+
+static PyObject *native_function_get_module(PyObject *self, void *closure) {
+
+  (void) self;
+  (void) closure;
+  return PyUnicode_FromString("koskari.lib");
+}
+
+
+static PyMethodDef native_function_methods[] = {
+  { "__reduce__", native_function_reduce, METH_NOARGS, NULL },
+  { NULL, NULL, 0, NULL },
+};
+
+
 static PyMemberDef native_members[] = {
   { "__name__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
     NULL },
@@ -667,6 +706,7 @@ static PyMemberDef native_members[] = {
 
 
 static PyGetSetDef native_function_getsets[] = {
+  { "__module__", native_function_get_module, NULL, NULL, NULL },
   { "__doc__", native_get_doc, NULL, NULL, NULL },
   { NULL, NULL, NULL, NULL, NULL },
 };
@@ -691,6 +731,7 @@ static KosEvaluatedTypeObject KosNativeFunctionType = {
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL,
     .tp_doc = "A function of the runtime, run on the calling evaluator"
               " when called from Koskari",
+    .tp_methods = native_function_methods,
     .tp_members = native_members,
     .tp_getset = native_function_getsets,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
@@ -760,23 +801,13 @@ int KosNative_AddFunctions(PyObject *mod, const KosNativeDef *defs) {
 
   for (; defs->name; defs++) {
     PyObject *fn = native_new(defs, NULL);
-    PyObject *attr = NULL;
-    PyObject *under = NULL;
-    PyObject *dash = NULL;
+    PyObject *attr = fn ? native_attr_name(fn) : NULL;
     int failed = -1;
 
-    if (fn) {
-      under = PyUnicode_FromString("_");
-      dash = PyUnicode_FromString("-");
-    }
-    if (under && dash)
-      attr = PyUnicode_Replace(KosNative_Name(fn), dash, under, -1);
     if (attr)
       failed = PyObject_SetAttr(mod, attr, fn);
 
     Py_XDECREF(attr);
-    Py_XDECREF(under);
-    Py_XDECREF(dash);
     Py_XDECREF(fn);
     if (failed)
       return -1;
