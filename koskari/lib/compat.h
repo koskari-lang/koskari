@@ -20,7 +20,10 @@
 
 #include <Python.h>
 
-#if PY_MINOR_VERSION == 14
+#if PY_MINOR_VERSION == 15
+#include "compat_315.h"
+
+#elif PY_MINOR_VERSION == 14
 #include "compat_314.h"
 
 #elif PY_MINOR_VERSION == 13
@@ -296,7 +299,7 @@ static inline PyObject *kos_raise_stop_iteration(PyObject *value) {
    struct _dictkeysobject we read; the per-version value access lives in the
    matching compat_3xx.h behind kos_type_has_inline_values /
    kos_inline_value_slots. This layout holds for 3.11 (managed dict introduced)
-   through 3.14; the free-threaded mutex only appears under Py_GIL_DISABLED.
+   through 3.15; the free-threaded mutex only appears under Py_GIL_DISABLED.
    3.9 / 3.10 predate the managed dict (split dicts, opaque keys) and stay on
    the generic path. See eval/eval_cache.c (KOS_FIELD_INSTANCE_VALUE).
    Derived from CPython 3.13 Include/internal/pycore_dict.h, struct
@@ -486,7 +489,7 @@ int koskari_Unicode_Equal(PyObject *a, PyObject *b);
    in 3.13+ and no longer visible to extensions.  Fetches the current
    exception, formats a new one, chains the old as __cause__/__context__,
    and restores the new one as current.  Used via macro in
-   compat_313/314.h.
+   compat_313.h and later.
 */
 PyObject *koskari_Err_FormatFromCause(PyObject *exception,
                                        const char *format, ...);

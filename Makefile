@@ -235,6 +235,10 @@ test-py314: handlers  ## Run tests in container for Python 3.14
 	@$(call checkfor,$(CONTAINER_ENGINE))
 	@tools/pyversions.sh $(CONTAINER_ENGINE) 3.14 $(RUN_ARGS)
 
+test-py315: handlers  ## Run tests in container for Python 3.15
+	@$(call checkfor,$(CONTAINER_ENGINE))
+	@tools/pyversions.sh $(CONTAINER_ENGINE) 3.15 $(RUN_ARGS)
+
 
 ##@ Pyodide
 
@@ -595,6 +599,7 @@ python:  ## Show Python executable
 	test-py312 \
 	test-py313 \
 	test-py314 \
+	test-py315 \
 	test-py39 \
 	test-pyversions \
 	test-valgrind \

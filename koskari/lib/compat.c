@@ -193,7 +193,8 @@ PySendResult kos_iter_throw(PyObject *iter, PyObject *exc, PyObject **result) {
 /**
    Extend list with items from iterable.  Returns list (new ref) on success,
    NULL on error.  Replaces _PyList_Extend for code that expects the old
-   return-semantics (list pointer).  Used via _PyList_Extend macro in compat_313/314.h.
+   return-semantics (list pointer).  Used via _PyList_Extend macro in
+   compat_313.h and later.
 */
 PyObject *koskari_List_ExtendRet(PyObject *list, PyObject *iterable) {
   if (PyList_Extend(list, iterable) < 0)
@@ -367,7 +368,7 @@ PyObject *koskari_DictView_Keys(PyObject *dict) {
 #if PY_MINOR_VERSION >= 13
 /**
    Replace _PyDictView_New (removed in 3.13).  Dispatches to items() or keys()
-   based on type.  Used via macro in compat_313/314.h.
+   based on type.  Used via macro in compat_313.h and later.
 */
 PyObject *koskari_DictView_New(PyObject *dict, PyTypeObject *type) {
   if (type == &PyDictItems_Type)
@@ -469,7 +470,7 @@ PyObject *kos_await_first_step(PyObject *o, PyObject **iter, PyObject **yielded)
    Replace _PyErr_FormatFromCause (moved to Python's internal-only header
    in 3.13+).  Fetches the current exception, formats a new one, chains
    the old exception as __cause__ and __context__, and restores the new
-   one as current.  Used via macro in compat_313/314.h.  Derived from
+   one as current.  Used via macro in compat_313.h and later.  Derived from
    CPython 3.13 Python/errors.c _PyErr_FormatFromCause and
    _PyErr_FormatVFromCause (PSF License), on public API and without the
    asserts.
@@ -515,6 +516,14 @@ int koskari_compat_init(const PyObject *mod) {
     _coro_cr_await_get = def->get;
     _coro_cr_await_closure = def->closure;
   }
+
+#ifdef KOS_TSTATE_LAYOUT_CHECK
+  if (! kos_tstate_layout_ok(PyThreadState_Get())) {
+    PyErr_SetString(PyExc_SystemError,
+                    "thread state layout differs from the one compiled for");
+    return -1;
+  }
+#endif
 
   return 0;
 }
