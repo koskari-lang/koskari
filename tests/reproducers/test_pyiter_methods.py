@@ -103,6 +103,49 @@ class TestPyIterMethods(unittest.IsolatedAsyncioTestCase):
                          "generator ignored GeneratorExit")
 
 
+    def closing_callback(self, box):
+        # a map function that closes, at 2, the adapter stepping it
+        def call(x):
+            if x == 2:
+                try:
+                    box['adapter'].close()
+                except ValueError as e:
+                    box['refused'] = str(e)
+            return x * 10
+        return call
+
+
+    async def test_close_from_a_step_koskari_made_is_refused(self):
+        ns = await self.load()
+        for make in ('map-of-class', 'map-of-generator'):
+            with self.subTest(source=make):
+                box = {}
+                mapped = await ns[make](self.closing_callback(box))
+                box['adapter'] = iter(mapped)
+                self.assertEqual(
+                    await ns['step-of'](box['adapter']), 10)
+                self.assertEqual(
+                    await ns['step-of'](box['adapter']), 20)
+                self.assertIn("already being iterated", box['refused'])
+                # the step finished, so the map and its adapter go on
+                self.assertEqual(await ns['step-of'](mapped), 30)
+                self.assertEqual(
+                    await ns['rest-of'](box['adapter']), [40, 50])
+
+
+    async def test_close_from_a_loop_koskari_made_is_refused(self):
+        ns = await self.load()
+        for make in ('map-of-class', 'map-of-generator'):
+            with self.subTest(source=make):
+                box = {}
+                mapped = await ns[make](self.closing_callback(box))
+                box['adapter'] = iter(mapped)
+                self.assertEqual(
+                    await ns['rest-of'](box['adapter']),
+                    [10, 20, 30, 40, 50])
+                self.assertIn("already being iterated", box['refused'])
+
+
     async def test_send_from_the_body_is_refused(self):
         ns = await self.load()
         out = await ns['send-selfish']()

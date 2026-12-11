@@ -2207,6 +2207,11 @@ static PyObject *pyiter_py_close(
     PyErr_SetString(PyExc_ValueError, "generator already executing");
     return NULL;
   }
+  /* the same for a step a Koskari caller has in flight, which marks
+     the provider and not the adapter: the step's finish reaches the
+     provider through this adapter, so nothing is let go of */
+  if (pyiter_ki_busy((PyObject *) gen, "close"))
+    return NULL;
 
   /* Generator close semantics: throw GeneratorExit through the step.
      A body that yields in response has ignored the close; a return or
