@@ -63,7 +63,7 @@ Current corrective work:
 - **Iteration and delegation over KosIter providers.** `for-each`,
   `ITER_NEXT`, the iteration verbs and `yield-from` over an
   `AsyncGenerator` or a transform splice the provider's work into the
-  running chain (`kos_iter_acquire`, `kos_iter_fetch`,
+  running chain (`KosContext_IterResume`, `kos_iter_fetch`,
   `dynchain/dyn_gen.c`). The splice copies `KOS_FRAME_DEMAND` from the
   invoking frame. Every step, throw and close `yield-from` makes of
   its delegate is a request on the delegating frame
@@ -91,24 +91,31 @@ Current corrective work:
   method called in the running evaluator by every iteration site: the
   acquire (`KosContext_IterResume`) and the fetch's instance kinds
   (`kos_iter_request_set_next`, `kos_iter_fetch`), and `send`,
-  `throw`, `close` and their async twins found by name by the verbs.
+  `throw`, `close` and their async twins found by name by the verbs,
+  either spelling on either kind of class.
   The method is looked up on the receiver's type where it is used
   (`kos_instance_iter_target`, `object.c`), so one set on the class
   later, or held by a class declared in Python, is found the same
   way; a static type answers on its flags with no lookup. A next,
   send or for-each step instruction remembers the answer for the
-  receiver's type in its cache slots. Nothing is
+  receiver's type in its cache slots. A for-each's request and a
+  yield-from's in-hand drive hold the answer for the loop, and take
+  it again when the iterator's type has changed: the request keeps
+  the type's version and each step compares it. Nothing is
   written onto the class.
-  The class builder wraps the sync methods in Demand, so they refuse a
-  suspension for a Koskari caller as for a Python one. A
+  The class builder wraps `__iter__`, `__next__` and `__aiter__` in
+  Demand, as it wraps every dunder Python calls itself, so they
+  refuse a suspension for a Koskari caller as for a Python one.
+  `send`, `throw` and `close` are left as the author wrote them. A
   generator-function `__iter__` is wrapped in `KosIterFunction`, whose
   install is the function's own: the call returns the
   `AsyncGenerator`, which then splices as above.
 - **Collection.** The UNPACK family, the star calls, `PAIR_SPLICE`,
   `BRACKET_SPLICE`, `COMBINE_ARGS`, `BUILD_LIST_EXTEND` and `apply`
   hand an operand whose steps may be Koskari code (a provider, an
-  async iterator, a class with Koskari iterator methods:
-  `kos_collect_wanted`) to the collector, which takes one element per
+  async iterator, a class with a Koskari `__next__`, or a class with
+  an `__iter__` of its own, whose iterator is not known until asked
+  for: `kos_collect_wanted`) to the collector, which takes one element per
   request on the frame that wants the sequence (`eval/eval_iter.c`).
   Any other iterable is materialised in C as before.
 - **`demand-call` and `demand-apply`.** Native functions whose install
@@ -117,6 +124,13 @@ Current corrective work:
 - **Transform callbacks.** `map`, `filter`, `starmap`, `accumulate`,
   `takewhile`, `dropwhile` call their function through
   `KosContext_Call` from a code-less resume frame.
+- **Transform sources.** A transform is built outside any evaluator,
+  so a source whose `__iter__` or `__aiter__` is a Koskari callable
+  is held unacquired (`kos_iter_request_set_source`,
+  `KOS_IREQ_KIND_UNACQUIRED`) and its first request acquires it
+  through `KosContext_IterResume` on the frame that steps the
+  transform. Any other source is acquired when the transform is
+  built, with no Koskari code run.
 - **Match predicates and extractors.** A pattern is `MATCH_*`
   instructions in the frame that matches, and a `(? pred)` or
   `(app f ...)` is a `CALL` from that frame

@@ -817,8 +817,9 @@ When adding or changing an opcode:
   iterable.
 - **Collected operands**: an operand whose steps may be Koskari code --
   a KosIter provider, an async iterator or iterable, a class whose
-  `__next__` or `__iter__` is a Koskari callable (`kos_collect_wanted`)
-  -- is not materialised in C. `KosContext_PopUnpackSequence` leaves it
+  `__next__` is a Koskari callable, or a class with an `__iter__` of
+  its own, whose iterator is not known until asked for
+  (`kos_collect_wanted`) -- is not materialised in C. `KosContext_PopUnpackSequence` leaves it
   on the stack and answers NULL with no error, and the handler hands it
   to the collector (`eval/eval_iter.c`): the iterator is acquired as
   `iter` acquires it and one element is taken per request on this
@@ -4920,14 +4921,14 @@ Each `OBJECT_*` opcode in `opcodes.incl` has its own subsection below.
 ### KOS_OP_OBJECT_ITER {#kos_op_object_iter}
 
 - **Style**: NOARG.
-- **Semantics**: Uniform iterator acquisition over both protocols (shared with PUSH_FOREACH via `kos_iter_acquire`): a Koskari AsyncGenerator passes through as itself (native, never demand-wrapped), an object with `am_aiter` yields its async iterator, otherwise the sync protocol (`PyObject_GetIter`, including the sequence fallback). See [§19 Object protocol](#19-object-protocol) overview.
+- **Semantics**: Uniform iterator acquisition over both protocols (`KosContext_IterResume`, shared with PUSH_FOREACH, `iter` as a value, the collector and a transform's deferred source): a Koskari AsyncGenerator passes through as itself (native, never demand-wrapped), an object with `am_aiter` yields its async iterator, otherwise the sync protocol (`PyObject_GetIter`, including the sequence fallback). A class whose `__iter__` or `__aiter__` is a Koskari callable has the method called in the running evaluator. See [§19 Object protocol](#19-object-protocol) overview.
 - **Implementation**: `koskari/lib/opcode/OBJECT_ITER.c`
 
 
 ### KOS_OP_VAR_ITER {#kos_op_var_iter}
 
 - **Style**: VAR. Arg = constant index of a name.
-- **Stack**: `[...] -> [..., iterator]`. Fused VAR + OBJECT_ITER: resolve the name in the current frame's namespace and push its iterator, acquired uniformly over both protocols (`kos_iter_acquire`).
+- **Stack**: `[...] -> [..., iterator]`. Fused VAR + OBJECT_ITER: resolve the name in the current frame's namespace and push its iterator, acquired uniformly over both protocols (`KosContext_IterResume`).
 - **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` when OBJECT_ITER is fed by a bare VAR load. Lowers to FAST_ITER through the simple `convert_fast` path.
 - **Implementation**: `koskari/lib/opcode/VAR_ITER.c`
 - **Covered by**: `tests/compile/test_fuse_feeders.py`,
