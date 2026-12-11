@@ -1066,6 +1066,18 @@ static inline KosOpResult stepper_request_step(
       KosContext_StageDelivery(ctx, Py_NewRef(Py_None));
       r = EVAL_REPROLOGUE();
     }
+    /* A close refused before it deferred with the GeneratorExit come
+       back: a provider with no body to take it, a transform, closed
+       itself in answer. It reaches the close kind as a generator's
+       does, a failed delivery its resume reads as the close done. */
+    if (st->closing && r.kind == KOS_RES_RAISE
+        && PyErr_ExceptionMatches(PyExc_GeneratorExit)) {
+      KosDynFrame *frame = KosContext_FRAME(ctx);
+
+      KosDynFrame_RESUME_KIND(frame) = kind;
+      KosDynFrame_RESUME_STATE(frame) = *provider;
+      r = EVAL_RESUME(NULL);
+    }
   } else {
     r = KosContext_NextResumeRequest(ctx, &req, kind, NULL, *provider);
   }

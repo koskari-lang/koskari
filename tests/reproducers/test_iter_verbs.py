@@ -313,6 +313,31 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await ns['close-one'](it))
 
 
+    async def test_transform_aclose_returns_none(self):
+        ns = await self.load()
+        for it in await ns['transforms']():
+            with self.subTest(kind=type(it).__name__):
+                self.assertIsNone(await ns['aclose-of'](it))
+                self.assertIsNone(await ns['aclose-of'](it))
+                self.assertEqual(await ns['next-or'](it, "ended"), "ended")
+
+
+    async def test_started_transform_aclose_returns_none(self):
+        ns = await self.load()
+        for it in await ns['transforms']():
+            with self.subTest(kind=type(it).__name__):
+                await ns['next-or'](it, None)
+                self.assertIsNone(await ns['aclose-of'](it))
+                self.assertEqual(await ns['next-or'](it, "ended"), "ended")
+
+
+    async def test_transform_aclose_from_python(self):
+        ns = await self.load()
+        for it in await ns['transforms']():
+            with self.subTest(kind=type(it).__name__):
+                self.assertIsNone(await it.aclose())
+
+
     # === a Python sync iterator ===
 
 

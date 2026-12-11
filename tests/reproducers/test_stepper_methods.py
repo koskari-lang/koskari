@@ -125,6 +125,14 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ["cleaned"])
 
 
+    async def test_send_on_a_transform_aclose_awaitable(self):
+        ns = await self.load()
+        it = await ns['mapped']()
+        self.assertEqual(
+            await ns['send-it'](it.aclose(), None), ["stop", None])
+        self.assertEqual(list(it), [])
+
+
     async def test_close_completes_a_cleanup_that_awaits(self):
         ns = await self.load()
         log = []

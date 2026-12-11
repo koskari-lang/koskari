@@ -46,6 +46,10 @@ def waiting [pause]:
     (yield 1)
 
 
+def mapped []:
+    (map str #[1 2])
+
+
 def outcome [thunk]:
     ;; how a call on a step awaitable ended
     try:

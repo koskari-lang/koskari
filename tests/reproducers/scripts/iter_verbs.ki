@@ -60,6 +60,18 @@ def mapped [xs]:
     (map slow-double xs)
 
 
+def transforms []:
+    #[(map slow-double #[1 2]) (filter slow-double #[1 2]) (zip #[1 2] #[3 4])]
+
+
+def aclose-of [it]:
+    ;; the transform's own aclose, awaited where it is called
+    try:
+        (it.aclose)
+    except [e BaseException]:
+        return #["raised" (getattr (type e) "__name__")]
+
+
 def step-all [it values]:
     ;; one next, then a send of each value
     var out #[]
