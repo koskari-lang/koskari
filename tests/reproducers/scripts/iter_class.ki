@@ -258,6 +258,30 @@ def unpack-leveled [it]:
       #[*: it])
 
 
+def take [*: xs]:
+    (list xs)
+
+
+def star-leveled [it]:
+    (parameterize [[level 10]]
+      (take *: it))
+
+
+def apply-leveled [it]:
+    (parameterize [[level 10]]
+      (apply take it))
+
+
+def unpack-three [it]:
+    var [a b c] it
+    #[a b c]
+
+
+def targets-leveled [it]:
+    (parameterize [[level 10]]
+      (unpack-three it))
+
+
 def collect-mapped [it]:
     var out #[]
     for-each [x (map (lambda [x] (+ x 100)) it)]:

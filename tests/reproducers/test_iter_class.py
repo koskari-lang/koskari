@@ -24,6 +24,7 @@ caller is itself under demand.
 """
 
 
+import collections
 import os
 import unittest
 
@@ -158,6 +159,34 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ns['next-leveled'](it), 10)
         cls.__next__ = ns['late-next']
         self.assertEqual(await ns['next-leveled'](it), 2000)
+
+
+    async def test_python_iterable_hands_out_a_koskari_iterator(self):
+        ns = await self.load()
+
+        class Wraps:
+            def __iter__(self):
+                return ns['Sync'](ns['idle'])
+
+        for name in ('unpack-leveled', 'star-leveled', 'apply-leveled',
+                     'targets-leveled', 'collect-leveled'):
+            with self.subTest(form=name):
+                self.assertEqual(await ns[name](Wraps()), [10, 20, 30])
+
+
+    async def test_builtin_iter_subclasses_collect_as_before(self):
+        ns = await self.load()
+
+        class Numbers(list):
+            pass
+
+        Triple = collections.namedtuple('Triple', 'a b c')
+
+        for operand in (Numbers([1, 2, 3]), Triple(1, 2, 3)):
+            for name in ('unpack-leveled', 'star-leveled', 'apply-leveled',
+                         'targets-leveled'):
+                with self.subTest(form=name, kind=type(operand).__name__):
+                    self.assertEqual(await ns[name](operand), [1, 2, 3])
 
 
     def rebinding(self, late):
