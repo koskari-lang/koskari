@@ -20,6 +20,8 @@ produces un-awaited coroutines.
 | `filter` | native `koskari.lib.filter` | `py-filter` | `filter?` / `py-filter?` |
 | `partial` | native `koskari.lib.partial` | `(import-from functools partial)` | `partial?` |
 | `demand` | native wrapper type | -- | `demand?` |
+| `next` | native function | `(import-from builtins next)` | -- |
+| `iter` | native function | `(import-from builtins iter)` | -- |
 
 The rule of thumb:
 
@@ -64,6 +66,30 @@ synchronous consumption raises `KoskariSyncViolation`.
 
 `partial` composes with all of it: `(map (partial + 10) seq)` fixes
 arguments on the native side with no convention crossing.
+
+## next and iter
+
+`next` and `iter` are native functions, and each handles both of
+python's iteration protocols:
+
+```koskari
+(iter gen)        ; a koskari generator or a map is its own iterator
+(iter source)     ; an object with only __aiter__ is accepted
+(next it)         ; an async iterator is stepped and its item waited for
+(next it None)    ; the default, when the iterator has ended
+```
+
+Python's `iter` raises `TypeError` for an object with only
+`__aiter__`, and python's `next` raises it for an async iterator.
+
+The two-argument `iter(callable, sentinel)` is python's alone:
+
+```koskari
+(import-from builtins [iter as: py-iter])
+(py-iter stream.readline "")
+```
+
+Reference: [Iteration](../reference/runtime/functions.md#iteration).
 
 ## When you actually want the python one
 
