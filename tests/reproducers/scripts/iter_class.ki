@@ -340,6 +340,14 @@ def collect-leveled [it]:
     out
 
 
+def acquired-splat [x]:
+    #[*: x]
+
+
+def acquired-star [x]:
+    (take *: x)
+
+
 def iter-of [x]:
     (iter x)
 

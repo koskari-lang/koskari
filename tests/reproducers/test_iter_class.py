@@ -49,6 +49,39 @@ async def quick():
     return None
 
 
+class PyAsyncOnly:
+    """
+    An iterator with only the async step
+    """
+
+    def __init__(self):
+        self.n = 0
+
+    async def __anext__(self):
+        self.n += 1
+        if self.n > 2:
+            raise StopAsyncIteration
+        return self.n
+
+
+class PyAiterGivesFive:
+
+    def __aiter__(self):
+        return 5
+
+
+class PyAiterGivesSync:
+
+    def __aiter__(self):
+        return iter([1, 2])
+
+
+class PyIterGivesAsync:
+
+    def __iter__(self):
+        return PyAsyncOnly()
+
+
 class TestIterClass(unittest.IsolatedAsyncioTestCase):
     """
     The sync and async methods of a Koskari class iterator
@@ -821,6 +854,31 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             demand_call(ns['caught'], ns['send-five'],
                         ns['AsyncSendOnly']()),
             ["raised", StopIteration])
+
+
+    async def test_python_aiter_result_has_to_be_an_iterator(self):
+        ns = await self.load()
+        forms = ('iter-of', 'iter-value-of', 'iter-applied', 'collect',
+                 'acquired-splat', 'acquired-star', 'mapped-of')
+        for form in forms:
+            with self.subTest(form=form):
+                with self.assertRaisesRegex(
+                        TypeError,
+                        r"iter\(\) returned non-iterator of type 'int'"):
+                    await ns[form](PyAiterGivesFive())
+
+
+    async def test_either_method_may_give_an_iterator_of_either_protocol(self):
+        ns = await self.load()
+        for source in (PyAiterGivesSync, PyIterGivesAsync):
+            with self.subTest(source=source.__name__):
+                self.assertEqual(await ns['collect'](source()), [1, 2])
+                self.assertEqual(
+                    await ns['acquired-splat'](source()), [1, 2])
+                self.assertEqual(
+                    await ns['acquired-star'](source()), [1, 2])
+                self.assertEqual(
+                    await ns['collect-mapped'](source()), [101, 102])
 
 
 # The end.

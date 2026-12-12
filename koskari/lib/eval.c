@@ -2776,6 +2776,23 @@ KosOpResult KosContext_CloseResumeRequest(
 }
 
 
+/* What slot, a type's tp_iter or am_aiter, gives for iterable, held
+   to the one rule every acquire has (iter_acquired_check): an
+   iterator of either protocol, whichever method was asked. So an
+   __aiter__ may give a sync iterator and an __iter__ an async one,
+   and a result that is neither is refused here. */
+static inline PyObject *iter_acquire_slot(
+    unaryfunc slot,
+    PyObject *iterable) {
+
+  PyObject *res = slot(iterable);
+
+  if (likely(res) && unlikely(iter_acquired_check(res) < 0))
+    Py_CLEAR(res);
+  return res;
+}
+
+
 /* iter_acquire_now for a class instance, or under demand: out of
    line, off the path of every other acquire. A class is asked for
    the method of the protocol the acquire takes, sync first under
@@ -2796,14 +2813,19 @@ static KOS_NOINLINE PyObject *iter_acquire_now_cold(
     if (*meth)
       return NULL;
   }
-  return (aiter && ! sync) ? aiter(iterable) : PyObject_GetIter(iterable);
+  if (aiter && ! sync)
+    return iter_acquire_slot(aiter, iterable);
+  if (tp->tp_iter)
+    return iter_acquire_slot(tp->tp_iter, iterable);
+  return PyObject_GetIter(iterable);
 }
 
 
 /**
    The iterator of iterable, when getting it runs no Koskari code: a
-   provider is its own, then the async protocol, then the sync one
-   (PyObject_GetIter, the sequence fallback included). The one
+   provider is its own, then the async protocol, then the sync one,
+   each type slot's result checked (iter_acquire_slot), and last the
+   sequence fallback (PyObject_GetIter). The one
    statement of that order, for every acquire: the iter instructions,
    iter, for-each and the collector through KosContext_IterResume,
    and a held record's source through kos_iter_request_set_source. A
@@ -2836,7 +2858,11 @@ static inline PyObject *iter_acquire_now(
   if (unlikely((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || in_demand))
     return iter_acquire_now_cold(iterable, in_demand, meth, binds);
 
-  return aiter ? aiter(iterable) : PyObject_GetIter(iterable);
+  if (aiter)
+    return iter_acquire_slot(aiter, iterable);
+  if (likely(tp->tp_iter))
+    return iter_acquire_slot(tp->tp_iter, iterable);
+  return PyObject_GetIter(iterable);
 }
 
 

@@ -205,9 +205,10 @@ class TestObjectUnaryOpcodes(CevalTest):
         self.assertIs(result, gen)
 
 
-    async def test_object_iter_async_iterable_uses_aiter(self):
+    async def test_object_iter_refuses_a_non_iterator_from_aiter(self):
         """
-        OBJECT_ITER acquires an async iterable's iterator via __aiter__
+        OBJECT_ITER refuses what __aiter__ returned when it is no
+        iterator of either protocol
         """
 
         sentinel_iter = object()
@@ -221,8 +222,39 @@ class TestObjectUnaryOpcodes(CevalTest):
             ["OBJECT_ITER", 0],
             ["RETURN", 1],
         ], values={"a": HasAiter()})
-        result = await make_callable(code, ns)()
-        self.assertIs(result, sentinel_iter)
+        with self.assertRaisesRegex(
+                TypeError,
+                r"iter\(\) returned non-iterator of type 'object'"):
+            await make_callable(code, ns)()
+
+
+    async def test_object_iter_accepts_either_protocol_from_either_method(self):
+        """
+        OBJECT_ITER hands back the iterator __iter__ or __aiter__
+        returned, whether it steps by __next__ or by __anext__
+        """
+
+        class SyncIterator:
+            def __next__(self):
+                raise StopIteration
+
+        class AsyncIterator:
+            async def __anext__(self):
+                raise StopAsyncIteration
+
+        for method in ("__iter__", "__aiter__"):
+            for kind in (SyncIterator, AsyncIterator):
+                with self.subTest(method=method, kind=kind.__name__):
+                    made = kind()
+                    source = type(
+                        "Source", (), {method: lambda self: made})()
+                    code, ns = build_expr([
+                        ["VAR", "a"],
+                        ["OBJECT_ITER", 0],
+                        ["RETURN", 1],
+                    ], values={"a": source})
+                    result = await make_callable(code, ns)()
+                    self.assertIs(result, made)
 
 
     async def test_var_iter(self):
