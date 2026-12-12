@@ -1286,6 +1286,13 @@ Failures propagate by the ordinary raise walk from the level of the chain where 
 
 Yield-from needs nothing of its own: the inner generator winds out at its yield and the outer at its emit, and a step winds in the outer, then the inner.
 
+**A dropped generator** (`asyncgen_finalize`, `iter.c`) follows CPython's `_PyGen_Finalize` and PEP 525:
+
+- **The hooks are read once** (`asyncgen_init_hooks`), at the generator's first step from any consumer: `__anext__`, `asend`, `athrow`, `aclose`, Python's sync `next` through the adapter, or a Koskari consumer's first step or throw. The thread's `firstiter` is called with the generator and its error fails that step; the thread's finalizer hook is kept on the generator.
+- **At rest with a finalizer hook**: the generator is handed to the hook in place of a close (`asyncgen_call_finalizer`, once). An event loop schedules its `aclose` as a task, where a cleanup that awaits completes, and `shutdown_asyncgens` closes what is still live at the loop's end. An `aclose` task still waiting when `asyncio.run` ends is cancelled first, as CPython's is, and its cleanup stops at the await.
+- **At rest with no hook**: closed inline at refcount zero (`KosPyAsyncGen_Teardown`). GeneratorExit is raised at the yield on the generator's own context; an error, or a suspend the close cannot honour, is reported as unraisable. A generator never started is only marked closed.
+- **Left mid-await on its own context** (`asyncgen_parked`): closed inline, hook or not. Nothing can resume the abandoned step, and an `aclose` the hook scheduled would be refused as already running and lose the cleanup. A step installed on a consumer's chain is the consumer's, closed with that chain.
+
 
 ## 7. Tail Calls and Call Installs
 
