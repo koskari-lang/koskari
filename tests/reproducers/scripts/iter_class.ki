@@ -352,6 +352,18 @@ def iter-of [x]:
     (iter x)
 
 
+def waiting-pair []:
+    ;; a generator that awaits between its yields
+    (yield 1)
+    (sleep 0)
+    (yield 2)
+
+
+def acquired-unpack [x]:
+    var [a b] x
+    #[a b]
+
+
 def iter-value-of [x]:
     ;; iter as a value: no site of its own
     var acquire iter

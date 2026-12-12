@@ -82,6 +82,15 @@ class PyIterGivesAsync:
         return PyAsyncOnly()
 
 
+class PyIterGivesHeld:
+
+    def __init__(self, held):
+        self.held = held
+
+    def __iter__(self):
+        return self.held
+
+
 class TestIterClass(unittest.IsolatedAsyncioTestCase):
     """
     The sync and async methods of a Koskari class iterator
@@ -879,6 +888,28 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
                     await ns['acquired-star'](source()), [1, 2])
                 self.assertEqual(
                     await ns['collect-mapped'](source()), [101, 102])
+
+
+    async def test_a_python_iter_may_give_a_koskari_generator(self):
+        # the generator awaits between its yields, so each form steps
+        # it itself and waits with it
+        ns = await self.load()
+
+        def held():
+            return PyIterGivesHeld(ns['waiting-pair']())
+
+        gen = ns['waiting-pair']()
+        self.assertIs(await ns['iter-of'](PyIterGivesHeld(gen)), gen)
+
+        for name in ('collect', 'acquired-splat', 'acquired-star',
+                     'acquired-unpack'):
+            with self.subTest(form=name):
+                self.assertEqual(list(await ns[name](held())), [1, 2])
+
+        self.assertEqual(
+            await ns['collect-mapped'](held()), [101, 102])
+        relayed = ns['relay'](held())
+        self.assertEqual(await ns['collect'](relayed), [1, 2])
 
 
 # The end.
