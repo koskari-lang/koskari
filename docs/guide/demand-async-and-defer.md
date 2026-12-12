@@ -287,6 +287,28 @@ A class may define both sets. Koskari's `iter`, iteration verbs,
 sync methods when the caller is on the demand path. Python's `for` and
 `next` take the sync methods, and `async for` the async ones.
 
+An `__iter__` written as a generator, with `yield` in its body, is
+outside the table's first row. It needs no `__next__`: calling it runs
+none of the body and returns the generator. Koskari steps that
+generator as any other, so an await in the body suspends the caller.
+Python's `for` and `next` step it on the demand path, where the same
+await raises `KoskariSyncViolation`.
+
+```koskari
+(import-from asyncio sleep)
+
+class Steps []:
+    def __iter__ [self]:
+        for-each [n (range 3)]:
+            (sleep 0)
+            (yield n)
+
+var out #[]
+for-each [x (Steps)]:
+    out.append x
+out                                ; #[0 1 2]
+```
+
 The forms that take an iterable whole follow the same rule: unpacking
 with `var` or `define-values`, a `*:` argument, a `*:` segment of a
 list literal, `,@` in a quasiquote, and `apply`. Each takes the
