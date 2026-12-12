@@ -1579,4 +1579,48 @@ class TestOperandLimits(SpecialsTestCase):
         self.assertIsNotNone(caught.exception.position)
 
 
+class TestSpreadAtFixedArityOperators(SpecialsTestCase):
+    """
+    A fixed-arity operator given a *: or **: argument
+    """
+
+    async def test_spread_compiles_as_a_call_of_the_function(self):
+        forms = (
+            "(in *: a)", "(not-in *: a)", "(<< *: a)", "(>> *: a)",
+            "(nil? *: a)", "(repr *: a)", "(iter *: a)",
+            "(iter-next *: a)", "(iter-next b *: a)", "(iter-send *: a)",
+            "(iter-send b **: a)", "(iter-throw *: a)",
+            "(iter-close *: a)", "(len *: a)", "(type *: a)",
+            "(dir *: a)")
+        own = {
+            OpCode.OBJECT_COMPARE, OpCode.OBJECT_OPERAND, OpCode.NILP,
+            OpCode.OBJECT_REPR, OpCode.OBJECT_ITER, OpCode.OBJECT_NEXT,
+            OpCode.OBJECT_SEND, OpCode.OBJECT_THROW, OpCode.OBJECT_CLOSE,
+            OpCode.OBJECT_LEN, OpCode.OBJECT_TYPE, OpCode.OBJECT_DIR}
+
+        for form in forms:
+            with self.subTest(form=form):
+                found = set(_opcodes(self.compile_to_code(form)))
+                self.assertIn(OpCode.CALL_VAR_STAR, found)
+                self.assertFalse(found & own)
+
+
+    async def test_spread_is_refused_where_no_function_exists(self):
+        forms = (
+            "(is *: a)", "(is-not *: a)", "(% *: a)", "(divmod *: a)",
+            "(not *: a)", "(truth *: a)", "(~ *: a)", "(is b **: a)")
+
+        for form in forms:
+            with self.subTest(form=form):
+                with self.assertRaises(SpecialError) as caught:
+                    self.compile_to_code(form)
+                self.assertIn(
+                    "takes no *: or **: argument", str(caught.exception))
+
+
+    async def test_keyword_default_still_reaches_the_instruction(self):
+        code = self.compile_to_code("(iter-next (a) default: b)")
+        self.assertEqual(2, _find_op(code, OpCode.OBJECT_NEXT))
+
+
 # The end.

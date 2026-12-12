@@ -230,4 +230,29 @@ def close-each [its]:
     out
 
 
+;; each verb with its arguments spread from a list
+def spread-iter [args]:
+    (iter *: args)
+
+
+def spread-next [args]:
+    (iter-next *: args)
+
+
+def spread-next-after [it args]:
+    (iter-next it *: args)
+
+
+def spread-send [args]:
+    (iter-send *: args)
+
+
+def spread-throw [args]:
+    (iter-throw *: args)
+
+
+def spread-close [args]:
+    (iter-close *: args)
+
+
 ;; The end.

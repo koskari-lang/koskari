@@ -31,8 +31,10 @@ import operator as _op
 
 from ...bootstrap import builtin
 from ...exceptions import SpecialError
-from ...lib import Compare, OpCode, Operand, cons, symbol
-from ...matcher import BODY, CALLEDBY, LITERAL_KW, MATCH, REST, SYMBOL, VALUE
+from ...lib import Compare, OpCode, Operand, cons, nil, symbol
+from ...matcher import (
+    BODY, CALLEDBY, CAPTURE, GROUP, LITERAL_KW, MATCH, NOT, ONEOF, REPEAT,
+    REST, SYMBOL, TEST_ANY, VALUE)
 from ...syntax import special
 from ...types import (
     is_keyword, is_nil, is_pair, is_symbol, unpack)
@@ -49,7 +51,19 @@ _COMPARE_PATTERNS = [
     MATCH(CALLEDBY("called_by"), REST("short")),
 ]
 
+# A form holding a *: or **: argument. It is tried ahead of the operand
+# patterns of the fixed-arity operators, which would take the marker
+# for an operand
+_SPREAD_MARK = ONEOF(LITERAL_KW("*"), LITERAL_KW("**"))
+
+_SPREAD_PATTERN = MATCH(
+    CALLEDBY("called_by"),
+    CAPTURE("spread", MATCH(
+        REPEAT(GROUP(None, NOT(_SPREAD_MARK), TEST_ANY())),
+        _SPREAD_MARK, REST())))
+
 _BINARY_PATTERNS = [
+    _SPREAD_PATTERN,
     MATCH(CALLEDBY("called_by"), VALUE("a"), VALUE("b")),
 ]
 
@@ -62,6 +76,7 @@ _TYPE_CHECK_PATTERNS = [
 _symbol_tuple = symbol("#tuple")
 
 _UNARY_PATTERNS = [
+    _SPREAD_PATTERN,
     MATCH(CALLEDBY("called_by"), VALUE("obj")),
 ]
 
@@ -326,9 +341,41 @@ def _emit_reduce(frag, op, operand, count):
         frag.instruction(op, count)
 
 
-def emit_binary_op(compiler, called_by, a, b, op, opa=0, operand=None):
+def spread_call_form(caps, has_function=True):
+    """
+    The source a fixed-arity operator compiles as when its arguments
+    hold a *: or **:, which is a call of the runtime function of the
+    operator's name with those arguments
+
+    :param caps: a match of the spread pattern
+    :param has_function: False for an operator with no runtime function
+    :return: a (call HEAD . ARGUMENTS) source pair
+    :raises SpecialError: when the operator has no runtime function
+    """
+
+    called_by = caps["called_by"]
+    head = called_by.datum
+
+    if not has_function:
+        raise SpecialError(
+            f"{head} takes no *: or **: argument",
+            head, position=called_by.position)
+
+    body = cons(*[cap.datum for cap in caps["spread"]], nil)
+    return call_form_reroute(head, body)
+
+
+def emit_binary_op(
+        compiler,
+        caps,
+        op,
+        opa=0,
+        operand=None,
+        has_function=True):
     """
     Compile a strictly binary operator (always pops 2 values off the stack).
+    A form with a *: or **: argument compiles as a call of the operator's
+    runtime function.
 
     Most binary OBJECT_* opcodes are NOARG (arg ignored by the C handler) so
     opa defaults to 0. A few implementations check the arg value at runtime
@@ -340,18 +387,21 @@ def emit_binary_op(compiler, called_by, a, b, op, opa=0, operand=None):
     the supplied op opcode is emitted with opa.
 
     :param compiler: active Compiler
-    :param called_by: the head capture
-    :param a: the left operand capture
-    :param b: the right operand capture
+    :param caps: the match, holding the head and either both operands
+        or a spread
     :param op: OpCode for the OBJECT_* instruction, or None when operand is set
     :param opa: argument value encoded into the instruction (default 0)
     :param operand: Operand op-type for OBJECT_OPERAND, or None
-    :return: ByteCodeFragment
+    :param has_function: False for an operator with no runtime function
+    :return: ByteCodeFragment, or the call form for a spread
     """
 
-    frag = compiler.fragment(called_by.datum)
+    if "spread" in caps:
+        return spread_call_form(caps, has_function)
 
-    for cap in (a, b):
+    frag = compiler.fragment(caps["called_by"].datum)
+
+    for cap in (caps["a"], caps["b"]):
         frag.position(cap.position)
         frag.merge(compiler.full_compile(cap.datum))
 
@@ -362,18 +412,25 @@ def emit_binary_op(compiler, called_by, a, b, op, opa=0, operand=None):
     return frag
 
 
-def emit_unary_op(compiler, called_by, obj, op):
+def emit_unary_op(compiler, caps, op, has_function=True):
     """
-    Compile a strictly unary operator (NOARG opcode style, always pops 1)
+    Compile a strictly unary operator (NOARG opcode style, always pops 1).
+    A form with a *: or **: argument compiles as a call of the operator's
+    runtime function.
 
     :param compiler: active Compiler
-    :param called_by: the head capture
-    :param obj: the operand capture
+    :param caps: the match, holding the head and either the operand or
+        a spread
     :param op: OpCode for the OBJECT_* instruction
-    :return: ByteCodeFragment
+    :param has_function: False for an operator with no runtime function
+    :return: ByteCodeFragment, or the call form for a spread
     """
 
-    frag = compiler.fragment(called_by.datum)
+    if "spread" in caps:
+        return spread_call_form(caps, has_function)
+
+    obj = caps["obj"]
+    frag = compiler.fragment(caps["called_by"].datum)
     frag.position(obj.position)
     frag.merge(compiler.full_compile(obj.datum))
     frag.instruction(op, 0)
@@ -553,51 +610,51 @@ def special_ge(compiler, caps):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/in", "compile/in?")
-@special("in", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_in(compiler, called_by, a, b):
+@special("in", patterns=_BINARY_PATTERNS, unpack="match")
+def special_in(compiler, caps):
     """
     Compile (compile/in ITEM COLLECTION). Membership test via __contains__
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, OpCode.OBJECT_COMPARE,
+        compiler, caps, OpCode.OBJECT_COMPARE,
         opa=(Compare.IN, 2))
 
 
 @builtin("compile/not-in", "compile/not-in?")
-@special("not-in", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_not_in(compiler, called_by, a, b):
+@special("not-in", patterns=_BINARY_PATTERNS, unpack="match")
+def special_not_in(compiler, caps):
     """
     Compile (compile/not-in ITEM COLLECTION). Negated membership test
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, OpCode.OBJECT_COMPARE,
+        compiler, caps, OpCode.OBJECT_COMPARE,
         opa=(Compare.NOT_IN, 2))
 
 
 @builtin("compile/is", "compile/is?")
-@special("is", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_is(compiler, called_by, a, b):
+@special("is", patterns=_BINARY_PATTERNS, unpack="match")
+def special_is(compiler, caps):
     """
     Compile (compile/is A B). Identity test
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, OpCode.OBJECT_COMPARE,
-        opa=(Compare.IS, 2))
+        compiler, caps, OpCode.OBJECT_COMPARE,
+        opa=(Compare.IS, 2), has_function=False)
 
 
 @builtin("compile/is-not", "compile/is-not?")
-@special("is-not", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_is_not(compiler, called_by, a, b):
+@special("is-not", patterns=_BINARY_PATTERNS, unpack="match")
+def special_is_not(compiler, caps):
     """
     Compile (compile/is-not A B). Negated identity test
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, OpCode.OBJECT_COMPARE,
-        opa=(Compare.IS_NOT, 2))
+        compiler, caps, OpCode.OBJECT_COMPARE,
+        opa=(Compare.IS_NOT, 2), has_function=False)
 
 
 def emit_type_check(compiler, called_by, subject, types, sel):
@@ -801,47 +858,48 @@ def special_true_divide(compiler, called_by, args):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/%")
-@special("%", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_modulo(compiler, called_by, a, b):
+@special("%", patterns=_BINARY_PATTERNS, unpack="match")
+def special_modulo(compiler, caps):
     """
     Compile (compile/% A B). Modulo via __mod__
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, None, operand=Operand.MODULO)
+        compiler, caps, None, operand=Operand.MODULO,
+        has_function=False)
 
 
 @builtin("compile/<<")
-@special("<<", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_bit_left(compiler, called_by, a, b):
+@special("<<", patterns=_BINARY_PATTERNS, unpack="match")
+def special_bit_left(compiler, caps):
     """
     Compile (compile/<< A B). Left bit-shift via __lshift__
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, None, operand=Operand.BIT_LEFT)
+        compiler, caps, None, operand=Operand.BIT_LEFT)
 
 
 @builtin("compile/>>")
-@special(">>", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_bit_right(compiler, called_by, a, b):
+@special(">>", patterns=_BINARY_PATTERNS, unpack="match")
+def special_bit_right(compiler, caps):
     """
     Compile (compile/>> A B). Right bit-shift via __rshift__
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, None, operand=Operand.BIT_RIGHT)
+        compiler, caps, None, operand=Operand.BIT_RIGHT)
 
 
 @builtin("compile/divmod")
-@special("divmod", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_divmod(compiler, called_by, a, b):
+@special("divmod", patterns=_BINARY_PATTERNS, unpack="match")
+def special_divmod(compiler, caps):
     """
     Compile (compile/divmod A B). Combined quotient and remainder
     """
 
     return emit_binary_op(
-        compiler, called_by, a, b, OpCode.OBJECT_DIVMOD, opa=2)
+        compiler, caps, OpCode.OBJECT_DIVMOD, opa=2, has_function=False)
 
 
 # ---------------------------------------------------------------------------
@@ -849,50 +907,52 @@ def special_divmod(compiler, called_by, a, b):
 # ---------------------------------------------------------------------------
 
 @builtin("compile/not")
-@special("not", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_not(compiler, called_by, obj):
+@special("not", patterns=_UNARY_PATTERNS, unpack="match")
+def special_not(compiler, caps):
     """
     Compile (compile/not OBJ). Boolean negation via __bool__ then invert
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_NOT)
+    return emit_unary_op(
+        compiler, caps, OpCode.OBJECT_NOT, has_function=False)
 
 
 @builtin("compile/nil?")
-@special("nil?", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_nilp(compiler, called_by, obj):
+@special("nil?", patterns=_UNARY_PATTERNS, unpack="match")
+def special_nilp(compiler, caps):
     """
     Compile (nil? OBJ). True if OBJ is an empty-list singleton, either
     nil or bracket-nil. Emits NILP, which compression may lower to a
     CHECK_NIL when followed by a conditional jump.
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.NILP)
+    return emit_unary_op(compiler, caps, OpCode.NILP)
 
 
 @builtin("compile/repr")
-@special("repr", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_repr(compiler, called_by, obj):
+@special("repr", patterns=_UNARY_PATTERNS, unpack="match")
+def special_repr(compiler, caps):
     """
     Compile (compile/repr OBJ). String representation via __repr__
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_REPR)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_REPR)
 
 
 @builtin("compile/truth")
-@special("truth", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_truth(compiler, called_by, obj):
+@special("truth", patterns=_UNARY_PATTERNS, unpack="match")
+def special_truth(compiler, caps):
     """
     Compile (compile/truth OBJ). Boolean coercion via __bool__
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_TRUTH)
+    return emit_unary_op(
+        compiler, caps, OpCode.OBJECT_TRUTH, has_function=False)
 
 
 @builtin("compile/iter")
-@special("iter", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_iter(compiler, called_by, obj):
+@special("iter", patterns=_UNARY_PATTERNS, unpack="match")
+def special_iter(compiler, caps):
     """
     Compile (compile/iter OBJ). Iterator acquisition uniform over both
     protocols: a koskari AsyncGenerator passes through as itself, an
@@ -900,10 +960,11 @@ def special_iter(compiler, called_by, obj):
     protocol
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_ITER)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_ITER)
 
 
 _NEXT_PATTERNS = [
+    _SPREAD_PATTERN,
     MATCH(CALLEDBY("called_by"), VALUE("it")),
     MATCH(CALLEDBY("called_by"), VALUE("it"), VALUE("default")),
     MATCH(CALLEDBY("called_by"), VALUE("it"), LITERAL_KW("default"), VALUE("default")),
@@ -919,6 +980,9 @@ def special_iter_next(compiler, caps):
     exhaustion raises StopIteration in the one-argument form and yields
     DEFAULT in the two-argument form
     """
+
+    if "spread" in caps:
+        return spread_call_form(caps)
 
     called_by = caps["called_by"]
 
@@ -936,8 +1000,8 @@ def special_iter_next(compiler, caps):
 
 
 @builtin("compile/iter-send")
-@special("iter-send", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_iter_send(compiler, called_by, a, b):
+@special("iter-send", patterns=_BINARY_PATTERNS, unpack="match")
+def special_iter_send(compiler, caps):
     """
     Compile (compile/iter-send IT VALUE). One step of either iteration
     protocol with VALUE sent in, via OBJECT_SEND, ambient async:
@@ -945,31 +1009,34 @@ def special_iter_send(compiler, called_by, a, b):
     value
     """
 
-    return emit_binary_op(compiler, called_by, a, b, OpCode.OBJECT_SEND)
+    return emit_binary_op(compiler, caps, OpCode.OBJECT_SEND)
 
 
 @builtin("compile/iter-throw")
-@special("iter-throw", patterns=_BINARY_PATTERNS, unpack="kwargs")
-def special_iter_throw(compiler, called_by, a, b):
+@special("iter-throw", patterns=_BINARY_PATTERNS, unpack="match")
+def special_iter_throw(compiler, caps):
     """
     Compile (compile/iter-throw IT EXC). Raise EXC, an exception
     instance or class, inside the iterator and take what it yields in
     answer, via OBJECT_THROW, ambient async
     """
 
-    return emit_binary_op(compiler, called_by, a, b, OpCode.OBJECT_THROW)
+    return emit_binary_op(compiler, caps, OpCode.OBJECT_THROW)
 
 
 @builtin("compile/iter-close")
-@special("iter-close", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_iter_close(compiler, called_by, obj):
+@special("iter-close", patterns=_UNARY_PATTERNS, unpack="match")
+def special_iter_close(compiler, caps):
     """
     Compile (compile/iter-close IT). Close the iterator over either
     iteration protocol, via OBJECT_CLOSE, ambient async. The value is
     None
     """
 
-    frag = emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_CLOSE)
+    if "spread" in caps:
+        return spread_call_form(caps)
+
+    frag = emit_unary_op(compiler, caps, OpCode.OBJECT_CLOSE)
 
     # every expression must evaluate to something
     frag.instruction(OpCode.CONST, None)
@@ -978,13 +1045,14 @@ def special_iter_close(compiler, called_by, obj):
 
 
 @builtin("compile/~")
-@special("~", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_bit_invert(compiler, called_by, obj):
+@special("~", patterns=_UNARY_PATTERNS, unpack="match")
+def special_bit_invert(compiler, caps):
     """
     Compile (compile/~ OBJ). Bitwise inversion via __invert__
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_BIT_INVERT)
+    return emit_unary_op(
+        compiler, caps, OpCode.OBJECT_BIT_INVERT, has_function=False)
 
 
 @builtin("compile/#str")
@@ -1017,33 +1085,33 @@ def special_str(compiler, called_by, args):
 
 
 @builtin("compile/len")
-@special("len", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_len(compiler, called_by, obj):
+@special("len", patterns=_UNARY_PATTERNS, unpack="match")
+def special_len(compiler, caps):
     """
     Compile (compile/len OBJ). Length query via __len__
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_LEN)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_LEN)
 
 
 @builtin("compile/type")
-@special("type", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_type(compiler, called_by, obj):
+@special("type", patterns=_UNARY_PATTERNS, unpack="match")
+def special_type(compiler, caps):
     """
     Compile (compile/type OBJ). Type introspection via type()
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_TYPE)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_TYPE)
 
 
 @builtin("compile/dir")
-@special("dir", patterns=_UNARY_PATTERNS, unpack="kwargs")
-def special_dir(compiler, called_by, obj):
+@special("dir", patterns=_UNARY_PATTERNS, unpack="match")
+def special_dir(compiler, caps):
     """
     Compile (compile/dir OBJ). Attribute listing via __dir__
     """
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_DIR)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_DIR)
 
 
 _VARS_PATTERNS = [
@@ -1053,20 +1121,20 @@ _VARS_PATTERNS = [
 
 
 @builtin("compile/vars")
-@special("vars", patterns=_VARS_PATTERNS, unpack="kwargs")
-def special_vars(compiler, called_by, obj=None):
+@special("vars", patterns=_VARS_PATTERNS, unpack="match")
+def special_vars(compiler, caps):
     """
     Compile (compile/vars) or (compile/vars OBJ). With no operand,
     push the current frame namespace; with one, the attribute dict via
     __dict__
     """
 
-    if obj is None:
-        frag = compiler.fragment(called_by.datum)
+    if "obj" not in caps:
+        frag = compiler.fragment(caps["called_by"].datum)
         frag.instruction(OpCode.LOCALS, 0)
         return frag
 
-    return emit_unary_op(compiler, called_by, obj, OpCode.OBJECT_VARS)
+    return emit_unary_op(compiler, caps, OpCode.OBJECT_VARS)
 
 
 # operator symbol -> Operand op-type. Both the plain and compile/ symbol forms

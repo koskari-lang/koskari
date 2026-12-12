@@ -647,4 +647,33 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bltns['iter-next'](it, "closed"), "closed")
 
 
+    # === arguments spread from a list ===
+
+
+    async def test_verbs_take_spread_arguments(self):
+        ns = await self.load()
+
+        self.assertEqual(
+            list(await ns['spread-iter']([[1, 2]])), [1, 2])
+
+        it = ns['echo']()
+        self.assertEqual(await ns['spread-next']([it]), 0)
+        self.assertEqual(await ns['spread-send']([it, 4]), 4)
+        with self.assertRaises(KeyError):
+            await ns['spread-throw']([it, KeyError("thrown")])
+        self.assertIsNone(await ns['spread-close']([it]))
+
+        self.assertEqual(await ns['spread-next']([iter([]), "empty"]), "empty")
+        self.assertEqual(
+            await ns['spread-next-after'](iter([]), ["empty"]), "empty")
+
+
+    async def test_spread_verb_arity_is_the_function_s(self):
+        ns = await self.load()
+        with self.assertRaises(TypeError):
+            await ns['spread-iter']([[1], [2]])
+        with self.assertRaises(TypeError):
+            await ns['spread-send']([iter([])])
+
+
 # The end.
