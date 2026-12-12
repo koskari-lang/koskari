@@ -208,6 +208,7 @@
 #include "opcode/BUILD_ARGS.c"
 #include "opcode/BUILD_LIST.c"
 #include "opcode/BUILD_LIST_CONST.c"
+#include "opcode/OBJECT_APPEND.c"
 #include "opcode/VAR_LIST_APPEND.c"
 #include "opcode/FAST_LIST_APPEND.c"
 #include "opcode/BUILD_LIST_APPEND.c"

@@ -246,7 +246,7 @@ elements are all constants reduces to a single instruction.
 | ---- | ---- | ------- |
 | `#list` | Build a list; what `#[...]` reads to | `(#list 1 2 3)` -> `#[1 2 3]` |
 | `#tuple` | Build a tuple; what `#(...)` reads to | `(#tuple 1 2 3)` -> `#(1 2 3)` |
-| `#list-append` | Append to a list binding or list expression | `(#list-append lst 3)` |
+| `#list-append` | Append to a list binding or list expression; its value is `None` | `(#list-append lst 3)` |
 
 ```koskari
 >>> var lst #[1 2]

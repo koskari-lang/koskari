@@ -584,6 +584,7 @@ The opcodes by family, each linking to its section.
 | BUILD_KWDS_NAMES | CONST | Pop N values, pair them with the pooled names tuple, push a dict | [section 16](opcodes/kos-op-build-kwds-names.md) |
 | BUILD_LIST | COUNT | Pop N elements into a new list and push it | [section 16](opcodes/kos-op-build-list.md) |
 | BUILD_LIST_CONST | CONST | Push a fresh list built from the pooled sequence | [section 16](opcodes/kos-op-build-list-const.md) |
+| OBJECT_APPEND | NOARG | Append TOS to the list beneath it, in place; pop both | [section 16](opcodes/kos-op-object-append.md) |
 | VAR_LIST_APPEND | VAR | Append TOS to the list bound to the named variable, in place | [section 16](opcodes/kos-op-var-list-append.md) |
 | FAST_LIST_APPEND | FASTVAR | Fast-slot form of VAR_LIST_APPEND | [section 16](opcodes/kos-op-fast-list-append.md) |
 | BUILD_LIST_APPEND | COUNT | Append the top N values to the list beneath them, in place; leave the list | [section 16](opcodes/kos-op-build-list-append.md) |
@@ -3491,13 +3492,19 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: COUNT. Arg = number of elements.
 - **Stack**: `[..., v_0, ..., v_{n-1}] -> [..., list]`. Pop n elements into a new list and push it. Empty (arg 0) pushes `[]`.
-- **Compiler form:** `compile/#list` for a leading/all dynamic run (`collections.py`).
+- **Compiler form:** `compile/#list` for a leading/all dynamic run, and for a whole literal of at most four elements that mixes constants and expressions with no `*:` (`collections.py`).
 
 ### KOS_OP_BUILD_LIST_CONST
 
 - **Style**: CONST. Arg = constant pool index of a sequence (typically a pooled constant tuple).
 - **Stack**: `[...] -> [..., list]`. Build a **fresh** list from the pooled sequence (`PySequence_List`) and push it; each eval mints a new list, never aliasing the immutable pool value.
 - **Compiler form:** `compile/#list` all-constant body, or the seed of a list whose first run is constant.
+
+### KOS_OP_OBJECT_APPEND
+
+- **Style**: NOARG.
+- **Stack**: `[..., list, value] -> [...]`. Append value to the list beneath it, in place; pop both. Nothing is pushed. The list is never copied. TypeError when the list slot is not a list.
+- **Compiler form:** `compile/#list-append` on a list expression; a symbol binding emits VAR_LIST_APPEND.
 
 ### KOS_OP_VAR_LIST_APPEND
 
@@ -3512,8 +3519,8 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_BUILD_LIST_APPEND
 
 - **Style**: COUNT. Arg = number of values to append.
-- **Stack**: `[..., list, v_0, ..., v_{n-1}] -> [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. (Widened from the former NOARG append-one; `compile/#list-append` on a list expression emits count 1.)
-- **Compiler form:** `compile/#list` dynamic tail run of k; `compile/#list-append` list-expression path (count 1).
+- **Stack**: `[..., list, v_0, ..., v_{n-1}] -> [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own.
+- **Compiler form:** `compile/#list` dynamic tail run of k. Nothing else emits it.
 
 ### KOS_OP_BUILD_LIST_APPEND_CONST
 
@@ -3524,7 +3531,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_BUILD_LIST_EXTEND
 
 - **Style**: NOARG.
-- **Stack**: `[..., list, iterable] -> [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list.
+- **Stack**: `[..., list, iterable] -> [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own.
 - **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Compiler form:** `compile/#list` `*:` splat segment.
 

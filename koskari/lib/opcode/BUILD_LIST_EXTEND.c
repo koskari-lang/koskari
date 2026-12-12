@@ -53,6 +53,11 @@ KOS_OP_HANDLER(BUILD_LIST_EXTEND) {
                  "BUILD_LIST_EXTEND requires list, not %R", list);
     RESULT_RAISE();
   }
+  list = kos_build_list_own((PyObject **) ptr);
+  if (unlikely(! list)) {
+    Py_DECREF(iterable);
+    RESULT_RAISE();
+  }
 
   PyObject *result = PySequence_InPlaceConcat(list, iterable);
   Py_DECREF(iterable);

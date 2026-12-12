@@ -35,6 +35,9 @@ KOS_OP_HANDLER(BUILD_LIST_APPEND) {
                  "BUILD_LIST_APPEND requires list, not %R", list);
     RESULT_RAISE();
   }
+  list = kos_build_list_own((PyObject **) ptr);
+  if (unlikely(! list))
+    RESULT_RAISE();
 
   for (size_t i = 0; i < count; i++) {
     if (unlikely(PyList_Append(list, ptr[i + 1]) < 0))

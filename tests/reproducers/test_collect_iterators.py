@@ -432,6 +432,52 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             ["(a 1 2 3 z)", "(a 1 2 30 z)", "(a 1 2 40 z)"])
 
 
+    async def test_list_literal_is_built_for_each_application(self):
+        ns = await self.load()
+        cases = (
+            ('literal-short', [0, 2], [0, 3]),
+            ('literal-long',
+             [0, 1, 2, 3, 4, 5, 0, 2, 8, 9],
+             [0, 1, 2, 3, 4, 5, 0, 3, 8, 9]),
+            ('literal-run-after-seed',
+             [0, 1, 2, 3, 4, 5, 0, 0, 2],
+             [0, 1, 2, 3, 4, 5, 0, 0, 3]),
+            ('literal-splat-operand', [0, 2, 9], [0, 3, 9]),
+            ('literal-splat-step', [0, 1, 2, 9], [0, 1, 3, 9]),
+            ('literal-splat-first', [1, 2, 9, 1], [1, 3, 9, 1]),
+            ('literal-splat-last', [0, 0, 1, 2], [0, 0, 1, 3]))
+        for name, second, third in cases:
+            with self.subTest(literal=name):
+                got = await ns['applied-twice'](ns[name])
+                self.assertEqual(got, (second, third))
+                self.assertIsNot(got[0], got[1])
+
+
+    async def test_tuple_literal_is_built_for_each_application(self):
+        ns = await self.load()
+        got = await ns['applied-twice'](ns['tuple-splat-step'])
+        self.assertEqual(got, ((0, 1, 2, 9), (0, 1, 3, 9)))
+
+
+    async def test_list_append_reaches_the_list_an_expression_gives(self):
+        ns = await self.load()
+        result, items = await ns['append-to-held'](7)
+        self.assertIsNone(result)
+        self.assertEqual(items, [7])
+        mine = [1]
+        also_mine = mine
+        self.assertIsNone(await ns['append-to-expression'](mine, 2))
+        self.assertIs(mine, also_mine)
+        self.assertEqual(mine, [1, 2])
+
+
+    async def test_list_append_refuses_what_is_not_a_list(self):
+        ns = await self.load()
+        with self.assertRaisesRegex(
+                TypeError, "#list-append requires a list, not tuple"):
+            await ns['append-to-expression']((1,), 2)
+
+
     async def test_a_freed_continuation_leaves_a_running_step(self):
         ns = await self.load()
         cases = (
