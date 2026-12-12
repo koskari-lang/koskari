@@ -37,7 +37,8 @@
    and threads to the next instruction. A GeneratorExit thrown at a
    waiting drive closes the delegate (KosContext_CloseResumeRequest),
    with the close awaited where it awaits, and is then raised at the
-   delegating frame. That is every close of the delegating generator:
+   delegating frame, the object thrown and no other. That is every
+   close of the delegating generator:
    an explicit one, and one with no caller, whose chain cannot
    suspend. The kind's clear closes the delegate when the frame is
    freed with no delivery coming, which is a chain freed at a
@@ -112,10 +113,29 @@ static void yield_from_state_clear(void *state) {
 }
 
 
-/* The kind's traverse: the delegate is the state's one owned object. */
+/* The kind's traverse: the delegate is the state's one owned object.
+   The closing kinds' pair is one object too, and traverses its own. */
 static int yield_from_state_traverse(void *state, visitproc visit, void *arg) {
   Py_VISIT((PyObject *) state);
   return 0;
+}
+
+
+/* The closing kinds' clear. Their state is a pair (owned): the
+   delegate, and the GeneratorExit thrown at the delegating generator,
+   kept to be raised when the close is done. A teardown with the close
+   in flight closes the delegate as yield_from_state_clear does. */
+static void yield_from_closing_clear(void *state) {
+
+  PyObject *pair = (PyObject *) state;
+  PyObject *typ, *val, *tb;
+
+  if (! pair)
+    return;
+  PyErr_Fetch(&typ, &val, &tb);
+  yield_from_close_delegate(PyTuple_GET_ITEM(pair, 0));
+  PyErr_Restore(typ, val, tb);
+  Py_DECREF(pair);
 }
 
 
@@ -129,6 +149,11 @@ static int yield_from_state_traverse(void *state, visitproc visit, void *arg) {
 #define YF_KIND(ident, fnp)                                             \
   KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
                                yield_from_state_clear, NULL,            \
+                               yield_from_state_traverse)
+
+#define YF_KIND_CLOSING(ident, fnp)                                     \
+  KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
+                               yield_from_closing_clear, NULL,          \
                                yield_from_state_traverse)
 
 #define YF_KIND_THROWABLE(ident, fnp, throwp)                           \
@@ -168,9 +193,10 @@ YF_KIND(yf_acquired_kind, yf_acquired);
 /* The waits on a delegate's close, begun by a GeneratorExit thrown at
    a waiting drive: closing reads an element as a close the delegate
    refused, closed reads any value as the close done and any failure
-   as the close's own. */
-YF_KIND(yf_closing_kind, yf_closing);
-YF_KIND(yf_closed_kind, yf_closed);
+   as the close's own. Their state is the delegate paired with the
+   GeneratorExit thrown. */
+YF_KIND_CLOSING(yf_closing_kind, yf_closing);
+YF_KIND_CLOSING(yf_closed_kind, yf_closed);
 
 /* The throw kind: a throw into a waiting drive, the exception object
    as the value. */
@@ -334,47 +360,42 @@ static inline int yf_closes(PyObject *exc) {
 
 
 /**
-   The delegate is closed: GeneratorExit is raised at the delegating
-   generator's yield-from point, as the throw that closed it. A new
-   instance, since the close may have awaited and the kinds keep the
-   delegate alone.
+   The delegate is closed: the GeneratorExit thrown at the delegating
+   generator, the second of pair, is raised at its yield-from point,
+   the object thrown and no other, as CPython's yield from raises it.
 */
-static void yf_raise_closed(KosContext *ctx) {
-
-  PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
-
-  if (exc)
-    KosContext_RaiseThrownAtYield(ctx, exc);
+static void yf_raise_closed(KosContext *ctx, PyObject *pair) {
+  KosContext_RaiseThrownAtYield(ctx, Py_NewRef(PyTuple_GET_ITEM(pair, 1)));
 }
 
 
 /**
    The closing kind's resume: a provider's close, the GeneratorExit
    thrown into it, has delivered. A close that finished
-   (kos_iter_close_outcome) raises GeneratorExit at the delegating
-   generator's yield-from point; what the cleanup raised, an element
-   yielded under the close among it, is raised there in its place.
-   The delegate is released either way.
+   (kos_iter_close_outcome) raises the GeneratorExit thrown at the
+   delegating generator's yield-from point; what the cleanup raised,
+   an element yielded under the close among it, is raised there in its
+   place. The pair is released either way.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
     KosContext *ctx, void *state, PyObject *value) {
 
-  PyObject *delegate = (PyObject *) state;
+  PyObject *pair = (PyObject *) state;
   KosIterRequest req;
 
   if (! value && ! PyErr_Occurred()) {
-    Py_DECREF(delegate);
+    Py_DECREF(pair);
     PyErr_SetString(PyExc_SystemError, "yield-from close with no delivery");
     RESULT_RAISE();
   }
 
-  kos_iter_request_set_next(&req, delegate);
+  kos_iter_request_set_next(&req, PyTuple_GET_ITEM(pair, 0));
   if (kos_iter_close_outcome(&req, value) < 0)
     KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
   else
-    yf_raise_closed(ctx);
+    yf_raise_closed(ctx, pair);
 
-  Py_DECREF(delegate);
+  Py_DECREF(pair);
   RESULT_RAISE();
 }
 
@@ -385,24 +406,24 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
    close done. Whatever the method raised, StopIteration and
    StopAsyncIteration among it, is raised at the delegating
    generator's yield-from point in place of the GeneratorExit, as
-   CPython's close raises a delegate's failing close. The delegate is
+   CPython's close raises a delegate's failing close. The pair is
    released either way.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closed(
     KosContext *ctx, void *state, PyObject *value) {
 
-  PyObject *delegate = (PyObject *) state;
+  PyObject *pair = (PyObject *) state;
 
   if (value) {
     Py_DECREF(value);
-    yf_raise_closed(ctx);
+    yf_raise_closed(ctx, pair);
   } else if (! PyErr_Occurred()) {
     PyErr_SetString(PyExc_SystemError, "yield-from close with no delivery");
   } else {
     KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
   }
 
-  Py_DECREF(delegate);
+  Py_DECREF(pair);
   RESULT_RAISE();
 }
 
@@ -510,9 +531,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive(
 /**
    A throw into a waiting drive, the exception as the delivery. A
    GeneratorExit closes the delegate through a request, the answer
-   reaching the closing or the closed kind. A StopAsyncIteration
-   thrown at a provider or an async delegate ends the delegation
-   quietly. Anything else is thrown into the delegate through a
+   reaching the closing or the closed kind with the exception kept
+   beside the delegate. Anything else, a StopIteration and a
+   StopAsyncIteration among it, is thrown into the delegate through a
    request, the answer reaching the thrown element kind; a delegate
    with no method to take it has it raised at the yield-from point.
 */
@@ -538,26 +559,25 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
 
   if (yf_closes(exc)) {
     const KosResumeKind *used = &yf_closed_kind;
+    PyObject *pair = PyTuple_Pack(2, delegate, exc);
 
+    /* the pair owns both from here */
     Py_DECREF(exc);
+    Py_DECREF(delegate);
+    if (! pair)
+      RESULT_RAISE();
+
     r = KosContext_CloseResumeRequest(ctx, &req, NULL, &yf_closing_kind,
-                                      &yf_closed_kind, delegate, &used);
+                                      &yf_closed_kind, pair, &used);
     if (r.kind == KOS_RES_RAISE) {
       /* the close answered in hand with a failure, the close's own */
       KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
-      Py_DECREF(delegate);
+      Py_DECREF(pair);
       RESULT_RAISE();
     }
     if (r.kind == KOS_RES_REPROLOGUE)
       RESULT_REPROLOGUE(ctx);
-    RESULT_ENTRY(ctx, r, used, delegate);
-  }
-
-  if ((req.kind == KOS_IREQ_KIND_PROVIDER
-       || KOS_IREQ_KIND_IS_ASYNC(req.kind))
-      && PyErr_GivenExceptionMatches(exc, PyExc_StopAsyncIteration)) {
-    Py_DECREF(exc);
-    YF_FINISH(ctx, delegate);
+    RESULT_ENTRY(ctx, r, used, pair);
   }
 
   r = KosContext_ThrowResumeRequest(ctx, &req, (PyObject *) Py_TYPE(exc),

@@ -38,7 +38,30 @@ pytestmark = pytest.mark.phase_reproducers
 
 
 SRC = """
+(import-from asyncio sleep)
+
 (def relay [src] (yield-from src))
+
+(def catching [src log]
+  (try
+    (yield-from src)
+    ([e GeneratorExit]
+      (log.append e)
+      (yield "handled"))))
+
+(def seeing [log]
+  (try
+    (yield 1)
+    ([e BaseException]
+      (log.append e)
+      (yield "seen"))))
+
+(def inner-waits [log]
+  (try
+    (yield 1)
+    (finally:
+      (sleep 0)
+      (log.append "inner waited"))))
 
 (def inner [log]
   (try
@@ -80,6 +103,25 @@ def sync_uncaught(log):
         yield 1
     finally:
         log.append("sync finally")
+
+
+async def async_seeing(log):
+    try:
+        yield 1
+    except BaseException as e:
+        log.append(e)
+        yield "seen"
+
+
+async def async_uncaught(log):
+    try:
+        yield 1
+    finally:
+        log.append("async finally")
+
+
+class Leaving(GeneratorExit):
+    pass
 
 
 class TestYieldFromThrow(unittest.IsolatedAsyncioTestCase):
@@ -194,6 +236,101 @@ class TestThrowAfterAKoskariStep(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await v["kthrow"](agen), "caught")
         self.assertEqual(log, ["inner caught"])
         await agen.aclose()
+
+
+class TestThrownEndOfIteration(unittest.IsolatedAsyncioTestCase):
+    """
+    A StopAsyncIteration thrown at a delegating generator is thrown
+    into the delegate as any exception is, never read as its end
+    """
+
+    async def load(self):
+        module = new_module("yield_from_throw_end")
+        vars(module)["__file__"] = "<yield_from_throw_end>"
+        await load_module_source_async(module, SRC)
+        return vars(module)
+
+    async def test_koskari_delegate_sees_it(self):
+        v = await self.load()
+        log = []
+        exc = StopAsyncIteration("x")
+        agen = v["relay"](v["seeing"](log))
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.athrow(exc), "seen")
+        self.assertEqual(log, [exc])
+        await agen.aclose()
+
+    async def test_python_async_delegate_sees_it(self):
+        v = await self.load()
+        log = []
+        exc = StopAsyncIteration("x")
+        agen = v["relay"](async_seeing(log))
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.athrow(exc), "seen")
+        self.assertEqual(log, [exc])
+        await agen.aclose()
+
+    async def test_uncaught_in_a_koskari_delegate_is_an_error(self):
+        v = await self.load()
+        log = []
+        exc = StopAsyncIteration("x")
+        agen = v["relay"](v["inner"](log))
+        self.assertEqual(await agen.__anext__(), 1)
+        with self.assertRaises(RuntimeError) as caught:
+            await agen.athrow(exc)
+        self.assertEqual(
+            str(caught.exception), "generator raised StopAsyncIteration")
+        self.assertIs(caught.exception.__cause__, exc)
+        self.assertEqual(log, ["inner finally"])
+
+    async def test_uncaught_in_a_python_async_delegate_is_an_error(self):
+        v = await self.load()
+        log = []
+        agen = v["relay"](async_uncaught(log))
+        self.assertEqual(await agen.__anext__(), 1)
+        with self.assertRaises(RuntimeError):
+            await agen.athrow(StopAsyncIteration("x"))
+        self.assertEqual(log, ["async finally"])
+
+
+class TestThrownGeneratorExit(unittest.IsolatedAsyncioTestCase):
+    """
+    A GeneratorExit thrown at a delegating generator closes the
+    delegate and is then raised at the yield-from, the object thrown
+    """
+
+    async def load(self):
+        module = new_module("yield_from_throw_exit")
+        vars(module)["__file__"] = "<yield_from_throw_exit>"
+        await load_module_source_async(module, SRC)
+        return vars(module)
+
+    async def check(self, make, closed):
+        v = await self.load()
+        log = []
+        exc = Leaving("why")
+        agen = v["catching"](make(v, log), log)
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.athrow(exc), "handled")
+        self.assertEqual(log[:-1], [closed])
+        self.assertIs(log[-1], exc)
+        await agen.aclose()
+
+    async def test_over_a_python_generator(self):
+        await self.check(
+            lambda v, log: sync_uncaught(log), "sync finally")
+
+    async def test_over_a_koskari_generator(self):
+        await self.check(
+            lambda v, log: v["inner"](log), "inner finally")
+
+    async def test_over_a_delegate_whose_close_awaits(self):
+        await self.check(
+            lambda v, log: v["inner-waits"](log), "inner waited")
+
+    async def test_over_a_python_async_generator(self):
+        await self.check(
+            lambda v, log: async_uncaught(log), "async finally")
 
 
 # The end.
