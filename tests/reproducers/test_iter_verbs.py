@@ -53,6 +53,11 @@ def py_returner():
     return 9
 
 
+def raiser_at_once():
+    raise ValueError("from the generator")
+    yield
+
+
 def py_catcher():
     try:
         yield 1
@@ -421,6 +426,56 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
                 # twice, so the site's remembered method ends one too
                 self.assertEqual(await ns[name](Ender()), ["stop", 9])
                 self.assertEqual(await ns[name](Ender()), ["stop", 9])
+
+
+    async def test_next_site_over_static_and_class_iterators(self):
+        # one site meets a built-in iterator, a class's, another
+        # built-in type's and the first again
+        ns = await self.load()
+        for name in ('old-next', 'next-twice'):
+            with self.subTest(name=name):
+                step = ns[name]
+                want = 0 if name == 'old-next' else [0, 1]
+                ranged = iter(range(5))
+                self.assertEqual(await step(ranged), want)
+                self.assertEqual(await step(iter(range(5))), want)
+                self.assertIsNotNone(await step(Counter()))
+                self.assertEqual(await step(iter([0, 1, 2])), want)
+                self.assertEqual(await step(iter(range(5))), want)
+                self.assertEqual(await step(iter((0, 1))), want)
+
+
+    async def test_next_site_default_over_static_iterators(self):
+        ns = await self.load()
+        step = ns['next-or']
+        it = iter(range(2))
+        self.assertEqual(await step(it, "end"), 0)
+        self.assertEqual(await step(it, "end"), 1)
+        self.assertEqual(await step(it, "end"), "end")
+        self.assertEqual(await step(it, "end"), "end")
+        self.assertEqual(await step(iter([7]), "end"), 7)
+
+
+    async def test_next_site_ends_and_fails_as_the_iterator_does(self):
+        def raiser():
+            yield 1
+            raise ValueError("from the generator")
+
+        ns = await self.load()
+        for name in ('next-to-end', 'value-next-to-end'):
+            with self.subTest(name=name):
+                step = ns[name]
+                # the site settles on the generator's type first
+                it = py_returner()
+                self.assertIsNone(await step(it))
+                self.assertEqual(await step(it), ["stop", 9])
+                self.assertEqual(await step(iter(())), ["stop", None])
+                it = raiser()
+                self.assertIsNone(await step(it))
+                with self.assertRaisesRegex(ValueError, "from the generator"):
+                    await step(it)
+                with self.assertRaisesRegex(ValueError, "from the generator"):
+                    await ns['next-or'](raiser_at_once(), "end")
 
 
     async def test_sync_step_under_demand_carries_the_end_value(self):

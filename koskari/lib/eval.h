@@ -732,6 +732,18 @@ int KosContext_NextSiteElect(
 
 
 /**
+   The answer for a python sync iterator's next slot that its caller
+   called itself and that returned NULL: the end, carrying the
+   StopIteration's value when there was one, or the error pending.
+   Both reach resume as they do from KosContext_NextResumeRequest.
+*/
+KosOpResult KosContext_NextResumeSyncEnded(
+    KosContext *ctx,
+    const KosResumeKind *resume,
+    void *state);
+
+
+/**
    KosContext_NextResumeRequest for a next site that remembered how
    iter is stepped (KosContext_NextSiteElect) and whose guard on
    iter's type holds (kos_iter_site_guard_ok): the request is made

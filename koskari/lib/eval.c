@@ -2634,6 +2634,19 @@ KosOpResult KosContext_NextResumeSite(
 }
 
 
+KosOpResult KosContext_NextResumeSyncEnded(
+    KosContext *ctx,
+    const KosResumeKind *resume,
+    void *state) {
+
+  PyObject *out = NULL;
+  KosIterRequestStatus status = iter_next_sync_ended_kept(1, &out);
+
+  return kos_iter_route_status(ctx, KosContext_FRAME(ctx), status, out, 0,
+                               resume, NULL, state);
+}
+
+
 KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,

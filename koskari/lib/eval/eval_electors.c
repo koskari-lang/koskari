@@ -2465,7 +2465,8 @@ KOS_ELECTOR(send_elect) {
    The runs that follow take the site body, which makes the request
    from what the site kept (KosContext_NextResumeSite) while the
    iterator's type is the one remembered; a type of ours takes a
-   lighter body of its own. An iterator of another type has the site
+   lighter body of its own, and so does a python sync iterator of a
+   static type, whose step is its type's own slot. An iterator of another type has the site
    remember it in place of the first, and a site that keeps changing
    is left to the generic body, as is a site whose iterator's type
    can change and has no version to guard it. The three instructions
@@ -2563,20 +2564,27 @@ KOS_ELECTOR(send_elect) {
 /**
    The body a next site takes for iter, classified as kind, once the
    site has been asked to remember it: the provider body for a type of
-   ours, the site body for anything else kept, and the generic body
-   when there is nothing to keep.
+   ours, the slot body for a python sync iterator of a static type,
+   the site body for anything else kept, and the generic body when
+   there is nothing to keep.
 */
 static inline KosThreadFn kos_next_site_body(
     KosCacheSlot *slot,
     KosThreadFn site,
     KosThreadFn provider,
+    KosThreadFn slotted,
     KosThreadFn generic,
     PyObject *iter,
     unsigned kind) {
 
   if (! KosContext_NextSiteElect(slot, iter, kind))
     return generic;
-  return kind == KOS_IREQ_KIND_PROVIDER ? provider : site;
+  if (kind == KOS_IREQ_KIND_PROVIDER)
+    return provider;
+  if (kind == KOS_IREQ_KIND_PY_SYNC
+      && ! (Py_TYPE(iter)->tp_flags & Py_TPFLAGS_HEAPTYPE))
+    return slotted;
+  return site;
 }
 
 
@@ -2589,6 +2597,7 @@ static inline void kos_next_site_settle(
     KosCacheSlot *slot,
     KosThreadFn site,
     KosThreadFn provider,
+    KosThreadFn slotted,
     KosThreadFn generic,
     PyObject *iter,
     unsigned kind) {
@@ -2599,7 +2608,8 @@ static inline void kos_next_site_settle(
   }
   kos_elector_elect(
       slot + 1,
-      kos_next_site_body(slot, site, provider, generic, iter, kind));
+      kos_next_site_body(slot, site, provider, slotted, generic, iter,
+                         kind));
 }
 
 
@@ -2613,13 +2623,15 @@ static inline void kos_next_site_missed(
     KosCacheSlot *slot,
     KosThreadFn site,
     KosThreadFn provider,
+    KosThreadFn slotted,
     KosThreadFn generic,
     PyObject *iter,
     unsigned kind) {
 
   slot[1].u.elector.fn = kos_election_miss(&slot[1].u.elector.election)
       ? generic
-      : kos_next_site_body(slot, site, provider, generic, iter, kind);
+      : kos_next_site_body(slot, site, provider, slotted, generic, iter,
+                           kind);
 }
 
 
@@ -2629,13 +2641,18 @@ static inline void kos_next_site_missed(
    slot's guard. The provider body is elected for a type of ours: its
    guard is the type alone, since a static type has no version to
    change, and its request is the generic one with the suite read off
-   the type. A guard miss in either elected body runs the request
-   with the iterator classified. */
+   the type. The slot body is elected for a python sync iterator of a
+   static type, under the same guard: it calls the type's own next
+   slot and takes the element where it stands, and a step that gave
+   none goes to KosContext_NextResumeSyncEnded. A guard miss in any
+   elected body runs the request with the iterator classified. */
 #define KOS_NEXT_ELECTORS(NAME, LOAD)                                   \
   static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult el_##NAME##_site(   \
       KosContext *ctx, void *insn, PyObject *value);                    \
   static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult                     \
   el_##NAME##_provider(KosContext *ctx, void *insn, PyObject *value);   \
+  static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult                     \
+  el_##NAME##_slotted(KosContext *ctx, void *insn, PyObject *value);    \
                                                                         \
   KOS_ELECTOR(NAME##_generic) {                                         \
     KOS_SYNC_PC(ctx, insn);                                             \
@@ -2650,7 +2667,8 @@ static inline void kos_next_site_missed(
     kos_iter_request_set_next(&req, iter);                              \
     if (slot)                                                           \
       kos_next_site_settle(slot, el_##NAME##_site,                      \
-                           el_##NAME##_provider, el_##NAME##_generic,   \
+                           el_##NAME##_provider, el_##NAME##_slotted,   \
+                           el_##NAME##_generic,                         \
                            iter, req.kind);                             \
     r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),       \
                                      KOS_NEXT_ASYNC_KIND(n),            \
@@ -2676,7 +2694,8 @@ static inline void kos_next_site_missed(
                                                                         \
       kos_iter_request_set_next(&req, iter);                            \
       kos_next_site_missed(slot, el_##NAME##_site,                      \
-                           el_##NAME##_provider, el_##NAME##_generic,   \
+                           el_##NAME##_provider, el_##NAME##_slotted,   \
+                           el_##NAME##_generic,                         \
                            iter, req.kind);                             \
       r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),     \
                                        KOS_NEXT_ASYNC_KIND(n),          \
@@ -2704,12 +2723,49 @@ static inline void kos_next_site_missed(
     } else {                                                            \
       kos_iter_request_set_next(&req, iter);                            \
       kos_next_site_missed(slot, el_##NAME##_site,                      \
-                           el_##NAME##_provider, el_##NAME##_generic,   \
+                           el_##NAME##_provider, el_##NAME##_slotted,   \
+                           el_##NAME##_generic,                         \
                            iter, req.kind);                             \
     }                                                                   \
     r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),       \
                                      KOS_NEXT_ASYNC_KIND(n),            \
                                      iter);                             \
+    KOS_NEXT_FINISH(ctx, r, n, iter);                                   \
+  }                                                                     \
+                                                                        \
+  KOS_ELECTOR(NAME##_slotted) {                                         \
+    KOS_SYNC_PC(ctx, insn);                                             \
+    KosCacheSlot *slot = KosOp_SLOT(insn);                              \
+    PyObject *iter;                                                     \
+    KosOpResult r;                                                      \
+    uint16_t n;                                                         \
+                                                                        \
+    (void) value;                                                       \
+    LOAD(ctx, insn, iter, n);                                           \
+    if (likely(Py_TYPE(iter) == slot->u.method.type)) {                 \
+      PyObject *out = Py_TYPE(iter)->tp_iternext(iter);                 \
+                                                                        \
+      if (likely(out != NULL)) {                                        \
+        Py_DECREF(iter);                                                \
+        if ((n) == 2)                                                   \
+          kos_elector_replace_top(KosContext_BLOCK(ctx), out);          \
+        else if (unlikely(KosContext_StackPUSH(ctx, out) < 0))          \
+          RESULT_RAISE();                                               \
+        KOS_THREAD_NEXT(ctx);                                           \
+      }                                                                 \
+      r = KosContext_NextResumeSyncEnded(ctx, KOS_NEXT_KIND(n), iter);  \
+    } else {                                                            \
+      KosIterRequest req;                                               \
+                                                                        \
+      kos_iter_request_set_next(&req, iter);                            \
+      kos_next_site_missed(slot, el_##NAME##_site,                      \
+                           el_##NAME##_provider, el_##NAME##_slotted,   \
+                           el_##NAME##_generic,                         \
+                           iter, req.kind);                             \
+      r = KosContext_NextResumeRequest(ctx, &req, KOS_NEXT_KIND(n),     \
+                                       KOS_NEXT_ASYNC_KIND(n),          \
+                                       iter);                           \
+    }                                                                   \
     KOS_NEXT_FINISH(ctx, r, n, iter);                                   \
   }
 
