@@ -69,6 +69,15 @@ class PyList(list):
         return iter((0, 1, 2))
 
 
+class PyRefusing:
+    """
+    A python class whose __iter__ raises a TypeError of its own
+    """
+
+    def __iter__(self):
+        raise TypeError("boom")
+
+
 def pytake(*xs):
     """
     The positionals it was called with
@@ -408,6 +417,16 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     await refusal(form, ns['NextOnly']()),
                     plain.replace("int", "NextOnly"))
+
+
+    async def test_a_type_error_from_a_python_iter_is_raised_as_itself(self):
+        ns = await self.load()
+        for form in ('star', 'star-tail', 'splat', 'apply-it', 'apply-tail',
+                     'unpack', 'unpack-rest', 'splice'):
+            with self.subTest(form=form):
+                with self.assertRaises(TypeError) as caught:
+                    await ns[form](PyRefusing())
+                self.assertEqual(str(caught.exception), "boom")
 
 
     # === a continuation captured during the collection ===
