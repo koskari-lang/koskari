@@ -574,6 +574,7 @@ When adding or changing an opcode:
 | BUILD_ARGS | COUNT | Pop N elements and push a tuple of them | [§16](#kos_op_build_args) |
 | BUILD_LIST | COUNT | Pop N elements into a new list and push it | [§16](#kos_op_build_list) |
 | BUILD_LIST_CONST | CONST | Push a fresh list built from the pooled sequence | [§16](#kos_op_build_list_const) |
+| OBJECT_APPEND | NOARG | Append TOS to the list beneath it, in place; pop both | [§16](#kos_op_object_append) |
 | VAR_LIST_APPEND | VAR | Append TOS to the list bound to the named variable, in place | [§16](#kos_op_var_list_append) |
 | FAST_LIST_APPEND | FASTVAR | Fast-slot form of VAR_LIST_APPEND | [§16](#kos_op_fast_list_append) |
 | BUILD_LIST_APPEND | COUNT | Append the top N values to the list beneath them, in place; leave the list | [§16](#kos_op_build_list_append) |
@@ -3947,13 +3948,19 @@ feeder key names what it can.
 
 - **Style**: COUNT. Arg = number of elements.
 - **Stack**: `[..., v_0, ..., v_{n-1}] → [..., list]`. Pop n elements into a new list and push it. Empty (arg 0) pushes `[]`.
-- **Compiler form:** `compile/#list` for a leading/all dynamic run (`collections.py`).
+- **Compiler form:** `compile/#list` for a leading/all dynamic run, and for a whole literal of at most four elements that mixes constants and expressions with no `*:` (`collections.py`).
 
 ### KOS_OP_BUILD_LIST_CONST
 
 - **Style**: CONST. Arg = constant pool index of a sequence (typically a pooled constant tuple).
 - **Stack**: `[...] → [..., list]`. Build a **fresh** list from the pooled sequence (`PySequence_List`) and push it; each eval mints a new list, never aliasing the immutable pool value.
 - **Compiler form:** `compile/#list` all-constant body, or the seed of a list whose first run is constant.
+
+### KOS_OP_OBJECT_APPEND
+
+- **Style**: NOARG.
+- **Stack**: `[..., list, value] → [...]`. Append value to the list beneath it, in place; pop both. Nothing is pushed. The list is never copied. TypeError when the list slot is not a list.
+- **Compiler form:** `compile/#list-append` on a list expression; a symbol binding emits VAR_LIST_APPEND.
 
 ### KOS_OP_VAR_LIST_APPEND
 
@@ -3968,8 +3975,8 @@ feeder key names what it can.
 ### KOS_OP_BUILD_LIST_APPEND
 
 - **Style**: COUNT. Arg = number of values to append.
-- **Stack**: `[..., list, v_0, ..., v_{n-1}] → [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. (Widened from the former NOARG append-one; `compile/#list-append` on a list expression emits count 1.)
-- **Compiler form:** `compile/#list` dynamic tail run of k; `compile/#list-append` list-expression path (count 1).
+- **Stack**: `[..., list, v_0, ..., v_{n-1}] → [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own.
+- **Compiler form:** `compile/#list` dynamic tail run of k. Nothing else emits it.
 
 ### KOS_OP_BUILD_LIST_APPEND_CONST
 
@@ -3980,7 +3987,7 @@ feeder key names what it can.
 ### KOS_OP_BUILD_LIST_EXTEND
 
 - **Style**: NOARG.
-- **Stack**: `[..., list, iterable] → [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list. An iterable the collector takes is collected first, as [UNPACK](#kos_op_unpack) collects its operand.
+- **Stack**: `[..., list, iterable] → [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own. An iterable the collector takes is collected first, as [UNPACK](#kos_op_unpack) collects its operand.
 - **Compiler form:** `compile/#list` `*:` splat segment.
 
 ### KOS_OP_BUILD_LIST_EXTEND_CONST

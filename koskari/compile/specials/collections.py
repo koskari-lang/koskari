@@ -34,6 +34,12 @@ from ..helpers import (
 
 _DEFAULT_LIST_PATTERNS = (MATCH(CALLEDBY(), REST("rest")),)
 
+# The most elements a list literal of mixed constants and expressions
+# pushes to build in one instruction. A frame's stack has 8 inline
+# slots and the literal may sit above operands already there, so the
+# bound leaves half of them free.
+SMALL_LIST = 4
+
 
 @builtin("compile/#tuple")
 @special("#tuple", patterns=_DEFAULT_LIST_PATTERNS)
@@ -111,7 +117,8 @@ def special_build_list(compiler, source):
     runs come straight from the pool (BUILD_LIST_EXTEND_CONST /
     BUILD_LIST_APPEND_CONST) and dynamic runs are appended from the stack
     (BUILD_LIST_APPEND). An all-constant literal reduces to one
-    BUILD_LIST_CONST.
+    BUILD_LIST_CONST. A literal of at most SMALL_LIST elements with no
+    splat pushes them all and builds once with BUILD_LIST.
     """
 
     called_by, body = source
@@ -130,6 +137,36 @@ def special_build_list(compiler, source):
 
     frag.position_of(body)
     chunks = partition_collection_runs(compiler, args_seq)
+
+    # How long the literal is decides how it is built.
+    #
+    # A single run is one instruction whatever its length: constants
+    # are a pooled tuple copied by BUILD_LIST_CONST, expressions are
+    # pushed for one BUILD_LIST. It is left to the seeding below.
+    #
+    # A literal that mixes the two can be built either way. Pushed, it
+    # is one BUILD_LIST that allocates the list at its final size, but
+    # every element takes a stack slot at once, and each constant takes
+    # a push of its own. Seeded and joined, a constant run costs one
+    # instruction however long, but the list is grown at each join.
+    #
+    # Pushing wins while the elements fit in the frame's 8 inline
+    # stack slots, beside whatever is already there; past that the
+    # stack moves to the heap and grows, which costs more than the
+    # joins save. SMALL_LIST is that bound. A splat's length is not
+    # known here, so a literal with one is always seeded and joined.
+    splat = any(kind == "splat" for kind, _ in chunks)
+    count = 0 if splat else sum(len(data) for _, data in chunks)
+    if len(chunks) > 1 and not splat and count <= SMALL_LIST:
+        for kind, data in chunks:
+            if kind == "const":
+                for value in data:
+                    frag.instruction(OpCode.CONST, value)
+            else:
+                for elem in data:
+                    frag.merge(elem)
+        frag.instruction(OpCode.BUILD_LIST, count)
+        return frag
 
     # Seed a fresh list from the first chunk.
     first_kind, first_data = chunks[0]
@@ -172,7 +209,10 @@ _LIST_APPEND_PATTERNS = [
 @special("#list-append", patterns=_LIST_APPEND_PATTERNS, unpack="match")
 def special_list_append(compiler, caps):
     """
-    Append the value of EXPR to a list binding or list expression
+    Append the value of EXPR to a list binding or list expression. A
+    binding appends through VAR_LIST_APPEND, which reads the variable
+    itself; a list expression is evaluated, then EXPR, and joined by
+    OBJECT_APPEND. The form's value is None either way.
     """
 
     called_by = caps["called-by"].datum
@@ -200,7 +240,8 @@ def special_list_append(compiler, caps):
         frag.position_of(called_by)
 
     frag.merge(compiler.full_compile(expr))
-    frag.instruction(OpCode.BUILD_LIST_APPEND, 1)
+    frag.instruction(OpCode.OBJECT_APPEND, 0)
+    frag.instruction(OpCode.CONST, None)
     return frag
 
 

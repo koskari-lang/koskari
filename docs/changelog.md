@@ -45,6 +45,12 @@ dynamic extents open around it.
   argument is iterated is raised as itself; "argument after *: must be
   an iterable" is kept for an operand that is not iterable. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- A list literal builds a list of its own each time a continuation
+  captured inside it is applied; two applications shared one list
+  before. `(#list-append LIST-EXPR VALUE)` on a list expression now
+  has the value `None`, as it has on a variable, where it was the
+  list. See
+  [Collection builders](reference/specials/object-operators/index.md#collection-builders).
 - `map`, `filter`, `zip` and the `koskari.itertools` transforms ask a
   source for its iterator when they are built, except a source whose
   class writes `__iter__` or `__aiter__` in Koskari: that method is

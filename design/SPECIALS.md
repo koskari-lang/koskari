@@ -2543,12 +2543,19 @@ fresh then accumulated in place:
 
 - **All-constant body** → single **BUILD_LIST_CONST** (pooled tuple → fresh
   list).
+- **Short mixed body** (at most `SMALL_LIST` = 4 elements, constants and
+  expressions, no `*:`) → each element pushed, then one **BUILD_LIST n**.
+  No list exists until that instruction.
 - **Seed** (first chunk): const run → **BUILD_LIST_CONST**; dynamic run of k →
   **BUILD_LIST k**; `*:` splat → **BUILD_LIST 0** + iterable +
   **BUILD_LIST_EXTEND**.
 - **Tail** chunks: const run length ≥ 2 → **BUILD_LIST_EXTEND_CONST**; const
   run length 1 → **BUILD_LIST_APPEND_CONST**; dynamic run of k →
   **BUILD_LIST_APPEND k**; `*:` splat → iterable + **BUILD_LIST_EXTEND**.
+
+**BUILD_LIST_APPEND** and **BUILD_LIST_EXTEND** copy a list that another
+stack also holds before joining onto it, so a continuation captured inside a
+literal builds a list of its own on each application.
 
 Empty body emits **BUILD_LIST 0**. Each evaluation produces a new list; a list
 is never placed in the constant pool. See
@@ -2587,10 +2594,9 @@ the stack. Used by macros such as `list-each` (`(#list-append col item)`).
 - **Symbol binding:** `request_for_write` on SYM; compile EXPR; emit
   **VAR_LIST_APPEND** (may lower to **FAST_LIST_APPEND**); push **CONST None**
   (form value is `None`).
-- **List expression:** compile LIST_EXPR, then EXPR; emit **BUILD_LIST_APPEND 1**
-  (mutates the list in place; leaves the list on the stack). `BUILD_LIST_APPEND`
-  takes a COUNT arg — the number of stack values to append — and this path
-  appends the single EXPR value.
+- **List expression:** compile LIST_EXPR, then EXPR; emit **OBJECT_APPEND**
+  (mutates the list in place; pops both), then **CONST None** (form value is
+  `None`).
 
 **Examples:**
 
@@ -2600,7 +2606,7 @@ the stack. Used by macros such as `list-each` (`(#list-append col item)`).
   (#list-append col 9)
   col)                 ; → [9]
 
-(#list-append (#list 1) 2)   ; → [1, 2]
+(#list-append xs.items 2)    ; → None; xs.items gains 2
 ```
 
 **Implementation:** `koskari/compile/specials/collections.py`

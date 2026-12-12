@@ -95,11 +95,19 @@ class TestBuildListSpecial(SpecialsTestCase):
 
 
     async def test_list_mixed_runs_emits_accumulator(self):
+        # a short literal with no splat is pushed and built once
         code = self.compile_to_code("(#list 1 x 2)", x=99)
+        ops = _opcodes(code)
+        self.assertEqual(3, _find_op(code, OpCode.BUILD_LIST))
+        self.assertNotIn(OpCode.BUILD_LIST_CONST, ops)
+        self.assertNotIn(OpCode.BUILD_LIST_APPEND, ops)
+
+        # a longer one is seeded and joined
+        code = self.compile_to_code("(#list 1 x 2 3 x)", x=99)
         ops = _opcodes(code)
         self.assertIn(OpCode.BUILD_LIST_CONST, ops)
         self.assertIn(OpCode.BUILD_LIST_APPEND, ops)
-        self.assertIn(OpCode.BUILD_LIST_APPEND_CONST, ops)
+        self.assertIn(OpCode.BUILD_LIST_EXTEND_CONST, ops)
 
 
     async def test_list_worked_example(self):
@@ -263,17 +271,23 @@ class TestListAppendSpecial(SpecialsTestCase):
 
     async def test_list_append_expr(self):
         expr, mod = self.compile_expr("(#list-append (#list 1) 2)")
-        self.assertEqual([1, 2], await expr())
+        self.assertIsNone(await expr())
+
+        target = [1]
+        expr, mod = self.compile_expr(
+            "(#list-append (holder) 2)", holder=lambda: target)
+        self.assertIsNone(await expr())
+        self.assertEqual([1, 2], target)
 
 
-    async def test_list_append_expr_emits_build_list_append(self):
+    async def test_list_append_expr_emits_object_append(self):
         code = self.compile_to_code("(#list-append (#list 1) 2)")
         ops = _opcodes(code)
-        # (#list 1) folds to BUILD_LIST_CONST; the append rides the
-        # single-value BUILD_LIST_APPEND (count 1)
+        # (#list 1) folds to BUILD_LIST_CONST; the append is
+        # OBJECT_APPEND, which the list builder's joining step is not
         self.assertIn(OpCode.BUILD_LIST_CONST, ops)
-        self.assertIn(OpCode.BUILD_LIST_APPEND, ops)
-        self.assertEqual(1, _find_op(code, OpCode.BUILD_LIST_APPEND))
+        self.assertIn(OpCode.OBJECT_APPEND, ops)
+        self.assertNotIn(OpCode.BUILD_LIST_APPEND, ops)
 
 
 class TestListEachPattern(SpecialsTestCase):

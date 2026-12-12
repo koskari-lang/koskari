@@ -281,6 +281,90 @@ def reapply [form]:
     #[first (k 30) (k 40)]
 
 
+def grab [ks]:
+    ;; the continuation of this point, kept; 1 for the first pass
+    (shift k (begin (ks.append k) 1))
+
+
+class Grabbing []:
+    ;; an iterator of 1, then what its continuation is applied with
+    def __init__ [self ks]:
+        set! self.ks ks
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        set! self.n (+ self.n 1)
+        when (== self.n 1):
+            return 1
+        when (== self.n 2):
+            return (grab self.ks)
+        raise (StopIteration)
+
+
+def literal-short [ks]:
+    #[0 (grab ks)]
+
+
+def literal-long [ks]:
+    #[0 1 2 3 4 5 (len ks) (grab ks) 8 9]
+
+
+def literal-run-after-seed [ks]:
+    #[0 1 2 3 4 5 (len ks) (len ks) (grab ks)]
+
+
+def literal-splat-operand [ks]:
+    #[0 *: #[(grab ks)] 9]
+
+
+def literal-splat-step [ks]:
+    #[0 *: (Grabbing ks) 9]
+
+
+def literal-splat-first [ks]:
+    #[*: (Grabbing ks) 9 (len ks)]
+
+
+def literal-splat-last [ks]:
+    #[0 (len ks) *: (Grabbing ks)]
+
+
+def tuple-splat-step [ks]:
+    #(0 *: (Grabbing ks) 9)
+
+
+def applied-twice [make]:
+    ;; one continuation captured inside what make builds, applied with
+    ;; 2 and then with 3
+    var ks (list)
+    (reset (make ks))
+    var k (ks.__getitem__ 0)
+    #((k 2) (k 3))
+
+
+class Holder []:
+    def __init__ [self]:
+        set! self.items (list)
+
+
+def append-to-held [value]:
+    ;; the list an expression gives is the one appended to
+    var held (Holder)
+    var result (#list-append held.items value)
+    #(result held.items)
+
+
+def append-to-expression [target value]:
+    (#list-append (identity target) value)
+
+
+def identity [x]:
+    x
+
+
 def refused-next [m]:
     try:
         (iter-next m)
