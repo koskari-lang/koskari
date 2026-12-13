@@ -369,8 +369,9 @@ sync iterator goes through `tp_iternext`; a python async iterator has
 its `__anext__` coroutine created and immediately advanced one send,
 so a coroutine that finishes without suspending completes right here;
 a class whose `__next__` or `__anext__` is a Koskari callable has the
-method called in the running evaluator, under a native frame whose
-return is the element, and never through its slot. The method is
+method called in the running evaluator, its frame installed over the
+stepping frame and returning into the resume that frame sets, and
+never through its slot. The method is
 found on the type at the site (`kos_instance_iter_target`); a static
 type answers on its flags with no lookup, and no class is marked.
 The sites that step:

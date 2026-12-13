@@ -547,4 +547,36 @@ def closed-generator [it]:
     #[(iter-close g) (apply iter-close #[g]) (iter-next g "done")]
 
 
+class NativeNext []:
+    ;; its __next__ is a native function, which answers in hand
+    def __iter__ [self]:
+        self
+
+
+(setattr NativeNext "__next__" koskari-vars)
+
+
+class NativeFails []:
+    ;; its __next__ is a native function that refuses, in hand, to be
+    ;; called with nothing
+    def __iter__ [self]:
+        self
+
+
+(setattr NativeFails "__next__" iter-next)
+
+
+def native-two [it]:
+    ;; the first two elements of it
+    var out #[]
+    for-each [x it]:
+        out.append x
+        when (== (len out) 2):
+            return out
+
+
+def native-next [it]:
+    (iter-next it)
+
+
 ;; The end.

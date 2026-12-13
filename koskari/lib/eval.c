@@ -2893,7 +2893,7 @@ static KOS_NOINLINE KosOpResult iter_acquire_call(
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
   KosIterRequestStatus status = iter_method_call(
-      ctx, meth, binds, iterable, NULL, &out);
+      ctx, meth, binds, iterable, NULL, NULL, &out);
 
   return kos_iter_route_status(ctx, frame, status, out, 0, resume, NULL,
                                state);

@@ -398,48 +398,56 @@ static KosIterRequestStatus iter_fetch_async(
    A class written in Koskari steps through methods that are Koskari
    callables: __next__ and __anext__ found on the type, and
    send, throw, close and their async twins found by name. The fetch
-   and the verbs call one in the running evaluator, under a native
-   frame whose resume returns what the method returned, as it is, as
-   that frame's result: the element, delivered as data to the resume
-   of the frame that asked. A method wrapped in Demand takes its
-   demand state from the Demand's own call, which marks the frames it
-   installs KOS_FRAME_DEMAND, so the sync methods refuse a suspension
-   for a Koskari caller as they do for a Python one; any other method
-   runs under the demand state of its caller. */
+   and the verbs call one in the running evaluator with no frame of
+   their own between: the method's frame is installed over the frame
+   that asked, and what the method returns is delivered, as it is, to
+   the resume that frame sets once the call is installed. Every kind
+   set there takes its delivery as data, so an element is a value and
+   never awaited. A method wrapped in Demand takes its demand state
+   from the Demand's own call, which marks the frames it installs
+   KOS_FRAME_DEMAND, so the sync methods refuse a suspension for a
+   Koskari caller as they do for a Python one; any other method runs
+   under the demand state of its caller. */
 
 
-/* The method's return is the native frame's result, as it is: an
-   element is a value, never awaited; a failure propagates to the
-   frame that asked. */
-static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_method_resume(
-    KosContext *ctx,
-    void *state,
-    PyObject *value) {
-
-  (void) state;
-
-  if (! value)
-    return EVAL_RAISE();
-  RESULT_FRAME_RETURN(ctx, value, NULL);
+/* The exception that ends a step of the async protocol, or of the
+   sync one. */
+static inline PyObject *iter_step_end(int is_async) {
+  return is_async ? PyExc_StopAsyncIteration : PyExc_StopIteration;
 }
 
 
-KOS_RESUME_KIND_AS_IS(iter_method_resume_kind, "iter-method",
-                      iter_method_resume, NULL, kos_resume_clone_shared);
+/**
+   What a method's failure in hand is to the step that called it, the
+   error pending: EXHAUSTED when it is end, the step's end exception,
+   with *out a StopIteration's value; ERROR for any other, and for
+   every failure when end is NULL.
+*/
+static KOS_NOINLINE KosIterRequestStatus iter_method_failed(
+    PyObject *end,
+    PyObject **out) {
+
+  if (! end || ! PyErr_ExceptionMatches(end))
+    return KOS_IREQ_ERROR;
+  if (end == PyExc_StopIteration)
+    return PyGen_FetchStopIterationValue(out) < 0
+        ? KOS_IREQ_ERROR : KOS_IREQ_EXHAUSTED;
+  PyErr_Clear();
+  return KOS_IREQ_EXHAUSTED;
+}
 
 
 /**
    Call meth, a KosCallable, as a method of iter with arg, or with
    nothing when arg is NULL, in the running evaluator. binds says
-   whether iter is passed as the receiver. The answer is the fetch's:
-   CONTINUES with the call installed, its result reaching the resume
-   the caller sets on its own frame; EXIT with *out what the result
-   suspended on. A call that fails once its native frame is up is
-   CONTINUES as well, with the error pending: the prologue raises it
-   through that frame and it reaches the caller's resume as a failed
-   delivery, so a StopIteration the method raised is read where every
-   end is. ERROR when no frame could be installed. meth and iter are
-   borrowed.
+   whether iter is passed as the receiver. end is the exception that
+   ends the step the call makes, or NULL for a call that is no step.
+   The answer is the fetch's: CONTINUES with the call installed, its
+   result or its failure reaching the resume the caller sets on its
+   own frame; DELIVERED with *out a result in hand; EXIT with *out
+   what the result suspended on. A call that fails in hand, nothing
+   installed, is answered as iter_method_failed reads it. meth and
+   iter are borrowed.
 */
 static KosIterRequestStatus iter_method_call(
     KosContext *ctx,
@@ -447,6 +455,7 @@ static KosIterRequestStatus iter_method_call(
     int binds,
     PyObject *iter,
     PyObject *arg,
+    PyObject *end,
     PyObject **out) {
 
   KosDynFrame *caller = KosContext_FRAME(ctx);
@@ -461,19 +470,27 @@ static KosIterRequestStatus iter_method_call(
 
   *out = NULL;
   Py_INCREF(meth);
-  r = KosContext_CallInto(ctx, meth, argv, nargs, NULL,
-                          &iter_method_resume_kind, NULL, 0, NULL, 0);
+  r = KosContext_Call(ctx, meth, argv, nargs, NULL, 0, NULL, NULL);
   Py_DECREF(meth);
 
   switch (r.kind) {
+    case KOS_RES_RETURN:
+      *out = r.val;
+      return KOS_IREQ_DELIVERED;
+
     case KOS_RES_AWAIT:
       *out = r.val;
       return KOS_IREQ_EXIT;
 
+    case KOS_RES_RESUME:
+      (void) KosContext_StageResume(ctx, r.val);
+      return KOS_IREQ_CONTINUES;
+
     case KOS_RES_RAISE:
     case KOS_RES_FATAL:
-      return KosContext_FRAME(ctx) != caller
-          ? KOS_IREQ_CONTINUES : KOS_IREQ_ERROR;
+      if (KosContext_FRAME(ctx) != caller)
+        return KOS_IREQ_CONTINUES;
+      return iter_method_failed(end, out);
 
     default:
       return KOS_IREQ_CONTINUES;
@@ -543,7 +560,8 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
     PyObject *meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
 
     if (meth)
-      return iter_method_call(ctx, meth, binds, iter, NULL, out);
+      return iter_method_call(ctx, meth, binds, iter, NULL,
+                              PyExc_StopIteration, out);
   }
   return iter_next_sync(iter, keep, out);
 }
@@ -566,6 +584,7 @@ static KosIterRequestStatus iter_method_call_owned(
     int binds,
     PyObject *iter,
     PyObject *arg,
+    PyObject *end,
     PyObject **out);
 
 
@@ -605,7 +624,8 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
       && slot->u.method.resolved) {
     meth = slot->u.method.resolved;
     binds = Py_TYPE(meth)->tp_descr_get != NULL;
-    return iter_method_call(ctx, meth, binds, iter, NULL, out);
+    return iter_method_call(ctx, meth, binds, iter, NULL,
+                            iter_step_end(is_async), out);
   }
 
   if (slot)
@@ -618,7 +638,8 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     if (slot)
       (void) method_slot_keep(
           slot, Py_TYPE(iter), ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
-    return iter_method_call_owned(ctx, meth, binds, iter, NULL, out);
+    return iter_method_call_owned(ctx, meth, binds, iter, NULL,
+                                  iter_step_end(is_async), out);
   }
   if (is_async)
     return iter_fetch_async(ctx, iter, keep, out);
@@ -843,10 +864,11 @@ static KosIterRequestStatus iter_method_call_owned(
     int binds,
     PyObject *iter,
     PyObject *arg,
+    PyObject *end,
     PyObject **out) {
 
   KosIterRequestStatus status = iter_method_call(
-      ctx, meth, binds, iter, arg, out);
+      ctx, meth, binds, iter, arg, end, out);
 
   Py_DECREF(meth);
   return status;
@@ -906,7 +928,7 @@ static KosIterRequestStatus iter_send_python(
 
   if (KosCallable_Check(meth))
     return iter_method_call_owned(ctx, meth, ! omit_self, req->iter,
-                                  req->send, out);
+                                  req->send, iter_step_end(is_async), out);
 
   res = iter_python_call(meth, omit_self, req->iter, req->send);
 
@@ -955,7 +977,7 @@ static KosIterRequestStatus iter_throw_python(
 
   if (KosCallable_Check(meth))
     return iter_method_call_owned(ctx, meth, ! omit_self, req->iter, exc,
-                                  out);
+                                  iter_step_end(is_async), out);
 
   res = iter_python_call(meth, omit_self, req->iter, exc);
 
@@ -1004,7 +1026,7 @@ static KosIterRequestStatus iter_close_python(
 
   if (KosCallable_Check(meth))
     return iter_method_call_owned(ctx, meth, ! omit_self, req->iter, NULL,
-                                  out);
+                                  NULL, out);
 
   res = iter_python_call(meth, omit_self, req->iter, NULL);
   if (! res)

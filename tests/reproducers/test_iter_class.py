@@ -890,6 +890,22 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
                     await ns['collect-mapped'](source()), [101, 102])
 
 
+    async def test_a_native_next_answers_in_hand(self):
+        ns = await self.load()
+        got = await ns['native-two'](ns['NativeNext']())
+        self.assertEqual(len(got), 2)
+        self.assertIsNotNone(got[0])
+        self.assertIsNotNone(await ns['native-next'](ns['NativeNext']()))
+
+
+    async def test_a_native_next_that_fails_in_hand_raises_at_the_step(self):
+        ns = await self.load()
+        for name in ('native-two', 'native-next'):
+            with self.subTest(form=name):
+                with self.assertRaises(TypeError):
+                    await ns[name](ns['NativeFails']())
+
+
     async def test_a_python_iter_may_give_a_koskari_generator(self):
         # the generator awaits between its yields, so each form steps
         # it itself and waits with it
