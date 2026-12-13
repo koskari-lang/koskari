@@ -906,6 +906,14 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
                     await ns[name](ns['NativeFails']())
 
 
+    async def test_a_native_iter_answering_no_iterator_is_refused(self):
+        ns = await self.load()
+        for name in ('native-iter', 'native-two', 'native-splice'):
+            with self.subTest(form=name):
+                with self.assertRaises(TypeError):
+                    await ns[name](ns['NativeIter']())
+
+
     async def test_a_python_iter_may_give_a_koskari_generator(self):
         # the generator awaits between its yields, so each form steps
         # it itself and waits with it

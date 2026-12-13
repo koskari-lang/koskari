@@ -867,8 +867,7 @@ PyObject *kos_instance_iter_target(
   PyObject *fn = PyType_Lookup(Py_TYPE(self), iter_method_names[which]);
 
   *binds = 0;
-  if (! fn || ! KosCallable_Check(fn)
-      || Py_TYPE(fn) == KOS_EVALUATED_PYTYPE(KosIterFunctionType))
+  if (! fn || ! KosCallable_Check(fn))
     return NULL;
   *binds = Py_TYPE(fn)->tp_descr_get != NULL;
   return fn;

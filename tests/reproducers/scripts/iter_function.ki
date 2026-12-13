@@ -41,6 +41,10 @@
   (.__iter__ (Counter)))
 
 
+(def koskari-iter []
+  (iter (Counter)))
+
+
 (def koskari-for-each []
   (var out #[])
   (for-each [x (Counter)]

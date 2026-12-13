@@ -73,6 +73,15 @@ class TestIterFunction(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(result, AsyncGenerator)
 
 
+    async def test_koskari_iter_returns_generator(self):
+        # iter calls the method as a koskari caller, so it is handed
+        # the generator, where python's iter is handed the Iterator
+        mod = await self.load_module()
+        result = await vars(mod)['koskari-iter']()
+        self.assertIsInstance(result, AsyncGenerator)
+        self.assertEqual([x async for x in result], [1, 2])
+
+
     async def test_koskari_for_each(self):
         mod = await self.load_module()
         self.assertEqual(await vars(mod)['koskari-for-each'](), [1, 2])

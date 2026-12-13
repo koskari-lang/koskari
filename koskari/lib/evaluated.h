@@ -541,8 +541,8 @@ typedef enum KosInstanceIterMethod {
    The method which names, found on self's type, when it is a Koskari
    callable the evaluator calls itself (object.c): a borrowed
    reference, or NULL for any other method and for none. A generator
-   function's __iter__ (an IterFunction) answers NULL: calling it
-   evaluates nothing, so it is left to its slot. *binds says whether
+   function's __iter__ (an IterFunction) is one: called so, it answers
+   in hand with the generator itself. *binds says whether
    the caller injects self as the first positional, as
    kos_instance_call_target says it. The lookup is the type's own
    (PyType_Lookup), so a method set on the class or a base at any time

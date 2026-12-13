@@ -579,4 +579,22 @@ def native-next [it]:
     (iter-next it)
 
 
+class NativeIter []:
+    ;; its __iter__ is a native function, which answers in hand with
+    ;; what is no iterator
+    def __next__ [self]:
+        1
+
+
+(setattr NativeIter "__iter__" koskari-vars)
+
+
+def native-iter [obj]:
+    (iter obj)
+
+
+def native-splice [obj]:
+    #[0 *: obj]
+
+
 ;; The end.

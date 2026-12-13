@@ -2881,7 +2881,9 @@ static inline PyObject *iter_acquire_now(
 
 
 /* The acquire that calls a class's Koskari method in the running
-   evaluator, its answer routed to resume. */
+   evaluator, its answer routed to resume. An answer in hand is held
+   to the rule the resume holds a delivered one to
+   (iter_acquired_check). */
 static KOS_NOINLINE KosOpResult iter_acquire_call(
     KosContext *ctx,
     PyObject *iterable,
@@ -2895,6 +2897,11 @@ static KOS_NOINLINE KosOpResult iter_acquire_call(
   KosIterRequestStatus status = iter_method_call(
       ctx, meth, binds, iterable, NULL, NULL, &out);
 
+  if (status == KOS_IREQ_DELIVERED
+      && unlikely(iter_acquired_check(out) < 0)) {
+    Py_DECREF(out);
+    return EVAL_RAISE();
+  }
   return kos_iter_route_status(ctx, frame, status, out, 0, resume, NULL,
                                state);
 }
