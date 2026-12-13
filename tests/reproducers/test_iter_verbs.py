@@ -618,6 +618,23 @@ class TestIterVerbs(unittest.IsolatedAsyncioTestCase):
                          [5, ("stop", 9)])
 
 
+    async def test_send_site_first_met_by_a_koskari_generator(self):
+        ns = await self.load()
+        its = await self.primed(
+            ns, ns['echo'](), ns['echo'](), py_echo(), ns['sleepy'](),
+            py_aecho(), ns['echo'](), py_echo(), ns['echo']())
+        self.assertEqual(await ns['send-each'](its, 5), [5] * 8)
+
+
+    async def test_send_site_ends_a_koskari_generator(self):
+        ns = await self.load()
+        its = await self.primed(
+            ns, ns['echo'](), ns['returner'](), ns['echo'](),
+            py_returner())
+        self.assertEqual(await ns['send-each-to-end'](its, 5),
+                         [5, ("stop", 9), 5, ("stop", 9)])
+
+
     async def test_throw_site_over_mixed_iterators(self):
         ns = await self.load()
         its = await self.primed(

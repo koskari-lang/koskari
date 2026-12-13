@@ -2274,10 +2274,12 @@ KOS_ELECTOR_ELECT(fast_item_const_store_fast,
    classification. An iterator stepped through its methods -- a
    class, a python iterator with a send method and no slot -- takes
    the methods body, the generic request with the kind kept at the
-   site. Every other iterator -- a provider, whose step installs
-   frames -- takes the generic body, the request through
-   KosContext_SendResumeRequest with the site's method cache, its first
-   slot; the elector is the second. */
+   site. A provider, whose step installs frames, takes the provider
+   body: the generic request with the kind and the suite read off the
+   type the site's first slot keeps. Every other iterator takes the
+   generic body, the request through KosContext_SendResumeRequest with
+   the site's method cache, its first slot; the elector is the
+   second. */
 
 
 /**
@@ -2384,6 +2386,44 @@ KOS_ELECTOR(send_methods) {
 }
 
 
+/**
+   A send into a provider, elected for a site that met one of a static
+   type, which the site's first slot keeps. The request is the generic
+   body's, made with no classification: the kind is known and the
+   suite is read off the type. Any other type is a miss.
+*/
+KOS_ELECTOR(send_provider) {
+  KosCacheSlot *slot = KosOp_SLOT(insn);
+  KosSegment **bl = KosContext_BLOCK(ctx);
+  PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);
+  KosIterRequest req;
+  PyObject *sent;
+  PyObject *iter;
+  KosOpResult r;
+
+  if (unlikely(! pair))
+    RESULT_RAISE_AT(ctx, insn);
+  if (unlikely(Py_TYPE(pair[0]) != slot->u.method.type))
+    TAILCALL(el_miss, ctx, insn, value);
+
+  KOS_SYNC_PC(ctx, insn);
+  sent = KosContext_StackPopRef(ctx);
+  iter = KosContext_StackPopRef(ctx);
+
+  req.iter = iter;
+  req.send = sent;
+  req.kind = KOS_IREQ_KIND_PROVIDER;
+  req.islots = &((KosEvaluatedTypeObject *) Py_TYPE(iter))->kos_iter;
+  r = KosContext_SendResumeRequest(ctx, &req, slot, &kos_next_resume_kind,
+                                   &kos_next_async_resume_kind,
+                                   iter);
+  Py_DECREF(sent);
+  if (unlikely(r.kind == KOS_RES_RAISE))
+    Py_DECREF(iter);
+  RESULT_ENTRY(ctx, r, &kos_next_resume_kind, iter);
+}
+
+
 /* A send answered in hand, under GUARD on the iterator's type: an
    element replaces the pair, a return raises StopIteration carrying
    it, and a guard miss runs the generic body. */
@@ -2424,7 +2464,9 @@ KOS_SEND_ELECTOR(send_slot, KOS_SEND_GUARD_SLOT)
 /**
    Elect an OBJECT_SEND site on the iterator under its operand pair,
    then run the elected body for this execution. A provider is never
-   elected an in-hand body, whatever slots its type carries.
+   elected an in-hand body, whatever slots its type carries: one of a
+   static type takes the provider body, its type kept in the site's
+   first slot, and any other the generic body.
 */
 KOS_ELECTOR(send_elect) {
   KosCacheSlot *slot = KosOp_SLOT(insn);
@@ -2446,6 +2488,9 @@ KOS_ELECTOR(send_elect) {
     kos_iter_request_set_next(&req, pair[0]);
     if (KOS_IREQ_KIND_HAS_METHODS(req.kind))
       fn = el_send_methods;
+    else if (req.kind == KOS_IREQ_KIND_PROVIDER && slot
+             && KosContext_NextSiteElect(slot, pair[0], req.kind))
+      fn = el_send_provider;
   }
 
   kos_elector_elect(slot ? slot + 1 : NULL, fn);
