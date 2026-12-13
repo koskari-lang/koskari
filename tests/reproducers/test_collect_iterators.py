@@ -27,6 +27,7 @@ caller, and the demand path refuses it.
 
 import os
 import unittest
+from collections import namedtuple
 
 import pytest
 
@@ -67,6 +68,27 @@ class PyList(list):
 
     def __iter__(self):
         return iter((0, 1, 2))
+
+
+class PlainTuple(tuple):
+    """
+    A tuple subclass that iterates as a tuple does
+    """
+
+
+class PlainList(list):
+    """
+    A list subclass that iterates as a list does
+    """
+
+
+class PyListChild(PyList):
+    """
+    A class that inherits a python __iter__ and writes none
+    """
+
+
+Triple = namedtuple("Triple", "a b c")
 
 
 class PyRefusing:
@@ -322,6 +344,38 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                         await ns[name](cls((7, 8, 9))), (0, 1, 2))
             with self.subTest(cls=cls.__name__, form='python apply'):
                 self.assertEqual(apply(pytake, cls((7, 8, 9))), (0, 1, 2))
+
+
+    async def test_a_subclass_iterates_as_its_builtin_base(self):
+        ns = await self.load()
+        for make in (Triple._make, PlainTuple, PlainList):
+            src = make((7, 8, 9))
+            for name, want in (
+                    ('apply-it', (7, 8, 9)),
+                    ('star', (7, 8, 9)),
+                    ('unpack', [7, 8, 9]),
+                    ('splat', [9, 7, 8, 9, 8])):
+                with self.subTest(cls=type(src).__name__, form=name):
+                    self.assertEqual(await ns[name](src), want)
+            with self.subTest(cls=type(src).__name__, form='splice'):
+                self.assertEqual(
+                    str(await ns['splice'](src)), "(a 7 8 9 z)")
+
+
+    async def test_an_inherited_python_iter_is_honoured(self):
+        ns = await self.load()
+        for name, want in (
+                ('apply-it', (0, 1, 2)),
+                ('star', (0, 1, 2)),
+                ('unpack', [0, 1, 2]),
+                ('splat', [9, 0, 1, 2, 8])):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns[name](PyListChild((7, 8, 9))), want)
+        with self.subTest(form='splice'):
+            self.assertEqual(
+                str(await ns['splice'](PyListChild((7, 8, 9)))),
+                "(a 0 1 2 z)")
 
 
     async def test_iterator_with_another_iter(self):

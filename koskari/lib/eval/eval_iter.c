@@ -1585,20 +1585,29 @@ struct KosCollect {
 /* kos_collect_wanted for an instance of a class, tp. */
 static KOS_NOINLINE int collect_wanted_class(PyObject *obj, PyTypeObject *tp) {
 
+  PyTypeObject *base = tp->tp_base;
   PyObject *meth;
 
   /* a class with no __iter__ is not iterable, whatever its __next__:
      the site refuses it in its own words */
   if (! tp->tp_iter)
     return 0;
-  if (kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT))
+  /* a class with a __next__ anywhere among its bases has the slot */
+  if (tp->tp_iternext && kos_instance_iter_holds(obj, KOS_INSTANCE_NEXT))
     return 1;
   /* an __iter__ written for the class hands out an iterator nothing
      here can know: a Koskari one evaluates, a generator function's
      evaluates nothing but its generator's steps do, and a python one
      may return an iterator written as a Koskari class. Only a slot
-     inherited from a builtin or an extension type, found as its
-     wrapper, is known to step in C. */
+     inherited from a builtin or an extension type is known to step in
+     C. The nearest static base's own function in the slot says so
+     with no lookup, since an __iter__ written anywhere among the
+     bases replaces it; any other is looked up and found as its
+     wrapper. */
+  while (base->tp_flags & Py_TPFLAGS_HEAPTYPE)
+    base = base->tp_base;
+  if (tp->tp_iter == base->tp_iter)
+    return 0;
   meth = kos_instance_iter_lookup(tp, KOS_INSTANCE_ITER);
   return meth && Py_TYPE(meth) != &PyWrapperDescr_Type;
 }
