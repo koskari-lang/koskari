@@ -706,11 +706,24 @@ KosOpResult KosContext_NextResumeRequest(
    StopIteration for a step that takes the sync protocol, a provider's
    included, StopAsyncIteration for one that takes the async protocol.
    A step's own end is the only exception that ends it; the other
-   protocol's propagates as raised. Read at the time of the request,
-   or by a site whose request record and frame are those of the step,
-   as a for-each region's are. The result is borrowed.
+   protocol's propagates as raised. Read at the time of the request:
+   the frame's demand state, which picks the protocol of an iterator
+   that has both, may change while a step is in flight. The result is
+   borrowed.
 */
 PyObject *kos_iter_request_end(KosContext *ctx, const KosIterRequest *req);
+
+
+/**
+   Is the pending exception the end of a step of req, judged when the
+   step's failure is delivered? A sync iterator ends on StopIteration
+   and an async one on StopAsyncIteration, the other propagating as
+   raised. An iterator of both protocols ends on either: which one its
+   step took was the frame's demand state when the step was made, and
+   a close with no caller marks every frame with a step still in
+   flight, so the delivery cannot ask the frame.
+*/
+int kos_iter_request_ended(const KosIterRequest *req);
 
 
 /**

@@ -597,4 +597,43 @@ def native-splice [obj]:
     #[0 *: obj]
 
 
+class EndsOnExit []:
+    ;; both protocols; the async step waits on fut after its first
+    ;; element, and answers a GeneratorExit thrown at that wait by
+    ;; ending the iteration
+    def __init__ [self fut]:
+        set! self.fut fut
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        raise (StopIteration)
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        set! self.n (+ self.n 1)
+        when (== self.n 1):
+            return 1
+        try:
+            (await self.fut)
+        except [e GeneratorExit]:
+            raise (StopAsyncIteration)
+
+
+def loop-then-log [it log]:
+    for-each [x it]:
+        (log.append x)
+    (log.append "after")
+
+
+def mapped-loop-then-log [it log]:
+    for-each [x (map (lambda [x] (+ x 100)) it)]:
+        (log.append x)
+    (log.append "after")
+
+
 ;; The end.

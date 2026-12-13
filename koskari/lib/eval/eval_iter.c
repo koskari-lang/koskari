@@ -531,6 +531,17 @@ PyObject *kos_iter_request_end(KosContext *ctx, const KosIterRequest *req) {
 }
 
 
+int kos_iter_request_ended(const KosIterRequest *req) {
+
+  if (! KOS_IREQ_KIND_IS_ASYNC(req->kind))
+    return PyErr_ExceptionMatches(PyExc_StopIteration);
+  if (PyErr_ExceptionMatches(PyExc_StopAsyncIteration))
+    return 1;
+  return PyIter_Check(req->iter)
+      && PyErr_ExceptionMatches(PyExc_StopIteration);
+}
+
+
 /**
    Did a fetch of req made from frame, which answered status, take the
    async protocol? Asked only of a step that did not deliver in hand,
@@ -1107,9 +1118,9 @@ KOS_OP_INLINE int kos_iter_step_ended_by_exception(KosContext *ctx) {
   if (! region || ! KosDynNode_IS_FOREACH(region) || ! PyErr_Occurred())
     return 0;
   /* the region's own end: StopAsyncIteration from an async source,
-     StopIteration from any other kind */
-  if (! PyErr_ExceptionMatches(
-          kos_iter_request_end(ctx, KosDynForeach_REQ(region)))) {
+     StopIteration from any other kind, either from a source of both
+     protocols */
+  if (! kos_iter_request_ended(KosDynForeach_REQ(region))) {
     kos_dyn_iter_request_finish_req(KosDynForeach_REQ(region), 0);
     return 0;
   }

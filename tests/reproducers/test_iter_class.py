@@ -24,8 +24,11 @@ caller is itself under demand.
 """
 
 
+import asyncio
 import collections
+import gc
 import os
+import sys
 import unittest
 
 import pytest
@@ -912,6 +915,31 @@ class TestIterClass(unittest.IsolatedAsyncioTestCase):
             with self.subTest(form=name):
                 with self.assertRaises(TypeError):
                     await ns[name](ns['NativeIter']())
+
+
+    async def test_a_dropped_step_of_both_protocols_may_end_on_either(self):
+        # dropping the coroutine marks its frames as unable to wait
+        # with the async step still in flight, so the loop cannot ask
+        # the frame which end that step has: either ends it
+        ns = await self.load()
+        for name, first in (('loop-then-log', 1),
+                            ('mapped-loop-then-log', 101)):
+            with self.subTest(loop=name):
+                log = []
+                seen = []
+                fut = asyncio.get_running_loop().create_future()
+                coro = ns[name](ns['EndsOnExit'](fut), log)
+                waiting = coro.send(None)
+                prior = sys.unraisablehook
+                sys.unraisablehook = lambda u: seen.append(repr(u.exc_value))
+                try:
+                    del coro, waiting
+                    gc.collect()
+                finally:
+                    sys.unraisablehook = prior
+                fut.cancel()
+                self.assertEqual(seen, [])
+                self.assertEqual(log, [first, 'after'])
 
 
     async def test_a_python_iter_may_give_a_koskari_generator(self):

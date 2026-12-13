@@ -330,9 +330,10 @@ KOS_OP_INLINE KosIterStepResult kos_transform_step(
 /**
    A fetch resume's first act: the source's step, deferred or not, is
    over. Only the end of the protocol the source steps ends the fetch
-   (kos_iter_request_end): StopIteration from a sync source,
-   StopAsyncIteration from an async one; the other protocol's end
-   propagates as any failure does. The transform is a provider on the
+   (kos_iter_request_ended): StopIteration from a sync source,
+   StopAsyncIteration from an async one, either from a source of both
+   protocols; any other source's other end propagates as any failure
+   does. The transform is a provider on the
    sync protocol, whose end is StopIteration, so an async source's end
    is restated as the transform's own here, before the finish and the
    consumer judge it. A provider is finished (ki_finish), exhausted
@@ -350,11 +351,11 @@ static inline int kos_transform_fetched(
 
   int spent = 0;
 
-  if (! element && PyErr_Occurred()) {
-    PyObject *end = kos_iter_request_end(ctx, req);
+  (void) ctx;
 
-    spent = PyErr_ExceptionMatches(end);
-    if (spent && end == PyExc_StopAsyncIteration) {
+  if (! element && PyErr_Occurred()) {
+    spent = kos_iter_request_ended(req);
+    if (spent && PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
       PyErr_Clear();
       PyErr_SetNone(PyExc_StopIteration);
     }
