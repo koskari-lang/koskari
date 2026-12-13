@@ -1683,7 +1683,8 @@ static inline Py_ssize_t kos_star_collects(KosContext *ctx, unsigned opa) {
   if (! (opa & 1))
     return 0;
   slot = KosContext_StackTailPtr(ctx, (size_t) depth);
-  if (! slot || PyTuple_CheckExact(*slot) || ! kos_collect_wanted(*slot))
+  if (! slot || PyTuple_CheckExact(*slot) || PyList_CheckExact(*slot)
+      || ! kos_collect_wanted(*slot))
     return 0;
   return depth;
 }

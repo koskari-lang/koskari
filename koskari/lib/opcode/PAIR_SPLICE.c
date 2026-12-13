@@ -50,7 +50,7 @@ static int pair_splice_extend(PyObject *coll, PyObject *item) {
   }
 
   /* generic iterable */
-  if (kos_collect_wanted(item))
+  if (! PyList_CheckExact(item) && kos_collect_wanted(item))
     return 1;
 
   PyObject *it = PyObject_GetIter(item);

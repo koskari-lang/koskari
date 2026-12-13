@@ -36,7 +36,8 @@ KOS_OP_HANDLER(COMBINE_ARGS) {
     if (! top)
       RESULT_RAISE();
 
-    if (unlikely(! PyTuple_CheckExact(*top) && kos_collect_wanted(*top)))
+    if (unlikely(! PyTuple_CheckExact(*top) && ! PyList_CheckExact(*top)
+                 && kos_collect_wanted(*top)))
       KOS_COLLECT_OPERAND(ctx, insn, 1, -1, NULL, NULL);
 
     PyObject *v = KosContext_StackPopRef(ctx);
