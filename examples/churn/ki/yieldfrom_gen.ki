@@ -1,0 +1,40 @@
+;; churn_yieldfrom_gen -- yield-from whose delegate is a Koskari
+;; generator or a map: a chain of generators three deep, each
+;; delegating to the next, and one delegating to a map, so every
+;; element passes through a delegation step per level.
+
+(var MASK32 0xffffffff)
+
+
+def leaf [n]:
+    for-each [i (range n)]:
+        (yield i)
+
+
+def middle [n]:
+    yield-from (leaf n)
+
+
+def outer [n]:
+    yield-from (middle n)
+
+
+def bump [x]:
+    (+ x 1)
+
+
+def mapped [n]:
+    yield-from (map bump (range n))
+
+
+def churn_yieldfrom_gen [n: 64]:
+    var acc 0
+    for-each [_ (range n)]:
+        for-each [v (outer n)]:
+            set! acc (& (+ (* acc 31) v) MASK32)
+        for-each [v (mapped n)]:
+            set! acc (& (+ (* acc 31) v) MASK32)
+    acc
+
+
+;; The end.

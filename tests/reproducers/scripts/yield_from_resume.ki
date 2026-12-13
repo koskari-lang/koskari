@@ -4,6 +4,8 @@
 ;; instruction after it.
 
 
+(import-from asyncio sleep)
+
 var log #[]
 
 
@@ -41,6 +43,22 @@ def guarded [delegate]:
 def nested [delegate]:
     yield-from (outer delegate)
     yield "outer-after"
+
+
+def doubled [items]:
+    ;; a map whose function answers at once
+    (map (lambda [x] (* x 2)) items)
+
+
+def slowly-doubled [items]:
+    ;; a map whose function waits first
+    (map (lambda [x] (begin (sleep 0) (* x 2))) items)
+
+
+def waiting []:
+    ;; a coroutine: awaitable, never a delegate
+    (sleep 0)
+    1
 
 
 def collect [g]:

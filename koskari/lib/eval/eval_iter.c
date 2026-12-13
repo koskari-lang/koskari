@@ -696,8 +696,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_fetch_at(
 
     case KOS_IREQ_KIND_PROVIDER:
       /* one step through the suite; the end's payload is dropped,
-         since a fetch has no use for it, and yield-from, which does,
-         steps the provider itself */
+         since a fetch has no use for it */
       switch (kos_iter_step_provider(ctx, req->iter, req->islots,
                                      req->send, out)) {
         case KOS_ITER_VALUE:

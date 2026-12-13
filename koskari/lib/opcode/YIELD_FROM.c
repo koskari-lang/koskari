@@ -28,10 +28,13 @@
    at the throw kind with the exception as its value. The site's
    cache slot elects the drive: a python generator, or a sync iterator
    whose type has a send slot, is stepped in hand through that slot;
-   a plain python sync iterator in hand through its next slot; every
-   other delegate through the request (KosContext_SendResumeRequest),
-   whose answer reaches the element kind in hand, through installed
-   frames or at the revive of an awaited step. Every element is
+   a plain python sync iterator in hand through its next slot; a
+   provider through its suite (kos_iter_step_provider), whose answer
+   is in hand or reaches the provider element kind through installed
+   frames; every other delegate through the request
+   (KosContext_SendResumeRequest), whose answer reaches the element
+   kind in hand, through installed frames or at the revive of an
+   awaited step. Every element is
    re-yielded as the delegating generator's own with the drive kind
    set for the send that answers it; the end releases the delegate
    and threads to the next instruction. A GeneratorExit thrown at a
@@ -171,11 +174,15 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_send(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_next(
     KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_provider(
+    KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     KosContext *ctx, void *state, PyObject *exc);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_async(
+    KosContext *ctx, void *state, PyObject *value);
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_provider(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_thrown(
     KosContext *ctx, void *state, PyObject *value);
@@ -207,6 +214,8 @@ YF_KIND(yf_throw_kind, yf_throw);
 YF_KIND_THROWABLE(yf_drive_kind, yf_drive, &yf_throw_kind);
 YF_KIND_THROWABLE(yf_drive_send_kind, yf_drive_send, &yf_throw_kind);
 YF_KIND_THROWABLE(yf_drive_next_kind, yf_drive_next, &yf_throw_kind);
+YF_KIND_THROWABLE(yf_drive_provider_kind, yf_drive_provider,
+                  &yf_throw_kind);
 
 /* The waits on the delegate's answer to a request: its element or its
    end. After a throw, a failure the delegate raises comes back as the
@@ -214,9 +223,12 @@ YF_KIND_THROWABLE(yf_drive_next_kind, yf_drive_next, &yf_throw_kind);
    yield (yf_thrown_back). Each has an async twin that the request
    sets when its step took the async protocol, so the kind records
    which end is the delegate's: StopIteration for a sync step,
-   StopAsyncIteration for an async one. */
+   StopAsyncIteration for an async one. A provider's step that
+   installed frames is answered at the provider element kind, which
+   sets the provider drive again. */
 YF_KIND(yf_element_kind, yf_element);
 YF_KIND(yf_element_async_kind, yf_element_async);
+YF_KIND(yf_element_provider_kind, yf_element_provider);
 YF_KIND(yf_element_thrown_kind, yf_element_thrown);
 YF_KIND(yf_element_thrown_async_kind, yf_element_thrown_async);
 
@@ -225,10 +237,11 @@ YF_KIND(yf_element_thrown_async_kind, yf_element_thrown_async);
    The drive kind a delegate elects, by its type. A python generator,
    or a sync iterator whose type has a send slot, answers a next and a
    send in hand through that slot; a plain python sync iterator
-   answers a next in hand through its next slot. Every other delegate
-   takes the request: a provider, whose step installs frames, an
-   async iterator, a class whose methods are Koskari callables, and
-   an object the request refuses as no iterator.
+   answers a next in hand through its next slot; a provider is
+   stepped through its suite. Every other delegate takes the request:
+   an async iterator, a class whose methods are Koskari callables,
+   and an object the request refuses as no iterator, a coroutine
+   among them.
 */
 static const KosResumeKind *yf_drive_of(PyObject *delegate) {
 
@@ -236,8 +249,10 @@ static const KosResumeKind *yf_drive_of(PyObject *delegate) {
 
   if (tp == &PyGen_Type)
     return &yf_drive_send_kind;
-  if (KosIter_Check(delegate) || yield_from_check_coro(delegate))
+  if (yield_from_check_coro(delegate))
     return &yf_drive_kind;
+  if (KosIter_Check(delegate))
+    return &yf_drive_provider_kind;
   if (tp->tp_as_async && tp->tp_as_async->am_anext)
     return &yf_drive_kind;
   if (! PyIter_Check(delegate)
@@ -500,6 +515,48 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_next(
 
 
 /**
+   The drive of a provider: one step through its suite, the value sent
+   with it, with no request. An element in hand is re-yielded and the
+   end finishes the delegation, its payload discarded. A step that
+   installed frames is answered at the provider element kind, and the
+   frame it left current is threaded into.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_provider(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  PyObject *delegate = (PyObject *) state;
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  KosIterSlots *islots =
+      &KosEvaluated_Resolve(Py_TYPE(delegate))->kos_iter;
+  PyObject *out = NULL;
+  KosIterStepResult sr;
+
+  YF_DRIVE_ENTRY(ctx, delegate, value);
+
+  sr = kos_iter_step_provider(ctx, delegate, islots, value, &out);
+  Py_XDECREF(value);
+
+  switch (sr) {
+    case KOS_ITER_VALUE:
+      kos_iter_finish(delegate, islots, 0);
+      YF_EMIT(ctx, frame, &yf_drive_provider_kind, delegate, out);
+    case KOS_ITER_EXHAUSTED:
+      Py_XDECREF(out);
+      kos_iter_finish(delegate, islots, 1);
+      YF_FINISH(ctx, delegate);
+    case KOS_ITER_INSTALLED:
+    case KOS_ITER_INSTALLED_VALUE:
+      yf_set_phase(frame, &yf_element_provider_kind, delegate);
+      KOS_ITER_INSTALLED_THREAD(ctx);
+    case KOS_ITER_ERROR:
+    default:
+      Py_DECREF(delegate);
+      RESULT_RAISE();
+  }
+}
+
+
+/**
    The drive of every other delegate: one request for the next
    element, the value sent with it, with the element kind as the
    resume. A failure before the request deferred propagates as it was
@@ -631,6 +688,16 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element(
     KosContext *ctx, void *state, PyObject *value) {
 
   YF_ELEMENT(ctx, state, value, &yf_drive_kind, PyExc_StopIteration);
+}
+
+
+/* The answer to a provider's step that installed frames: the
+   provider drive takes the send that answers the element. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_provider(
+    KosContext *ctx, void *state, PyObject *value) {
+
+  YF_ELEMENT(ctx, state, value, &yf_drive_provider_kind,
+             PyExc_StopIteration);
 }
 
 
@@ -789,8 +856,8 @@ KOS_ELECTOR(yield_from_gen) {
 }
 
 
-/* YIELD_FROM over an iterator stepped in hand, elected: the operand
-   is the delegate and its drive the one its type elects. */
+/* YIELD_FROM over an iterator stepped with no request, elected: the
+   operand is the delegate and its drive the one its type elects. */
 KOS_ELECTOR(yield_from_in_hand) {
   KosSegment **bl = KosContext_BLOCK(ctx);
   PyObject *const *top = kos_stack_tail_ptr_fast(*bl, 1);
