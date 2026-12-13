@@ -153,6 +153,21 @@ def apply_keyword_not_str []:
 def demand_apply_keyword_not_str []:
     (demand-apply iter-next #((iter #[])) (dict #[#[1.5 2]]))
 
+def keywords_of [*: args **: kw]:
+    kw
+
+def one_arg []:
+    (yield 1)
+
+def apply_keywords [kw]:
+    (apply keywords_of #[1] kw)
+
+def apply_keywords_collected [kw]:
+    (apply keywords_of (one_arg) kw)
+
+def demand_apply_keywords [kw]:
+    (demand-apply keywords_of #(1) kw)
+
 def iter_as_value []:
     var acquire iter
     var a (acquire #[1 2])
@@ -179,6 +194,27 @@ def iter_with_keyword []:
     var acquire iter
     (acquire iterable: #[1])
 """
+
+
+class RelayedKeywords(dict):
+    """
+    A dict subclass whose items are not in the dict's own storage
+    """
+
+    def __iter__(self):
+        return iter(["a"])
+
+
+    def keys(self):
+        return ["a"]
+
+
+    def __getitem__(self, key):
+        return 1
+
+
+    def __len__(self):
+        return 1
 
 
 async def load():
@@ -277,6 +313,19 @@ class TestNativeFromKoskari(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(
                         TypeError, "keywords must be strings"):
                     demand_call(mod[name])
+
+    async def test_keywords_of_a_dict_subclass_are_read_as_it_gives_them(self):
+        # a subclass that keeps its items outside the dict's own
+        # storage is read through its methods, as python's ** reads it
+        mod = await load()
+        for name in ("apply_keywords", "apply_keywords_collected",
+                     "demand_apply_keywords"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    dict(demand_call(mod[name], RelayedKeywords())),
+                    {"a": 1})
+                self.assertEqual(
+                    dict(demand_call(mod[name], {"b": 2})), {"b": 2})
 
     async def test_next_unknown_keyword(self):
         mod = await load()

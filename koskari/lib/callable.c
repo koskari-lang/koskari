@@ -53,6 +53,26 @@ void KosCallShape_Init(KosCallShape *shape, PyObject *callable) {
 /* === KosArgSpread === */
 
 
+/* The keyword dict src as PyDict_Next may read it. PyDict_Next reads
+   the dict storage raw, so a dict subclass that relays its reads,
+   such as a module namespace, is copied into a plain dict first.
+   Returns src, borrowed, with *owned NULL; or the copy, which *owned
+   holds for the caller to release; or NULL with the error set. */
+static PyObject *keywords_plain(PyObject *src, PyObject **owned) {
+
+  *owned = NULL;
+  if (likely(PyDict_CheckExact(src)))
+    return src;
+
+  *owned = PyDict_New();
+  if (! *owned || PyDict_Update(*owned, src) < 0) {
+    Py_CLEAR(*owned);
+    return NULL;
+  }
+  return *owned;
+}
+
+
 int KosArgSpread_Init(
     KosArgSpread *spread,
     PyObject *args_tuple,
@@ -61,8 +81,9 @@ int KosArgSpread_Init(
     Py_ssize_t bufcap) {
 
   Py_ssize_t nargs = args_tuple ? PyTuple_GET_SIZE(args_tuple) : 0;
-  Py_ssize_t nkw = kwds_dict ? PyDict_Size(kwds_dict) : 0;
+  Py_ssize_t nkw;
   PyObject **argv = buf;
+  PyObject *plain = NULL;
 
   spread->nargs = nargs;
   spread->kwnames = NULL;
@@ -70,8 +91,16 @@ int KosArgSpread_Init(
   spread->nheld = 0;
   spread->held_tuple = NULL;
 
+  if (kwds_dict) {
+    kwds_dict = keywords_plain(kwds_dict, &plain);
+    if (! kwds_dict)
+      return -1;
+  }
+  nkw = kwds_dict ? PyDict_Size(kwds_dict) : 0;
+
   /* No keywords: the tuple's item array IS the vector. */
   if (! nkw) {
+    Py_XDECREF(plain);
     spread->argv = nargs ? &PyTuple_GET_ITEM(args_tuple, 0) : NULL;
     return 0;
   }
@@ -81,6 +110,7 @@ int KosArgSpread_Init(
   if (nargs + nkw > bufcap) {
     argv = PyMem_Malloc((size_t) (nargs + nkw) * sizeof(PyObject *));
     if (! argv) {
+      Py_XDECREF(plain);
       PyErr_NoMemory();
       return -1;
     }
@@ -89,6 +119,7 @@ int KosArgSpread_Init(
 
   spread->kwnames = PyTuple_New(nkw);
   if (! spread->kwnames) {
+    Py_XDECREF(plain);
     PyMem_Free(spread->heap);
     spread->heap = NULL;
     return -1;
@@ -109,6 +140,8 @@ int KosArgSpread_Init(
     spread->nheld = i;
   }
 
+  /* the names and the values are held; a copy has done its part */
+  Py_XDECREF(plain);
   spread->argv = argv;
   return 0;
 }
@@ -283,22 +316,14 @@ int KosKeywords_Update(PyObject *dst, PyObject *src) {
 
   PyObject *k, *v;
   Py_ssize_t pos = 0;
-  PyObject *plain_src = NULL;
+  PyObject *plain_src;
 
   if (! src)
     return 0;
 
-  /* PyDict_Next reads the dict storage raw; a dict subclass that
-     relays its reads, such as a module namespace, is copied into a
-     plain dict first */
-  if (! PyDict_CheckExact(src)) {
-    plain_src = PyDict_New();
-    if (! plain_src || PyDict_Update(plain_src, src) < 0) {
-      Py_XDECREF(plain_src);
-      return -1;
-    }
-    src = plain_src;
-  }
+  src = keywords_plain(src, &plain_src);
+  if (! src)
+    return -1;
 
   int rc = 0;
   while (PyDict_Next(src, &pos, &k, &v)) {

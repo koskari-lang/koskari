@@ -141,8 +141,9 @@ typedef struct {
    or empty). Without keywords argv borrows the tuple's item array and
    nothing is used or allocated. With keywords the vector goes in buf
    when nargs plus the keyword count fits bufcap, else on the heap; buf
-   may be NULL with bufcap 0, and the keyword values are held. Returns
-   0, or -1 with PyErr set and nothing left to clear.
+   may be NULL with bufcap 0, and the keyword values are held. A dict
+   subclass is read as its type reads it, through a plain copy.
+   Returns 0, or -1 with PyErr set and nothing left to clear.
 */
 int KosArgSpread_Init(
     KosArgSpread *spread,

@@ -825,17 +825,13 @@ static PyObject *demand_call_vectorcall(
 
 /**
    Check demand-apply's argument tuple and keyword dict. *call_kw is
-   NULL for None; a dict subclass that relays its reads, such as a
-   module namespace, is copied into a plain dict the callee reads raw,
-   returned in *fixed for the caller to release. Returns 0, or -1 with
-   TypeError set.
+   NULL for None. A dict subclass is passed as it is: what spreads it
+   reads it as its type does (KosArgSpread_Init). Returns 0, or -1
+   with TypeError set.
 */
 static int demand_apply_check(
     PyObject *call_args,
-    PyObject **call_kw,
-    PyObject **fixed) {
-
-  *fixed = NULL;
+    PyObject **call_kw) {
 
   if (! PyTuple_Check(call_args)) {
     PyErr_SetString(PyExc_TypeError, "demand_apply: args must be a tuple");
@@ -843,20 +839,11 @@ static int demand_apply_check(
   }
   if (*call_kw == Py_None)
     *call_kw = NULL;
-  if (! *call_kw || PyDict_CheckExact(*call_kw))
-    return 0;
-  if (! PyDict_Check(*call_kw)) {
+  if (*call_kw && ! PyDict_Check(*call_kw)) {
     PyErr_SetString(PyExc_TypeError,
                     "demand_apply: kwargs must be a dict or None");
     return -1;
   }
-
-  *fixed = PyDict_New();
-  if (! *fixed || PyDict_Update(*fixed, *call_kw) < 0) {
-    Py_CLEAR(*fixed);
-    return -1;
-  }
-  *call_kw = *fixed;
   return 0;
 }
 
@@ -879,19 +866,17 @@ static KosOpResult demand_apply_install(
     int tail_call) {
 
   PyObject *given[3];
-  PyObject *fixed;
   KosOpResult r;
 
   (void) callable;
 
   if (KosArgs_Parse(args, nargs, kwnames, "demand-apply",
                     demand_apply_names, 2, given) < 0
-      || demand_apply_check(given[1], &given[2], &fixed) < 0)
+      || demand_apply_check(given[1], &given[2]) < 0)
     return EVAL_RAISE();
 
   r = KosContext_CallArgs(ctx, given[0], given[1], given[2], tail_call,
                           NULL, NULL);
-  Py_XDECREF(fixed);
   return demand_outcome(ctx, r);
 }
 
@@ -903,19 +888,16 @@ static PyObject *demand_apply_vectorcall(
     PyObject *kwnames) {
 
   PyObject *given[3];
-  PyObject *fixed, *result;
 
   (void) self;
 
   if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames,
                     "demand-apply", demand_apply_names, 2, given) < 0)
     return NULL;
-  if (demand_apply_check(given[1], &given[2], &fixed) < 0)
+  if (demand_apply_check(given[1], &given[2]) < 0)
     return NULL;
 
-  result = Koskari_DemandSync(given[0], given[1], given[2]);
-  Py_XDECREF(fixed);
-  return result;
+  return Koskari_DemandSync(given[0], given[1], given[2]);
 }
 
 
