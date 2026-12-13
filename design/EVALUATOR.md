@@ -395,7 +395,9 @@ The sites that step:
   site with a kind in hand calls directly, and has the site remember
   the iterator's type with what was decided for it. An elected body
   skips the classification while the type is the one remembered: the
-  provider body reads the suite off a type of ours, and the site body
+  provider body reads the suite off a type of ours, the slotted body
+  calls a static python sync iterator's `tp_iternext` and pushes the
+  element with no request, and the site body
   (**`KosContext_NextResumeSite`**) takes the kind, and a class's
   method when there is one, from the slots. A native with no site
   uses **`KosContext_NextResume(ctx, iter, kind, state)`**, which
@@ -1127,12 +1129,18 @@ the find phase before unwind if no loop exists in-frame (§6.5).
 - **KOS_DYN_GEN** -- Generator node; intercepts RETURN/RAISE; frozen by YIELD; denies ABORT.
 - **Yield-from kinds** (`opcode/YIELD_FROM.c`) -- `yf_acquired_kind`
   waits on the operand's iterator; `yf_drive_kind`,
-  `yf_drive_send_kind` and `yf_drive_next_kind` wait on the consumer,
+  `yf_drive_send_kind`, `yf_drive_next_kind` and
+  `yf_drive_provider_kind` wait on the consumer,
   each naming `yf_throw_kind`; `yf_element_kind` waits on the
   delegate's answer to a request, in hand, through installed frames or
   at the revive of an awaited step; `yf_element_thrown_kind` is the
   same wait after a throw, whose failure it raises again at the
-  delegating generator's yield (`yf_thrown_back`); `yf_closing_kind`
+  delegating generator's yield (`yf_thrown_back`); each has an async
+  twin (`yf_element_async_kind`, `yf_element_thrown_async_kind`) that
+  the request sets when its step took the async protocol, so the kind
+  says which end is the delegate's; `yf_element_provider_kind` waits
+  on a provider's step that installed frames and sets the provider
+  drive again; `yf_closing_kind`
   and `yf_closed_kind` wait on the delegate's close. The delegate is
   the state of each; the kind is the phase.
   YIELD_FROM emits only YIELD or AWAIT boundary events (no
