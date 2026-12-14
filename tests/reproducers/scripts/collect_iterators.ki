@@ -86,11 +86,21 @@ class Yielding []:
             yield i
 
 
+class AsyncYielding []:
+    ;; an iterable whose __aiter__ is a generator function
+    def __init__ [self pause]:
+        set! self.pause pause
+
+    def __aiter__ [self]:
+        for-each [i (range 3)]:
+            (self.pause)
+            yield i
+
+
 class Stacked [tuple]:
-    ;; a tuple whose __iter__ is a generator function that awaits
+    ;; a tuple whose __iter__ is a generator function
     def __iter__ [self]:
         for-each [i (range 3)]:
-            (nap)
             yield i
 
 

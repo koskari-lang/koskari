@@ -198,6 +198,11 @@ Importer details: [`koskari.importer`](../reference/api/koskari-importer.md),
 - `@demand` above a `def` -- binds the function wrapped with `demand`, so a
   Python caller with no event loop gets its value
   ([`compile/decorate`](../reference/macros/compile-decorate.md))
+- `@demand` above a `def` whose body yields -- the call returns a
+  generator of the sync protocol only: Python's `for` and `next` take it
+  directly, `async for` refuses it, and an await in its body raises
+  `KoskariSyncViolation` whoever steps it, Koskari code included. With
+  no `@demand` the generator is async and its body may await
 - `on-demand?` -- runtime predicate: tries bare `(await)` and returns true if
   that would violate sync completion (demand path)
   ([`on-demand?`](../reference/runtime/on-demand.md))
@@ -287,18 +292,21 @@ A class may define both sets. Koskari's `iter`, iteration verbs,
 sync methods when the caller is on the demand path. Python's `for` and
 `next` take the sync methods, and `async for` the async ones.
 
-An `__iter__` written as a generator, with `yield` in its body, is
-outside the table's first row. It needs no `__next__`: calling it runs
-none of the body and returns the generator. Koskari steps that
-generator as any other, so an await in the body suspends the caller.
-Python's `for` and `next` step it on the demand path, where the same
-await raises `KoskariSyncViolation`.
+An `__iter__` written as a generator, with `yield` in its body, needs
+no `__next__`: calling it runs none of the body and returns the
+generator. `__iter__` is a demand method, so that generator is of the
+sync protocol only. An await in its body raises `KoskariSyncViolation`
+for Koskari's `for-each` as for Python's `for`.
+
+An `__aiter__` written as a generator is the form whose body may
+await. Koskari iterates it as it does any class, and Python takes it
+with `async for`.
 
 ```koskari
 (import-from asyncio sleep)
 
 class Steps []:
-    def __iter__ [self]:
+    def __aiter__ [self]:
         for-each [n (range 3)]:
             (sleep 0)
             (yield n)

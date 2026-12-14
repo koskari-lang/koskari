@@ -1557,6 +1557,24 @@ static PyObject *stepper_new_ex(
 
 
 /**
+   What a step from Python of a provider works on: the adapter's for
+   its whole life (KosPyIter), or one call's when the provider is its
+   own CPython iterator (the sync generator, KosIterAdapt_Next and the
+   own methods below).
+*/
+typedef struct {
+  PyObject *provider;      /* KosIter provider; NULL once closed */
+  KosIterSlots *islots;    /* provider's suite; resolved once (static) */
+  KosContext *ctx;         /* drive context, a reference of our own
+                              (see iterate_acquire_context) */
+  uint8_t ctx_owned;       /* ctx is adapter-owned: recycled between
+                              steps, not the provider's durable one */
+  uint8_t running;         /* a step is on the C stack: a re-entrant
+                              step or close from the body is refused */
+} KosPyIterView;
+
+
+/**
    The CPython iterator over a KosIter provider, filling a provider's
    tp_iter. A drive from Python (next, send, throw, close) is a
    boundary drive: it forces KOS_FRAME_DEMAND onto the grafted frame,
@@ -1567,15 +1585,8 @@ static PyObject *stepper_new_ex(
 */
 typedef struct {
   PyObject_HEAD
-  PyObject *provider;      /* KosIter provider; NULL once closed */
-  KosIterSlots *islots;    /* provider's suite; resolved once (static) */
-  KosContext *ctx;         /* drive context, a reference of our own
-                              (see iterate_acquire_context) */
+  KosPyIterView view;
   PyObject *display_name;  /* provider __name__ for repr; may be NULL */
-  uint8_t ctx_owned;       /* ctx is adapter-owned: recycled between
-                              steps, not the provider's durable one */
-  uint8_t running;         /* a step is on the C stack: a re-entrant
-                              step or close from the body is refused */
 } KosPyIter;
 
 
@@ -1593,34 +1604,34 @@ static void pyiter_drop_state(KosPyIter *gen) {
   /* the context before the provider: a chain left on it names the
      provider through its GEN node and must go while the provider is
      alive */
-  Py_CLEAR(gen->ctx);
-  gen->ctx_owned = 0;
+  Py_CLEAR(gen->view.ctx);
+  gen->view.ctx_owned = 0;
 
-  Py_CLEAR(gen->provider);
+  Py_CLEAR(gen->view.provider);
 }
 
 
-static void pyiter_release_state(KosPyIter *gen) {
+static void pyiter_release_state(KosPyIterView *v) {
 
-  if (gen->provider) {
+  if (v->provider) {
     KosIterSlots *islots;
-    if (KosIter_CheckSlots(gen->provider, &islots)) {
+    if (KosIter_CheckSlots(v->provider, &islots)) {
       /* Runs from dealloc paths where an exception may be pending
          (e.g. inside a CPython slot that just raised); fence it so the
          close's own failures are swallowed without touching it. */
       PyObject *ftyp, *fval, *ftb;
       PyErr_Fetch(&ftyp, &fval, &ftb);
-      (void) islots->ki_close(gen->provider);
+      (void) islots->ki_close(v->provider);
       PyErr_Clear();
       PyErr_Restore(ftyp, fval, ftb);
     }
   }
 
   /* the context before the provider, as in pyiter_drop_state */
-  Py_CLEAR(gen->ctx);
-  gen->ctx_owned = 0;
+  Py_CLEAR(v->ctx);
+  v->ctx_owned = 0;
 
-  Py_CLEAR(gen->provider);
+  Py_CLEAR(v->provider);
 }
 
 
@@ -1641,9 +1652,9 @@ static int pyiter_traverse(PyObject *self, visitproc visit, void *arg) {
 
   KosPyIter *gen = (KosPyIter *) self;
 
-  Py_VISIT(gen->provider);
+  Py_VISIT(gen->view.provider);
   Py_VISIT(gen->display_name);
-  Py_VISIT(gen->ctx);
+  Py_VISIT(gen->view.ctx);
 
   return 0;
 }
@@ -1666,10 +1677,10 @@ static int pyiter_clear(PyObject *self) {
    (may be NULL).
 */
 static PyObject *pyiter_finish_exhausted(
-    KosPyIter *gen,
+    KosPyIterView *v,
     PyObject *payload) {
 
-  pyiter_release_state(gen);
+  pyiter_release_state(v);
   return kos_raise_stop_iteration(payload);
 }
 
@@ -1689,19 +1700,19 @@ static PyObject *pyiter_finish_exhausted(
    borrowed.
 */
 static PyObject *pyiter_step_run(
-    KosPyIter *gen,
+    KosPyIterView *v,
     PyObject *send_val,
     PyObject *throw_typ,
     PyObject *throw_exc) {
 
-  KosIterSlots *islots = gen->islots;
+  KosIterSlots *islots = v->islots;
   int durable = 0;
   int drive_mode = 0;   /* 1: value graft (frame return is element) */
 
   /* a durable context that cannot be had fails the step with the
      provider's error */
   if (islots->ki_pyctx && ! islots->ki_pyctx_recyclable) {
-    if (! islots->ki_pyctx(gen->provider))
+    if (! islots->ki_pyctx(v->provider))
       return NULL;
     durable = 1;
   }
@@ -1712,13 +1723,13 @@ static PyObject *pyiter_step_run(
     int thrown = (throw_exc != NULL);
 
     if (throw_exc && ! durable) {
-      r = iterate_suite_throw(&gen->ctx, &gen->ctx_owned, islots,
-                              gen->provider, throw_typ, throw_exc, NULL,
+      r = iterate_suite_throw(&v->ctx, &v->ctx_owned, islots,
+                              v->provider, throw_typ, throw_exc, NULL,
                               &out);
     } else {
       /* A durable provider's throw pair rides the eval ingress below. */
-      r = iterate_suite_step(&gen->ctx, &gen->ctx_owned, islots,
-                             gen->provider, send_val, NULL, &out);
+      r = iterate_suite_step(&v->ctx, &v->ctx_owned, islots,
+                             v->provider, send_val, NULL, &out);
     }
 
     switch (r) {
@@ -1730,11 +1741,11 @@ static PyObject *pyiter_step_run(
           /* the provider was already finished: a throw into a finished
              generator raises what was thrown, not StopIteration */
           Py_XDECREF(out);
-          pyiter_release_state(gen);
+          pyiter_release_state(v);
           PyErr_SetObject(throw_typ, throw_exc);
           return NULL;
         }
-        return pyiter_finish_exhausted(gen, out);
+        return pyiter_finish_exhausted(v, out);
 
       case KOS_ITER_ERROR:
         return NULL;
@@ -1761,31 +1772,31 @@ static PyObject *pyiter_step_run(
      and exits as KOS_RES_RAISE. YIELD is untouched: it surfaces as
      iteration. */
   {
-    KosDynFrame *frame = KosContext_FRAME(gen->ctx);
+    KosDynFrame *frame = KosContext_FRAME(v->ctx);
     if (frame)
       KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND;
   }
 
   {
-    KosOpResult res = koskari_eval(gen->ctx, NULL,
+    KosOpResult res = koskari_eval(v->ctx, NULL,
                                    durable ? send_val : NULL,
                                    durable ? throw_typ : NULL,
                                    durable ? throw_exc : NULL);
 
     switch (res.kind) {
       case KOS_RES_YIELD:
-        islots->ki_finish(gen->provider, 0);
+        islots->ki_finish(v->provider, 0);
         return res.val;
 
       case KOS_RES_RETURN:
         if (drive_mode == 1) {
-          islots->ki_finish(gen->provider, 0);
-          iterate_reset_context(islots, &gen->ctx, &gen->ctx_owned);
+          islots->ki_finish(v->provider, 0);
+          iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
           return res.val;
         }
-        islots->ki_finish(gen->provider, 1);
-        iterate_reset_context(islots, &gen->ctx, &gen->ctx_owned);
-        return pyiter_finish_exhausted(gen, res.val);
+        islots->ki_finish(v->provider, 1);
+        iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
+        return pyiter_finish_exhausted(v, res.val);
 
       case KOS_RES_AWAIT:
         /* Unreachable: the frame carries KOS_FRAME_DEMAND (forced
@@ -1793,8 +1804,8 @@ static PyObject *pyiter_step_run(
            through eval_event_await, an await from a leave an unwind
            ran included, which raises KoskariSyncViolation in its
            place under demand. Kept defensively. */
-        islots->ki_finish(gen->provider, 1);
-        pyiter_release_state(gen);
+        islots->ki_finish(v->provider, 1);
+        pyiter_release_state(v);
         Py_XDECREF(res.val);
         kos_demand_set_sync_violation(
             "async suspension is not allowed in demand generator");
@@ -1808,9 +1819,9 @@ static PyObject *pyiter_step_run(
           /* Exhaustion surfacing at the context root: mark the provider
              closed; StopIteration is already the sync protocol's end
              signal. */
-          islots->ki_finish(gen->provider, 1);
-          iterate_reset_context(islots, &gen->ctx, &gen->ctx_owned);
-          pyiter_release_state(gen);
+          islots->ki_finish(v->provider, 1);
+          iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
+          pyiter_release_state(v);
           return NULL;
         }
         {
@@ -1818,10 +1829,10 @@ static PyObject *pyiter_step_run(
              the surfaced exception across them. */
           PyObject *ftyp, *fval, *ftb;
           PyErr_Fetch(&ftyp, &fval, &ftb);
-          islots->ki_finish(gen->provider, durable ? 1 : 0);
-          iterate_reset_context(islots, &gen->ctx, &gen->ctx_owned);
+          islots->ki_finish(v->provider, durable ? 1 : 0);
+          iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
           if (durable)
-            pyiter_release_state(gen);
+            pyiter_release_state(v);
           PyErr_Restore(ftyp, fval, ftb);
         }
         return NULL;
@@ -1838,33 +1849,33 @@ static PyObject *pyiter_step_run(
    release the provider and context the outer step is still driving.
 */
 static PyObject *pyiter_step(
-    KosPyIter *gen,
+    KosPyIterView *v,
     PyObject *send_val,
     PyObject *throw_typ,
     PyObject *throw_exc) {
 
   PyObject *res;
 
-  if (! gen->provider) {
+  if (! v->provider) {
     PyErr_SetNone(PyExc_StopIteration);
     return NULL;
   }
 
-  if (gen->running) {
+  if (v->running) {
     PyErr_SetString(PyExc_ValueError, "generator already executing");
     return NULL;
   }
 
-  gen->running = 1;
-  res = pyiter_step_run(gen, send_val, throw_typ, throw_exc);
-  gen->running = 0;
+  v->running = 1;
+  res = pyiter_step_run(v, send_val, throw_typ, throw_exc);
+  v->running = 0;
   return res;
 }
 
 
 static PyObject *pyiter_iternext(PyObject *self) {
 
-  return pyiter_step((KosPyIter *) self, NULL, NULL, NULL);
+  return pyiter_step(&((KosPyIter *) self)->view, NULL, NULL, NULL);
 }
 
 
@@ -1910,7 +1921,7 @@ static PyMethodDef pyiter_methods[] = {
 */
 static int pyiter_ki_running(KosPyIter *gen) {
 
-  if (! gen->running)
+  if (! gen->view.running)
     return 0;
   PyErr_SetString(PyExc_ValueError, "generator already executing");
   return 1;
@@ -1928,11 +1939,12 @@ static KosIterStepResult pyiter_ki_step(
   if (pyiter_ki_running(gen))
     return KOS_ITER_ERROR;
 
-  if (! gen->provider) {
+  if (! gen->view.provider) {
     *out = NULL;
     return KOS_ITER_EXHAUSTED;
   }
-  return gen->islots->ki_step(ctx, gen->provider, send_val, out);
+  return gen->view.islots->ki_step(ctx, gen->view.provider, send_val,
+                                   out);
 }
 
 
@@ -1948,12 +1960,12 @@ static KosIterStepResult pyiter_ki_throw(
   if (pyiter_ki_running(gen))
     return KOS_ITER_ERROR;
 
-  if (! gen->provider) {
+  if (! gen->view.provider) {
     PyErr_SetObject(throw_typ, throw_exc);
     return KOS_ITER_ERROR;
   }
-  return gen->islots->ki_throw(ctx, gen->provider, throw_typ, throw_exc,
-                               out);
+  return gen->view.islots->ki_throw(ctx, gen->view.provider, throw_typ,
+                                    throw_exc, out);
 }
 
 
@@ -1961,7 +1973,8 @@ static int pyiter_ki_close(PyObject *self) {
 
   KosPyIter *gen = (KosPyIter *) self;
 
-  return gen->provider ? gen->islots->ki_close(gen->provider) : 0;
+  return gen->view.provider
+      ? gen->view.islots->ki_close(gen->view.provider) : 0;
 }
 
 
@@ -1969,8 +1982,8 @@ static int pyiter_ki_busy(PyObject *self, const char *method) {
 
   KosPyIter *gen = (KosPyIter *) self;
 
-  if (gen->provider && gen->islots->ki_busy)
-    return gen->islots->ki_busy(gen->provider, method);
+  if (gen->view.provider && gen->view.islots->ki_busy)
+    return gen->view.islots->ki_busy(gen->view.provider, method);
   return 0;
 }
 
@@ -1984,8 +1997,8 @@ static void pyiter_ki_finish(PyObject *self, int exhausted) {
 
   KosPyIter *gen = (KosPyIter *) self;
 
-  if (gen->provider)
-    kos_iter_finish(gen->provider, gen->islots, exhausted);
+  if (gen->view.provider)
+    kos_iter_finish(gen->view.provider, gen->view.islots, exhausted);
 }
 
 
@@ -2076,11 +2089,11 @@ PyObject *KosIterAdapt_PyIter(PyObject *self) {
     return NULL;
 
   Py_INCREF(self);
-  gen->provider = self;
-  gen->islots = islots;
-  gen->ctx = NULL;
-  gen->ctx_owned = 0;
-  gen->running = 0;
+  gen->view.provider = self;
+  gen->view.islots = islots;
+  gen->view.ctx = NULL;
+  gen->view.ctx_owned = 0;
+  gen->view.running = 0;
   gen->display_name = iterate_display_name(self);
 
   PyObject_GC_Track((PyObject *) gen);
@@ -2143,12 +2156,37 @@ static PyObject *pyiter_py_send(
 
   if (! self)
     return NULL;
-  return pyiter_step((KosPyIter *) self, nargs > 1 ? args[1] : NULL, NULL,
-                     NULL);
+  return pyiter_step(&((KosPyIter *) self)->view,
+                     nargs > 1 ? args[1] : NULL, NULL, NULL);
 }
 
 
-/* A throw into a closed adapter raises what was thrown. */
+/* throw called from Python, args the method's own with the receiver
+   first. A throw into a closed view raises what was thrown. */
+static PyObject *pyiter_view_throw(
+    KosPyIterView *v,
+    PyObject *const *args,
+    Py_ssize_t nargs) {
+
+  PyObject *typ = NULL, *exc = NULL;
+  PyObject *res;
+
+  if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
+                            nargs > 3 ? args[3] : NULL, &typ, &exc) < 0)
+    return NULL;
+
+  if (! v->provider) {
+    PyErr_SetObject(typ, exc);
+    res = NULL;
+  } else {
+    res = pyiter_step(v, NULL, typ, exc);
+  }
+  Py_DECREF(typ);
+  Py_DECREF(exc);
+  return res;
+}
+
+
 static PyObject *pyiter_py_throw(
     PyObject *callable,
     PyObject *const *args,
@@ -2158,24 +2196,8 @@ static PyObject *pyiter_py_throw(
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
   KosPyIter *gen = (KosPyIter *) iterate_py_receiver(
       callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
-  PyObject *typ = NULL, *exc = NULL;
-  PyObject *res;
 
-  if (! gen)
-    return NULL;
-  if (KosExc_NormalizeThrow(args[1], nargs > 2 ? args[2] : NULL,
-                            nargs > 3 ? args[3] : NULL, &typ, &exc) < 0)
-    return NULL;
-
-  if (! gen->provider) {
-    PyErr_SetObject(typ, exc);
-    res = NULL;
-  } else {
-    res = pyiter_step(gen, NULL, typ, exc);
-  }
-  Py_DECREF(typ);
-  Py_DECREF(exc);
-  return res;
+  return gen ? pyiter_view_throw(&gen->view, args, nargs) : NULL;
 }
 
 
@@ -2186,31 +2208,21 @@ static PyObject *pyiter_py_throw(
    released with its cleanup unfinished, and a closed adapter holds
    its provider no longer.
 */
-static PyObject *pyiter_py_close(
-    PyObject *callable,
-    PyObject *const *args,
-    size_t nargsf,
-    PyObject *kwnames) {
+static PyObject *pyiter_view_close(KosPyIterView *v) {
 
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
-  KosPyIter *gen = (KosPyIter *) iterate_py_receiver(
-      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
-
-  if (! gen)
-    return NULL;
-  if (! gen->provider)
+  if (! v->provider)
     Py_RETURN_NONE;
 
   /* A close from the body being stepped: refused before the state the
      outer step still uses is released. */
-  if (gen->running) {
+  if (v->running) {
     PyErr_SetString(PyExc_ValueError, "generator already executing");
     return NULL;
   }
   /* the same for a step a Koskari caller has in flight, which marks
-     the provider and not the adapter: the step's finish reaches the
-     provider through this adapter, so nothing is let go of */
-  if (pyiter_ki_busy((PyObject *) gen, "close"))
+     the provider and not the view: the step's finish reaches the
+     provider, so nothing is let go of */
+  if (v->islots->ki_busy && v->islots->ki_busy(v->provider, "close"))
     return NULL;
 
   /* Generator close semantics: throw GeneratorExit through the step.
@@ -2221,12 +2233,12 @@ static PyObject *pyiter_py_close(
     if (! exc)
       return NULL;
 
-    PyObject *step = pyiter_step(gen, NULL, PyExc_GeneratorExit, exc);
+    PyObject *step = pyiter_step(v, NULL, PyExc_GeneratorExit, exc);
     Py_DECREF(exc);
 
     if (step) {
       Py_DECREF(step);
-      pyiter_release_state(gen);
+      pyiter_release_state(v);
       PyErr_SetString(PyExc_RuntimeError,
                       "generator ignored GeneratorExit");
       return NULL;
@@ -2236,13 +2248,132 @@ static PyObject *pyiter_py_close(
         || PyErr_ExceptionMatches(PyExc_StopIteration))
       PyErr_Clear();
     else if (PyErr_Occurred()) {
-      pyiter_release_state(gen);
+      pyiter_release_state(v);
       return NULL;
     }
   }
 
-  pyiter_release_state(gen);
+  pyiter_release_state(v);
   Py_RETURN_NONE;
+}
+
+
+static PyObject *pyiter_py_close(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  KosPyIter *gen = (KosPyIter *) iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyIterType));
+
+  return gen ? pyiter_view_close(&gen->view) : NULL;
+}
+
+
+/* === A provider that is its own CPython iterator ===
+
+   The sync generator (KosPyGenType) is stepped from Python with no
+   adapter over it: each call works on a view of its own, the
+   generator its provider and the generator's durable context the one
+   the step runs on. The generator's own busy mark refuses a step or a
+   close made from inside a step, so the view's running mark, which
+   ends with the call, is not what guards it. */
+
+
+/* A view of self for one call; own_view_drop lets go of it. */
+static void own_view_take(KosPyIterView *v, PyObject *self) {
+
+  v->provider = Py_NewRef(self);
+  (void) KosIter_CheckSlots(self, &v->islots);
+  v->ctx = NULL;
+  v->ctx_owned = 0;
+  v->running = 0;
+}
+
+
+/* The context before the provider, as in pyiter_drop_state. A step
+   that ended the provider has let go of both already. */
+static void own_view_drop(KosPyIterView *v) {
+
+  Py_CLEAR(v->ctx);
+  Py_CLEAR(v->provider);
+}
+
+
+PyObject *KosIterAdapt_Next(PyObject *self) {
+
+  KosPyIterView v;
+  PyObject *res;
+
+  own_view_take(&v, self);
+  res = pyiter_step(&v, NULL, NULL, NULL);
+  own_view_drop(&v);
+  return res;
+}
+
+
+static PyObject *own_py_send(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+  KosPyIterView v;
+  PyObject *res;
+
+  if (! self)
+    return NULL;
+  own_view_take(&v, self);
+  res = pyiter_step(&v, nargs > 1 ? args[1] : NULL, NULL, NULL);
+  own_view_drop(&v);
+  return res;
+}
+
+
+static PyObject *own_py_throw(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+  KosPyIterView v;
+  PyObject *res;
+
+  if (! self)
+    return NULL;
+  own_view_take(&v, self);
+  res = pyiter_view_throw(&v, args, nargs);
+  own_view_drop(&v);
+  return res;
+}
+
+
+static PyObject *own_py_close(
+    PyObject *callable,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *self = iterate_py_receiver(
+      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+  KosPyIterView v;
+  PyObject *res;
+
+  if (! self)
+    return NULL;
+  own_view_take(&v, self);
+  res = pyiter_view_close(&v);
+  own_view_drop(&v);
+  return res;
 }
 
 
@@ -2282,6 +2413,25 @@ static const KosNativeDef pyiter_native_methods[] = {
                  "Close the generator"),
   KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
                  &kos_iter_send_entry_kind, 1, 1, pyiter_py_send,
+                 "Implement next(self)"),
+  { NULL },
+};
+
+
+/* The sync generator's methods: the Koskari entries the adapter's
+   have, since each takes any iterator as its state. */
+static const KosNativeDef own_native_methods[] = {
+  KOS_NATIVE_DEF("send", KosNative_InstallResume, &kos_iter_send_entry_kind,
+                 2, 2, own_py_send,
+                 "Send a value into the generator"),
+  KOS_NATIVE_DEF("throw", iterate_throw_install, &kos_iter_throw_entry_kind,
+                 2, 4, own_py_throw,
+                 "Throw an exception into the generator"),
+  KOS_NATIVE_DEF("close", KosNative_InstallResume,
+                 &kos_iter_close_entry_kind, 1, 1, own_py_close,
+                 "Close the generator"),
+  KOS_NATIVE_DEF("__next__", KosNative_InstallResume,
+                 &kos_iter_send_entry_kind, 1, 1, own_py_send,
                  "Implement next(self)"),
   { NULL },
 };
@@ -2337,6 +2487,8 @@ int koskari_iterate_init(PyObject *mod) {
                            stepper_native_methods) ||
       KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
                            pyiter_native_methods) ||
+      KosNative_AddMethods(KOS_EVALUATED_PYTYPE(KosPyGenType),
+                           own_native_methods) ||
       KosNative_AddFunctions(mod, iterate_native_functions))
     return -1;
 
@@ -2349,7 +2501,9 @@ int koskari_iterate_clear(PyObject *mod) {
   if (KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosIterStepperType),
                               stepper_native_methods) ||
       KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosPyIterType),
-                              pyiter_native_methods))
+                              pyiter_native_methods) ||
+      KosNative_RemoveMethods(KOS_EVALUATED_PYTYPE(KosPyGenType),
+                              own_native_methods))
     return -1;
 
   Py_CLEAR(iterate_str_name);

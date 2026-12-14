@@ -124,8 +124,8 @@ class TestIterPythonFaces(unittest.IsolatedAsyncioTestCase):
     async def test_a_generator_method_for_python(self):
         ns = await self.load()
         self.assertEqual(list(ns['IterGenFn']()), [1, 2])
-        self.assertEqual(
-            type(iter(ns['IterGenFn']())).__name__, 'Iterator')
+        it = iter(ns['IterGenFn']())
+        self.assertIs(iter(it), it)
         with self.assertRaises(TypeError):
             await async_list(ns['IterGenFn']())
 

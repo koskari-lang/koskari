@@ -477,11 +477,13 @@ static PyObject *asyncgen_aiter(PyObject *self) {
 static PyObject *asyncgen_repr(PyObject *self) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
+  const char *kind = KosPyGen_CheckExact(self)
+      ? "generator" : "async_generator";
 
   if (agen->code_name && PyUnicode_Check(agen->code_name))
     return PyUnicode_FromFormat(
-        "<async_generator object %U at %p>", agen->code_name, (void *) self);
-  return PyUnicode_FromFormat("<async_generator object at %p>", (void *) self);
+        "<%s object %U at %p>", kind, agen->code_name, (void *) self);
+  return PyUnicode_FromFormat("<%s object at %p>", kind, (void *) self);
 }
 
 
@@ -578,7 +580,10 @@ static int agen_iter_busy(PyObject *self, const char *method) {
   if (! agen->state.busy)
     return 0;
 
-  if (method)
+  /* the sync generator's wording is a python generator's */
+  if (KosPyGen_CheckExact(self))
+    PyErr_SetString(PyExc_ValueError, "generator already executing");
+  else if (method)
     PyErr_Format(PyExc_RuntimeError,
                  "%s(): asynchronous generator is already running",
                  method);
@@ -925,14 +930,67 @@ KosEvaluatedTypeObject KosPyAsyncGenType = {
 };
 
 
+static PyObject *gen_iter(PyObject *self) {
+
+  Py_INCREF(self);
+  return self;
+}
+
+
+/* send, throw, close and __next__ are native methods the iteration
+   unit adds (iterate.c); __next__ is there from the slot. */
+static PyMethodDef gen_methods[] = {
+  KOS_NATIVE_RESERVE("send"),
+  KOS_NATIVE_RESERVE("throw"),
+  KOS_NATIVE_RESERVE("close"),
+  { NULL, NULL, 0, NULL },
+};
+
+
+KosEvaluatedTypeObject KosPyGenType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+
+    .tp_name = "koskari.lib.Generator",
+    .tp_basicsize = sizeof(KosPyAsyncGen),
+    .tp_itemsize = 0,
+    .tp_dealloc = asyncgen_dealloc,
+    .tp_finalize = asyncgen_finalize,
+    .tp_weaklistoffset = offsetof(KosPyAsyncGen, weakreflist),
+    .tp_repr = asyncgen_repr,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+    .tp_doc = "Koskari sync generator",
+    .tp_traverse = asyncgen_traverse,
+    .tp_clear = asyncgen_clear,
+    .tp_iter = gen_iter,
+    .tp_iternext = KosIterAdapt_Next,
+    .tp_methods = gen_methods,
+    .tp_getset = asyncgen_getsets,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
+  },
+  .kos_iter = {
+    .ki_step = agen_iter_step,
+    .ki_throw = agen_iter_throw,
+    .ki_close = agen_iter_close,
+    .ki_finish = agen_iter_finish,
+    .ki_pyctx = agen_iter_pyctx,
+    .ki_busy = agen_iter_busy,
+  },
+};
+
+
 PyObject *KosPyAsyncGen_New(
+    PyTypeObject *type,
     KosContext *ctx,
     KosDynFrame *frame,
     PyObject *fn) {
 
   KosPyAsyncGen *agen;
 
-  if (fn && KosFunction_DEAD_RECORD(fn)) {
+  /* the stored record is of the type the function's last finished
+     generator had, and is revived only as that type */
+  if (fn && KosFunction_DEAD_RECORD(fn)
+      && Py_TYPE(KosFunction_DEAD_RECORD(fn)) == type) {
     agen = (KosPyAsyncGen *) KosFunction_DEAD_RECORD(fn);
     KosFunction_DEAD_RECORD(fn) = NULL;
     KOS_TRACE_FL_ALLOC("asyncgen", 1);
@@ -940,8 +998,7 @@ PyObject *KosPyAsyncGen_New(
     kos_gc_clear_finalized((PyObject *) agen);
   } else {
     KOS_TRACE_FL_ALLOC("asyncgen", 0);
-    agen = PyObject_GC_New(KosPyAsyncGen,
-                           KOS_EVALUATED_PYTYPE(KosPyAsyncGenType));
+    agen = PyObject_GC_New(KosPyAsyncGen, type);
     if (! agen) {
       Py_XDECREF(ctx);
       kos_dynframe_free(frame);
@@ -957,6 +1014,12 @@ PyObject *KosPyAsyncGen_New(
   agen->weakreflist = NULL;
   agen->closed = 0;
   agen->hooks_inited = 0;
+  if (type == KOS_EVALUATED_PYTYPE(KosPyGenType)) {
+    agen->state.demand = 1;
+    /* no async generator of an event loop's: nothing to register, and
+       no finalizer to hand a dropped one to */
+    agen->hooks_inited = 1;
+  }
 
   PyObject_GC_Track((PyObject *) agen);
   return (PyObject *) agen;
@@ -972,7 +1035,12 @@ int koskari_iter_init(PyObject *mod) {
   if (! dict)
     return -1;
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType)))
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType)) ||
+      PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyGenType)))
+    return -1;
+
+  if (PyDict_SetItemString(dict, "Generator",
+                           (PyObject *) KOS_EVALUATED_PYTYPE(KosPyGenType)))
     return -1;
 
   if (PyDict_SetItemString(dict, "AsyncGenerator",

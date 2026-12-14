@@ -1400,7 +1400,7 @@ typedef struct KosCallSlots {
 A type whose suite carries an install slot passes
 **`KosCallable_CheckSlots(obj, &slots)`** (check-and-resolve in one; the
 single resolve serves the whole call sequence). Adopters: Function,
-Expression, BoundMethod, KosPartial, Demand, Procedure, IterFunction,
+Expression, BoundMethod, KosPartial, Demand, Procedure,
 both continuations, Values, NativeFunction and NativeMethod (the
 runtime's native functions, among them `apply`, `koskari-vars` and the
 `iter-*` verbs, and the iterator types' native `send`, `throw`, `close`
@@ -1745,7 +1745,7 @@ goes by ending in **`RESULT_ENTRY(ctx, r, resume, state)`**:
 
 `KosContext_Call` with `resume == NULL` relays the install's result
 untouched, `tail_call` included; that is what partial, demand, values,
-iterfunction, the `__call__` override suite, and the WITH and WIND node
+the `__call__` override suite, and the WITH and WIND node
 calls use. `NextResume` requires a resume: the next
 instructions pass one of the two next kinds, by arity.
 
@@ -2370,7 +2370,7 @@ into it and counts its frames (§6.3, §6.4).
 For **synchronous** Python code (e.g. tests, scripts) that does not use `asyncio`:
 
 - **KosCoroutine.demand()**: Runs the coroutine to completion on the demand path (no asyncio). If the coroutine suspends on a Python awaitable, `demand()` closes it, as `close()` does, so its cleanup runs and the object is done, and raises RuntimeError "async suspension is not allowed in coroutine.demand()". The demand core's own refusals close what they stepped the same way (`kos_demand_refuse_suspended`, `demand.c`): the awaitable a demand root returned, and the awaitable an in-eval await stepped under a demand frame.
-- **`iter(agen)` / `for x in agen`**: `tp_iter` returns a **KosPyIter** (`KosIterAdapt_PyIter`), the CPython iterator over the provider. A step from Python applies demand; Koskari iteration through a KosPyIter flattens, since its KosIter suite forwards to the provider. Demand applies to the step, never to construction: `demand(...)` on a generator function returns the `AsyncGenerator`, and a generator-function `__iter__` is wrapped in `IterFunction` so `iter(obj)` from Python gets a KosPyIter.
+- **`iter(agen)` / `for x in agen`**: `tp_iter` returns a **KosPyIter** (`KosIterAdapt_PyIter`), the CPython iterator over the provider. A step from Python applies demand; Koskari iteration through a KosPyIter flattens, since its KosIter suite forwards to the provider. Demand around a generator function evaluates none of its body at the call: the wrapper readies the function's frame and makes the sync generator over it (`KosPyGenType`, `KosGen_NewFromFrame`). That type has the `AsyncGenerator`'s layout and KosIter suite and a python generator's protocol (`__iter__` returning itself, `__next__`, `send`, `throw`, `close`, stepped from Python through `KosIterAdapt_Next` on the generator's own context with no KosPyIter over it), with `KosGenState.demand` set so every install of its frame takes `KOS_FRAME_DEMAND` whoever steps it. A generator-function `__iter__`, a Demand as every `__iter__` is, gives that to Python's `iter(obj)` and to a Koskari acquire alike.
 
 Use **`asyncio.run(expr())`** or **`await expr()`** when you need the full asyncio stack.
 

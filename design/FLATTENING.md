@@ -103,18 +103,25 @@ Current corrective work:
   it again when the iterator's type has changed: the request keeps
   the type's version and each step compares it. Nothing is
   written onto the class.
-  The class builder wraps `__iter__`, `__next__` and `__aiter__` in
-  Demand, as it wraps every dunder Python calls itself, so a
+  The class builder wraps `__iter__`, `__next__` and a plain-bodied
+  `__aiter__` in Demand, as it wraps every dunder Python calls
+  itself, so a
   Demand-wrapped one refuses a suspension for a Koskari caller as for
   a Python one.
-  `send`, `throw` and `close` are left as the author wrote them. A
-  generator-function `__iter__` is wrapped in `KosIterFunction`, whose
-  install is the function's own: the call returns the
-  `AsyncGenerator`, which then splices as above. Calling it evaluates
-  none of the body, so Demand has nothing to refuse there: a Koskari
-  consumer steps the generator itself and an await in the body
-  suspends it, while Python gets a `KosPyIter` whose steps run on the
-  demand path and refuse that await.
+  `send`, `throw` and `close` are left as the author wrote them.
+  Demand around a generator function, a generator-function `__iter__`
+  among them, makes the sync generator (`KosPyGenType`) for a Python
+  caller and a Koskari one alike: the wrapper readies the function's
+  frame and that frame becomes the generator
+  (`KosGen_NewFromFrame`), one object and no adapter over it. It has
+  the `AsyncGenerator`'s layout and KosIter suite, so a Koskari
+  consumer splices its frames as it does any generator's, and
+  `KosGenState.demand` is set so its frame takes `KOS_FRAME_DEMAND`
+  at every install, whoever the consumer is: an await in the body is
+  refused for Koskari as for Python. To Python it is a generator of
+  the sync protocol, its own iterator. A generator-function
+  `__aiter__` is left unwrapped by the builder; its own call returns
+  the `AsyncGenerator`, whose body may await.
 - **Collection.** The UNPACK family, the star calls, `PAIR_SPLICE`,
   `BRACKET_SPLICE`, `COMBINE_ARGS`, `BUILD_LIST_EXTEND` and `apply`
   hand an operand whose steps may be Koskari code (a provider, an

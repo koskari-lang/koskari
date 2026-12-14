@@ -1,0 +1,115 @@
+;; Reproducer: a generator function under demand. Its call gives a
+;; generator of the sync protocol only, stepped on the demand path by
+;; whoever steps it; a generator function with no demand is unchanged.
+
+
+(import-from asyncio sleep)
+
+
+@demand
+def counted [n]:
+    for-each [i (range n)]:
+        yield i
+
+
+@demand
+def waiting []:
+    yield 1
+    (sleep 0)
+    yield 2
+
+
+def plain-waiting []:
+    yield 1
+    (sleep 0)
+    yield 2
+
+
+def plain-counted [n]:
+    for-each [i (range n)]:
+        yield i
+
+
+(var demand-counted (demand plain-counted))
+
+
+@demand
+def echo []:
+    var got (yield 1)
+    var again (yield got)
+    again
+
+
+@demand
+def guarded [log]:
+    try:
+        yield 1
+        yield 2
+    finally:
+        (log.append "closed")
+
+
+@demand
+def reentrant [step]:
+    yield (step)
+
+
+def make-counted [n]:
+    (counted n)
+
+
+def gather [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+
+def each-counted [n]:
+    (gather (counted n))
+
+
+def each-waiting []:
+    (gather (waiting))
+
+
+def each-plain-waiting []:
+    (gather (plain-waiting))
+
+
+def splice-waiting []:
+    #[0 *: (waiting)]
+
+
+def relay []:
+    (yield-from (waiting))
+
+
+def each-relay []:
+    (gather (relay))
+
+
+def next-waiting []:
+    var it (waiting)
+    #[(iter-next it) (iter-next it)]
+
+
+class Backward []:
+    def __reversed__ [self]:
+        yield 3
+        yield 2
+        yield 1
+
+
+class AsyncWaiting []:
+    def __aiter__ [self]:
+        yield 1
+        (sleep 0)
+        yield 2
+
+
+def each-async-waiting []:
+    (gather (AsyncWaiting))
+
+
+;; The end.

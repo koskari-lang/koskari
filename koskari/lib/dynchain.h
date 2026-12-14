@@ -382,6 +382,9 @@ typedef struct KosGenState {
   uint8_t busy;                /* KosGenBusy: a step is in flight, from
                                   the drive's start to the owner's
                                   finish; any nonzero value is busy */
+  uint8_t demand;              /* the generator a demand function made:
+                                  its frame takes KOS_FRAME_DEMAND at
+                                  every entry, whoever steps it */
   KosDynEffects effects;       /* what the freeze took out and the
                                   install puts back */
   /* A span whose yield left winders. The list in effects then holds

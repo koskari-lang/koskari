@@ -264,17 +264,20 @@ static inline void kos_dyn_gen_splice(
    frame at every entry, inherited from the frame below the splice.
    Adapter-driven installs have no frame below (invoker 0), so an async
    drive self-cleans any bit a prior demand drive left behind; the
-   demand boundary ORs its forced bit in after this install.
+   demand boundary ORs its forced bit in after this install. The
+   generator a demand function made (state->demand) takes the bit at
+   every entry, with nothing asked of the frame below.
 */
 static void kos_dyn_gen_inherit_demand(
     KosContext *ctx,
+    const KosGenState *state,
     uint32_t invoker_demand) {
 
   KosDynFrame *surfaced = KosContext_FRAME(ctx);
 
   if (! surfaced)
     return;
-  if (invoker_demand)
+  if (invoker_demand || state->demand)
     KosDynFrame_FLAGS(surfaced) |= KOS_FRAME_DEMAND;
   else
     KosDynFrame_FLAGS(surfaced) &= ~KOS_FRAME_DEMAND;
@@ -362,7 +365,7 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state) {
   }
   state->frozen.top = NULL;
 
-  kos_dyn_gen_inherit_demand(ctx, invoker_demand);
+  kos_dyn_gen_inherit_demand(ctx, state, invoker_demand);
 
   /* The suspended yield expression's placeholder, replaced by the sent
      value at the drive. A frame waiting on a resume (a delegation in
@@ -599,7 +602,7 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
   kos_live_regs_apply(ctx, next ? &next->regs : &goal->shape.top);
 
   /* each piece's frame runs under what the one below it runs under */
-  kos_dyn_gen_inherit_demand(ctx, demand);
+  kos_dyn_gen_inherit_demand(ctx, state, demand);
   goal->piece_entered++;
   return 0;
 }
@@ -668,7 +671,7 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
   below = KosContext_FRAME(ctx);
   demand = below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
   kos_live_regs_apply(ctx, &goal->shape.top);
-  kos_dyn_gen_inherit_demand(ctx, demand);
+  kos_dyn_gen_inherit_demand(ctx, state, demand);
   return 1;
 }
 
@@ -743,7 +746,7 @@ void kos_dyn_gen_wind_load(KosContext *ctx, KosXferGoal *goal) {
      the splice recorded, as each later piece's runs under the one
      below it */
   kos_dyn_gen_inherit_demand(
-      ctx, below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0);
+      ctx, state, below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0);
 }
 
 
@@ -840,7 +843,7 @@ int kos_dyn_gen_install_bootstrap(
   kos_dynnode_link((KosDynNode *) gen, KosContext_DYN_TOP(ctx));
   kos_dyn_commit_dyn_top(ctx, chain_head);
 
-  kos_dyn_gen_inherit_demand(ctx, invoker_demand);
+  kos_dyn_gen_inherit_demand(ctx, state, invoker_demand);
 
   /* No resume placeholder: a bootstrap install is the generator's first
      drive, entering fresh code rather than reviving a suspended yield.

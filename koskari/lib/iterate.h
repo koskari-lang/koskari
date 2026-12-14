@@ -42,6 +42,10 @@ PyObject *KosIterAdapt_Athrow(PyObject *self, PyObject *args);
 PyObject *KosIterAdapt_Aclose(PyObject *self, PyObject *ignored);
 PyObject *KosIterAdapt_PyIter(PyObject *self);       /* tp_iter */
 
+/* tp_iternext of a provider that is its own CPython iterator: one
+   demand-path step on the provider's durable context */
+PyObject *KosIterAdapt_Next(PyObject *self);
+
 
 int koskari_iterate_init(PyObject *mod);
 int koskari_iterate_clear(PyObject *mod);

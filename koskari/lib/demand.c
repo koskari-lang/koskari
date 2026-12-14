@@ -32,16 +32,21 @@
    site so TRY/finally can run; uncaught, the exception surfaces as
    KOS_RES_RAISE.
 
-   Demand applies to a generator's drive, not its construction: a
-   yielding callable returns its AsyncGenerator as is. KosPyIter stepping
-   from Python forces KOS_FRAME_DEMAND onto the generator's frame at
-   each entry, so AWAIT denies in-eval exactly as in demand functions --
-   catchable by the generator body for sync fallback; uncaught, it
-   unwinds and exits as KOS_RES_RAISE. YIELD is untouched: it surfaces
-   as iteration. The demand bit is drive-state: kos_dyn_gen_install
-   assigns it from the frame below the splice at every entry, so
-   flattened iteration -- over a KosPyIter too -- inherits the
-   consumer's demand state and async node drives force it off.
+   A generator function's call evaluates none of its body, so demand
+   has nothing to refuse at the call. A Demand around one makes the
+   sync generator (KosPyGenType) in place of the AsyncGenerator the
+   function's own call makes, and that generator's frame takes
+   KOS_FRAME_DEMAND at every entry, whoever steps it
+   (KosGenState.demand). A generator made with no Demand is stepped
+   from Python through a KosPyIter, which forces the bit onto its
+   frame at each entry. Either way AWAIT denies in-eval exactly as in
+   demand functions -- catchable by the generator body for sync
+   fallback; uncaught, it unwinds and exits as KOS_RES_RAISE. YIELD is
+   untouched: it surfaces as iteration. For a generator with no demand
+   of its own the bit is drive-state: kos_dyn_gen_install assigns it
+   from the frame below the splice at every entry, so flattened
+   iteration -- over a KosPyIter too -- inherits the consumer's demand
+   state and async node drives force it off.
 
    :author: Christopher O'Brien <obriencj@preoccupied.net>
    :license: GNU General Public License v3
@@ -433,6 +438,17 @@ PyObject *Koskari_DemandSync(
 /* === KosDemand (wrapper) === */
 
 
+int KosDemand_WrapsGenerator(PyObject *wrapped) {
+
+  KosCode *code;
+
+  if (! KosFunction_CheckExact(wrapped))
+    return 0;
+  code = (KosCode *) KosFunction_CODE(wrapped);
+  return code && KosCode_YIELDS(code);
+}
+
+
 PyObject *KosDemand_CallVector(
     PyObject *self,
     PyObject *const *args,
@@ -449,6 +465,15 @@ PyObject *KosDemand_CallVector(
   }
   if (kwnames && ! PyTuple_GET_SIZE(kwnames))
     kwnames = NULL;
+  /* a generator function's call evaluates nothing: its ready frame
+     becomes the sync generator, as the function's own call makes it
+     the async one */
+  if (unlikely(d->generator)) {
+    KosDynFrame *frame = KosFunction_ReadyFrameVector(
+        wrapped, 0, args, PyVectorcall_NARGS(nargsf), kwnames);
+
+    return frame ? KosGen_NewFromFrame(wrapped, frame) : NULL;
+  }
   return demand_sync_vector(wrapped, args, PyVectorcall_NARGS(nargsf),
                             kwnames, &d->cached_frame);
 }
@@ -500,6 +525,7 @@ static PyObject *demand_new(
 
   self->wrapped = NULL;
   self->cached_frame = NULL;
+  self->generator = 0;
   self->vectorcall = KosCallable_CheckSlots((PyObject *) self, &slots)
       ? slots->kc_pyvectorcall : NULL;
   return (PyObject *) self;
@@ -527,6 +553,7 @@ static int demand_init(PyObject *self, PyObject *args, PyObject *kwds) {
   Py_CLEAR(d->wrapped);
   Py_INCREF(wrapped);
   d->wrapped = wrapped;
+  d->generator = (uint8_t) KosDemand_WrapsGenerator(wrapped);
   return 0;
 }
 
@@ -712,7 +739,8 @@ static KosOpResult demand_outcome(KosContext *ctx, KosOpResult r) {
 
 /**
    Evaluator install: call the inner through the call entry, whatever
-   it is, under demand.
+   it is, under demand. A generator function's call completes in hand
+   with the sync generator its ready frame becomes.
 */
 static KosOpResult demand_kos_vinstall(
     KosContext *ctx,
@@ -722,11 +750,26 @@ static KosOpResult demand_kos_vinstall(
     PyObject *kwnames,
     int tail_call) {
 
-  PyObject *inner = ((KosDemandObject *) callable)->wrapped;
+  KosDemandObject *d = (KosDemandObject *) callable;
+  PyObject *inner = d->wrapped;
 
   if (! inner) {
     PyErr_SetString(PyExc_TypeError, "Demand object is not initialized");
     return EVAL_RAISE();
+  }
+
+  if (unlikely(d->generator)) {
+    KosDynFrame *frame;
+    PyObject *gen;
+
+    if (tail_call
+        && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0)
+      return EVAL_RAISE();
+    frame = KosFunction_ReadyFrameVector(inner, 0, args, nargs, kwnames);
+    if (! frame)
+      return EVAL_RAISE();
+    gen = KosGen_NewFromFrame(inner, frame);
+    return gen ? EVAL_RETURN(gen) : EVAL_RAISE();
   }
 
   return demand_outcome(

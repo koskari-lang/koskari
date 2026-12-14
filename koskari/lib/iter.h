@@ -38,6 +38,19 @@
 extern KosEvaluatedTypeObject KosPyAsyncGenType;
 
 
+/**
+   The sync generator: a KosPyAsyncGen by layout and by its kos_iter
+   suite, so the evaluator steps the two alike, with a python
+   generator's protocol in place of the async one. What a demand
+   function that is a generator function returns. Its frame takes
+   KOS_FRAME_DEMAND at every entry, whoever steps it
+   (KosGenState.demand), so a suspension in its body is refused; and
+   it reads no async generator hooks, so one dropped unfinished is
+   closed where it is dropped, as a python generator is.
+*/
+extern KosEvaluatedTypeObject KosPyGenType;
+
+
 struct KosPyAsyncGen {
   PyObject_HEAD
   KosContext *ctx;
@@ -68,6 +81,9 @@ struct KosPyAsyncGen {
 #define KosPyAsyncGen_CheckExact(obj)                                   \
   ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosPyAsyncGenType)))
 
+#define KosPyGen_CheckExact(obj)                                        \
+  ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosPyGenType)))
+
 
 /**
    A wrapper over an unstarted generator's frame, complete before it is
@@ -75,9 +91,14 @@ struct KosPyAsyncGen {
    here rather than by the caller afterwards. Steals ctx (may be NULL)
    and frame (freed on failure). fn (borrowed, may be NULL) is the
    function that made the call: its stored dead generator is the record
-   revived when one is waiting, else a fresh allocation.
+   revived when one of this type is waiting, else a fresh allocation.
+   type is KosPyAsyncGenType or KosPyGenType.
 */
-PyObject *KosPyAsyncGen_New(KosContext *ctx, KosDynFrame *frame, PyObject *fn);
+PyObject *KosPyAsyncGen_New(
+    PyTypeObject *type,
+    KosContext *ctx,
+    KosDynFrame *frame,
+    PyObject *fn);
 
 
 /**
@@ -108,6 +129,13 @@ PyObject *KosAsyncGen_NewFromCodeAndNs(KosCode *code, PyObject *ns);
    Expression) and holds the record between calls.
 */
 PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame);
+
+/**
+   The sync generator (KosPyGenType) over a ready root frame, as
+   KosAsyncGen_NewFromFrame makes the async one: the last step of a
+   demand function's call of a generator function.
+*/
+PyObject *KosGen_NewFromFrame(PyObject *fn, KosDynFrame *frame);
 
 
 /* === Unit lifecycle === */

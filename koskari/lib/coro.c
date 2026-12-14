@@ -35,7 +35,10 @@ static PyObject *coro_str_close = NULL;
 /* === Run code as coroutine === */
 
 
-PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+static PyObject *gen_new_from_frame(
+    PyTypeObject *type,
+    PyObject *fn,
+    KosDynFrame *frame) {
 
   KosCode *code = KosDynFrame_CODE(frame);
   PyObject *agen;
@@ -47,13 +50,26 @@ PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
      Python creates the wrapper's at that moment. The frame keeps its
      fn tag, so its release at exhaustion offers it to the function's
      cache. */
-  agen = KosPyAsyncGen_New(NULL, frame, fn);
+  agen = KosPyAsyncGen_New(type, NULL, frame, fn);
   if (! agen)
     return NULL;
 
   Py_XINCREF(KosCode_NAME(code));
   ((KosPyAsyncGen *) agen)->code_name = KosCode_NAME(code);
   return agen;
+}
+
+
+PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+
+  return gen_new_from_frame(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType), fn,
+                            frame);
+}
+
+
+PyObject *KosGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+
+  return gen_new_from_frame(KOS_EVALUATED_PYTYPE(KosPyGenType), fn, frame);
 }
 
 

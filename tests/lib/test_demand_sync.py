@@ -1416,9 +1416,8 @@ class TestDemandCallFlattening(unittest.TestCase):
 
     def test_fallback_yielding_function_returns_generator(self):
         """
-        demand(yielding_fn) called from koskari bytecode returns the
-        AsyncGenerator itself; demand applies when it is driven, not when
-        it is constructed
+        demand(yielding_fn) called from koskari bytecode returns its
+        generator, none of the body evaluated by the call
         """
 
         fn = self._make_yielding_fn(7)
@@ -1442,7 +1441,6 @@ class TestDemandCallFlattening(unittest.TestCase):
         outer_fn = make_callable(outer_code, outer_ns, FormalsSpec())
 
         result = demand_call(outer_fn)
-        self.assertIsInstance(result, AsyncGenerator)
         self.assertEqual(next(iter(result)), 7)
 
 

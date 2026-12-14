@@ -268,11 +268,8 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                     await ns[name](ns['Source'](ns['nap'])), want)
 
 
-    async def test_generator_iter_class(self):
+    async def check_generator_method_class(self, src):
         ns = await self.load()
-
-        def src():
-            return ns['Yielding'](ns['nap'])
 
         for name, want in (
                 ('star', (0, 1, 2)),
@@ -285,11 +282,11 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                 ('apply-it', (0, 1, 2)),
                 ('apply-tail', (0, 1, 2))):
             with self.subTest(form=name):
-                self.assertEqual(await ns[name](src()), want)
+                self.assertEqual(await ns[name](src(ns)), want)
 
         with self.subTest(form='star-two'):
             self.assertEqual(
-                await ns['star-two'](src(), src()),
+                await ns['star-two'](src(ns), src(ns)),
                 ("head", 0, 1, 2, 0, 1, 2))
 
         for name, want in (
@@ -297,11 +294,35 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                 ('splice-tail', "(a 0 1 2 . z)"),
                 ('splice-bracket', "[a 0 1 2]")):
             with self.subTest(form=name):
-                self.assertEqual(str(await ns[name](src())), want)
+                self.assertEqual(str(await ns[name](src(ns))), want)
 
         with self.subTest(form='splice-two'):
-            res = await ns['splice-two'](src(), src())
+            res = await ns['splice-two'](src(ns), src(ns))
             self.assertEqual(str(res), "(0 1 2 mid 0 1 2)")
+
+
+    async def test_generator_iter_class(self):
+        await self.check_generator_method_class(
+            lambda ns: ns['Yielding'](ns['idle']))
+
+
+    async def test_generator_iter_class_refuses_suspension(self):
+        # __iter__ is a demand method: its generator is stepped on the
+        # demand path by every collecting form
+        ns = await self.load()
+        for name in (
+                'star', 'star-tail', 'star-method', 'star-local',
+                'unpack', 'unpack-rest', 'splat', 'apply-it',
+                'apply-tail', 'splice', 'splice-tail', 'splice-bracket'):
+            with self.subTest(form=name):
+                with self.assertRaises(KoskariSyncViolation):
+                    await ns[name](ns['Yielding'](ns['nap']))
+
+
+    async def test_generator_aiter_class(self):
+        # the generator of an __aiter__ may wait in every form
+        await self.check_generator_method_class(
+            lambda ns: ns['AsyncYielding'](ns['nap']))
 
 
     async def test_generator_iter_class_from_python(self):

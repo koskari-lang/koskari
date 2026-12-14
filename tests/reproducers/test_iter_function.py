@@ -28,7 +28,7 @@ import unittest
 
 import pytest
 
-from koskari.lib import AsyncGenerator, KoskariSyncViolation
+from koskari.lib import KoskariSyncViolation
 from koskari.module import init_module, load_module_async, new_module
 
 
@@ -50,18 +50,17 @@ class TestIterFunction(unittest.IsolatedAsyncioTestCase):
         return mod
 
 
-    async def test_generator_iter_is_wrapped(self):
+    async def test_generator_iter_called_unbound_gives_an_iterator(self):
         mod = await self.load_module()
         counter = vars(mod)['Counter']
-        self.assertEqual(
-            type(counter.__dict__['__iter__']).__name__, 'IterFunction')
+        method = counter.__dict__['__iter__']
+        self.assertEqual(list(method(counter())), [1, 2])
 
 
     async def test_python_iter_presents_iterator(self):
         mod = await self.load_module()
         obj = vars(mod)['Counter']()
         it = iter(obj)
-        self.assertEqual(type(it).__name__, 'Iterator')
         self.assertIs(iter(it), it)
         self.assertEqual(next(it), 1)
         self.assertEqual(list(obj), [1, 2])
@@ -70,16 +69,15 @@ class TestIterFunction(unittest.IsolatedAsyncioTestCase):
     async def test_koskari_call_returns_generator(self):
         mod = await self.load_module()
         result = await vars(mod)['koskari-iter-call']()
-        self.assertIsInstance(result, AsyncGenerator)
+        self.assertEqual(list(result), [1, 2])
 
 
     async def test_koskari_iter_returns_generator(self):
-        # iter calls the method as a koskari caller, so it is handed
-        # the generator, where python's iter is handed the Iterator
+        # iter calls the method as a koskari caller and is handed
+        # what steps the generator
         mod = await self.load_module()
         result = await vars(mod)['koskari-iter']()
-        self.assertIsInstance(result, AsyncGenerator)
-        self.assertEqual([x async for x in result], [1, 2])
+        self.assertEqual(list(result), [1, 2])
 
 
     async def test_koskari_for_each(self):
@@ -94,13 +92,15 @@ class TestIterFunction(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(plain()), [1, 2])
 
 
-    async def test_awaiting_body_suspends_a_koskari_caller(self):
-        # the generator is stepped by the caller itself, so an await
-        # in its body is the caller's to wait on
+    async def test_awaiting_body_is_refused_for_a_koskari_caller(self):
+        # __iter__ is a demand method, so its generator is stepped on
+        # the demand path whoever steps it
         mod = await self.load_module()
         ns = vars(mod)
-        self.assertEqual(await ns['waiting-for-each'](), [1, 2])
-        self.assertEqual(await ns['waiting-splice'](), [0, 1, 2])
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['waiting-for-each']()
+        with self.assertRaises(KoskariSyncViolation):
+            await ns['waiting-splice']()
 
 
     async def test_awaiting_body_is_refused_for_a_python_caller(self):

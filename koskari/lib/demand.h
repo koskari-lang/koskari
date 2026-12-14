@@ -27,7 +27,7 @@ extern KosEvaluatedTypeObject KosDemandCallableType;
 
 
 /**
-   The layout of Demand and its subtypes (Procedure, IterFunction).
+   The layout of Demand and its subtype (Procedure).
    vectorcall is the per-type Python vectorcall entry, taken from the
    type's kc_pyvectorcall at construction; the types are method
    descriptors, so CPython calls them unbound with self prepended.
@@ -40,6 +40,10 @@ typedef struct {
                                calls reuse; NULL until the first one
                                returns it, and emptied while a call
                                runs */
+  uint8_t generator;         /* wrapped is a generator function: a call
+                               runs none of its body, and its ready
+                               frame becomes the sync generator
+                               (KosGen_NewFromFrame) */
 } KosDemandObject;
 
 #define KosDemand_VECTORCALL_OFFSET offsetof(KosDemandObject, vectorcall)
@@ -50,6 +54,14 @@ typedef struct {
 
 #define KosDemand_Check(obj) \
   ((obj) && PyObject_TypeCheck((obj), KOS_EVALUATED_PYTYPE(KosDemandCallableType)))
+
+
+/**
+   Is callable a generator function, whose call makes a generator and
+   evaluates none of its body? Demand around one makes the sync
+   generator.
+*/
+int KosDemand_WrapsGenerator(PyObject *callable);
 
 
 /**
