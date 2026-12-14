@@ -123,6 +123,22 @@ Current corrective work:
   the sync protocol, its own iterator. A generator-function
   `__aiter__` is left unwrapped by the builder; its own call returns
   the `AsyncGenerator`, whose body may await.
+  Only a generator function gets the sync generator. `demand-iter`
+  serves every other iterator: the demand iterator
+  (`KosDemandIteratorType`, `transform/demand_iter.c`) is a one-source
+  provider whose step, send, throw and close are each an ordinary
+  request on the source made from the step's own frame, which carries
+  `KOS_FRAME_DEMAND`; frames above it inherit the mark, so the source
+  flattens as under any provider and a wait in it meets the demand
+  guard whoever the consumer is. A consumer already on the demand
+  path, with nothing to send, takes the fetch every provider makes
+  with no frame of the demand iterator's. To Python it is its own
+  sync iterator (`KosIterAdapt_Next`, the own-iterator methods). The
+  decorated form is a Demand subtype (`KosDemandIterCallableType`,
+  `demand.c`) that calls its inner through `KosContext_CallInto`
+  under a demand-marked native frame whose resume converts the return
+  (`KosDemand_ConvertIterator`); for a generator function it is the
+  plain Demand.
 - **Collection.** The UNPACK family, the star calls, `PAIR_SPLICE`,
   `BRACKET_SPLICE`, `COMBINE_ARGS`, `BUILD_LIST_EXTEND` and `apply`
   hand an operand whose steps may be Koskari code (a provider, an

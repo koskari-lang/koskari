@@ -226,6 +226,7 @@ def make_bootstrap():
     _bindattr('bracket-cons', kl)
     _bindattr('demand-apply', kl)
     _bindattr('demand-call', kl)
+    _bindattr('demand-iter', kl)
     _bindattr('deref', kl)
     _bindattr('gensym', kl)
     _bindattr('identity', kl)

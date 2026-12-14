@@ -643,6 +643,7 @@ PyAsyncMethods kos_transform_async_methods = {
 #include "transform/starmap.c"
 #include "transform/islice.c"
 #include "transform/pairwise.c"
+#include "transform/demand_iter.c"
 
 
 /* === Unit lifecycle === */
@@ -672,6 +673,7 @@ static const struct {
   { &KosStarMapType,     "KosStarMap",     "starmap" },
   { &KosISliceType,      "KosISlice",      "islice" },
   { &KosPairwiseType,    "KosPairwise",    "pairwise" },
+  { &KosDemandIteratorType, "KosDemandIterator", "DemandIterator" },
 };
 
 
@@ -720,14 +722,17 @@ int koskari_transform_init(PyObject *mod) {
   if (transform_bind_function(dict, &koschain_from_iterable_def))
     return -1;
 
-  return 0;
+  /* the demand iterator is its own CPython iterator */
+  return KosIterAdapt_AddOwnMethods(
+      KOS_EVALUATED_PYTYPE(KosDemandIteratorType));
 }
 
 
 int koskari_transform_clear(PyObject *mod) {
 
   (void) mod;
-  return 0;
+  return KosIterAdapt_RemoveOwnMethods(
+      KOS_EVALUATED_PYTYPE(KosDemandIteratorType));
 }
 
 

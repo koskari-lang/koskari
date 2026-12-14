@@ -284,6 +284,10 @@ const KosNativeDef *KosNative_DEF(PyObject *callable);
 PyObject *KosNative_Name(PyObject *callable);
 
 
+/** The type a native method was added to, NULL for a function. */
+PyTypeObject *KosNative_Owner(PyObject *callable);
+
+
 /**
    Is obj a native method: a native function that takes its receiver
    first and binds one when read through an instance?

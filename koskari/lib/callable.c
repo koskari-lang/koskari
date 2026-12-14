@@ -468,6 +468,11 @@ PyObject *KosNative_Name(PyObject *callable) {
 }
 
 
+PyTypeObject *KosNative_Owner(PyObject *callable) {
+  return ((KosNativeFunction *) callable)->owner;
+}
+
+
 /* The name a refusal gives the callable: a method's with its type. */
 static PyObject *native_display(KosNativeFunction *nf) {
 

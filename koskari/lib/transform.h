@@ -558,6 +558,7 @@ extern KosEvaluatedTypeObject KosTakeWhileType;
 extern KosEvaluatedTypeObject KosStarMapType;
 extern KosEvaluatedTypeObject KosISliceType;
 extern KosEvaluatedTypeObject KosPairwiseType;
+extern KosEvaluatedTypeObject KosDemandIteratorType;
 
 
 #define KosMap_CheckExact(obj) \
@@ -601,6 +602,22 @@ extern KosEvaluatedTypeObject KosPairwiseType;
 
 #define KosPairwise_CheckExact(obj) \
   ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosPairwiseType)))
+
+
+#define KosDemandIterator_CheckExact(obj) \
+  ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosDemandIteratorType)))
+
+
+/**
+   A demand iterator over iterable: a sync iterator whose every step,
+   send, throw and close reaches its source on the demand path,
+   whoever steps it. The source is acquired as a transform's is
+   (kos_iter_request_set_source). iterable is borrowed.
+
+   :return: a new reference, or NULL with PyErr set (a TypeError for
+     what is not iterable)
+*/
+PyObject *KosDemandIterator_New(PyObject *iterable);
 
 
 /**

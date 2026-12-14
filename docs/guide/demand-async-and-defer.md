@@ -199,11 +199,10 @@ call is an ordinary generator. It is not marked. Each step takes the
 demand path, or not, from the code that steps it, as it takes a
 `parameterize` binding from there.
 
-Applied to a generator function, there is no call to run: calling a
-generator function runs none of its body. Here `demand` makes a
-**demand generator** instead. Every step of it runs on the demand
-path, whoever steps it, and Python is given a sync iterator: `for` and
-`next` take it directly, and `async for` refuses it.
+Applied to a generator function, `demand` makes a **demand
+generator**. Every step of it runs on the demand path, whoever steps
+it, and Python is given a sync iterator: `for` and `next` take it
+directly, and `async for` refuses it.
 
 | `demand` is applied to | What `demand` does | The generator |
 |---|---|---|
@@ -249,6 +248,69 @@ may not. `(sync-ticks)` may not await under either.
 generator. A partial or a bound method of a generator function is a
 function that evaluates, so `demand` around one runs the call and
 returns the ordinary generator it makes.
+
+### demand-iter
+
+`demand` gives a demand generator for a generator function and nothing
+else. A function that returns a `map`, a generator made by a helper,
+or any other iterator returns it unchanged under `demand`, and that
+iterator still follows its stepper. `demand-iter` covers those.
+
+`(demand-iter ITERABLE)` converts a value. The result is a **demand
+iterator**: a sync iterator whose every step, send, throw and close
+reaches the source on the demand path, whoever steps it.
+
+| The value | `demand-iter` returns |
+|---|---|
+| a generator, a `map` or other lazy iterator, an object with `__anext__` | a demand iterator over it |
+| a demand generator, a demand iterator, a Python sync iterator | the value itself |
+| any other iterable | a demand iterator over its iterator |
+| not iterable | raises `TypeError` |
+
+`@demand-iter`, or `(demand-iter FUNC decorate: True)`, makes a
+callable. It runs `FUNC` on the demand path, as `demand` does, and
+converts the iterator `FUNC` returns by the first two rows. A result
+that is not an iterator passes through unchanged, and a generator
+function gets the demand generator `demand` gives it.
+
+```koskari
+(import-from asyncio sleep)
+
+def slow [x]:
+    (sleep 0)
+    (* x 2)
+
+@demand
+def plain-doubles [xs]:           ; returns an ordinary map
+    (map slow xs)
+
+@demand-iter
+def sync-doubles [xs]:            ; returns a demand iterator
+    (map slow xs)
+
+def collect [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+(collect (plain-doubles #[1 2]))    ; #[2 4]
+(collect (sync-doubles #[1 2]))     ; raises KoskariSyncViolation
+```
+
+A class whose `__iter__` returns an iterator from a call, in place of
+yielding, uses it to give Python a sync iterator:
+
+```koskari
+class Doubles []:
+    @demand-iter
+    def __iter__ [self]:
+        (map (lambda [x] (* x 2)) #[1 2 3])
+```
+
+A wait refused inside a demand iterator follows the rule every refusal
+does: `KoskariSyncViolation` is thrown into the awaitable that tried
+to suspend.
 
 ## Async-hosted evaluation
 

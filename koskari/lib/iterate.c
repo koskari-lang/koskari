@@ -2322,7 +2322,7 @@ static PyObject *own_py_send(
 
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
   PyObject *self = iterate_py_receiver(
-      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+      callable, args, nargs, kwnames, KosNative_Owner(callable));
   KosPyIterView v;
   PyObject *res;
 
@@ -2343,7 +2343,7 @@ static PyObject *own_py_throw(
 
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
   PyObject *self = iterate_py_receiver(
-      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+      callable, args, nargs, kwnames, KosNative_Owner(callable));
   KosPyIterView v;
   PyObject *res;
 
@@ -2364,7 +2364,7 @@ static PyObject *own_py_close(
 
   Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
   PyObject *self = iterate_py_receiver(
-      callable, args, nargs, kwnames, KOS_EVALUATED_PYTYPE(KosPyGenType));
+      callable, args, nargs, kwnames, KosNative_Owner(callable));
   KosPyIterView v;
   PyObject *res;
 
@@ -2418,8 +2418,9 @@ static const KosNativeDef pyiter_native_methods[] = {
 };
 
 
-/* The sync generator's methods: the Koskari entries the adapter's
-   have, since each takes any iterator as its state. */
+/* The methods of a provider that is its own CPython iterator (the
+   sync generator, the demand iterator): the Koskari entries the
+   adapter's have, since each takes any iterator as its state. */
 static const KosNativeDef own_native_methods[] = {
   KOS_NATIVE_DEF("send", KosNative_InstallResume, &kos_iter_send_entry_kind,
                  2, 2, own_py_send,
@@ -2470,6 +2471,18 @@ static const KosNativeDef iterate_native_functions[] = {
                     "Close iterator"),
   { NULL },
 };
+
+
+int KosIterAdapt_AddOwnMethods(PyTypeObject *owner) {
+
+  return KosNative_AddMethods(owner, own_native_methods);
+}
+
+
+int KosIterAdapt_RemoveOwnMethods(PyTypeObject *owner) {
+
+  return KosNative_RemoveMethods(owner, own_native_methods);
+}
 
 
 /* === Unit lifecycle === */

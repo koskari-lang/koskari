@@ -309,10 +309,6 @@ static PyObject *demand_run_koskari(
 
   switch (r.kind) {
     case KOS_RES_RETURN:
-      /* A return that left the eval as the root frame's own: an
-         awaitable returned as data is denied the way the demand root
-         frame's resume denies it in-eval, never thrown into, so a
-         function answers the same on every call shape. */
       /* a Koskari return that left the eval as the root frame's own
          is finished by the one rule every refusal follows */
       return demand_finish_value(r.val);
@@ -950,6 +946,245 @@ static PyObject *demand_apply_vectorcall(
 }
 
 
+/* === demand-iter ===
+
+   The value form converts an iterator; the decorated form makes a
+   callable, a Demand whose result is converted the same way. */
+
+
+PyObject *KosDemand_ConvertIterator(PyObject *value, int strict) {
+
+  PyTypeObject *tp = Py_TYPE(value);
+  KosIterSlots *islots;
+  PyObject *wrapped;
+
+  if (tp == KOS_EVALUATED_PYTYPE(KosPyGenType)
+      || KosDemandIterator_CheckExact(value))
+    return value;
+
+  if (! KosIter_CheckSlots(value, &islots)
+      && ! (tp->tp_as_async && tp->tp_as_async->am_anext)) {
+    /* a sync iterator already, or nothing the decorated form
+       converts; what is left is the value form's iterable, which the
+       demand iterator acquires, or its TypeError */
+    if ((tp->tp_iternext
+         && tp->tp_iternext != &_PyObject_NextNotImplemented)
+        || ! strict)
+      return value;
+  }
+
+  wrapped = KosDemandIterator_New(value);
+  Py_DECREF(value);
+  return wrapped;
+}
+
+
+/**
+   The Python vectorcall entry of the decorated form: the Demand call
+   over the vector, its result converted.
+*/
+static PyObject *demand_iter_callable_vectorcall(
+    PyObject *self,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  PyObject *result = KosDemand_CallVector(self, args, nargsf, kwnames);
+
+  return result ? KosDemand_ConvertIterator(result, 0) : NULL;
+}
+
+
+/**
+   The resume on the decorated form's code-less frame: receives the
+   wrapped callable's return and completes the frame with it
+   converted. A failed delivery propagates.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_iter_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  (void) state;
+
+  if (! value)
+    return EVAL_RAISE();
+
+  value = KosDemand_ConvertIterator(value, 0);
+  if (! value)
+    return EVAL_RAISE();
+
+  RESULT_FRAME_RETURN(ctx, value, NULL);
+}
+
+
+KOS_RESUME_KIND(demand_iter_resume_kind, "demand-iter",
+                demand_iter_resume, NULL, kos_resume_clone_shared);
+
+
+/**
+   Evaluator install of the decorated form: call the wrapped callable
+   from a native frame carrying demand_iter_resume and marked as the
+   demand root, so the call runs in this evaluator and cannot suspend;
+   in tail position that frame is the caller's, reused.
+*/
+static KosOpResult demand_iter_callable_vinstall(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  PyObject *wrapped = KosDemand_GetWrapped(callable);
+
+  if (! wrapped) {
+    PyErr_SetString(PyExc_TypeError,
+                    "DemandIter object is not initialized");
+    return EVAL_RAISE();
+  }
+
+  return KosContext_CallInto(
+      ctx, wrapped, args, nargs, kwnames, &demand_iter_resume_kind, NULL,
+      KOS_FRAME_DEMAND, NULL, tail_call);
+}
+
+
+static PyObject *demand_iter_callable_repr(PyObject *self) {
+
+  PyObject *wrapped = KosDemand_GetWrapped(self);
+  PyObject *name;
+  PyObject *quoted;
+  PyObject *result;
+
+  if (! wrapped)
+    return PyUnicode_FromString("<koskari demand-iter ?>");
+
+  name = PyObject_GetAttrString(wrapped, "__name__");
+  if (! name) {
+    PyErr_Clear();
+    return PyUnicode_FromString("<koskari demand-iter <lambda>>");
+  }
+
+  quoted = KosUtils_QuoteName(name);
+  Py_DECREF(name);
+  if (! quoted)
+    return NULL;
+
+  result = PyUnicode_FromFormat("<koskari demand-iter %U>", quoted);
+  Py_DECREF(quoted);
+  return result;
+}
+
+
+/* Kept out of the module dict: demand-iter makes it. Construction,
+   binding and attribute forwarding are inherited from Demand. */
+static KosEvaluatedTypeObject KosDemandIterCallableType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+
+    .tp_name = "koskari.lib.DemandIter",
+    .tp_basicsize = 0,  /* inherited from Demand by PyType_Ready */
+    .tp_itemsize = 0,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL
+        | Py_TPFLAGS_METHOD_DESCRIPTOR,
+    .tp_vectorcall_offset = KosDemand_VECTORCALL_OFFSET,
+    .tp_doc = "A Demand whose result, when it is an iterator that can "
+              "wait, is made a demand iterator",
+    .tp_repr = demand_iter_callable_repr,
+    .tp_call = PyVectorcall_Call,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosDemandCallableType),
+  },
+  .kos_call = {
+    .kc_vinstall = demand_iter_callable_vinstall,
+    .kc_pycall = NULL,
+    .kc_pyvectorcall = demand_iter_callable_vectorcall,
+  },
+};
+
+
+/* demand-iter's parameters: the subject by position, decorate by
+   position or by name. */
+static const char *const demand_iter_names[] = { "", "decorate", NULL };
+
+
+/**
+   Both calls of demand-iter, which runs no Koskari code itself. The
+   value form converts the subject (KosDemand_ConvertIterator). The
+   decorated form makes a callable: the plain Demand for a generator
+   function, whose call already makes the sync generator, and the
+   converting one for any other callable. A Demand given as the
+   subject is read through to what it wraps.
+*/
+static PyObject *demand_iter_make(
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames) {
+
+  PyObject *given[2];
+  PyObject *subject;
+  int decorate;
+
+  if (KosArgs_Parse(args, nargs, kwnames, "demand-iter", demand_iter_names,
+                    1, given) < 0)
+    return NULL;
+
+  decorate = given[1] ? PyObject_IsTrue(given[1]) : 0;
+  if (decorate < 0)
+    return NULL;
+  if (! decorate)
+    return KosDemand_ConvertIterator(Py_NewRef(given[0]), 1);
+
+  subject = given[0];
+  if (KosDemand_CheckExact(subject) && KosDemand_GetWrapped(subject))
+    subject = KosDemand_GetWrapped(subject);
+
+  if (! PyCallable_Check(subject)) {
+    PyErr_Format(PyExc_TypeError,
+                 "demand-iter: decorate takes a callable, not \"%s\"",
+                 Py_TYPE(subject)->tp_name);
+    return NULL;
+  }
+
+  if (KosDemand_WrapsGenerator(subject))
+    return KosDemand_New(subject);
+
+  return PyObject_CallOneArg(
+      (PyObject *) KOS_EVALUATED_PYTYPE(KosDemandIterCallableType), subject);
+}
+
+
+static KosOpResult demand_iter_install(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  PyObject *made;
+
+  (void) ctx;
+  (void) callable;
+  (void) tail_call;
+
+  made = demand_iter_make(args, nargs, kwnames);
+  return made ? EVAL_RETURN(made) : EVAL_RAISE();
+}
+
+
+static PyObject *demand_iter_vectorcall(
+    PyObject *self,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  (void) self;
+
+  return demand_iter_make(args, PyVectorcall_NARGS(nargsf), kwnames);
+}
+
+
 static const KosNativeDef demand_native_functions[] = {
   KOS_NATIVE_INSTALL("demand-call", demand_call_install, 1, 255,
                      demand_call_vectorcall,
@@ -959,6 +1194,14 @@ static const KosNativeDef demand_native_functions[] = {
                      demand_apply_vectorcall,
                      "Invoke Koskari callable on the demand path with tuple"
                      " and optional dict args"),
+  KOS_NATIVE_INSTALL("demand-iter", demand_iter_install, 1, 2,
+                     demand_iter_vectorcall,
+                     "demand-iter(iterable, decorate=False)\n\n"
+                     "A synchronous iterator over iterable whose every"
+                     " step runs on the demand path. With decorate true,"
+                     " iterable is a callable instead, and the result is"
+                     " a callable that runs it under demand and converts"
+                     " the iterator it returns"),
   { NULL },
 };
 
@@ -977,13 +1220,15 @@ int koskari_demand_init(PyObject *mod) {
           &KoskariSyncViolation) < 0)
     return -1;
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0)
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0
+      || PyType_Ready(KOS_EVALUATED_PYTYPE(KosDemandIterCallableType)) < 0)
     return -1;
 
   if (KosNative_AddFunctions(mod, demand_native_functions) < 0)
     return -1;
   ALIAS_FN(mod, "demand_call", "demand-call");
   ALIAS_FN(mod, "demand_apply", "demand-apply");
+  ALIAS_FN(mod, "demand_iter", "demand-iter");
 
   if (PyDict_SetItemString(dict, "demand",
                           (PyObject *) KOS_EVALUATED_PYTYPE(KosDemandCallableType)) < 0)

@@ -46,6 +46,14 @@ PyObject *KosIterAdapt_PyIter(PyObject *self);       /* tp_iter */
    demand-path step on the provider's durable context */
 PyObject *KosIterAdapt_Next(PyObject *self);
 
+/* Add to owner, a ready provider type that is its own CPython
+   iterator with KosIterAdapt_Next as its tp_iternext, the send,
+   throw, close and __next__ methods that go with it, over the names
+   its tp_methods reserves (KOS_NATIVE_RESERVE); and release them.
+   0, or -1 with PyErr set. */
+int KosIterAdapt_AddOwnMethods(PyTypeObject *owner);
+int KosIterAdapt_RemoveOwnMethods(PyTypeObject *owner);
+
 
 int koskari_iterate_init(PyObject *mod);
 int koskari_iterate_clear(PyObject *mod);

@@ -65,6 +65,20 @@ int KosDemand_WrapsGenerator(PyObject *callable);
 
 
 /**
+   The conversion demand-iter makes. Returned as it is: a demand
+   generator, a demand iterator, a sync iterator that is no provider.
+   Wrapped in a demand iterator (KosDemandIterator_New): any other
+   KosIter provider, and anything with __anext__. What is left is no
+   iterator: with strict the demand iterator acquires it as an
+   iterable, a TypeError when it is not one; without, it is returned
+   as it is. value is consumed.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *KosDemand_ConvertIterator(PyObject *value, int strict);
+
+
+/**
    Return the inner callable held by a Demand instance.
 
    obj must be a Demand. Returns a borrowed reference.

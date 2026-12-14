@@ -293,11 +293,13 @@ on **`FUNC`** itself:
   path, where it returns a value or raises and never suspends; a
   suspension raises `KoskariSyncViolation`. A generator made during
   the call is an ordinary one.
-- **`FUNC`** is a generator function: its call runs none of its body,
-  so there is no call to put on the demand path. The call returns a
-  demand generator in place of the async generator a bare call makes:
-  every step runs on the demand path, whoever steps it, and Python is
-  given a sync iterator.
+- **`FUNC`** is a generator function: the call returns a demand
+  generator in place of the async generator a bare call makes. Every
+  step runs on the demand path, whoever steps it, and Python is given
+  a sync iterator.
+
+Only a generator function gets this. Any other **`FUNC`** that returns
+an iterator returns it unchanged; `demand-iter` converts it.
 
 See [demand and generators](../../guide/demand-async-and-defer.md#demand-and-generators).
 
@@ -306,6 +308,44 @@ See [demand and generators](../../guide/demand-async-and-defer.md#demand-and-gen
 (demand-call (lambda [a] (* a 2)) 4)                       ; 8
 (demand-apply (lambda [a b: 0] (- a b)) #(5) #{"b": 1})    ; 4
 ```
+
+**Syntax:** `(demand-iter ITERABLE)`, `(demand-iter FUNC decorate: True)`,
+`@demand-iter`
+
+`(demand-iter ITERABLE)` returns a **demand iterator** over
+**`ITERABLE`**: a sync iterator whose every step, send, throw and close
+reaches its source on the demand path, whoever steps it.
+
+- A generator, a `map` or other lazy iterator, or an object with
+  `__anext__` is wrapped.
+- A demand generator, a demand iterator, or a Python sync iterator is
+  returned as it is.
+- Any other iterable is acquired as `iter` acquires it, and wrapped.
+- A value that is not iterable raises `TypeError`.
+
+With **`decorate: True`** the first argument is a callable instead, and
+the result is a callable: it runs **`FUNC`** on the demand path, as
+`demand` does, and converts the iterator **`FUNC`** returns by the
+first two rules above. A result that is not an iterator passes through
+unchanged. A generator function gets what `demand` gives it. A
+**`FUNC`** that is not callable raises `TypeError`.
+
+`@demand-iter` over a definition is `(demand-iter FUNC decorate: True)`.
+
+```koskari
+def doubled [xs]:
+    (map (lambda [x] (* x 2)) xs)
+
+(list (demand-iter (doubled #[1 2 3])))    ; [2, 4, 6]
+
+@demand-iter
+def tripled [xs]:
+    (map (lambda [x] (* x 3)) xs)
+
+(list (tripled #[1 2 3]))                  ; [3, 6, 9]
+```
+
+See [demand-iter](../../guide/demand-async-and-defer.md#demand-iter).
 
 **Syntax:** `(values VALUE ...)`
 

@@ -55,6 +55,12 @@ with examples, see [Guide](../guide/index.md).
   made inside a demand call is not one. See
   [demand and generators](../guide/demand-async-and-defer.md#demand-and-generators).
 
+**demand iterator**
+: The sync iterator `demand-iter` makes over a generator, a lazy
+  iterator or an async iterator: every step reaches the source on the
+  demand path, whoever steps it. See
+  [demand-iter](../guide/demand-async-and-defer.md#demand-iter).
+
 **deref**
 : Read the value held by a ref. See [Bindings and refs](../guide/bindings-and-refs.md)
   and [compile/deref](specials/compile-deref.md).
