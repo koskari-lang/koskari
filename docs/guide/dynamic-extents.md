@@ -371,6 +371,12 @@ A plain `with` in a generator is Python's behaviour: the manager is held
 while the consumer runs. A `dyn-with` gives the resource back at each
 `yield` and takes it again at each step.
 
+The demand path follows the stepper in the same way. A generator made
+inside a demand call is not marked by it: each step may suspend where
+the code that steps it may. A generator function called through
+`demand` itself is the exception, since that makes a demand generator.
+See [demand and generators](demand-async-and-defer.md#demand-and-generators).
+
 ### The consumer's extents
 
 A generator's extents and its consumer's are separate. The consumer's

@@ -173,6 +173,68 @@ Demand establishes a boundary:
 - Inside Koskari evaluation (async-hosted), suspension is allowed.
 - At synchronous Python-facing boundaries, suspension is forbidden.
 
+### demand and generators
+
+`demand` does one of two things, decided by what it is applied to
+directly.
+
+Applied to a function that evaluates, it runs that call on the demand
+path: nothing within the call may suspend. A generator made during the
+call is an ordinary generator. It is not marked. Each step takes the
+demand path, or not, from the code that steps it, as it takes a
+`parameterize` binding from there.
+
+Applied to a generator function, there is no call to run: calling a
+generator function runs none of its body. Here `demand` makes a
+**demand generator** instead. Every step of it runs on the demand
+path, whoever steps it, and Python is given a sync iterator: `for` and
+`next` take it directly, and `async for` refuses it.
+
+| `demand` is applied to | What `demand` does | The generator |
+|---|---|---|
+| a function that evaluates | no suspension during the call | ordinary: each step follows its stepper |
+| a generator function | makes a demand generator | every step on the demand path |
+
+```koskari
+(import-from asyncio sleep)
+
+def ticks []:                 ; an ordinary generator function
+    yield 1
+    (sleep 0)
+    yield 2
+
+@demand
+def sync-ticks []:            ; demand applied to a generator function
+    yield 1
+    (sleep 0)
+    yield 2
+
+@demand
+def make-ticks []:            ; demand applied to a function that evaluates
+    (ticks)
+
+def collect [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+(collect (ticks))                       ; #[1 2]
+(collect (sync-ticks))                  ; raises KoskariSyncViolation
+(collect (make-ticks))                  ; #[1 2]
+(demand-call collect (make-ticks))      ; raises KoskariSyncViolation
+```
+
+`(make-ticks)` returns the generator `ticks` makes, an ordinary one:
+stepped by `collect` it may await, and stepped under `demand-call` it
+may not. `(sync-ticks)` may not await under either.
+
+`demand-call` and `demand-apply` follow the same rule as `@demand` and
+`(demand FUNC)`: on a generator function each returns a demand
+generator. A partial or a bound method of a generator function is a
+function that evaluates, so `demand` around one runs the call and
+returns the ordinary generator it makes.
+
 ## Async-hosted evaluation
 
 Async-hosted evaluation loads or runs code under an asyncio-driven host: each
@@ -198,12 +260,9 @@ Importer details: [`koskari.importer`](../reference/api/koskari-importer.md),
 - `@demand` above a `def` -- binds the function wrapped with `demand`, so a
   Python caller with no event loop gets its value
   ([`compile/decorate`](../reference/macros/compile-decorate.md))
-- `@demand` above a `def` whose body yields -- the call returns a
-  generator of the sync protocol only: Python's `for` and `next` take it
-  directly, `async for` refuses it, and an await in its body raises
-  `KoskariSyncViolation` whoever steps it, Koskari code included.
-  `demand-call` and `demand-apply` on a generator function return the
-  same. With no demand the generator is async and its body may await
+- `@demand` above a `def` whose body yields -- makes a demand
+  generator, a different thing from running a call on the demand path
+  ([demand and generators](#demand-and-generators))
 - `on-demand?` -- runtime predicate: tries bare `(await)` and returns true if
   that would violate sync completion (demand path)
   ([`on-demand?`](../reference/runtime/on-demand.md))
@@ -295,9 +354,9 @@ sync methods when the caller is on the demand path. Python's `for` and
 
 An `__iter__` written as a generator, with `yield` in its body, needs
 no `__next__`: calling it runs none of the body and returns the
-generator. `__iter__` is a demand method, so that generator is of the
-sync protocol only. An await in its body raises `KoskariSyncViolation`
-for Koskari's `for-each` as for Python's `for`.
+generator. `__iter__` is a demand method, so that generator is a
+[demand generator](#demand-and-generators). An await in its body raises
+`KoskariSyncViolation` for Koskari's `for-each` as for Python's `for`.
 
 An `__aiter__` written as a generator is the form whose body may
 await. Koskari iterates it as it does any class, and Python takes it

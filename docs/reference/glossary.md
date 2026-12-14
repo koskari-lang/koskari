@@ -48,6 +48,13 @@ with examples, see [Guide](../guide/index.md).
   that needs asyncio raises `KoskariSyncViolation`. Default import path. See
   [Demand, async, and defer](../guide/demand-async-and-defer.md).
 
+**demand generator**
+: The generator a generator function makes when called through `demand`,
+  `demand-call` or `demand-apply`: every step runs on the demand path,
+  whoever steps it, and Python is given a sync iterator. A generator
+  made inside a demand call is not one. See
+  [demand and generators](../guide/demand-async-and-defer.md#demand-and-generators).
+
 **deref**
 : Read the value held by a ref. See [Bindings and refs](../guide/bindings-and-refs.md)
   and [compile/deref](specials/compile-deref.md).

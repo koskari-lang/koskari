@@ -45,6 +45,16 @@ dynamic extents open around it.
   argument is iterated is raised as itself; "argument after *: must be
   an iterable" is kept for an operand that is not iterable. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- `demand` applied to a generator function, as `@demand`,
+  `(demand FUNC)`, `demand-call` or `demand-apply`, makes a demand
+  generator: every step runs on the demand path, whoever steps it, and
+  Python takes it with `for` and `next` and not with `async for`. The
+  call returned an ordinary async generator before. An `__iter__`
+  written as a generator makes one; an `__aiter__` written as a
+  generator is the form whose body may await. Applied to any other
+  function `demand` is unchanged, and a generator made during such a
+  call is an ordinary one. See
+  [demand and generators](guide/demand-async-and-defer.md#demand-and-generators).
 - A list literal builds a list of its own each time a continuation
   captured inside it is applied; two applications shared one list
   before. `(#list-append LIST-EXPR VALUE)` on a list expression now
