@@ -65,8 +65,13 @@ static PyObject *KoskariSyncViolation = NULL;
 
 
 
+PyObject *kos_demand_new_sync_violation(const char *msg) {
+  return PyObject_CallFunction(KoskariSyncViolation, "s", msg);
+}
+
+
 void kos_demand_set_sync_violation(const char *msg) {
-  PyObject *exc = PyObject_CallFunction(KoskariSyncViolation, "s", msg);
+  PyObject *exc = kos_demand_new_sync_violation(msg);
   if (! exc)
     return;
   PyErr_SetObject(KoskariSyncViolation, exc);
@@ -153,12 +158,8 @@ static PyObject *demand_step_python_result(PyObject *result) {
   Py_DECREF(yielded);
 
   {
-    static const char msg[] = "async suspension is not allowed in demand_sync";
-    PyObject *msg_str = PyUnicode_FromString(msg);
-    if (! msg_str)
-      goto iter_fail;
-    PyObject *exc = PyObject_CallOneArg(KoskariSyncViolation, msg_str);
-    Py_DECREF(msg_str);
+    PyObject *exc = kos_demand_new_sync_violation(
+        "async suspension is not allowed in demand_sync");
     if (! exc)
       goto iter_fail;
     PySendResult step = kos_iter_throw(await_iter, exc, &value);
@@ -185,7 +186,8 @@ iter_fail:
 
 
 /**
-   Finish a Python callable's result at the demand boundary. A plain
+   Finish a result at the demand boundary, a Python callable's or a
+   Koskari return that left the eval as the root frame's own. A plain
    value passes through; one that genuinely needs awaiting is eagerly
    stepped, and denied as a sync violation if it suspends, the
    violation thrown into the awaitable so it may recover.
@@ -207,47 +209,6 @@ static PyObject *demand_finish_value(PyObject *value) {
       Py_DECREF(value);
       return NULL;
   }
-}
-
-
-/**
-   Finish a Koskari return that left the eval as the root frame's own,
-   by the rule the in-eval await applies: a plain value passes through;
-   an awaitable is stepped once and, if it suspends, the yield is
-   dropped, nothing is thrown into it, what the step started is closed,
-   and the violation is raised (kos_demand_refuse_suspended). The same
-   outcome a return into the demand root frame's resume gets, whichever
-   arm the entry took.
-
-   Steals value. Returns a new reference, or NULL with PyErr set.
-*/
-static PyObject *demand_deny_suspended(PyObject *value) {
-
-  PyObject *await_iter = NULL;
-  PyObject *yielded = NULL;
-  PyObject *settled;
-
-  switch (KosEval_ResultIsValue(value)) {
-    case 1:
-      return value;
-    case 0:
-      break;
-    default:
-      Py_DECREF(value);
-      return NULL;
-  }
-
-  settled = kos_await_first_step(value, &await_iter, &yielded);
-  Py_DECREF(value);
-  if (settled)
-    return settled;
-  if (! await_iter)
-    return NULL;
-
-  Py_DECREF(yielded);
-  kos_demand_refuse_suspended(
-      await_iter, "async suspension is not allowed in demand_sync");
-  return NULL;
 }
 
 
@@ -352,7 +313,9 @@ static PyObject *demand_run_koskari(
          awaitable returned as data is denied the way the demand root
          frame's resume denies it in-eval, never thrown into, so a
          function answers the same on every call shape. */
-      return demand_deny_suspended(r.val);
+      /* a Koskari return that left the eval as the root frame's own
+         is finished by the one rule every refusal follows */
+      return demand_finish_value(r.val);
 
     case KOS_RES_RAISE:
     case KOS_RES_FATAL:

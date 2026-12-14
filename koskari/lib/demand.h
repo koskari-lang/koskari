@@ -131,7 +131,16 @@ void kos_demand_set_sync_violation(const char *msg);
 
 
 /**
-   Refuse an await the demand path stepped and found suspended: the
+   A KoskariSyncViolation instance with msg, the exception a refused
+   await has thrown into it. New reference, or NULL with PyErr set.
+*/
+PyObject *kos_demand_new_sync_violation(const char *msg);
+
+
+/**
+   Refuse an await that stays suspended after the violation was thrown
+   into it (every refusal throws first, so the awaitable may answer
+   with a value or its own error): the
    await iterator, what the awaitable's __await__ returned (for a Koskari
    coroutine, an iterator forwarding to it), is closed through its close(), so
    what was started is finished as if it had run and failed

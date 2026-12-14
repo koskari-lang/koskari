@@ -3376,11 +3376,80 @@ static KosOpResult eval_event_yield(
 
 
 /**
+   Refuse, under demand, the suspension of the Python awaitable whose
+   await iterator the eager step stored on ctx. KoskariSyncViolation is
+   thrown into it through revive_await, as a driver's throw into a
+   suspended await is, so the awaitable learns the wait was refused and
+   may answer. A value it returns completes the await where it stood
+   and evaluation goes on: *recovered is set and the answer is
+   REPROLOGUE, or what resuming a return stored on a settled leave
+   answered, which has been through its event. An error it raises, the
+   violation left uncaught included, is set for the raise ingress. One
+   that suspends again is closed and the violation set
+   (kos_demand_refuse_suspended). Out of line: a refusal is never on a
+   hot path.
+*/
+static KOS_NOINLINE KosOpResult await_refuse_thrown(
+    KosContext *ctx,
+    int *recovered) {
+
+  static const char msg[] = "async suspension is not allowed in demand_sync";
+  KosObligation stored;
+  PyObject *exc = kos_demand_new_sync_violation(msg);
+  KosOpResult ra;
+
+  *recovered = 0;
+  stored.kind = KOS_OB_NONE;
+  if (! exc) {
+    Py_CLEAR(KosContext_PY_AWAIT_ITER(ctx));
+    return EVAL_RAISE();
+  }
+
+  ra = revive_await(ctx, NULL, NULL, exc, &stored);
+  Py_DECREF(exc);
+
+  if (ra.kind == KOS_RES_AWAIT) {
+    /* suspended again: nothing will drive it, so it is closed */
+    PyObject *await_iter = KosContext_PY_AWAIT_ITER(ctx);
+
+    KosContext_PY_AWAIT_ITER(ctx) = NULL;
+    Py_XDECREF(ra.val);
+    kos_demand_refuse_suspended(await_iter, msg);
+    return EVAL_RAISE();
+  }
+  if (ra.kind != KOS_RES_NORMAL)
+    return EVAL_RAISE();
+
+  *recovered = 1;
+  if (stored.kind == KOS_OB_RETURN) {
+    KosOpResult rr = KosEval_ResumeReturn(ctx, &stored);
+
+    switch (rr.kind) {
+    case KOS_RES_RESUME:
+      if (rr.val)
+        KosContext_StageDelivery(ctx, rr.val);
+      return EVAL_REPROLOGUE();
+    case KOS_RES_NORMAL:
+    case KOS_RES_REPROLOGUE:
+    case KOS_RES_DISPATCH:
+    case KOS_RES_POLL:
+      return EVAL_REPROLOGUE();
+    default:
+      return rr;
+    }
+  }
+  return EVAL_REPROLOGUE();
+}
+
+
+/**
    Centralized AWAIT handler.  Demand-checks, marks suspended, and tags the
    suspension event.  val ownership transfers on success, or is released on
-   demand denial.  A denial raises through the unwind, and a leave it runs
-   may suspend in turn: that await is denied the same way, until the
-   unwind answers something other than an await.
+   demand denial.  A denial throws the violation into a Python awaitable
+   in flight, which may answer with a value (await_refuse_thrown); with
+   none in flight, or with no such answer, it raises through the unwind.
+   A leave the unwind runs may suspend in turn: that await is denied the
+   same way, until the unwind answers something other than an await.
 */
 static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
   while (kos_eval_in_demand(ctx)) {
@@ -3388,14 +3457,16 @@ static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
     KosContext_FLAGS(ctx) &= ~KOS_CTX_DEAD;
     KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
 
-    /* The eager step stored the __await__ iterator for a resumption
-       that is now refused; nothing will drive it again, so what the
-       step started is closed. */
-    PyObject *await_iter = KosContext_PY_AWAIT_ITER(ctx);
+    if (KosContext_PY_AWAIT_ITER(ctx)) {
+      int recovered;
+      KosOpResult rt = await_refuse_thrown(ctx, &recovered);
 
-    KosContext_PY_AWAIT_ITER(ctx) = NULL;
-    kos_demand_refuse_suspended(
-        await_iter, "async suspension is not allowed in demand_sync");
+      if (recovered)
+        return rt;
+    } else {
+      kos_demand_set_sync_violation(
+          "async suspension is not allowed in demand_sync");
+    }
     KosOpResult rs;
     KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));
     if (rs.kind != KOS_RES_AWAIT)

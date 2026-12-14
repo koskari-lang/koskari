@@ -164,12 +164,13 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
         return fn
 
 
-    async def test_returned_awaitable_is_denied_on_every_call_shape(self):
+    async def test_returned_awaitable_answers_on_every_call_shape(self):
         """
-        a Function returning an awaitable that would swallow the
-        violation is denied the same way on its first call, through the
-        demand root frame's resume, and on every later call, as the root
-        frame itself: the awaitable is never thrown into
+        a Function returning an awaitable that catches the violation
+        thrown into it and returns a value is taken the same way on its
+        first call, through the demand root frame's resume, and on every
+        later call, as the root frame itself: the value it returns is
+        the call's
         """
         module = new_module("demand_every_shape")
         vars(module)["__file__"] = "<demand_every_shape>"
@@ -188,8 +189,7 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
                 return _it()
 
         for _ in range(3):
-            with self.assertRaises(KoskariSyncViolation):
-                demand_call(give, Swallows())
+            self.assertEqual(demand_call(give, Swallows()), "from_iter")
 
 
     async def test_function_closure_no_args_via_await(self):
@@ -446,16 +446,11 @@ class TestDemandSyncTryExceptAwaitInject(unittest.TestCase):
         fn = make_callable(code, base_ns, FormalsSpec())
         self.assertEqual(demand_call(fn), "caught")
 
-    def test_await_denial_does_not_throw_into_iterator(self):
+    def test_await_denial_throws_into_iterator(self):
         """
-        In-eval denial (phase 1) raises KoskariSyncViolation before suspending.
-        The __await__ iterator is never given a .throw() call; the violation
-        propagates as a first-class in-eval exception instead.
-
-        Previously (inject-loop): a second koskari_eval would .throw()
-        KoskariSyncViolation into the suspended iterator so it could swallow it
-        and return a value. Phase 1 removes that path; iterators that expect
-        to catch demand-violation throws must use Koskari TRY instead.
+        An await refused under demand has KoskariSyncViolation thrown
+        into its __await__ iterator. One that catches it and returns a
+        value completes the await with that value.
         """
 
         def _it():
@@ -485,9 +480,7 @@ class TestDemandSyncTryExceptAwaitInject(unittest.TestCase):
             name='demand_await_iter_throw_swallow',
         )
         fn = make_callable(code, base_ns, FormalsSpec())
-        with self.assertRaises(KoskariSyncViolation) as ctx:
-            demand_call(fn)
-        self.assertIn('suspension', str(ctx.exception))
+        self.assertEqual(demand_call(fn), "from_iter")
 
 
     def test_denied_await_releases_the_awaited_iterator(self):

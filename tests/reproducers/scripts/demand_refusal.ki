@@ -1,0 +1,34 @@
+;; Reproducer: a wait refused on the demand path. The refusal is thrown
+;; into the Python awaitable that tried to suspend, which may answer
+;; with a value; each function here reaches that awaitable a different
+;; way.
+
+
+def gather [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+
+@demand
+def stepped [src]:
+    for-each [x src]:
+        yield x
+
+
+def await-it [thunk]:
+    var got (thunk)
+    #[got "after"]
+
+
+def return-it [thunk]:
+    (thunk)
+
+
+def await-in-finally [thunk log]:
+    try:
+        (log.append "body")
+    finally:
+        (log.append (thunk))
+    "done"
