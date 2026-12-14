@@ -94,6 +94,30 @@ def next-waiting []:
     #[(iter-next it) (iter-next it)]
 
 
+def call-counted [n]:
+    (demand-call plain-counted n)
+
+
+def apply-counted [n]:
+    (demand-apply plain-counted (tuple #[n]))
+
+
+def each-call-counted [n]:
+    (gather (demand-call plain-counted n))
+
+
+def each-apply-counted [n]:
+    (gather (demand-apply plain-counted (tuple #[n])))
+
+
+def each-call-waiting []:
+    (gather (demand-call plain-waiting))
+
+
+def each-apply-waiting []:
+    (gather (demand-apply plain-waiting (tuple)))
+
+
 class Backward []:
     def __reversed__ [self]:
         yield 3

@@ -109,10 +109,11 @@ Current corrective work:
   Demand-wrapped one refuses a suspension for a Koskari caller as for
   a Python one.
   `send`, `throw` and `close` are left as the author wrote them.
-  Demand around a generator function, a generator-function `__iter__`
-  among them, makes the sync generator (`KosPyGenType`) for a Python
-  caller and a Koskari one alike: the wrapper readies the function's
-  frame and that frame becomes the generator
+  A demand call of a generator function -- through a Demand, a
+  generator-function `__iter__` among them, or through `demand-call`
+  or `demand-apply` -- makes the sync generator (`KosPyGenType`) for a
+  Python caller and a Koskari one alike: the entrance readies the
+  function's frame and that frame becomes the generator
   (`KosGen_NewFromFrame`), one object and no adapter over it. It has
   the `AsyncGenerator`'s layout and KosIter suite, so a Koskari
   consumer splices its frames as it does any generator's, and

@@ -28,7 +28,7 @@ import weakref
 import pytest
 
 from koskari.lib import (
-    AsyncGenerator, BoundMethod, Coroutine, Domain, FormalsSpec,
+    AsyncGenerator, BoundMethod, Coroutine, Domain, FormalsSpec, Generator,
     KoskariSyncViolation, KosPartial, ParamRef, demand, demand_apply,
     demand_call)
 from koskari.module import load_module_source_async, new_module
@@ -211,7 +211,7 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
 
 class TestDemandYieldingFunction(unittest.TestCase):
     """
-    demand_call on yielding KosFunction returns its AsyncGenerator
+    demand_call on yielding KosFunction returns its sync Generator
     """
 
     def test_yielding_function_returns_generator(self):
@@ -232,10 +232,9 @@ class TestDemandYieldingFunction(unittest.TestCase):
         )
         fn = make_callable(code, base_ns, FormalsSpec())
         result = demand_call(fn)
-        self.assertIsInstance(result, AsyncGenerator)
-        it = iter(result)
-        self.assertIs(iter(it), it)
-        self.assertEqual(next(it), 1)
+        self.assertIsInstance(result, Generator)
+        self.assertIs(iter(result), result)
+        self.assertEqual(next(result), 1)
 
 
     def test_repr_includes_code_name(self):

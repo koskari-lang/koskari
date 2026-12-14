@@ -33,9 +33,10 @@
    KOS_RES_RAISE.
 
    A generator function's call evaluates none of its body, so demand
-   has nothing to refuse at the call. A Demand around one makes the
-   sync generator (KosPyGenType) in place of the AsyncGenerator the
-   function's own call makes, and that generator's frame takes
+   has nothing to refuse at the call. A demand call of one, through a
+   Demand, demand-call or demand-apply, makes the sync generator
+   (KosPyGenType) in place of the AsyncGenerator the function's own
+   call makes, and that generator's frame takes
    KOS_FRAME_DEMAND at every entry, whoever steps it
    (KosGenState.demand). A generator made with no Demand is stepped
    from Python through a KosPyIter, which forces the bit onto its
@@ -298,7 +299,10 @@ KOS_RESUME_KIND(demand_resume_kind, "demand",
    cached_frame when it holds one and returned to it by demand_resume.
    A simple call of a non-yielding KosFunction is installed as the root
    frame itself, marked KOS_FRAME_DEMAND, and its return ends the
-   drive. Any KosCallable is accepted. The deny guards convert AWAIT
+   drive. A generator function is not run at all: its call completes
+   here with the sync generator its ready frame becomes
+   (KosGen_NewFromFrame), as the function's own call makes it the
+   async one. Any KosCallable is accepted. The deny guards convert AWAIT
    and YIELD under the demand mark into KoskariSyncViolation, so
    koskari_eval answers RETURN, RAISE, or FATAL. The thread record is
    resolved once here and serves both the context's snapshot and the
@@ -319,10 +323,21 @@ static PyObject *demand_run_koskari(
     callable, args, nargs, kwnames, &demand_resume_kind, KOS_FRAME_DEMAND,
     cached_frame,
   };
-  KosTlsState *s = kos_tls_current();
-  KosContext *ctx = KosContext_New(NULL, s);
+  KosTlsState *s;
+  KosContext *ctx;
   KosOpResult r;
 
+  /* a generator function's call evaluates nothing, so it takes no
+     context: its ready frame becomes the sync generator */
+  if (unlikely(KosDemand_WrapsGenerator(callable))) {
+    KosDynFrame *frame = KosFunction_ReadyFrameVector(
+        callable, 0, args, nargs, kwnames);
+
+    return frame ? KosGen_NewFromFrame(callable, frame) : NULL;
+  }
+
+  s = kos_tls_current();
+  ctx = KosContext_New(NULL, s);
   if (! ctx)
     return NULL;
 
@@ -465,15 +480,6 @@ PyObject *KosDemand_CallVector(
   }
   if (kwnames && ! PyTuple_GET_SIZE(kwnames))
     kwnames = NULL;
-  /* a generator function's call evaluates nothing: its ready frame
-     becomes the sync generator, as the function's own call makes it
-     the async one */
-  if (unlikely(d->generator)) {
-    KosDynFrame *frame = KosFunction_ReadyFrameVector(
-        wrapped, 0, args, PyVectorcall_NARGS(nargsf), kwnames);
-
-    return frame ? KosGen_NewFromFrame(wrapped, frame) : NULL;
-  }
   return demand_sync_vector(wrapped, args, PyVectorcall_NARGS(nargsf),
                             kwnames, &d->cached_frame);
 }
@@ -738,9 +744,38 @@ static KosOpResult demand_outcome(KosContext *ctx, KosOpResult r) {
 
 
 /**
+   A generator function called under demand on the running evaluator,
+   for the install of each demand entrance: the call completes in hand
+   with the sync generator its ready frame becomes. fn is an exact
+   generator KosFunction (KosDemand_WrapsGenerator). args and kwnames
+   are borrowed.
+*/
+static KosOpResult demand_generator_install(
+    KosContext *ctx,
+    PyObject *fn,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  KosDynFrame *frame;
+  PyObject *gen;
+
+  if (tail_call
+      && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0)
+    return EVAL_RAISE();
+  frame = KosFunction_ReadyFrameVector(fn, 0, args, nargs, kwnames);
+  if (! frame)
+    return EVAL_RAISE();
+  gen = KosGen_NewFromFrame(fn, frame);
+  return gen ? EVAL_RETURN(gen) : EVAL_RAISE();
+}
+
+
+/**
    Evaluator install: call the inner through the call entry, whatever
    it is, under demand. A generator function's call completes in hand
-   with the sync generator its ready frame becomes.
+   with the sync generator (demand_generator_install).
 */
 static KosOpResult demand_kos_vinstall(
     KosContext *ctx,
@@ -758,19 +793,9 @@ static KosOpResult demand_kos_vinstall(
     return EVAL_RAISE();
   }
 
-  if (unlikely(d->generator)) {
-    KosDynFrame *frame;
-    PyObject *gen;
-
-    if (tail_call
-        && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0)
-      return EVAL_RAISE();
-    frame = KosFunction_ReadyFrameVector(inner, 0, args, nargs, kwnames);
-    if (! frame)
-      return EVAL_RAISE();
-    gen = KosGen_NewFromFrame(inner, frame);
-    return gen ? EVAL_RETURN(gen) : EVAL_RAISE();
-  }
+  if (unlikely(d->generator))
+    return demand_generator_install(ctx, inner, args, nargs, kwnames,
+                                    tail_call);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, inner, args, nargs, kwnames, tail_call,
@@ -813,7 +838,9 @@ KosEvaluatedTypeObject KosDemandCallableType = {
 
    Native functions (callable.h). Called from Koskari each makes its
    call on the calling evaluator under the demand mark, as a Demand
-   wrapper's install does. Each has a Python call of its own, which
+   wrapper's install does, a generator function's call making the
+   sync generator as it does there. Each has a Python call of its own,
+   which
    hands the callable itself to the demand core: a function is then
    the root frame of the new context, with no frame of the native's
    between. */
@@ -838,6 +865,10 @@ static KosOpResult demand_call_install(
                     "demand_call() requires at least 1 argument (callable)");
     return EVAL_RAISE();
   }
+
+  if (unlikely(KosDemand_WrapsGenerator(args[0])))
+    return demand_generator_install(ctx, args[0], args + 1, nargs - 1,
+                                    kwnames, tail_call);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, args[0], args + 1, nargs - 1, kwnames,
@@ -917,6 +948,18 @@ static KosOpResult demand_apply_install(
                     demand_apply_names, 2, given) < 0
       || demand_apply_check(given[1], &given[2]) < 0)
     return EVAL_RAISE();
+
+  if (unlikely(KosDemand_WrapsGenerator(given[0]))) {
+    PyObject *small[8];
+    KosArgSpread spread;
+
+    if (KosArgSpread_Init(&spread, given[1], given[2], small, 8) < 0)
+      return EVAL_RAISE();
+    r = demand_generator_install(ctx, given[0], spread.argv, spread.nargs,
+                                 spread.kwnames, tail_call);
+    KosArgSpread_Clear(&spread);
+    return r;
+  }
 
   r = KosContext_CallArgs(ctx, given[0], given[1], given[2], tail_call,
                           NULL, NULL);

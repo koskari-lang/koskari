@@ -58,8 +58,8 @@ typedef struct {
 
 /**
    Is callable a generator function, whose call makes a generator and
-   evaluates none of its body? Demand around one makes the sync
-   generator.
+   evaluates none of its body? A demand call of one, through a Demand,
+   demand-call or demand-apply, makes the sync generator.
 */
 int KosDemand_WrapsGenerator(PyObject *callable);
 

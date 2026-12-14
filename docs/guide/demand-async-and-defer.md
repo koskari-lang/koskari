@@ -201,8 +201,9 @@ Importer details: [`koskari.importer`](../reference/api/koskari-importer.md),
 - `@demand` above a `def` whose body yields -- the call returns a
   generator of the sync protocol only: Python's `for` and `next` take it
   directly, `async for` refuses it, and an await in its body raises
-  `KoskariSyncViolation` whoever steps it, Koskari code included. With
-  no `@demand` the generator is async and its body may await
+  `KoskariSyncViolation` whoever steps it, Koskari code included.
+  `demand-call` and `demand-apply` on a generator function return the
+  same. With no demand the generator is async and its body may await
 - `on-demand?` -- runtime predicate: tries bare `(await)` and returns true if
   that would violate sync completion (demand path)
   ([`on-demand?`](../reference/runtime/on-demand.md))

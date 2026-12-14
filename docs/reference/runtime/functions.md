@@ -288,7 +288,9 @@ Run **`FUNC`** on the demand path, where it returns a value or raises
 and never suspends; a suspension raises `KoskariSyncViolation`.
 `demand` wraps **`FUNC`** and is usable as a decorator, `@demand`.
 `demand-call` calls it with the arguments; `demand-apply` with the
-arguments in a tuple and an optional dict. See
+arguments in a tuple and an optional dict. A generator function called
+through any of the three returns a generator of the sync protocol only,
+in place of the async generator its own call makes. See
 [Demand, async, and defer](../../guide/demand-async-and-defer.md).
 
 ```koskari

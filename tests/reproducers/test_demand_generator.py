@@ -28,7 +28,7 @@ import unittest
 
 import pytest
 
-from koskari.lib import KoskariSyncViolation
+from koskari.lib import KoskariSyncViolation, demand_apply, demand_call
 from koskari.module import init_module, load_module_async, new_module
 
 
@@ -158,6 +158,54 @@ class TestDemandGenerator(unittest.IsolatedAsyncioTestCase):
             with self.subTest(form=name):
                 with self.assertRaises(KoskariSyncViolation):
                     await ns[name]()
+
+
+    async def test_demand_call_and_apply_give_python_the_same(self):
+        # each demand form calls as the wrapper does
+        ns = await self.load()
+        counted = ns['plain-counted']
+        for label, made in (
+                ('call', demand_call(counted, 3)),
+                ('call keyword', demand_call(counted, n=3)),
+                ('apply', demand_apply(counted, (3,))),
+                ('apply keyword', demand_apply(counted, (), {'n': 3}))):
+            with self.subTest(form=label):
+                self.assertIs(type(made), type(ns['counted'](0)))
+                self.assertIs(iter(made), made)
+                self.assertFalse(hasattr(made, '__aiter__'))
+                self.assertEqual(list(made), [0, 1, 2])
+
+
+    async def test_demand_call_and_apply_give_koskari_the_same(self):
+        ns = await self.load()
+        for name in ('call-counted', 'apply-counted'):
+            with self.subTest(form=name):
+                made = await ns[name](3)
+                self.assertIs(iter(made), made)
+                self.assertEqual(list(made), [0, 1, 2])
+        self.assertEqual(await ns['each-call-counted'](3), [0, 1, 2])
+        self.assertEqual(await ns['each-apply-counted'](3), [0, 1, 2])
+
+
+    async def test_a_wait_is_refused_under_demand_call_and_apply(self):
+        ns = await self.load()
+        waiting = ns['plain-waiting']
+        with self.assertRaises(KoskariSyncViolation):
+            list(demand_call(waiting))
+        with self.assertRaises(KoskariSyncViolation):
+            list(demand_apply(waiting, ()))
+        for name in ('each-call-waiting', 'each-apply-waiting'):
+            with self.subTest(form=name):
+                with self.assertRaises(KoskariSyncViolation):
+                    await ns[name]()
+
+
+    async def test_demand_call_binds_the_arguments_at_the_call(self):
+        ns = await self.load()
+        with self.assertRaises(TypeError):
+            demand_call(ns['plain-counted'])
+        with self.assertRaises(TypeError):
+            demand_apply(ns['plain-counted'], (1, 2))
 
 
     async def test_a_generator_with_no_demand_may_wait(self):
