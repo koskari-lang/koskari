@@ -185,4 +185,19 @@ class TestPyIterMethods(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(it.send(None), 1)
 
 
+    async def test_demand_gives_the_iterator_iter_gives(self):
+        ns = await self.load()
+        view = ns['one']().demand()
+        self.assertIs(type(view), type(iter(ns['one']())))
+        self.assertEqual(list(view), [1])
+
+
+    async def test_demand_steps_on_the_demand_path(self):
+        ns = await self.load()
+        view = ns['sleepy']().demand()
+        self.assertEqual(next(view), 0)
+        with self.assertRaises(KoskariSyncViolation):
+            view.send(7)
+
+
 # The end.

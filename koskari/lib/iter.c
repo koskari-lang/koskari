@@ -543,6 +543,13 @@ static PyObject *asyncgen_aclose(PyObject *self, PyObject *ignored) {
 }
 
 
+/* demand() -- the sync wrapper iter() gives, under the name a
+   coroutine's own demand() has */
+static PyObject *asyncgen_demand(PyObject *self, PyObject *ignored) {
+  return KosIterAdapt_PyIter(self);
+}
+
+
 static PyMethodDef asyncgen_methods[] = {
   { "asend", (PyCFunction) asyncgen_asend, METH_O,
     "Send a value into the async generator; returns an awaitable" },
@@ -552,6 +559,10 @@ static PyMethodDef asyncgen_methods[] = {
 
   { "aclose", (PyCFunction) asyncgen_aclose, METH_NOARGS,
     "Close the async generator; returns an awaitable" },
+
+  { "demand", (PyCFunction) asyncgen_demand, METH_NOARGS,
+    "The synchronous iterator over this generator, as iter() gives: "
+    "each step from Python runs on the demand path (no asyncio)." },
 
   { NULL, NULL, 0, NULL },
 };

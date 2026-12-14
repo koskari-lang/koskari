@@ -17,7 +17,9 @@ tests.reproducers.test_demand_refusal
 Full-stack reproducer: a Python awaitable that tries to suspend on the
 demand path has KoskariSyncViolation thrown into it. It may answer
 with a value, which the wait then delivers; left uncaught the violation
-is raised and the awaitable is finished, never left mid-step.
+is raised and the awaitable is finished, never left mid-step. The
+demand path is reached through demand-call, a demand generator, and a
+coroutine's own demand method.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -167,6 +169,53 @@ class TestDemandRefusal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ['cleanup'])
         self.assertFalse(stream.ag_running)
         await stream.aclose()
+
+
+    async def test_a_coroutine_demand_lets_the_awaitable_answer(self):
+        ns = await self.load()
+        log = []
+        made = ns['await-it'](lambda: recovering(log))
+        self.assertEqual(list(made.demand()), ['recovered', 'after'])
+        self.assertEqual(log, ['told'])
+
+
+    async def test_a_coroutine_demand_refuses_each_wait_in_turn(self):
+        ns = await self.load()
+        log = []
+        made = ns['await-two'](
+            lambda: recovering(log), lambda: recovering(log))
+        self.assertEqual(list(made.demand()), ['recovered', 'recovered'])
+        self.assertEqual(log, ['told', 'told'])
+
+
+    async def test_a_coroutine_demand_raises_the_refusal_in_the_body(self):
+        ns = await self.load()
+        log = []
+        made = ns['catch-it'](lambda: refusing(log))
+        self.assertEqual(made.demand(), 'caught in body')
+        self.assertEqual(log, ['cleanup'])
+
+
+    async def test_a_coroutine_demand_raises_an_uncaught_refusal(self):
+        ns = await self.load()
+        log = []
+        made = ns['await-it'](lambda: refusing(log))
+        with self.assertRaises(KoskariSyncViolation):
+            made.demand()
+        self.assertEqual(log, ['cleanup'])
+        with self.assertRaises(RuntimeError):
+            made.send(None)
+
+
+    async def test_a_coroutine_demand_closes_a_second_suspension(self):
+        ns = await self.load()
+        log = []
+        made = ns['await-it'](lambda: insisting(log))
+        with self.assertRaises(KoskariSyncViolation):
+            made.demand()
+        self.assertEqual(log, ['told', 'closed'])
+        with self.assertRaises(RuntimeError):
+            made.send(None)
 
 
     async def test_with_no_demand_the_wait_is_made(self):

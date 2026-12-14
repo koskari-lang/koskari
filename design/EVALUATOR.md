@@ -1419,15 +1419,25 @@ frame is marked `KOS_FRAME_DEMAND`. Child frames inherit the flag
 through tail reset and frame push, native frames included. A value in
 hand that is still awaitable settles under a native frame carrying
 `demand_resume` and the mark, through `KosContext_SettleInto`, so a
-suspension is denied at the guard. A settled value is reported as
-RETURN.
+suspension meets the guard. A settled value is reported as RETURN.
 
 **Demand denial is centralized in `eval_event_await`.** When an opcode
 returns `EVAL_AWAIT(v)` and `kos_eval_in_demand(ctx)` is true (i.e.
 `KOS_FRAME_DEMAND` is set on the current frame), `eval_event_await`:
 1. `Py_DECREF`s the awaitable payload.
 2. Restores context flags (`KOS_CTX_RUNNING`; clears `KOS_CTX_DEAD`).
-3. Calls `kos_demand_set_sync_violation` and then `process_raise`.
+3. With a Python await iterator stored on the context, throws a
+   `KoskariSyncViolation` into it (`await_refuse_thrown`, through
+   `revive_await`). A value the awaitable returns completes the await
+   and the eval carries on, a stored return obligation resumed. An
+   error it raises, the violation included, is raised at the await.
+   One that suspends again is closed, the violation set
+   (`kos_demand_refuse_suspended`, `demand.c`), and raised.
+4. With no stored iterator, calls `kos_demand_set_sync_violation` and
+   then `process_raise`.
+
+The guard is a loop: a later await that suspends on the same demand
+frame is refused by the same steps.
 
 This single check intercepts all async suspension, regardless of
 whether the `EVAL_AWAIT` came from an opcode, a resume, or
@@ -2369,8 +2379,8 @@ into it and counts its frames (§6.3, §6.4).
 
 For **synchronous** Python code (e.g. tests, scripts) that does not use `asyncio`:
 
-- **KosCoroutine.demand()**: Runs the coroutine to completion on the demand path (no asyncio). If the coroutine suspends on a Python awaitable, `demand()` closes it, as `close()` does, so its cleanup runs and the object is done, and raises RuntimeError "async suspension is not allowed in coroutine.demand()". The demand core's own refusals close what they stepped the same way (`kos_demand_refuse_suspended`, `demand.c`): the awaitable a demand root returned, and the awaitable an in-eval await stepped under a demand frame.
-- **`iter(agen)` / `for x in agen`**: `tp_iter` returns a **KosPyIter** (`KosIterAdapt_PyIter`), the CPython iterator over the provider. A step from Python applies demand; Koskari iteration through a KosPyIter flattens, since its KosIter suite forwards to the provider. Demand around a generator function evaluates none of its body at the call: the wrapper readies the function's frame and makes the sync generator over it (`KosPyGenType`, `KosGen_NewFromFrame`). That type has the `AsyncGenerator`'s layout and KosIter suite and a python generator's protocol (`__iter__` returning itself, `__next__`, `send`, `throw`, `close`, stepped from Python through `KosIterAdapt_Next` on the generator's own context with no KosPyIter over it), with `KosGenState.demand` set so every install of its frame takes `KOS_FRAME_DEMAND` whoever steps it. A generator-function `__iter__`, a Demand as every `__iter__` is, gives that to Python's `iter(obj)` and to a Koskari acquire alike.
+- **KosCoroutine.demand()**: Runs the coroutine to completion on the demand path (no asyncio). If the coroutine suspends on a Python awaitable, `demand()` throws a `KoskariSyncViolation`, "async suspension is not allowed in coroutine.demand()", into the coroutine (`coroutine_demand_refuse`, through `coroutine_throw_pair`), which forwards it to the awaitable. A value the awaitable returns completes the await and the coroutine runs on; a later, different await that suspends gets its own throw. An error the awaitable raises, the violation included, is raised at the await in the body, where a `try` may catch it; uncaught, cleanup runs, the object is done and `demand()` raises it. The same awaitable suspending again closes the coroutine, as `close()` does, and raises the violation. The demand core's own refusals follow the same rule, throw first and close only a second suspension (`kos_demand_refuse_suspended`, `demand.c`): the awaitable a demand root returned (`demand_step_python_result`), and the awaitable an in-eval await stepped under a demand frame (`eval_event_await`).
+- **`iter(agen)` / `for x in agen`** / **`agen.demand()`**: `tp_iter` returns a **KosPyIter** (`KosIterAdapt_PyIter`), the CPython iterator over the provider; the AsyncGenerator's `demand` method (`asyncgen_demand`, `iter.c`) returns the same, under the name the coroutine's method has. A step from Python applies demand; Koskari iteration through a KosPyIter flattens, since its KosIter suite forwards to the provider. Demand around a generator function evaluates none of its body at the call: the wrapper readies the function's frame and makes the sync generator over it (`KosPyGenType`, `KosGen_NewFromFrame`). That type has the `AsyncGenerator`'s layout and KosIter suite and a python generator's protocol (`__iter__` returning itself, `__next__`, `send`, `throw`, `close`, stepped from Python through `KosIterAdapt_Next` on the generator's own context with no KosPyIter over it), with `KosGenState.demand` set so every install of its frame takes `KOS_FRAME_DEMAND` whoever steps it. A generator-function `__iter__`, a Demand as every `__iter__` is, gives that to Python's `iter(obj)` and to a Koskari acquire alike.
 
 Use **`asyncio.run(expr())`** or **`await expr()`** when you need the full asyncio stack.
 

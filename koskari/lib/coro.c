@@ -828,37 +828,86 @@ static PyObject *coroutine_close(PyObject *self) {
 }
 
 
-/**
-   The suspension a demand() met: the coroutine it started is closed,
-   as close() closes it, so its cleanup runs and the object is done, as
-   if it had run and failed asynchronously. The refusal is raised; an
-   error the close raised instead (a cleanup that raised, or one that
-   ignored the GeneratorExit) is raised in its place, with the refusal
-   as its context.
-*/
-static PyObject *coroutine_demand_refuse(KosCoroutine *coro) {
+static const char coroutine_demand_msg[] =
+    "async suspension is not allowed in coroutine.demand()";
 
-  static const char msg[] =
-      "async suspension is not allowed in coroutine.demand()";
+
+/**
+   An awaitable that suspended again after a demand() threw the refusal
+   into it: the coroutine is closed, as close() closes it, so its
+   cleanup runs and the object is done, as if it had run and failed
+   asynchronously. KoskariSyncViolation is raised; an error the close
+   raised instead (a cleanup that raised, or one that ignored the
+   GeneratorExit) is raised in its place, with the refusal as its
+   context.
+*/
+static void coroutine_demand_close(KosCoroutine *coro) {
+
   PyObject *closed = coroutine_close((PyObject *) coro);
   PyObject *typ, *val, *tb;
   PyObject *refusal;
 
   if (closed) {
     Py_DECREF(closed);
-    PyErr_SetString(PyExc_RuntimeError, msg);
-    return NULL;
+    kos_demand_set_sync_violation(coroutine_demand_msg);
+    return;
   }
 
   PyErr_Fetch(&typ, &val, &tb);
   PyErr_NormalizeException(&typ, &val, &tb);
-  refusal = PyObject_CallFunction(PyExc_RuntimeError, "s", msg);
+  refusal = kos_demand_new_sync_violation(coroutine_demand_msg);
   if (refusal && val)
     PyException_SetContext(val, refusal);
   else
     Py_XDECREF(refusal);
   PyErr_Restore(typ, val, tb);
-  return NULL;
+}
+
+
+/**
+   The suspension a demand() met on a Python awaitable: the refusal,
+   KoskariSyncViolation, is thrown into the coroutine, which forwards
+   it into the awaitable it waits on (coroutine_throw_pair), so the
+   awaitable learns the wait was refused and may answer. A value it
+   returns completes the await and the coroutine runs on; an error it
+   raises, the refusal left uncaught included, is raised at the await
+   in the coroutine's body. The same awaitable suspending again is
+   closed with the coroutine (coroutine_demand_close).
+
+   :return: 0 -- the coroutine returned, its value in *out; 1 -- it
+     runs on and is suspended elsewhere; -1 -- PyErr set
+*/
+static int coroutine_demand_refuse(KosCoroutine *coro, PyObject **out) {
+
+  PyObject *await_iter = KosContext_PythonAwaitIter(coro->ctx);
+  PyObject *exc = kos_demand_new_sync_violation(coroutine_demand_msg);
+  PyObject *yielded;
+
+  *out = NULL;
+  if (! exc)
+    return -1;
+
+  /* held to tell this awaitable suspending again from a later one */
+  Py_XINCREF(await_iter);
+  yielded = coroutine_throw_pair(coro, (PyObject *) Py_TYPE(exc), exc);
+  Py_DECREF(exc);
+
+  if (yielded) {
+    const int again = coro->state == KOS_CORO_WAITING_PY
+        && KosContext_PythonAwaitIter(coro->ctx) == await_iter;
+
+    Py_XDECREF(await_iter);
+    Py_DECREF(yielded);
+    if (! again)
+      return 1;
+    coroutine_demand_close(coro);
+    return -1;
+  }
+
+  Py_XDECREF(await_iter);
+  if (! PyErr_ExceptionMatches(PyExc_StopIteration))
+    return -1;
+  return PyGen_FetchStopIterationValue(out) < 0 ? -1 : 0;
 }
 
 
@@ -866,8 +915,8 @@ static PyObject *coroutine_demand_refuse(KosCoroutine *coro) {
    demand() -- run the coroutine to completion on the demand path (no
    asyncio), stepping it directly so the return is taken as a value and
    never built into a StopIteration. A suspension on a Python awaitable
-   cannot be served here: the coroutine is closed and RuntimeError is
-   raised (coroutine_demand_refuse).
+   cannot be served here: the refusal is thrown into it, and the
+   coroutine runs on with what it answers (coroutine_demand_refuse).
 */
 static PyObject *coroutine_demand(PyObject *self) {
 
@@ -886,8 +935,13 @@ static PyObject *coroutine_demand(PyObject *self) {
     }
 
     Py_DECREF(out);
-    if (coro->state == KOS_CORO_WAITING_PY)
-      return coroutine_demand_refuse(coro);
+    while (coro->state == KOS_CORO_WAITING_PY) {
+      settled = coroutine_demand_refuse(coro, &out);
+      if (settled < 0)
+        return NULL;
+      if (settled == 0)
+        return out;
+    }
   }
 }
 
@@ -904,8 +958,9 @@ static PyMethodDef coroutine_methods[] = {
 
   { "demand", (PyCFunction) coroutine_demand, METH_NOARGS,
     "Run coroutine to completion from sync context on the demand path "
-    "(no asyncio). A coroutine that waits on a Python awaitable is "
-    "closed, and RuntimeError is raised." },
+    "(no asyncio). A wait on a Python awaitable is refused: "
+    "KoskariSyncViolation is thrown into the awaitable, which may "
+    "answer with a value." },
 
   { NULL, NULL, 0, NULL },
 };

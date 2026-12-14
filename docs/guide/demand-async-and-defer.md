@@ -144,13 +144,28 @@ Typical uses:
 - [`load_module_demand`](../reference/api/koskari-module.md) -- same read/compile loop as
   async load, but each expression is executed on the demand path
 
-On the demand path, suspension that requires waiting on a Python awaitable
-raises `KoskariSyncViolation`. Koskari code meant to run under demand must
-not rely on `await` at points where the host cannot resume. A demand that
-cannot complete synchronously closes the coroutine it started, as if it
-had run and failed: its `finally` blocks and exit handlers run, and it
-cannot be awaited afterwards. A coroutine's own `demand()` method does the
-same, and raises `RuntimeError`.
+On the demand path, a wait on a Python awaitable is refused. Koskari code
+meant to run under demand must not rely on `await` at points where the
+host cannot resume. The refusal is a `KoskariSyncViolation` thrown into
+the awaitable that tried to suspend:
+
+- An awaitable that catches it and returns a value completes the await
+  with that value, and the code carries on.
+- An awaitable that lets it propagate, or raises another error, raises
+  at the `await`. A `try` there may catch it; uncaught, `finally` blocks
+  and exit handlers run and the demand raises it.
+- An awaitable that suspends again is closed, and `KoskariSyncViolation`
+  is raised.
+
+A coroutine and an async generator each have a `demand()` method, for
+synchronous Python code:
+
+- A coroutine's `demand()` runs it to completion on the demand path and
+  returns its result, refusing each wait by the rule above. A coroutine
+  that raised or was closed this way cannot be awaited afterwards.
+- An async generator's `demand()` returns a synchronous iterator over
+  it, the one `iter()` gives. Each step from Python runs on the demand
+  path.
 
 ### Why demand exists
 

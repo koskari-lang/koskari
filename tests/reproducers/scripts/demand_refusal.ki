@@ -4,6 +4,9 @@
 ;; way.
 
 
+(import-from koskari.lib KoskariSyncViolation)
+
+
 def gather [src]:
     var out #[]
     for-each [x src]:
@@ -32,3 +35,14 @@ def await-in-finally [thunk log]:
     finally:
         (log.append (thunk))
     "done"
+
+
+def await-two [first second]:
+    var one (first)
+    var two (second)
+    #[one two]
+
+
+(def catch-it [thunk]
+  (try (thunk)
+    ((KoskariSyncViolation as: e) "caught in body")))
