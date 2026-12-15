@@ -4,9 +4,38 @@ User-visible changes: language behavior, the command line, tooling, and
 documentation. Each release entry says what changed for a reader first
 and links to the page that covers it.
 
-## 0.3.0
+## 0.4.0
 
-In development. Published as weekly `0.3.0.devYYYYMMDD` snapshots.
+In development. Published as weekly `0.4.0.devYYYYMMDD` snapshots.
+
+Iteration from Koskari may suspend where it is written, and the demand
+path is where it may not.
+
+- `iter-next`, `iter-send`, `iter-throw` and `iter-close` join `iter`,
+  each working on any iterator, sync or async. `next` is another name
+  for `iter-next`. See
+  [Iteration verbs](reference/specials/object-operators/index.md#iteration-verbs).
+- `for-each`, `yield-from`, unpacking, a `*:` argument, `,@` and
+  `apply` step a generator, a class written in Koskari or an async
+  iterator in place. A step that awaits suspends the caller, where it
+  raised `KoskariSyncViolation` before. An object with both protocols
+  is stepped through its async methods, and through its sync ones on
+  the demand path. See
+  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- A coroutine, a `defer` and a step of an async generator are
+  awaitables and not iterators: `next`, `iter`, `for-each` and
+  unpacking raise `TypeError` for one. See
+  [await](reference/specials/compile-await.md).
+- `demand` on a generator function makes a demand generator, a sync
+  iterator whose steps never suspend, where it returned an async
+  generator before. `demand-iter` converts any other iterator. See
+  [demand and generators](guide/demand-async-and-defer.md#demand-and-generators).
+- A wait refused on the demand path throws `KoskariSyncViolation` into
+  the awaitable, which may answer with a value. A coroutine's
+  `demand()` raises it where it raised `RuntimeError`. See
+  [Demand evaluation](guide/demand-async-and-defer.md#demand-evaluation).
+
+## 0.3.0
 
 Two changes to control flow alter what existing programs do: `shift`
 aborts to its prompt before its handler runs, and a `yield` leaves the
@@ -24,68 +53,8 @@ dynamic extents open around it.
   the same way. A plain `with`, a `try` and a `finally` run nothing at
   a `yield`. See
   [Dynamic extents in generators](guide/dynamic-extents.md#dynamic-extents-in-generators).
-- `iter-next`, `iter-send`, `iter-throw` and `iter-close` join `iter`
-  as the iteration protocol, each working on any iterator: a Koskari
-  generator, a transform, and Python's sync and async iterators. `next`
-  is now another name for `iter-next`. See
-  [Iteration verbs](reference/specials/object-operators/index.md#iteration-verbs).
-- An iterator that answers both the sync and the async protocol is
-  stepped through its async methods by `iter`, the iteration verbs,
-  `for-each` and `yield-from`, and through its sync methods on the
-  demand path. `next`
-  took the sync method of such an object before. A class written in
-  Koskari chooses by the methods it defines: `__next__` never
-  suspends, while `__anext__` may. See
-  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
-- Unpacking, a `*:` argument, a `*:` segment of a list literal, `,@`
-  and `apply` take the elements of a generator, or of a class written
-  in Koskari, one at a time where they are written. A step that awaits
-  suspends the caller, where it raised `KoskariSyncViolation` before,
-  and an async iterator is accepted. An error raised while a `*:`
-  argument is iterated is raised as itself; "argument after *: must be
-  an iterable" is kept for an operand that is not iterable. See
-  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
-- `demand` applied to a generator function, as `@demand`,
-  `(demand FUNC)`, `demand-call` or `demand-apply`, makes a demand
-  generator: every step runs on the demand path, whoever steps it, and
-  Python takes it with `for` and `next` and not with `async for`. The
-  call returned an ordinary async generator before. An `__iter__`
-  written as a generator makes one; an `__aiter__` written as a
-  generator is the form whose body may await. Applied to any other
-  function `demand` is unchanged, and a generator made during such a
-  call is an ordinary one. See
-  [demand and generators](guide/demand-async-and-defer.md#demand-and-generators).
-- A list literal builds a list of its own each time a continuation
-  captured inside it is applied; two applications shared one list
-  before. `(#list-append LIST-EXPR VALUE)` on a list expression now
-  has the value `None`, as it has on a variable, where it was the
-  list. See
-  [Collection builders](reference/specials/object-operators/index.md#collection-builders).
-- `map`, `filter`, `zip` and the `koskari.itertools` transforms ask a
-  source for its iterator when they are built, except a source whose
-  class writes `__iter__` or `__aiter__` in Koskari: that method is
-  called at the transform's first step, where the step is made, and
-  sees that caller's dynamic bindings. See
-  [map and filter](reference/runtime/map-and-filter.md#sources).
-- `send`, `throw` and `close` called from Koskari on a
-  step of an async generator (`__anext__`, `asend`, `athrow`, `aclose`)
-  take the whole step where they are written. An await inside the
-  generator suspends the caller, where `send` returned what the
-  generator awaited before. See
-  [await](reference/specials/compile-await.md).
-- A coroutine, a `defer` and a step of an async generator are
-  awaitables and not iterators. `next`,
-  `iter`, `for-each` and unpacking raise `TypeError` for one, where
-  `next` stepped it and a `for-each` over a coroutine ran no iterations
-  before. From Python, `__await__` returns a separate iterator, as
-  Python's own coroutines do, and `next(coroutine)` raises `TypeError`.
-  A step no longer has a `__next__`; take it with `await` or `send`.
-  See [await](reference/specials/compile-await.md).
 - Closing a generator at a `yield-from` closes its delegate first, and
-  a delegate cleanup that awaits completes within the close.
-  `yield-from` takes an operand that has `__aiter__` alone, and a value
-  sent into the generator reaches the `send` of a delegate that is not
-  a generator. See
+  a delegate cleanup that awaits completes within the close. See
   [yield-from](reference/specials/compile-yield-from.md).
 - A `coroutine-fn` function takes the required parameters of the
   function it wraps, so a call from Python that leaves one out raises

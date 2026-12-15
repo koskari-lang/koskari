@@ -1,6 +1,6 @@
 # Supported platforms
 
-Koskari is pre-alpha, so every platform here carries the expectations in
+Koskari is alpha, so every platform here carries the expectations in
 [Release and versioning](release-and-versioning.md). WebAssembly is less
 settled than the rest.
 
@@ -19,7 +19,7 @@ not listed needs a C compiler with musttail support and is untested. See
 ## WebAssembly
 
 The Pyodide wheel runs Koskari in a browser or under Node.js. It is
-experimental beyond the rest of the `0.3.0` development line:
+experimental beyond the rest of the `0.4.0` development line:
 
 - It may change or break in any snapshot without a changelog entry.
 - A snapshot may ship without it. A build or test failure on this
