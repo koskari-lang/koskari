@@ -30,6 +30,9 @@ import unittest
 
 import pytest
 
+from koskari.lib import (
+    demand, demand_call, get_frame_depth_limit, partial,
+    set_frame_depth_limit)
 from koskari.module import init_module, load_module_async, new_module
 
 
@@ -72,6 +75,70 @@ class TestTailExtentDrop(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(names, ["raising_loop"])
         else:
             self.fail("raising_loop did not raise")
+
+
+class TestTailCallInHand(unittest.IsolatedAsyncioTestCase):
+    """
+    A tail call whose callee completes in hand leaves the extents open
+    above the calling frame, which goes on to close them
+    """
+
+    forms = (
+        'let_call', 'let_let_call', 'let_names', 'let_star', 'let_apply',
+        'let_values', 'let_demand_call', 'let_demand_apply', 'loop_call',
+        'loop_let_call', 'foreach_call', 'foreach_demand_call')
+
+
+    async def load(self):
+        mod = new_module('tests.reproducers.tail_extent_drop')
+        init_module(mod, os.path.abspath(_SCRIPT))
+        await load_module_async(mod)
+        return vars(mod)
+
+
+    def callees(self, ns):
+        gen = ns['gen']
+        return (
+            ('function', gen),
+            ('bound method', ns['holder'].gen),
+            ('demand', demand(gen)),
+            ('partial', partial(gen)))
+
+
+    async def test_generator_function(self):
+        ns = await self.load()
+        for form in self.forms:
+            for name, f in self.callees(ns):
+                with self.subTest(form=form, callee=name):
+                    res = await ns[form](f, 3)
+                    self.assertEqual(list(res), [0, 1, 2])
+                    res = demand_call(ns[form], f, 3)
+                    self.assertEqual(list(res), [0, 1, 2])
+
+
+    async def test_refused_arguments(self):
+        ns = await self.load()
+        for form in self.forms:
+            for name, f in (('generator', ns['no_args_gen']),
+                            ('function', ns['no_args'])):
+                with self.subTest(form=form, callee=name):
+                    with self.assertRaises(TypeError):
+                        await ns[form](f, 3)
+                    with self.assertRaises(TypeError):
+                        demand_call(ns[form], f, 3)
+
+
+    async def test_replaced_frame_keeps_the_depth(self):
+        ns = await self.load()
+        limit = get_frame_depth_limit()
+        set_frame_depth_limit(50)
+        try:
+            for form in ('partial_hops', 'foreach_hops', 'demand_hops'):
+                with self.subTest(form=form):
+                    self.assertEqual(await ns[form](500), "done")
+                    self.assertEqual(demand_call(ns[form], 500), "done")
+        finally:
+            set_frame_depth_limit(limit)
 
 
 # The end.

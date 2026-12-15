@@ -26,4 +26,91 @@
       (raising_loop m))))
 
 
+;; A tail call whose callee completes in hand keeps the calling frame,
+;; which goes on to its own POP_NS, so the extents stay where they are.
+
+(def gen [n]
+  (for-each [i (range n)]
+    (yield i)))
+
+(class Holder []
+  (def gen [self n]
+    (for-each [i (range n)]
+      (yield i))))
+
+(var holder (Holder))
+
+(def no_args []
+  None)
+
+(def no_args_gen []
+  (yield None))
+
+(def let_call [f n]
+  (let [[m n]]
+    (f m)))
+
+(def let_let_call [f n]
+  (let [[m n]]
+    (let [[k m]]
+      (f k))))
+
+(def let_names [f n]
+  (let [[m n]]
+    (f n: m)))
+
+(def let_star [f n]
+  (let [[ms #[n]]]
+    (f *: ms)))
+
+(def let_apply [f n]
+  (let [[ms #[n]]]
+    (apply f ms)))
+
+(def let_values [f n]
+  (let [[v (values n)]]
+    (v f)))
+
+(def let_demand_call [f n]
+  (let [[m n]]
+    (demand-call f m)))
+
+(def let_demand_apply [f n]
+  (let [[ms (tuple #[n])]]
+    (demand-apply f ms)))
+
+(def loop_call [f n]
+  (loop
+    (return (f n))))
+
+(def loop_let_call [f n]
+  (loop
+    (let [[m n]]
+      (return (f m)))))
+
+(def foreach_call [f n]
+  (for-each [m #[n]]
+    (return (f m))))
+
+(def foreach_demand_call [f n]
+  (for-each [m #[n]]
+    (return (demand-call f m))))
+
+
+;; The same handoff reached through a callee's own install rather than
+;; the opcode's: one frame however many hops.
+
+(def partial_hops [n]
+  (let [[m (- n 1)]]
+    (if (== m 0) "done" ((partial partial_hops m)))))
+
+(def foreach_hops [n]
+  (for-each [m #[(- n 1)]]
+    (if (== m 0) (return "done") (return (foreach_hops m)))))
+
+(def demand_hops [n]
+  (let [[m (- n 1)]]
+    (if (== m 0) "done" (demand-call demand_hops m))))
+
+
 ;; The end.

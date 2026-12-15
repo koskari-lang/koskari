@@ -676,24 +676,20 @@ static KosOpResult demand_outcome(KosContext *ctx, KosOpResult r) {
 /**
    A generator function called under demand on the running evaluator,
    for the install of each demand entrance: the call completes in hand
-   with the sync generator its ready frame becomes. fn is an exact
+   with the sync generator its ready frame becomes, and no frame on the
+   chain is touched, in tail position or not. fn is an exact
    generator KosFunction (KosDemand_WrapsGenerator). args and kwnames
    are borrowed.
 */
 static KosOpResult demand_generator_install(
-    KosContext *ctx,
     PyObject *fn,
     PyObject *const *args,
     Py_ssize_t nargs,
-    PyObject *kwnames,
-    int tail_call) {
+    PyObject *kwnames) {
 
   KosDynFrame *frame;
   PyObject *gen;
 
-  if (tail_call
-      && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0)
-    return EVAL_RAISE();
   frame = KosFunction_ReadyFrameVector(fn, 0, args, nargs, kwnames);
   if (! frame)
     return EVAL_RAISE();
@@ -724,8 +720,7 @@ static KosOpResult demand_kos_vinstall(
   }
 
   if (unlikely(d->generator))
-    return demand_generator_install(ctx, inner, args, nargs, kwnames,
-                                    tail_call);
+    return demand_generator_install(inner, args, nargs, kwnames);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, inner, args, nargs, kwnames, tail_call,
@@ -797,8 +792,7 @@ static KosOpResult demand_call_install(
   }
 
   if (unlikely(KosDemand_WrapsGenerator(args[0])))
-    return demand_generator_install(ctx, args[0], args + 1, nargs - 1,
-                                    kwnames, tail_call);
+    return demand_generator_install(args[0], args + 1, nargs - 1, kwnames);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, args[0], args + 1, nargs - 1, kwnames,
@@ -885,8 +879,8 @@ static KosOpResult demand_apply_install(
 
     if (KosArgSpread_Init(&spread, given[1], given[2], small, 8) < 0)
       return EVAL_RAISE();
-    r = demand_generator_install(ctx, given[0], spread.argv, spread.nargs,
-                                 spread.kwnames, tail_call);
+    r = demand_generator_install(given[0], spread.argv, spread.nargs,
+                                 spread.kwnames);
     KosArgSpread_Clear(&spread);
     return r;
   }

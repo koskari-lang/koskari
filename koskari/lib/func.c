@@ -212,11 +212,12 @@ static KosOpResult kos_vinstall_expression(
    function never evaluates: its frame goes under a new GEN and the
    call completes in hand with the AsyncGenerator. In tail position the
    ready frame takes the live frame's place on the chain
-   (kos_dyn_swap_frame_for_tail); otherwise it is pushed. With
-   self_owned the caller's reference to callable is consumed on every
-   path: it moves into the frame's tag, which the frame's free releases
-   on the failures past the bind, and is released here on the failures
-   before it.
+   (kos_dyn_swap_frame_for_tail), and the extents open above the live
+   frame are torn down there, with the frame they belong to; otherwise
+   it is pushed. With self_owned the caller's reference to callable is
+   consumed on every path: it moves into the frame's tag, which the
+   frame's free releases on the failures past the bind, and is released
+   here on the failures before it.
 */
 KosOpResult KosFunction_InstallCall(
     KosContext *ctx,
@@ -229,13 +230,6 @@ KosOpResult KosFunction_InstallCall(
 
   KosCode *code = (KosCode *) KosFunction_CODE(callable);
   KosDynFrame *frame;
-
-  if (tail_call
-      && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0) {
-    if (self_owned)
-      Py_DECREF(callable);
-    return EVAL_RAISE();
-  }
 
   frame = KosFunction_ReadyFrameVector(callable, self_owned, args, nargs,
                                        kwnames);
@@ -251,6 +245,10 @@ KosOpResult KosFunction_InstallCall(
   }
 
   if (tail_call) {
+    if (kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0) {
+      kos_dynframe_free(frame);  /* tagged: the free offers it back */
+      return EVAL_RAISE();
+    }
     kos_dyn_swap_frame_for_tail(ctx, frame);
     return kos_call_installed(ctx);
   }
