@@ -551,6 +551,50 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
         ns = await self.load()
         got = await ns['applied-twice'](ns['tuple-splat-step'])
         self.assertEqual(got, ((0, 1, 2, 9), (0, 1, 3, 9)))
+        got = await ns['applied-twice'](ns['tuple-plain'])
+        self.assertEqual(got, ((0, 0, 2, 9), (0, 0, 3, 9)))
+
+
+    async def applied_cases(self, cases):
+        ns = await self.load()
+        for name, second, third in cases:
+            with self.subTest(form=name):
+                got = await ns['applied-twice'](ns[name])
+                self.assertEqual(got, (second, third))
+                self.assertIsNot(got[0], got[1])
+
+
+    async def test_quasiquote_is_built_for_each_application(self):
+        await self.applied_cases((
+            ('quasi-unquote', "(a 0 2 z)", "(a 0 3 z)"),
+            ('quasi-splice-operand', "(a 0 2 z)", "(a 0 3 z)"),
+            ('quasi-splice-step', "(a 1 2 z)", "(a 1 3 z)")))
+
+
+    async def test_set_and_dict_are_built_for_each_application(self):
+        await self.applied_cases((
+            ('set-plain', {0, 2, 9}, {0, 3, 9}),
+            ('set-splat-step', {0, 1, 2, 9}, {0, 1, 3, 9}),
+            ('dict-value',
+             {"a": 0, "b": 2, "c": 9}, {"a": 0, "b": 3, "c": 9}),
+            ('dict-splat-operand',
+             {"a": 0, "c": 0, "b": 2}, {"a": 0, "c": 0, "b": 3})))
+
+
+    async def test_call_arguments_are_built_for_each_application(self):
+        await self.applied_cases((
+            ('call-positional', ((0, 0, 2, 9), {}), ((0, 0, 3, 9), {})),
+            ('call-splat-operand',
+             ((0, 0, 2, 9), {}), ((0, 0, 3, 9), {})),
+            ('call-splat-step', ((0, 1, 2, 9), {}), ((0, 1, 3, 9), {})),
+            ('call-two-splats',
+             ((0, 0, 1, 2, 9), {}), ((0, 0, 1, 3, 9), {})),
+            ('call-keyword-value',
+             ((0,), {"a": 0, "b": 2}), ((0,), {"a": 0, "b": 3})),
+            ('call-keyword-splat-operand',
+             ((0,), {"a": 5, "b": 2}), ((0,), {"a": 5, "b": 3})),
+            ('call-splat-step-and-keywords',
+             ((1, 2), {"b": 0}), ((1, 3), {"b": 0}))))
 
 
     async def test_list_append_reaches_the_list_an_expression_gives(self):

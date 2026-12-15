@@ -346,6 +346,70 @@ def tuple-splat-step [ks]:
     #(0 *: (Grabbing ks) 9)
 
 
+def tuple-plain [ks]:
+    #(0 (len ks) (grab ks) 9)
+
+
+def quasi-unquote [ks]:
+    (str `(a ,(len ks) ,(grab ks) z))
+
+
+def quasi-splice-operand [ks]:
+    (str `(a ,@#[(len ks) (grab ks)] z))
+
+
+def quasi-splice-step [ks]:
+    (str `(a ,@(Grabbing ks) z))
+
+
+def set-plain [ks]:
+    (#set 0 (grab ks) 9)
+
+
+def set-splat-step [ks]:
+    (#set 0 *: (Grabbing ks) 9)
+
+
+def dict-value [ks]:
+    #{"a": (len ks) "b": (grab ks) "c": 9}
+
+
+def dict-splat-operand [ks]:
+    #{"a": 0 "c": (len ks) **: #{"b": (grab ks)}}
+
+
+def take-all [*: xs **: kw]:
+    #(xs kw)
+
+
+def call-positional [ks]:
+    (take-all 0 (len ks) (grab ks) 9)
+
+
+def call-splat-operand [ks]:
+    (take-all 0 *: #[(len ks) (grab ks)] 9)
+
+
+def call-splat-step [ks]:
+    (take-all 0 *: (Grabbing ks) 9)
+
+
+def call-two-splats [ks]:
+    (take-all *: #[0 (len ks)] *: (Grabbing ks) 9)
+
+
+def call-keyword-value [ks]:
+    (take-all 0 a: (len ks) b: (grab ks))
+
+
+def call-keyword-splat-operand [ks]:
+    (take-all 0 a: 5 **: #{"b": (grab ks)})
+
+
+def call-splat-step-and-keywords [ks]:
+    (take-all *: (Grabbing ks) **: #{"b": (len ks)})
+
+
 def applied-twice [make]:
     ;; one continuation captured inside what make builds, applied with
     ;; 2 and then with 3
