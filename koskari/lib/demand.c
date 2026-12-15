@@ -938,9 +938,7 @@ PyObject *KosDemand_ConvertIterator(PyObject *value, int strict) {
     /* a sync iterator already, or nothing the decorated form
        converts; what is left is the value form's iterable, which the
        demand iterator acquires, or its TypeError */
-    if ((tp->tp_iternext
-         && tp->tp_iternext != &_PyObject_NextNotImplemented)
-        || ! strict)
+    if (PyIter_Check(value) || ! strict)
       return value;
   }
 
