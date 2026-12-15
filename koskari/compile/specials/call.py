@@ -27,7 +27,7 @@ from ...matcher import BODY, CALLEDBY, LIST, LITERAL_SYM, MATCH, SYMBOL, VALUE
 from ...syntax import special
 from ...types import fill_position, is_symbol
 from ..compiler import ByteCodeFragment, Compiler
-from ..helpers import gather_parameters
+from ..helpers import const_only_expr, effects_follow, gather_parameters
 
 
 def _partition_args(args_seq):
@@ -119,30 +119,55 @@ def emit_call(compiler, fragment, args_src, pos, use_var_path, rows):
         if kwds_seq:
             opa = opa | 2
 
-        if args_seq:
-            arg_chunks = _partition_args(args_seq)
-            for kind, data in arg_chunks:
-                if kind == "pos":
-                    for _, expr in data:
-                        fragment.merge(compiler.full_compile(expr))
-                    fragment.instruction(OpCode.BUILD_ARGS, len(data))
-                else:
-                    fragment.merge(compiler.full_compile(data))
-            if len(arg_chunks) > 1:
+        # Operands are evaluated left to right, and a splat is iterated
+        # where it is written: one with code still to run after it is
+        # settled at once, into a tuple by COMBINE_ARGS 1 or a dict by
+        # COMBINE_KWDS 1, which the closing combine joins without
+        # running anything.
+        arg_chunks = _partition_args(args_seq) if args_seq else []
+        kwd_chunks = _partition_kwds(kwds_seq) if kwds_seq else []
+
+        parts = []
+        effects = []
+        for kind, data in arg_chunks + kwd_chunks:
+            if kind in ("pos", "kw"):
+                frags = [compiler.full_compile(expr) for _, expr in data]
+                effect = not all(const_only_expr(f)[0] for f in frags)
+            else:
+                frags = compiler.full_compile(data)
+                effect = not const_only_expr(frags)[0]
+            parts.append((kind, data, frags))
+            effects.append(effect)
+        settle = effects_follow(effects)
+
+        combine_args = len(arg_chunks) > 1
+        last_arg = len(arg_chunks) - 1
+
+        for index, (kind, data, frags) in enumerate(parts):
+            if kind == "pos":
+                for frag in frags:
+                    fragment.merge(frag)
+                fragment.instruction(OpCode.BUILD_ARGS, len(data))
+            elif kind == "kw":
+                for frag in frags:
+                    fragment.merge(frag)
+                fragment.instruction(
+                    OpCode.BUILD_KWDS_NAMES, tuple(n for n, _ in data))
+            elif kind == "star":
+                fragment.merge(frags)
+                # the closing combine follows the last one at once
+                if settle[index] and not (combine_args and index == last_arg):
+                    fragment.instruction(OpCode.COMBINE_ARGS, 1)
+            else:
+                fragment.merge(frags)
+                if settle[index]:
+                    fragment.instruction(OpCode.COMBINE_KWDS, 1)
+
+            if combine_args and index == last_arg:
                 fragment.instruction(OpCode.COMBINE_ARGS, len(arg_chunks))
 
-        if kwds_seq:
-            kwd_chunks = _partition_kwds(kwds_seq)
-            for kind, data in kwd_chunks:
-                if kind == "kw":
-                    names = tuple(n for n, _ in data)
-                    for _, expr in data:
-                        fragment.merge(compiler.full_compile(expr))
-                    fragment.instruction(OpCode.BUILD_KWDS_NAMES, names)
-                else:
-                    fragment.merge(compiler.full_compile(data))
-            if len(kwd_chunks) > 1:
-                fragment.instruction(OpCode.COMBINE_KWDS, len(kwd_chunks))
+        if len(kwd_chunks) > 1:
+            fragment.instruction(OpCode.COMBINE_KWDS, len(kwd_chunks))
 
         fragment.position(pos)
         fragment.instruction(*rows.star[use_var_path](opa))

@@ -36,6 +36,13 @@ are equivalent to `fn(a, *bargs, c, *dargs)` and
 `fn(x=1, **kw1, y=2, **kw2)` in Python, with the same exception for a key
 supplied more than once.
 
+Arguments are evaluated left to right. A `*:` operand is iterated, and
+a `**:` mapping read, where it is written: before the argument after
+it is evaluated, so that argument sees whatever stepping the iterable
+did. The tuple, list, set and dict literals and a quasiquote's `,@`
+follow the same order. The callee alone is not placed in that order;
+it may be evaluated before the arguments or after them.
+
 **Use-case:** Generic function application. Evaluates the callee and each
 argument, then emits CALL (positional only), CALL_NAMES (positional + keywords),
 or CALL_STAR (any use of `*:` or `**:`).

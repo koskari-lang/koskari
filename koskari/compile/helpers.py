@@ -295,6 +295,27 @@ def pycons(val):
     raise TypeError(f"cannot pycons {val!r}")
 
 
+def effects_follow(effects):
+    """
+    For each operand of a collecting form, whether anything after it
+    runs code. A splat with such a follower is iterated where it is
+    written, so the follower sees what its steps did; one with none is
+    left to the instruction that takes the operands
+
+    :param effects: one flag per operand in source order, true for an
+      operand whose evaluation runs code
+    :return: a list of the same length, true where a later flag is
+    """
+
+    follows = []
+    seen = False
+    for effect in reversed(effects):
+        follows.append(seen)
+        seen = seen or effect
+    follows.reverse()
+    return follows
+
+
 def const_only_expr(fragment):
     """
     Check whether a ByteCodeFragment consists only of a single CONST value

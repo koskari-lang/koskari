@@ -22,6 +22,10 @@ path is where it may not.
   is stepped through its async methods, and through its sync ones on
   the demand path. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- A `*:` or `**:` operand of a call, a tuple or set literal, or a
+  quasiquote's `,@`, is iterated where it is written, before the
+  operand after it is evaluated; all were iterated at the end before.
+  See [call](reference/specials/compile-call.md).
 - A coroutine, a `defer` and a step of an async generator are
   awaitables and not iterators: `next`, `iter`, `for-each` and
   unpacking raise `TypeError` for one. See

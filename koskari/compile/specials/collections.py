@@ -29,7 +29,8 @@ from ...matcher import CALLEDBY, MATCH, REST, SYMBOL, VALUE
 from ...syntax import special
 from ...types import is_nil, is_pair, is_symbol
 from ..helpers import (
-    call_form_reroute, gather_parameters, partition_collection_runs)
+    call_form_reroute, const_only_expr, effects_follow, gather_parameters,
+    partition_collection_runs)
 
 
 _DEFAULT_LIST_PATTERNS = (MATCH(CALLEDBY(), REST("rest")),)
@@ -89,11 +90,21 @@ def special_build_tuple(compiler, source):
         frag.instruction(OpCode.BUILD_ARGS, count)
         return frag
 
-    for kind, data in chunks:
+    # Elements are evaluated left to right, and a splat is iterated
+    # where it is written: one with code still to run after it is
+    # settled at once by COMBINE_ARGS 1, into a tuple the closing combine
+    # joins without running anything.
+    settle = effects_follow([
+        kind == "expr" or (kind == "splat" and not const_only_expr(data)[0])
+        for kind, data in chunks])
+
+    for (kind, data), follow in zip(chunks, settle):
         if kind == "const":
             frag.instruction(OpCode.CONST, data)
         elif kind == "splat":
             frag.merge(data)
+            if follow:
+                frag.instruction(OpCode.COMBINE_ARGS, 1)
         else:
             for elem in data:
                 frag.merge(elem)
