@@ -248,7 +248,9 @@ class TestDemandStacking(unittest.IsolatedAsyncioTestCase):
 
     async def test_decorating_a_demand_generator_function(self):
         ns = await self.load()
-        made = demand_iter(demand(ns['gen']), decorate=True)
+        given = demand(ns['gen'])
+        made = demand_iter(given, decorate=True)
+        self.assertIs(made, given)
         view = made()
         self.assertIs(iter(view), view)
         self.assertEqual(list(view), [1, 2])

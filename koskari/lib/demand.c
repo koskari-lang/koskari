@@ -1083,7 +1083,8 @@ static const char *const demand_iter_names[] = { "", "decorate", NULL };
    decorated form makes a callable: the plain Demand for a generator
    function, whose call already makes the sync generator, and the
    converting one for any other callable. A Demand given as the
-   subject is read through to what it wraps.
+   subject is read through to what it wraps, and is itself the answer
+   when that is a generator function.
 */
 static PyObject *demand_iter_make(
     PyObject *const *args,
@@ -1116,7 +1117,8 @@ static PyObject *demand_iter_make(
   }
 
   if (KosDemand_WrapsGenerator(subject))
-    return KosDemand_New(subject);
+    return subject == given[0] ? KosDemand_New(subject)
+                               : Py_NewRef(given[0]);
 
   return PyObject_CallOneArg(
       (PyObject *) KOS_EVALUATED_PYTYPE(KosDemandIterCallableType), subject);
