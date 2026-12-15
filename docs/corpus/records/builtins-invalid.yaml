@@ -181,3 +181,75 @@ tags:
   - pitfall
   - surface:sexpr
 notes: "corrective: (set #[1 2]) or (#set 1 2)"
+---
+id: builtin-demand-iter-not-iterable-001
+feature: builtin/demand-iter
+source: (demand-iter 5)
+verify:
+  read: (demand-iter 5)
+  invalid: demand-iter converts an iterable; a value that is not one raises TypeError
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - invalid
+  - pitfall
+  - surface:sexpr
+notes: "corrective: (list (demand-iter #[5]))"
+---
+id: builtin-demand-iter-function-as-value-001
+feature: builtin/demand-iter
+source: "(demand-iter (lambda [] (map str #[1])))"
+verify:
+  read: (demand-iter (lambda [] (map str (#list 1))))
+  invalid: "without decorate: True the argument is taken as the iterable, and a function is not iterable: TypeError"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - invalid
+  - pitfall
+  - surface:sexpr
+notes: "corrective: (demand-iter (lambda [] (map str #[1])) decorate: True), or @demand-iter above the def"
+---
+id: builtin-demand-iter-decorate-not-callable-001
+feature: builtin/demand-iter
+source: "(demand-iter 5 decorate: True)"
+verify:
+  read: "(demand-iter 5 decorate: True)"
+  invalid: "with decorate: True the argument must be a callable; anything else raises TypeError"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - invalid
+  - pitfall
+  - surface:sexpr
+notes: "corrective: (demand-iter (lambda [] (map str #[5])) decorate: True)"
+---
+id: builtin-demand-iter-wait-refused-001
+feature: builtin/demand-iter
+source: "(begin (import asyncio) (#list *: (demand-iter (map (lambda [x] (await (asyncio.sleep 0)) x) #[1]))))"
+verify:
+  read: "(begin (import asyncio) (#list *: (demand-iter (map (lambda [x] (await ((attr asyncio sleep) 0)) x) (#list 1)))))"
+  invalid: "every step of a demand iterator runs on the demand path, for a Koskari stepper as for Python: a step that must wait raises KoskariSyncViolation"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - invalid
+  - pitfall
+  - surface:sexpr
+notes: "corrective: step the map itself from async-hosted code, with no demand-iter around it; convert with demand-iter only what never waits"

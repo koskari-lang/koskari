@@ -57,6 +57,34 @@ called only from other Koskari code does not -- ambient async resolves
 those calls without help, and wrapping them anyway is harmless but
 unnecessary.
 
+**`@demand` does not make a returned iterator synchronous.** It runs
+the call on the demand path and returns what the function returns. A
+`map`, or a generator made by another function, comes back unchanged
+and still follows whoever steps it. `@demand-iter` converts it into a
+sync iterator Python can step:
+
+```koskari
+@demand
+def doubles [xs]:                 ; returns an ordinary map
+  (map (lambda [x] (* x 2)) xs)
+
+@demand-iter
+def sync-doubles [xs]:            ; returns a demand iterator
+  (map (lambda [x] (* x 2)) xs)
+```
+
+The one case `@demand` does cover is a generator function, a `def`
+with `yield` in its own body: that returns a demand generator.
+`(demand-iter VALUE)` converts an iterator already in hand; called on
+a function without `decorate: True` it raises `TypeError`, since a
+function is not iterable.
+
+**`list`, `tuple`, `set` and `sum` are Python's.** They step their
+argument on the demand path whatever it is, so a step that must wait
+raises `KoskariSyncViolation`. `sorted` collects the same way. To
+collect from an iterator that waits, step it from Koskari: `for-each`,
+or a splice such as `#[*: (map slow xs)]`.
+
 There is no `define-demanding` macro. The name is unbound, so
 `(define-demanding some_fn [x] ...)` compiles as an ordinary call and
 fails at run time with a `NameError` for `some_fn`. There is no
