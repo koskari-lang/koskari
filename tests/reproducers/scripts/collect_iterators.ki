@@ -229,6 +229,60 @@ def apply-tail [src]:
     (apply take src)
 
 
+def apply-to [f src]:
+    var out (apply f src)
+    out
+
+
+def apply-to-tail [f src]:
+    (apply f src)
+
+
+def demand-call-apply-tail [f src]:
+    (demand-call apply f src)
+
+
+def demand-apply-apply-tail [f src]:
+    (demand-apply apply (tuple #[f src]))
+
+
+def nested [form f src]:
+    ;; form's result taken in a frame of Koskari's own
+    var out (form f src)
+    out
+
+
+def yield-args [*: xs]:
+    ;; a generator function: its call answers with the generator
+    yield xs
+
+
+def raising [*: xs]:
+    raise (ValueError "from the callee")
+
+
+def apply-continuation [src]:
+    ;; a continuation as the callee: its value is the value of apply
+    var k (reset (tuple #["k" (shift k k)]))
+    var out (apply k src)
+    out
+
+
+def apply-continuation-tail [src]:
+    var k (reset (tuple #["k" (shift k k)]))
+    (apply k src)
+
+
+def each-of [*: xs]:
+    for-each [x xs]:
+        yield x
+
+
+def countdown [n]:
+    ;; a loop whose tail call is an apply over a collected list
+    (if (== n 0) "done" (apply countdown (each-of (- n 1))))
+
+
 class WrongSync []:
     ;; two elements, then StopAsyncIteration from __next__
     def __init__ [self]:

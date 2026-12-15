@@ -25,6 +25,7 @@ caller, and the demand path refuses it.
 :license: GNU General Public License v3
 """
 
+import asyncio
 import os
 import unittest
 from collections import namedtuple
@@ -32,7 +33,9 @@ from collections import namedtuple
 import pytest
 
 from koskari.cli.host import run_file_async
-from koskari.lib import KoskariSyncViolation, apply, demand_call
+from koskari.lib import (
+    KoskariSyncViolation, apply, demand, demand_call, get_frame_depth_limit,
+    partial, set_frame_depth_limit)
 from koskari.module import new_module
 
 
@@ -106,6 +109,87 @@ def pytake(*xs):
     """
 
     return xs
+
+
+async def pytake_async(*xs):
+    """
+    The positionals it was called with, after a pause
+    """
+
+    await asyncio.sleep(0)
+    return xs
+
+
+async def pytake_async_idle(*xs):
+    """
+    The positionals it was called with, with no pause
+    """
+
+    return xs
+
+
+def pyraising(*xs):
+    """
+    A python callable that raises
+    """
+
+    raise ValueError("from the callee")
+
+
+def gen_args(ns):
+    """
+    A maker of a generator of 0 1 2 that takes the pause of each step
+    """
+
+    return lambda pause: ns['gen'](pause, 3)
+
+
+def idle_gen_args(ns):
+    """
+    A maker of a generator of 0 1 2 whose steps never suspend, for the
+    demand path entered through asyncio
+    """
+
+    return lambda pause: ns['gen'](ns['idle'], 3)
+
+
+def list_args(pause):
+    """
+    A maker of the list 0 1 2, which apply takes without collecting
+    """
+
+    return [0, 1, 2]
+
+
+def entries(ns, form):
+    """
+    The ways into form from python: demand_call and asyncio, each
+    directly and nested in a Koskari function. Each entry takes the
+    callee and a maker of the argument list given the pause of a step
+    """
+
+    fn = ns[form]
+    nested = ns['nested']
+    idle = ns['idle']
+    nap = ns['nap']
+
+    async def by_demand(f, make):
+        return demand_call(fn, f, make(idle))
+
+    async def by_demand_nested(f, make):
+        return demand_call(nested, fn, f, make(idle))
+
+    async def by_asyncio(f, make):
+        return await fn(f, make(nap))
+
+    async def by_asyncio_nested(f, make):
+        return await nested(fn, f, make(nap))
+
+    return (
+        ('demand_call', by_demand),
+        ('demand_call nested', by_demand_nested),
+        ('asyncio', by_asyncio),
+        ('asyncio nested', by_asyncio_nested))
 
 
 class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
@@ -221,6 +305,113 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
         ns = await self.load()
         self.assertEqual(
             await ns['apply-tail'](ns['gen'](ns['nap'], 3)), (0, 1, 2))
+
+
+    # === apply over a collected argument list, by its callee ===
+
+
+    async def test_apply_of_a_python_callable(self):
+        ns = await self.load()
+        for form in ('apply-to-tail', 'apply-to'):
+            for name, enter in entries(ns, form):
+                for f, want in ((pytake, (0, 1, 2)), (max, 2)):
+                    with self.subTest(form=form, entry=name, f=f.__name__):
+                        self.assertEqual(await enter(f, gen_args(ns)), want)
+                        self.assertEqual(await enter(f, list_args), want)
+
+
+    async def test_demand_apply_of_a_python_callable(self):
+        ns = await self.load()
+        for form in ('demand-call-apply-tail', 'demand-apply-apply-tail'):
+            for name, enter in entries(ns, form):
+                for f, want in ((pytake, (0, 1, 2)), (max, 2)):
+                    with self.subTest(form=form, entry=name, f=f.__name__):
+                        self.assertEqual(
+                            await enter(f, idle_gen_args(ns)), want)
+                        self.assertEqual(await enter(f, list_args), want)
+
+
+    async def test_apply_of_a_generator_function(self):
+        ns = await self.load()
+        for form in ('apply-to-tail', 'apply-to', 'demand-call-apply-tail',
+                     'demand-apply-apply-tail'):
+            for name, enter in entries(ns, form):
+                with self.subTest(form=form, entry=name):
+                    res = await enter(ns['yield-args'], idle_gen_args(ns))
+                    self.assertEqual(list(res), [(0, 1, 2)])
+                    res = await enter(ns['yield-args'], list_args)
+                    self.assertEqual(list(res), [(0, 1, 2)])
+
+
+    async def test_apply_of_an_async_callable_is_awaited(self):
+        ns = await self.load()
+        for form in ('apply-to-tail', 'apply-to'):
+            for name, enter in entries(ns, form):
+                if not name.startswith('asyncio'):
+                    continue
+                with self.subTest(form=form, entry=name):
+                    self.assertEqual(
+                        await enter(pytake_async, gen_args(ns)), (0, 1, 2))
+                    self.assertEqual(
+                        await enter(pytake_async, list_args), (0, 1, 2))
+
+
+    async def test_apply_of_a_raising_callee(self):
+        ns = await self.load()
+        for form, make in (('apply-to-tail', gen_args(ns)),
+                           ('apply-to', gen_args(ns)),
+                           ('demand-call-apply-tail', idle_gen_args(ns)),
+                           ('demand-apply-apply-tail', idle_gen_args(ns))):
+            for name, enter in entries(ns, form):
+                for f in (pyraising, ns['raising']):
+                    with self.subTest(form=form, entry=name, f=f.__name__):
+                        for args in (make, list_args):
+                            with self.assertRaisesRegex(
+                                    ValueError, "from the callee"):
+                                await enter(f, args)
+
+
+    async def test_apply_of_a_wrapped_callable(self):
+        ns = await self.load()
+        for form in ('apply-to-tail', 'apply-to'):
+            for name, enter in entries(ns, form):
+                for f in (partial(pytake), demand(pytake)):
+                    with self.subTest(form=form, entry=name, f=f):
+                        self.assertEqual(
+                            await enter(f, idle_gen_args(ns)), (0, 1, 2))
+
+
+    async def test_apply_of_a_demand_over_an_async_callable(self):
+        ns = await self.load()
+        for form in ('apply-to-tail', 'apply-to'):
+            for name, enter in entries(ns, form):
+                with self.subTest(form=form, entry=name):
+                    f = demand(pytake_async_idle)
+                    self.assertEqual(
+                        await enter(f, idle_gen_args(ns)), (0, 1, 2))
+                    self.assertEqual(await enter(f, list_args), (0, 1, 2))
+
+
+    async def test_apply_of_a_continuation(self):
+        ns = await self.load()
+        for form in ('apply-continuation', 'apply-continuation-tail'):
+            with self.subTest(form=form):
+                self.assertEqual(
+                    await ns[form](ns['gen'](ns['nap'], 1)), ("k", 0))
+                self.assertEqual(
+                    demand_call(ns[form], ns['gen'](ns['idle'], 1)),
+                    ("k", 0))
+
+
+    async def test_apply_in_tail_position_keeps_the_frame_depth(self):
+        ns = await self.load()
+        limit = get_frame_depth_limit()
+        set_frame_depth_limit(50)
+        try:
+            self.assertEqual(await ns['countdown'](500), "done")
+            self.assertEqual(demand_call(ns['countdown'], 500), "done")
+        finally:
+            set_frame_depth_limit(limit)
 
 
     # === classes written in Koskari ===

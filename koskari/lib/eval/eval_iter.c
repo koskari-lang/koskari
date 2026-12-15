@@ -1993,8 +1993,33 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
 }
 
 
+/**
+   The return half of KosContext_CollectCall: the result of its call,
+   settled, is returned from the collecting frame. A failed delivery
+   propagates. The kind holds nothing.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_call_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  (void) state;
+
+  if (unlikely(! value))
+    return EVAL_RAISE();
+  RESULT_FRAME_RETURN(ctx, value, NULL);
+}
+
+
+KOS_RESUME_KIND(collect_call_resume_kind, "apply",
+                collect_call_resume, NULL, kos_resume_clone_shared);
+
+
 /* The finish of KosContext_CollectCall: the held pair's callable is
-   called with the tuple, in the collecting frame's place. */
+   called with the tuple, in the collecting frame's place. The resume
+   is set before the call. A callee that takes the frame's place clears
+   it with the frame; any other leaves the frame waiting on it, for a
+   value in hand or one a frame above returns. */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_call_finish(
     KosContext *ctx,
     void *state,
@@ -2003,13 +2028,18 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_call_finish(
   KosCollect *rec = (KosCollect *) state;
   PyObject *held = KosCollect_TakeHeld(rec);
   PyObject *kwds = PyTuple_GET_ITEM(held, 1);
+  KosDynFrame *frame = KosContext_FRAME(ctx);
   KosOpResult r;
 
   KosCollect_Free(rec);
-  r = kos_call_push_args(ctx, PyTuple_GET_ITEM(held, 0), seq,
-                         kwds == Py_None ? NULL : kwds, 1);
+  KosDynFrame_RESUME_KIND(frame) = &collect_call_resume_kind;
+  KosDynFrame_RESUME_STATE(frame) = NULL;
+  r = KosContext_CallArgs(ctx, PyTuple_GET_ITEM(held, 0), seq,
+                          kwds == Py_None ? NULL : kwds, 1, NULL, NULL);
   Py_DECREF(seq);
   Py_DECREF(held);
+  if (r.kind == KOS_RES_RETURN)
+    TAILCALL(kos_eval_resume_live, ctx, NULL, r.val);
   RESULT_RELAY(ctx, r);
 }
 
