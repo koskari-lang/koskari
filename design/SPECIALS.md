@@ -2346,8 +2346,13 @@ are accumulated into *segments*:
   - If any splice is present, constant-only segments are folded into a single
   `CONST (e0, e1, ...)` tuple (which `PAIR_SPLICE` accepts natively); mixed
   segments use `PROPER n`. Each splice site compiles its inner expression
-  directly (must produce an iterable pair or nil). All segments and splices are
-  gathered then combined with `PAIR_SPLICE count`.
+  directly (must produce an iterable pair or nil). A splice with code still
+  to run after it (a non-constant element, another splice, or a non-constant
+  dotted tail) is followed at once by a one-segment `PAIR_SPLICE`, which
+  settles it into a proper list, so the list is evaluated left to right. A
+  tuple would not do: a pair is spliced cell by cell, not by Python's
+  iteration of it. All segments and splices are then combined with
+  `PAIR_SPLICE count`.
 - **Dotted (improper) pairs**: like a proper list but the non-nil tail is emitted
 after all elements and the whole thing is closed with `CONS count+1` (the tail
 is explicit). Splice in dotted-tail position raises `SpecialError`.
@@ -2631,7 +2636,9 @@ Otherwise the positional / `*:` elements are grouped by
 `partition_collection_runs` into constant runs, dynamic-expression runs, and
 `*:` splats, and each chunk emits one stack sequence: const run → **CONST**
 (pooled tuple); dynamic run of k → **BUILD_ARGS k**; `*:` splat → the iterable
-itself. A single const or dynamic chunk stands alone; otherwise (multiple
+itself, followed by **COMBINE_ARGS 1** when a dynamic run or another splat
+comes after it, so the splat is iterated where it is written and the elements
+are evaluated left to right. A single const or dynamic chunk stands alone; otherwise (multiple
 chunks, or a lone splat) **COMBINE_ARGS** over the chunk count concatenates them
 into one fresh tuple. So an all-constant body is a single **CONST**, and a lone
 splat still combines (count 1) to copy the iterable into a new tuple rather than
