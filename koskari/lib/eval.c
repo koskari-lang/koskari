@@ -3393,7 +3393,7 @@ static KOS_NOINLINE KosOpResult await_refuse_thrown(
     KosContext *ctx,
     int *recovered) {
 
-  static const char msg[] = "async suspension is not allowed in demand_sync";
+  static const char msg[] = "async suspension is not allowed in demand";
   KosObligation stored;
   KosOpResult ra;
 
@@ -3463,7 +3463,7 @@ static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
         return rt;
     } else {
       kos_demand_set_sync_violation(
-          "async suspension is not allowed in demand_sync");
+          "async suspension is not allowed in demand");
     }
     KosOpResult rs;
     KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));

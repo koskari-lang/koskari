@@ -1,0 +1,76 @@
+;; Reproducer: the demand path as each Python entrance reaches it. An
+;; iterator that has both protocols tells which path ran it: its sync
+;; methods answer on the demand path, its async ones off it.
+
+
+(import-from asyncio sleep)
+(import-from koskari.lib KoskariSyncViolation)
+
+
+def nap []:
+    (sleep 0)
+    None
+
+
+class Both []:
+    ;; two elements, marked with the protocol that gave them
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 2):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        #["sync" self.n]
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (sleep 0)
+        when (>= self.n 2):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        #["async" self.n]
+
+
+def collect []:
+    var out #[]
+    for-each [x (Both)]:
+        out.append x
+    out
+
+
+def collect-nested []:
+    (collect)
+
+
+def collect-after [thunk]:
+    ;; waits on what thunk gives before it iterates
+    (thunk)
+    (collect)
+
+
+def collect-gen []:
+    ;; its one element is made by iterating in the step
+    yield (collect)
+
+
+def napping [log]:
+    try:
+        (nap)
+        (log.append "ran on")
+    finally:
+        (log.append "finally")
+
+
+(def catching []
+  (try (nap)
+    ((KoskariSyncViolation as: e) "caught in body")))
+
+
+def call-it [thunk]:
+    (demand-call thunk)

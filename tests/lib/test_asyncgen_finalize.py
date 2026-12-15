@@ -627,7 +627,7 @@ class TestAsyncGenFinalize(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             reports.seen,
             [(KoskariSyncViolation,
-              "async suspension is not allowed in demand_sync",
+              "async suspension is not allowed in demand",
               None, coro_type)])
         self.assertEqual(self.handled, [])
 

@@ -239,12 +239,12 @@ static PyObject *coroutine_close(PyObject *self);
 
 
 /**
-   Mark every frame on the suspended chain as a demand root, so the
-   close that follows runs on the demand path: cleanup that completes
-   synchronously runs, and cleanup that tries to suspend is refused
-   in-eval with KoskariSyncViolation, which the remaining finally blocks
-   still see. Child frames inherit the bit only at creation, and these
-   frames already exist.
+   Mark every frame on the coroutine's chain as a demand root, so the
+   demand() or the close that follows runs on the demand path: work
+   that completes synchronously runs, and work that tries to suspend is
+   refused in-eval with KoskariSyncViolation, which the remaining
+   finally blocks still see. Child frames inherit the bit only at
+   creation, and these frames already exist.
 */
 static void coroutine_mark_demand(KosCoroutine *coro) {
   for (KosDynNode *node = KosContext_DYN_TOP(coro->ctx);
@@ -829,7 +829,7 @@ static PyObject *coroutine_close(PyObject *self) {
 
 
 static const char coroutine_demand_msg[] =
-    "async suspension is not allowed in coroutine.demand()";
+    "async suspension is not allowed in demand";
 
 
 /**
@@ -871,14 +871,23 @@ static int coroutine_demand_refuse(KosCoroutine *coro, PyObject **out) {
 /*
    demand() -- run the coroutine to completion on the demand path (no
    asyncio), stepping it directly so the return is taken as a value and
-   never built into a StopIteration. A suspension on a Python awaitable
-   cannot be served here: the refusal is thrown into it, at each
-   suspension, and the coroutine runs on with what it answers
-   (coroutine_demand_refuse).
+   never built into a StopIteration. Its frames are marked before the
+   first step, so what it does from here is on the demand path and a
+   wait it makes is refused in-eval. One already suspended on a Python
+   awaitable has the refusal thrown into that awaitable, at each
+   suspension, and runs on with what it answers
+   (coroutine_demand_refuse). A coroutine that is running or done is
+   left unmarked: the step refuses it.
 */
 static PyObject *coroutine_demand(PyObject *self) {
 
   KosCoroutine *const coro = (KosCoroutine *) self;
+
+  if (! coro->in_send && coro->state != KOS_CORO_DONE) {
+    if (coro->state == KOS_CORO_NEW && coroutine_materialize(coro) < 0)
+      return NULL;
+    coroutine_mark_demand(coro);
+  }
 
   for (;;) {
     PyObject *out;

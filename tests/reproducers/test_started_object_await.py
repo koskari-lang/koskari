@@ -471,7 +471,7 @@ class TestFailedDemandCloses(unittest.TestCase):
             c.demand()
         self.assertEqual(
             str(caught.exception),
-            "async suspension is not allowed in coroutine.demand()")
+            "async suspension is not allowed in demand")
         self.assertEqual(log, ["finally"])
         self.assert_spent(c)
 

@@ -137,7 +137,7 @@ static PyObject *demand_step_python_result(PyObject *result) {
 
     Py_DECREF(yielded);
     exc = kos_demand_new_sync_violation(
-        "async suspension is not allowed in demand_sync");
+        "async suspension is not allowed in demand");
     if (! exc)
       break;
     step = kos_iter_throw(await_iter, exc, &yielded);
@@ -153,33 +153,6 @@ static PyObject *demand_step_python_result(PyObject *result) {
 
   Py_DECREF(await_iter);
   return NULL;
-}
-
-
-/**
-   Finish a result at the demand boundary, a Python callable's or a
-   Koskari return that left the eval as the root frame's own. A plain
-   value passes through; one that genuinely needs awaiting is eagerly
-   stepped, and denied as a sync violation if it suspends, the
-   violation thrown into the awaitable so it may recover.
-   KosEval_ResultIsValue is the gate rather than
-   demand_step_python_result's own __await__ probe, so a Defer or a
-   future -- both exempt from ambient await -- passes through as the
-   value it is instead of being stepped.
-
-   Steals value. Returns a new reference, or NULL with PyErr set.
-*/
-static PyObject *demand_finish_value(PyObject *value) {
-
-  switch (KosEval_ResultIsValue(value)) {
-    case 1:
-      return value;
-    case 0:
-      return demand_step_python_result(value);
-    default:
-      Py_DECREF(value);
-      return NULL;
-  }
 }
 
 
@@ -221,6 +194,104 @@ KOS_RESUME_KIND(demand_resume_kind, "demand",
 
 
 /**
+   Run ctx, holding an entry call or a frame installed under the demand
+   mark, to completion, and release it. The deny guards convert AWAIT
+   and YIELD under the mark into KoskariSyncViolation, so koskari_eval
+   answers RETURN, RAISE, or FATAL. s is the thread record. ctx is
+   consumed. Returns a new reference, or NULL with PyErr set.
+*/
+static PyObject *demand_run_context(KosContext *ctx, KosTlsState *s) {
+
+  KosOpResult r = koskari_eval(ctx, s, NULL, NULL, NULL);
+
+  KosContext_ENTRY_CALL(ctx) = NULL;
+  Py_DECREF(ctx);
+
+  switch (r.kind) {
+    case KOS_RES_RETURN:
+      return r.val;
+
+    case KOS_RES_RAISE:
+    case KOS_RES_FATAL:
+      return NULL;
+
+    case KOS_RES_AWAIT:
+    case KOS_RES_YIELD:
+      Py_XDECREF(r.val);
+      PyErr_SetString(PyExc_RuntimeError,
+                      "demand: unexpected suspension "
+                      "(missing deny guard)");
+      return NULL;
+
+    default:
+      PyErr_SetString(PyExc_RuntimeError, "unexpected KosOpResult kind");
+      return NULL;
+  }
+}
+
+
+/**
+   Settle a Koskari awaitable on a context of its own: the root frame
+   is the await frame its suite names, marked KOS_FRAME_DEMAND, with
+   the awaitable left on its stack as the delivery. awaitable is
+   borrowed. Returns a new reference, or NULL with PyErr set.
+*/
+static PyObject *demand_settle(PyObject *awaitable, KosAwaitSlots *slots) {
+
+  KosTlsState *s = kos_tls_current();
+  KosContext *ctx = KosContext_New(NULL, s);
+
+  if (! ctx)
+    return NULL;
+
+  if (! KosContext_InstallNativeFrame(ctx, slots->ka_install, NULL,
+                                      KOS_FRAME_DEMAND, NULL, 0)
+      || KosContext_StackPushRef(ctx, awaitable) < 0) {
+    Py_DECREF(ctx);
+    return NULL;
+  }
+  return demand_run_context(ctx, s);
+}
+
+
+/**
+   Finish a result at the demand boundary, a Python callable's or a
+   Koskari return that left the eval as the root frame's own. A plain
+   value passes through, and so does a Defer or a future, both exempt
+   from ambient await (KosEval_ResultIsValue).
+   A Koskari awaitable is settled by the evaluator on the demand path
+   (demand_settle); any other is stepped here, and refused if it
+   suspends (demand_step_python_result). The result is not settled
+   again.
+
+   Steals value. Returns a new reference, or NULL with PyErr set.
+*/
+static PyObject *demand_finish_value(PyObject *value) {
+
+  KosAwaitSlots *slots;
+
+  switch (KosEval_ResultIsValue(value)) {
+    case 1:
+      return value;
+
+    case 0: {
+      PyObject *settled;
+
+      if (! KosAwait_CheckSlots(value, &slots))
+        return demand_step_python_result(value);
+      settled = demand_settle(value, slots);
+      Py_DECREF(value);
+      return settled;
+    }
+
+    default:
+      Py_DECREF(value);
+      return NULL;
+  }
+}
+
+
+/**
    Run a KosCallable to completion from the Python boundary: record the
    call on a context of its own, taken fresh from the context freelist
    by KosContext_New with the dynamic state in force at this call and
@@ -234,11 +305,10 @@ KOS_RESUME_KIND(demand_resume_kind, "demand",
    drive. A generator function is not run at all: its call completes
    here with the sync generator its ready frame becomes
    (KosGen_NewFromFrame), as the function's own call makes it the
-   async one. Any KosCallable is accepted. The deny guards convert AWAIT
-   and YIELD under the demand mark into KoskariSyncViolation, so
-   koskari_eval answers RETURN, RAISE, or FATAL. The thread record is
-   resolved once here and serves both the context's snapshot and the
-   eval.
+   async one. Any KosCallable is accepted. A Koskari return that left
+   the eval as the root frame's own is finished by the one rule every
+   refusal follows (demand_finish_value). The thread record is resolved
+   once here and serves both the context's snapshot and the eval.
 
    cached_frame is the wrapper's slot, NULL when there is no wrapper.
    args and kwnames are borrowed. Returns a new reference, or NULL with
@@ -257,7 +327,7 @@ static PyObject *demand_run_koskari(
   };
   KosTlsState *s;
   KosContext *ctx;
-  KosOpResult r;
+  PyObject *result;
 
   /* a generator function's call evaluates nothing, so it takes no
      context: its ready frame becomes the sync generator */
@@ -274,32 +344,8 @@ static PyObject *demand_run_koskari(
     return NULL;
 
   KosContext_ENTRY_CALL(ctx) = &call;
-  r = koskari_eval(ctx, s, NULL, NULL, NULL);
-  KosContext_ENTRY_CALL(ctx) = NULL;
-  Py_DECREF(ctx);
-
-  switch (r.kind) {
-    case KOS_RES_RETURN:
-      /* a Koskari return that left the eval as the root frame's own
-         is finished by the one rule every refusal follows */
-      return demand_finish_value(r.val);
-
-    case KOS_RES_RAISE:
-    case KOS_RES_FATAL:
-      return NULL;
-
-    case KOS_RES_AWAIT:
-    case KOS_RES_YIELD:
-      Py_XDECREF(r.val);
-      PyErr_SetString(PyExc_RuntimeError,
-                      "demand_sync: unexpected suspension "
-                      "(missing deny guard)");
-      return NULL;
-
-    default:
-      PyErr_SetString(PyExc_RuntimeError, "unexpected KosOpResult kind");
-      return NULL;
-  }
+  result = demand_run_context(ctx, s);
+  return result ? demand_finish_value(result) : NULL;
 }
 
 

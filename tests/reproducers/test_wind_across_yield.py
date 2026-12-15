@@ -1883,7 +1883,7 @@ class TestWindAcrossYieldDemand(unittest.TestCase):
             demand_call(self.mod.collect_gated, log, [])
         self.assertEqual(
             str(raised.exception),
-            "async suspension is not allowed in demand_sync")
+            "async suspension is not allowed in demand")
         self.assertEqual(log, ["in", "out", 1, "in"])
 
 
@@ -1902,7 +1902,7 @@ class TestWindAcrossYieldDemand(unittest.TestCase):
             next(it)
         self.assertEqual(
             str(raised.exception),
-            "async suspension is not allowed in demand_sync")
+            "async suspension is not allowed in demand")
         self.assertEqual(log, ["in", "out", "in"])
 
 
@@ -1958,7 +1958,7 @@ class TestWindAcrossYieldDemand(unittest.TestCase):
             next(it)
         self.assertEqual(
             str(raised.exception),
-            "async suspension is not allowed in demand_sync")
+            "async suspension is not allowed in demand")
         self.assertEqual(log, ["in", "out"])
         with self.assertRaises(StopIteration):
             next(it)
