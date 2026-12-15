@@ -593,8 +593,10 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
              ((0,), {"a": 0, "b": 2}), ((0,), {"a": 0, "b": 3})),
             ('call-keyword-splat-operand',
              ((0,), {"a": 5, "b": 2}), ((0,), {"a": 5, "b": 3})),
+            # the keyword splat is evaluated after the positional one
+            # is stepped, so it sees the continuation already kept
             ('call-splat-step-and-keywords',
-             ((1, 2), {"b": 0}), ((1, 3), {"b": 0}))))
+             ((1, 2), {"b": 1}), ((1, 3), {"b": 1}))))
 
 
     async def test_list_append_reaches_the_list_an_expression_gives(self):
