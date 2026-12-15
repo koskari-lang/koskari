@@ -152,20 +152,6 @@ PyObject *kos_demand_new_sync_violation(const char *msg);
 
 
 /**
-   Refuse an await that stays suspended after the violation was thrown
-   into it (every refusal throws first, so the awaitable may answer
-   with a value or its own error): the
-   await iterator, what the awaitable's __await__ returned (for a Koskari
-   coroutine, an iterator forwarding to it), is closed through its close(), so
-   what was started is finished as if it had run and failed
-   asynchronously, and KoskariSyncViolation with msg is set. An error
-   the close raises is set in its place, with the violation as its
-   context. await_iter is stolen and may be NULL (nothing to close).
-*/
-void kos_demand_refuse_suspended(PyObject *await_iter, const char *msg);
-
-
-/**
    Whether the exception set is a KoskariSyncViolation, the refusal of
    a suspension. A boundary that cannot suspend reads its drive's
    failure with this.

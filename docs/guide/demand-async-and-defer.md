@@ -154,8 +154,9 @@ the awaitable that tried to suspend:
 - An awaitable that lets it propagate, or raises another error, raises
   at the `await`. A `try` there may catch it; uncaught, `finally` blocks
   and exit handlers run and the demand raises it.
-- An awaitable that suspends again is closed, and `KoskariSyncViolation`
-  is raised.
+- An awaitable that catches it and waits again is refused again, at
+  every wait, as if each were a `raise`. One that catches and waits
+  without end loops without end.
 
 A coroutine and an async generator each have a `demand()` method, for
 synchronous Python code:

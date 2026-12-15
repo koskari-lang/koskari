@@ -79,31 +79,6 @@ void kos_demand_set_sync_violation(const char *msg) {
 }
 
 
-void kos_demand_refuse_suspended(PyObject *await_iter, const char *msg) {
-
-  PyObject *typ, *val, *tb;
-  PyObject *violation;
-
-  if (! await_iter || kos_iter_close_or_raise(await_iter) == 0) {
-    Py_XDECREF(await_iter);
-    kos_demand_set_sync_violation(msg);
-    return;
-  }
-  Py_DECREF(await_iter);
-
-  /* the close raised: its error goes up, with the refusal it followed
-     as its context */
-  PyErr_Fetch(&typ, &val, &tb);
-  PyErr_NormalizeException(&typ, &val, &tb);
-  violation = PyObject_CallFunction(KoskariSyncViolation, "s", msg);
-  if (violation && val)
-    PyException_SetContext(val, violation);
-  else
-    Py_XDECREF(violation);
-  PyErr_Restore(typ, val, tb);
-}
-
-
 int kos_demand_sync_violation_set(void) {
   return PyErr_Occurred() && PyErr_ExceptionMatches(KoskariSyncViolation);
 }
@@ -136,8 +111,8 @@ static int register_koskari_sync_exception(PyObject *mod,
    through kos_await_first_step. On immediate completion, return the
    value. On suspension, throw KoskariSyncViolation into the await
    iterator; the callee may catch it and return a value, or re-raise.
-   One that suspends again is closed and the violation raised
-   (kos_demand_refuse_suspended).
+   One that suspends again is refused again, a fresh violation thrown
+   in at each suspension, until it returns or raises.
 
    Steals the reference to `result`. Returns a new reference to the final
    value, or NULL with PyErr set.
@@ -154,32 +129,28 @@ static PyObject *demand_step_python_result(PyObject *result) {
   if (! await_iter)
     return NULL;
 
-  /* Suspended: discard the yield, inject KoskariSyncViolation. */
-  Py_DECREF(yielded);
+  /* Suspended: discard the yield, inject KoskariSyncViolation, at
+     this suspension and at each one after it. */
+  for (;;) {
+    PyObject *exc;
+    PySendResult step;
 
-  {
-    PyObject *exc = kos_demand_new_sync_violation(
+    Py_DECREF(yielded);
+    exc = kos_demand_new_sync_violation(
         "async suspension is not allowed in demand_sync");
     if (! exc)
-      goto iter_fail;
-    PySendResult step = kos_iter_throw(await_iter, exc, &value);
+      break;
+    step = kos_iter_throw(await_iter, exc, &yielded);
     Py_DECREF(exc);
     if (step == PYGEN_ERROR)
-      goto iter_fail;
+      break;
     if (step == PYGEN_RETURN) {
       /* Callee caught the violation and returned a value. */
       Py_DECREF(await_iter);
-      return value;
+      return yielded;
     }
   }
 
-  /* throw() returned without raising: still suspended, and closed */
-  Py_DECREF(value);
-  kos_demand_refuse_suspended(
-      await_iter, "async suspension is not allowed in demand_sync");
-  return NULL;
-
-iter_fail:
   Py_DECREF(await_iter);
   return NULL;
 }

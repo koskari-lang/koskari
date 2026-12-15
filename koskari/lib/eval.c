@@ -3385,9 +3385,9 @@ static KosOpResult eval_event_yield(
    REPROLOGUE, or what resuming a return stored on a settled leave
    answered, which has been through its event. An error it raises, the
    violation left uncaught included, is set for the raise ingress. One
-   that suspends again is closed and the violation set
-   (kos_demand_refuse_suspended). Out of line: a refusal is never on a
-   hot path.
+   that suspends again is refused again, a fresh violation thrown in at
+   each suspension, until it answers or raises. Out of line: a refusal
+   is never on a hot path.
 */
 static KOS_NOINLINE KosOpResult await_refuse_thrown(
     KosContext *ctx,
@@ -3395,27 +3395,25 @@ static KOS_NOINLINE KosOpResult await_refuse_thrown(
 
   static const char msg[] = "async suspension is not allowed in demand_sync";
   KosObligation stored;
-  PyObject *exc = kos_demand_new_sync_violation(msg);
   KosOpResult ra;
 
   *recovered = 0;
   stored.kind = KOS_OB_NONE;
-  if (! exc) {
-    Py_CLEAR(KosContext_PY_AWAIT_ITER(ctx));
-    return EVAL_RAISE();
-  }
 
-  ra = revive_await(ctx, NULL, NULL, exc, &stored);
-  Py_DECREF(exc);
+  for (;;) {
+    PyObject *exc = kos_demand_new_sync_violation(msg);
 
-  if (ra.kind == KOS_RES_AWAIT) {
-    /* suspended again: nothing will drive it, so it is closed */
-    PyObject *await_iter = KosContext_PY_AWAIT_ITER(ctx);
+    if (! exc) {
+      Py_CLEAR(KosContext_PY_AWAIT_ITER(ctx));
+      return EVAL_RAISE();
+    }
+    ra = revive_await(ctx, NULL, NULL, exc, &stored);
+    Py_DECREF(exc);
+    if (ra.kind != KOS_RES_AWAIT)
+      break;
 
-    KosContext_PY_AWAIT_ITER(ctx) = NULL;
+    /* suspended again: refused again */
     Py_XDECREF(ra.val);
-    kos_demand_refuse_suspended(await_iter, msg);
-    return EVAL_RAISE();
   }
   if (ra.kind != KOS_RES_NORMAL)
     return EVAL_RAISE();

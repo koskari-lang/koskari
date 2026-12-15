@@ -66,8 +66,27 @@ async def insisting(log):
     try:
         await asyncio.sleep(0)
     finally:
-        log.append('closed')
+        log.append('cleanup')
     return 'never'
+
+
+async def persisting(log, times):
+    for _ in range(times):
+        try:
+            await asyncio.sleep(0)
+        except KoskariSyncViolation:
+            log.append('told')
+    return 'recovered'
+
+
+async def stream_persisting(log, times):
+    yield 1
+    for _ in range(times):
+        try:
+            await asyncio.sleep(0)
+        except KoskariSyncViolation:
+            log.append('told')
+    yield 2
 
 
 async def stream_recovering():
@@ -114,12 +133,36 @@ class TestDemandRefusal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ['cleanup'])
 
 
-    async def test_a_second_suspension_is_closed_and_refused(self):
+    async def test_a_second_suspension_is_refused_as_the_first(self):
         ns = await self.load()
         log = []
         with self.assertRaises(KoskariSyncViolation):
             demand_call(ns['await-it'], lambda: insisting(log))
-        self.assertEqual(log, ['told', 'closed'])
+        self.assertEqual(log, ['told', 'cleanup'])
+
+
+    async def test_every_suspension_is_refused_until_an_answer(self):
+        ns = await self.load()
+        log = []
+        got = demand_call(ns['await-it'], lambda: persisting(log, 3))
+        self.assertEqual(list(got), ['recovered', 'after'])
+        self.assertEqual(log, ['told', 'told', 'told'])
+
+
+    async def test_a_returned_awaitable_is_refused_until_an_answer(self):
+        log = []
+        self.assertEqual(
+            demand_call(lambda: persisting(log, 3)), 'recovered')
+        self.assertEqual(log, ['told', 'told', 'told'])
+
+
+    async def test_a_stream_refused_twice_in_one_step_goes_on(self):
+        ns = await self.load()
+        log = []
+        stream = stream_persisting(log, 2)
+        self.assertEqual(list(ns['stepped'](stream)), [1, 2])
+        self.assertEqual(log, ['told', 'told'])
+        await stream.aclose()
 
 
     async def test_a_returned_awaitable_may_answer_the_refusal(self):
@@ -207,15 +250,23 @@ class TestDemandRefusal(unittest.IsolatedAsyncioTestCase):
             made.send(None)
 
 
-    async def test_a_coroutine_demand_closes_a_second_suspension(self):
+    async def test_a_coroutine_demand_refuses_a_second_suspension(self):
         ns = await self.load()
         log = []
         made = ns['await-it'](lambda: insisting(log))
         with self.assertRaises(KoskariSyncViolation):
             made.demand()
-        self.assertEqual(log, ['told', 'closed'])
+        self.assertEqual(log, ['told', 'cleanup'])
         with self.assertRaises(RuntimeError):
             made.send(None)
+
+
+    async def test_a_coroutine_demand_refuses_until_an_answer(self):
+        ns = await self.load()
+        log = []
+        made = ns['await-it'](lambda: persisting(log, 3))
+        self.assertEqual(list(made.demand()), ['recovered', 'after'])
+        self.assertEqual(log, ['told', 'told', 'told'])
 
 
     async def test_with_no_demand_the_wait_is_made(self):
