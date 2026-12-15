@@ -30,7 +30,9 @@ import unittest
 import pytest
 
 from koskari.cli.host import run_file_async
-from koskari.lib import KoskariSyncViolation, demand_iter
+from koskari.lib import (
+    KoskariSyncViolation, demand, demand_call, demand_iter,
+)
 from koskari.module import new_module
 
 
@@ -208,6 +210,65 @@ class TestDemandIter(unittest.IsolatedAsyncioTestCase):
         ns = await self.load()
         self.assertEqual(list(ns['Doubles']()), [2, 4, 6])
         self.assertEqual(await ns['collect'](ns['Doubles']()), [2, 4, 6])
+
+
+
+class TestDemandStacking(unittest.IsolatedAsyncioTestCase):
+    """
+    demand and demand-iter applied over one another do not nest
+    """
+
+    async def load(self):
+        mod = new_module('tests.reproducers.demand_iter')
+        await run_file_async(mod, _SCRIPT)
+        return vars(mod)
+
+
+    async def test_demand_returns_a_decorated_callable_as_it_is(self):
+        ns = await self.load()
+        self.assertIs(demand(ns['deco-map']), ns['deco-map'])
+        self.assertIs(demand(ns['deco-gen']), ns['deco-gen'])
+
+
+    async def test_decorating_twice_returns_the_first(self):
+        ns = await self.load()
+        self.assertIs(
+            demand_iter(ns['deco-map'], decorate=True), ns['deco-map'])
+
+
+    async def test_decorating_a_demand_wraps_its_function_once(self):
+        ns = await self.load()
+        made = demand_iter(demand(ns['fast-map']), decorate=True)
+        self.assertIs(made.__wrapped__, ns['fast-map'])
+        view = made()
+        self.assertIs(iter(view), view)
+        self.assertFalse(hasattr(view, '__anext__'))
+        self.assertEqual(list(view), [2, 4, 6])
+
+
+    async def test_decorating_a_demand_generator_function(self):
+        ns = await self.load()
+        made = demand_iter(demand(ns['gen']), decorate=True)
+        view = made()
+        self.assertIs(iter(view), view)
+        self.assertEqual(list(view), [1, 2])
+        self.assertEqual(await ns['collect'](made()), [1, 2])
+
+
+    async def test_converting_a_demand_iterator_returns_it(self):
+        ns = await self.load()
+        view = ns['deco-map']()
+        self.assertIs(demand_iter(view), view)
+        made = demand(ns['gen'])()
+        self.assertIs(demand_iter(made), made)
+
+
+    async def test_demand_call_on_a_decorated_callable_converts(self):
+        ns = await self.load()
+        view = demand_call(ns['deco-map'])
+        self.assertIs(iter(view), view)
+        self.assertFalse(hasattr(view, '__anext__'))
+        self.assertEqual(list(view), [2, 4, 6])
 
 
 # The end.
