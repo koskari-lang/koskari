@@ -42,6 +42,14 @@ runs, and a refusal nothing catches is reported as
 Opcode behaviour is documented in
 [YIELD_FROM](../vm/opcodes/kos-op-yield-from.md).
 
+Looking up the delegate's `close` or `throw` can itself raise, as when the
+name is a property that fails. An `AttributeError` means the delegate has no
+such method. Any other error is raised from the `yield-from`, following PEP
+380, so closing the delegating generator can raise it. CPython departs from
+the PEP here: it reports a failed `close` lookup through
+`sys.unraisablehook` and finishes the close, and it raises a failed `throw`
+lookup at the caller without resuming the generator.
+
 **Examples:**
 
 ```koskari

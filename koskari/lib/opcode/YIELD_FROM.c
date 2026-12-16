@@ -627,7 +627,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     r = KosContext_CloseResumeRequest(ctx, &req, NULL, &yf_closing_kind,
                                       &yf_closed_kind, pair, &used);
     if (r.kind == KOS_RES_RAISE) {
-      /* the close answered in hand with a failure, the close's own */
+      /* the close answered in hand with a failure, the close's own.
+         Per PEP 380 a failed lookup of the close method is raised
+         here too, where CPython reports it as unraisable */
       KosContext_RaiseThrownAtYield(ctx, PyErr_GetRaisedException());
       Py_DECREF(pair);
       RESULT_RAISE();
@@ -642,7 +644,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
                                     &yf_element_thrown_async_kind, delegate);
   Py_DECREF(exc);
 
-  /* a throw refused before it deferred is no step: nothing is its end */
+  /* a throw refused before it deferred is no step: nothing is its end.
+     Per PEP 380 a failed lookup of the throw method is raised in the
+     delegating generator, where CPython raises it only at the caller */
   if (r.kind == KOS_RES_RAISE) {
     yf_thrown_back(ctx, NULL);
     Py_DECREF(delegate);
