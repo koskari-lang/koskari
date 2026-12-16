@@ -1615,14 +1615,8 @@ static KosOpResult kos_op_call_star(
     PyObject *fixed = PyDict_New();
     if (! fixed)
       goto done;
-    if (PyDict_Update(fixed, kwd) < 0) {
+    if (KosKeywords_Merge(fixed, kwd) < 0) {
       Py_DECREF(fixed);
-      if (PyErr_ExceptionMatches(PyExc_TypeError)
-          || PyErr_ExceptionMatches(PyExc_AttributeError)) {
-        PyErr_Format(PyExc_TypeError,
-                     "argument after **: must be a mapping, not %.100s",
-                     Py_TYPE(kwd)->tp_name);
-      }
       goto done;
     }
     Py_SETREF(kwd, fixed);

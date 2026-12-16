@@ -195,6 +195,15 @@ PyObject *KosKeywords_Plain(PyObject *src, PyObject **owned);
 
 
 /**
+   Merge the **: operand src into dst, a later key replacing an earlier
+   one. An operand with no keys method is refused by its type, as no
+   mapping, so that an error raised while reading it reaches the caller
+   as itself. Keys of any type pass. Returns 0, or -1 with PyErr set.
+*/
+int KosKeywords_Merge(PyObject *dst, PyObject *src);
+
+
+/**
    Copy src's items into dst under exact str keys: a str subclass key
    is stored as a plain str, and any other key raises TypeError. The
    bound keywords of partial and values go through it, so the merge

@@ -632,4 +632,43 @@ class TestStarStarCallNonMapping(CevalTest):
                       str(ctx.exception))
 
 
+    async def test_an_error_from_the_mapping_is_its_own(self):
+        """
+        An error a mapping raises while it is read is raised as it is,
+        by a lone operand and by one combined with others
+        """
+
+        class Mapping:
+            def __init__(self, keys=None, item=None):
+                self.errors = (keys, item)
+
+            def keys(self):
+                if self.errors[0]:
+                    raise self.errors[0]
+                return ["a"]
+
+            def __getitem__(self, key):
+                raise self.errors[1]
+
+        shapes = (
+            ("alone", [["VAR", "m"], ["CALL_STAR", 2]]),
+            ("combined", [
+                ["CONST", {"b": 1}],
+                ["VAR", "m"],
+                ["COMBINE_KWDS", 2],
+                ["CALL_STAR", 2]]))
+        for shape, ops in shapes:
+            for kind in (TypeError, AttributeError, KeyError):
+                for where in ("keys", "item"):
+                    with self.subTest(shape=shape, kind=kind, where=where):
+                        error = kind("its own")
+                        code, ns = build_expr(
+                            [["VAR", "f"], *ops, ["RETURN", 1]],
+                            values={"f": lambda **k: k,
+                                    "m": Mapping(**{where: error})})
+                        with self.assertRaises(kind) as ctx:
+                            await make_callable(code, ns)()
+                        self.assertIs(ctx.exception, error)
+
+
 # The end.

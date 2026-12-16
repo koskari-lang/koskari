@@ -307,6 +307,25 @@ void KosArgSpread_Clear(KosArgSpread *spread) {
 }
 
 
+int KosKeywords_Merge(PyObject *dst, PyObject *src) {
+
+  if (! PyDict_Check(src)) {
+    PyObject *keys = PyObject_GetAttrString(src, "keys");
+
+    if (! keys) {
+      if (PyErr_ExceptionMatches(PyExc_AttributeError))
+        PyErr_Format(PyExc_TypeError,
+                     "argument after **: must be a mapping, not %.100s",
+                     Py_TYPE(src)->tp_name);
+      return -1;
+    }
+    Py_DECREF(keys);
+  }
+
+  return PyDict_Merge(dst, src, 1);
+}
+
+
 int KosKeywords_Update(PyObject *dst, PyObject *src) {
 
   PyObject *k, *v;
