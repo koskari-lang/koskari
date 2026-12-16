@@ -711,11 +711,13 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_element_async(
 
 /* The answer to a throw: a failure is the throw's own
    (yf_thrown_back), and an element goes back to the drive the
-   delegate elects, since any drive's throw comes here. */
+   delegate elects, since any drive's throw comes here. The drive is
+   elected for an element only: a type lookup can clear the exception
+   a failure has pending. */
 #define YF_ELEMENT_THROWN(ctx, state, value, end)                       \
   do {                                                                  \
     const KosResumeKind *kos_yt_drive_ =                                \
-        yf_drive_of((PyObject *) (state));                              \
+        (value) ? yf_drive_of((PyObject *) (state)) : NULL;             \
                                                                         \
     if (! (value) && PyErr_Occurred())                                  \
       yf_thrown_back((ctx), (end));                                     \

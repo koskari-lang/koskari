@@ -75,6 +75,27 @@ SRC = """
 (def knext [g] (next g))
 (def kforeach1 [g] (for-each [x g] (return x)))
 (def kthrow [g] (await (g.athrow (ValueError "boom"))))
+
+(def then-after [src]
+  (yield-from src)
+  (yield "after"))
+
+(def answering [src]
+  (try
+    (yield-from src)
+    ([e ValueError]
+      (yield (str e)))))
+
+class Ones []:
+    def __iter__ [self]:
+        self
+    def __next__ [self]:
+        1
+
+class Changing [Ones]:
+    def throw [self exc]:
+        set! Changing.changed True
+        raise (ValueError "from throw")
 """
 
 
@@ -331,6 +352,46 @@ class TestThrownGeneratorExit(unittest.IsolatedAsyncioTestCase):
     async def test_over_a_python_async_generator(self):
         await self.check(
             lambda v, log: async_uncaught(log), "async finally")
+
+
+class TestThrowChangesTheDelegateClass(unittest.IsolatedAsyncioTestCase):
+    """
+    A delegate's throw that writes a class attribute and then raises:
+    what it raised is what the delegating generator sees
+    """
+
+    async def load(self):
+        module = new_module("yield_from_throw_class")
+        vars(module)["__file__"] = "<yield_from_throw_class>"
+        await load_module_source_async(module, SRC)
+        return vars(module)
+
+    async def test_an_error_from_a_koskari_class(self):
+        v = await self.load()
+        agen = v["answering"](v["Changing"]())
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.athrow(KeyError("k")), "from throw")
+        await agen.aclose()
+
+    async def test_the_end_from_a_python_class(self):
+
+        class Ones:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return 1
+
+        class Changing(Ones):
+            def throw(self, exc):
+                type(self).changed = True
+                raise StopIteration(7)
+
+        v = await self.load()
+        agen = v["then-after"](Changing())
+        self.assertEqual(await agen.__anext__(), 1)
+        self.assertEqual(await agen.athrow(KeyError("k")), "after")
+        await agen.aclose()
 
 
 # The end.
