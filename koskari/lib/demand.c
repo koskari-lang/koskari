@@ -86,6 +86,30 @@ int kos_demand_sync_violation_set(void) {
 }
 
 
+PyObject *kos_demand_refuse_await(PyObject *await_iter) {
+
+  PyObject *out = NULL;
+
+  for (;;) {
+    PyObject *exc = kos_demand_new_sync_violation(
+        "async suspension is not allowed in demand");
+    PySendResult step;
+
+    if (! exc)
+      return NULL;
+    step = kos_iter_throw(await_iter, exc, &out);
+    Py_DECREF(exc);
+    if (step == PYGEN_RETURN)
+      return out;
+    if (step == PYGEN_ERROR)
+      return NULL;
+
+    /* suspended again: refused again */
+    Py_CLEAR(out);
+  }
+}
+
+
 static int register_koskari_sync_exception(PyObject *mod,
     const char *full_name,
     const char *attr_name,
@@ -141,10 +165,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_resume(
 KOS_RESUME_KIND(demand_resume_kind, "demand",
                 demand_resume, NULL, kos_resume_clone_shared);
 
-/* An awaitable with no await suite, left on its frame's stack. */
-KOS_RESUME_KIND_AS_IS(demand_await_kind, "await",
-                      kos_await_python, NULL, NULL);
-
 
 /**
    Run ctx, holding an entry call or a frame installed under the demand
@@ -184,26 +204,20 @@ static PyObject *demand_run_context(KosContext *ctx, KosTlsState *s) {
 
 
 /**
-   Settle an awaitable on a context of its own: the root frame is the
-   await frame its suite names, or a Python await's when it has no
-   suite, marked KOS_FRAME_DEMAND, with the awaitable left on its stack
-   as the delivery. awaitable is borrowed. Returns a new reference, or
-   NULL with PyErr set.
+   Settle a Koskari awaitable on a context of its own: the root frame
+   is the await frame its suite names, marked KOS_FRAME_DEMAND, with
+   the awaitable left on its stack as the delivery. awaitable is
+   borrowed. Returns a new reference, or NULL with PyErr set.
 */
-static PyObject *demand_settle(PyObject *awaitable) {
+static PyObject *demand_settle(PyObject *awaitable, KosAwaitSlots *slots) {
 
   KosTlsState *s = kos_tls_current();
   KosContext *ctx = KosContext_New(NULL, s);
-  const KosResumeKind *kind = &demand_await_kind;
-  KosAwaitSlots *slots;
 
   if (! ctx)
     return NULL;
 
-  if (KosAwait_CheckSlots(awaitable, &slots))
-    kind = slots->ka_install;
-
-  if (! KosContext_InstallNativeFrame(ctx, kind, NULL,
+  if (! KosContext_InstallNativeFrame(ctx, slots->ka_install, NULL,
                                       KOS_FRAME_DEMAND, NULL, 0)
       || KosContext_StackPushRef(ctx, awaitable) < 0) {
     Py_DECREF(ctx);
@@ -214,23 +228,54 @@ static PyObject *demand_settle(PyObject *awaitable) {
 
 
 /**
+   Settle a Python awaitable under demand, on no context: the first
+   step, and a refusal of each wait it makes (kos_demand_refuse_await),
+   run under an entry on the thread's stack, so a context entered from
+   the awaitable is in demand. awaitable is borrowed. Returns a new
+   reference, or NULL with PyErr set.
+*/
+static PyObject *demand_settle_python(PyObject *awaitable) {
+
+  KosTlsState *s = kos_tls_current();
+  PyObject *await_iter = NULL;
+  PyObject *yielded = NULL;
+  PyObject *value;
+
+  kos_tls_enter_demand(s);
+  value = kos_await_first_step(awaitable, &await_iter, &yielded);
+  if (await_iter) {
+    Py_DECREF(yielded);
+    value = kos_demand_refuse_await(await_iter);
+    Py_DECREF(await_iter);
+  }
+  kos_tls_leave_demand(s);
+
+  return value;
+}
+
+
+/**
    Finish a result at the demand boundary, a Python callable's or a
    Koskari return that left the eval as the root frame's own. A plain
    value passes through, and so does a Defer or a future, both exempt
-   from ambient await (KosEval_ResultIsValue). An awaitable is settled
-   by the evaluator on the demand path (demand_settle). The result is
-   not settled again.
+   from ambient await (KosEval_ResultIsValue). A Koskari awaitable is
+   settled by the evaluator (demand_settle), any other by its own steps
+   (demand_settle_python), both under demand. The result is not settled
+   again.
 
    Steals value. Returns a new reference, or NULL with PyErr set.
 */
 static PyObject *demand_finish_value(PyObject *value) {
+
+  KosAwaitSlots *slots;
 
   switch (KosEval_ResultIsValue(value)) {
     case 1:
       return value;
 
     case 0: {
-      PyObject *settled = demand_settle(value);
+      PyObject *settled = KosAwait_CheckSlots(value, &slots)
+          ? demand_settle(value, slots) : demand_settle_python(value);
 
       Py_DECREF(value);
       return settled;

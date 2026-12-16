@@ -100,11 +100,11 @@ int koskari_demand_clear(PyObject *mod);
 
 /**
    Run callable on the demand path from the Python boundary and return
-   its finished result: the call, Koskari's or Python's, runs to
-   completion on a fresh context with suspension denied, and an
-   awaitable it returns is settled the same way. args (may be NULL)
-   and kwargs (may be NULL) are borrowed. Returns a new reference, or
-   NULL with PyErr set.
+   its finished result: a KosCallable runs to completion on a fresh
+   context, a Python callable on none, and an awaitable either returns
+   is settled, all with suspension denied. args (may be NULL) and
+   kwargs (may be NULL) are borrowed. Returns a new reference, or NULL
+   with PyErr set.
 */
 PyObject *Koskari_DemandSync(PyObject *callable, PyObject *args, PyObject *kwargs);
 
@@ -149,6 +149,17 @@ void kos_demand_set_sync_violation(const char *msg);
    await has thrown into it. New reference, or NULL with PyErr set.
 */
 PyObject *kos_demand_new_sync_violation(const char *msg);
+
+
+/**
+   Refuse the wait a suspended await made under demand: throw
+   KoskariSyncViolation into its iterator, so the awaitable learns of
+   it and may answer. One that suspends again is refused again, a fresh
+   violation thrown in at each suspension, until it answers or raises.
+   await_iter is borrowed, and the caller holds it across the call.
+   Returns the answer, a new reference, or NULL with PyErr set.
+*/
+PyObject *kos_demand_refuse_await(PyObject *await_iter);
 
 
 /**

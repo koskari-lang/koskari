@@ -3379,44 +3379,34 @@ static KosOpResult eval_event_yield(
 
 /**
    Refuse, under demand, the suspension of the Python awaitable whose
-   await iterator the eager step stored on ctx. KoskariSyncViolation is
-   thrown into it through revive_await, as a driver's throw into a
-   suspended await is, so the awaitable learns the wait was refused and
-   may answer. A value it returns completes the await where it stood
+   await iterator the eager step stored on ctx (kos_demand_refuse_await).
+   A value it answers completes the await where it stood
    and evaluation goes on: *recovered is set and the answer is
    REPROLOGUE, or what resuming a return stored on a settled leave
    answered, which has been through its event. An error it raises, the
-   violation left uncaught included, is set for the raise ingress. One
-   that suspends again is refused again, a fresh violation thrown in at
-   each suspension, until it answers or raises. Out of line: a refusal
-   is never on a hot path.
+   violation left uncaught included, is set for the raise ingress. Out
+   of line: a refusal is never on a hot path.
 */
 static KOS_NOINLINE KosOpResult await_refuse_thrown(
     KosContext *ctx,
     int *recovered) {
 
-  static const char msg[] = "async suspension is not allowed in demand";
+  /* held across the throws, which can run user code */
+  PyObject *await_iter = Py_NewRef(KosContext_PY_AWAIT_ITER(ctx));
+  PyObject *answer = kos_demand_refuse_await(await_iter);
   KosObligation stored;
   KosOpResult ra;
 
   *recovered = 0;
   stored.kind = KOS_OB_NONE;
 
-  for (;;) {
-    PyObject *exc = kos_demand_new_sync_violation(msg);
+  Py_DECREF(await_iter);
+  KosContext_PythonAwaitClearIter(ctx);
+  if (! answer)
+    return EVAL_RAISE();
 
-    if (! exc) {
-      Py_CLEAR(KosContext_PY_AWAIT_ITER(ctx));
-      return EVAL_RAISE();
-    }
-    ra = revive_await(ctx, NULL, NULL, exc, &stored);
-    Py_DECREF(exc);
-    if (ra.kind != KOS_RES_AWAIT)
-      break;
-
-    /* suspended again: refused again */
-    Py_XDECREF(ra.val);
-  }
+  KosContext_PythonResumeSet(ctx, answer);
+  ra = revive_await(ctx, NULL, NULL, NULL, &stored);
   if (ra.kind != KOS_RES_NORMAL)
     return EVAL_RAISE();
 
