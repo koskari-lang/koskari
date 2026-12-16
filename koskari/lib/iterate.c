@@ -220,7 +220,9 @@ typedef struct {
      byte; ctx_owned and drive_mode are the two independent bits. */
   uint8_t ctx_owned;      /* ctx is adapter-owned: recycled between
                              steps, not the provider's durable one */
-  uint8_t is_throw;       /* first drive delivers the throw pair */
+  uint8_t is_throw;       /* made by athrow or aclose: first drive
+                             delivers the throw pair */
+  uint8_t thrown;         /* the pair came through throw() instead */
   uint8_t closing;        /* aclose result mapping at terminal outcomes */
   uint8_t awaiting;       /* mid-step await in flight: this stepper
                              resumes it by driving ctx->py_await_iter;
@@ -540,7 +542,7 @@ static int stepper_take_truncation(
     int durable,
     PyObject **out) {
 
-  if (durable || st->is_throw || ! PyErr_Occurred()
+  if (durable || st->is_throw || st->thrown || ! PyErr_Occurred()
       || ! PyErr_ExceptionMatches(PyExc_StopIteration))
     return 0;
 
@@ -570,6 +572,24 @@ static void stepper_map_pending_error(KosIterStepper *st) {
   if (PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_StopIteration))
     _PyErr_FormatFromCause(PyExc_RuntimeError,
                            "async generator raised StopIteration");
+}
+
+
+/**
+   Whether exc, given to a step that found its provider already
+   finished, is owed back to the caller: it came through throw(), and
+   is not one a close completes on, GeneratorExit or
+   StopAsyncIteration.
+*/
+static inline int stepper_throw_unanswered(
+    KosIterStepper *st,
+    PyObject *exc) {
+
+  return st->thrown && exc
+      && ! (st->closing
+            && (PyErr_GivenExceptionMatches(exc, PyExc_GeneratorExit)
+                || PyErr_GivenExceptionMatches(
+                    exc, PyExc_StopAsyncIteration)));
 }
 
 
@@ -646,10 +666,16 @@ static PyObject *stepper_drive(
         return stepper_finish_yield(st, out);
 
       case KOS_ITER_EXHAUSTED:
-        /* Already-finished shortcut: a throw-flavored drive completes
-           quietly (CPython parity), a send-flavored one raises
-           StopAsyncIteration. */
+        /* Already-finished shortcut, as CPython has it: an exception
+           given to throw() is raised as it is, an athrow completes
+           quietly, a send-flavored drive raises StopAsyncIteration. */
         Py_XDECREF(send_val);
+        if (stepper_throw_unanswered(st, throw_exc)) {
+          Py_XDECREF(out);
+          PyErr_Restore(throw_typ, throw_exc,
+                        PyException_GetTraceback(throw_exc));
+          return NULL;
+        }
         Py_XDECREF(throw_typ);
         Py_XDECREF(throw_exc);
         return stepper_finish_exhausted(st, out, st->is_throw);
@@ -879,7 +905,7 @@ static PyObject *stepper_send(PyObject *self, PyObject *value) {
   Py_XINCREF(value);
   Py_CLEAR(st->send_value);
   st->send_value = value;
-  st->is_throw = 0;
+  st->thrown = 0;
   Py_CLEAR(st->throw_typ);
   Py_CLEAR(st->throw_exc);
 
@@ -902,7 +928,7 @@ static PyObject *stepper_throw(PyObject *self, PyObject *typ, PyObject *exc) {
     return NULL;
   }
 
-  st->is_throw = 1;
+  st->thrown = 1;
   Py_CLEAR(st->send_value);
   Py_CLEAR(st->throw_typ);
   Py_CLEAR(st->throw_exc);
@@ -1051,16 +1077,30 @@ static inline KosOpResult stepper_request_step(
   kos_iter_request_set_next(&req, *provider);
   req.send = st->send_value;
 
-  if (st->is_throw) {
+  if (st->is_throw || st->thrown) {
     r = KosContext_ThrowResumeRequest(ctx, &req, st->throw_typ,
                                       st->throw_exc, kind, NULL, *provider);
     /* A throw that found the provider already finished did nothing:
        the end is in hand, StopIteration pending for the resume set on
-       the frame. An athrow completes quietly with None there, as
+       the frame. An exception given to throw() is raised as it is, with
+       no resume to judge it. An athrow completes quietly with None, as
        CPython's does, staged for that resume; a provider that took the
        throw and then ended raises StopAsyncIteration through it; aclose
        answers at either end through its own kind. */
-    if (! st->closing && r.kind == KOS_RES_RESUME
+    if (r.kind == KOS_RES_RESUME
+        && stepper_throw_unanswered(st, st->throw_exc)
+        && PyErr_ExceptionMatches(PyExc_StopIteration)) {
+      KosDynFrame *frame = KosContext_FRAME(ctx);
+
+      KosDynFrame_RESUME_KIND(frame) = NULL;
+      KosDynFrame_RESUME_STATE(frame) = NULL;
+      PyErr_Restore(st->throw_typ, st->throw_exc,
+                    PyException_GetTraceback(st->throw_exc));
+      st->throw_typ = NULL;
+      st->throw_exc = NULL;
+      r = EVAL_RAISE();
+
+    } else if (! st->closing && r.kind == KOS_RES_RESUME
         && PyErr_ExceptionMatches(PyExc_StopIteration)) {
       PyErr_Clear();
       KosContext_StageDelivery(ctx, Py_NewRef(Py_None));
@@ -1324,7 +1364,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_throw_entry_resume(
     return EVAL_RAISE();
   }
 
-  st->is_throw = 1;
+  st->thrown = 1;
   Py_CLEAR(st->send_value);
   Py_XSETREF(st->throw_typ, Py_NewRef((PyObject *) Py_TYPE(value)));
   Py_XSETREF(st->throw_exc, value);
@@ -1539,6 +1579,7 @@ static PyObject *stepper_new_ex(
   st->send_value = send_value;
 
   st->is_throw = (throw_typ != NULL);
+  st->thrown = 0;
   st->closing = closing;
   Py_XINCREF(throw_typ);
   st->throw_typ = throw_typ;

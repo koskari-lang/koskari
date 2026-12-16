@@ -103,6 +103,62 @@ class TestStepperMethods(unittest.IsolatedAsyncioTestCase):
             ["stop", "caught"])
 
 
+    async def test_throw_after_the_end_is_raised(self):
+        """
+        A step of a finished generator has nothing to take the
+        exception, so throw raises it, from Koskari and from Python
+        """
+
+        ns = await self.load()
+        steps = {
+            '__anext__': lambda agen: agen.__anext__(),
+            'asend': lambda agen: agen.asend(None),
+            'athrow': lambda agen: agen.athrow(ValueError("primed")),
+            'aclose': lambda agen: agen.aclose()}
+        for name, make in steps.items():
+            with self.subTest(step=name):
+                agen = ns['plain']()
+                await agen.aclose()
+                self.assertEqual(
+                    await ns['throw-it'](make(agen), RuntimeError("late")),
+                    ["RuntimeError", "late"])
+
+                error = RuntimeError("late")
+                with self.assertRaises(RuntimeError) as caught:
+                    make(agen).throw(error)
+                self.assertIs(caught.exception, error)
+
+
+    async def test_throw_completes_the_close_of_a_finished_generator(self):
+        ns = await self.load()
+        agen = ns['plain']()
+        await agen.aclose()
+        for error in (GeneratorExit, StopAsyncIteration):
+            with self.subTest(error=error.__name__):
+                self.assertEqual(
+                    await ns['throw-it'](agen.aclose(), error()),
+                    ["stop", None])
+                with self.assertRaises(StopIteration):
+                    agen.aclose().throw(error())
+
+
+    async def test_reuse_after_throw_names_the_step(self):
+        ns = await self.load()
+        agen = ns['plain']()
+        for route in ('koskari', 'python'):
+            with self.subTest(route=route):
+                step = agen.__anext__()
+                if route == 'koskari':
+                    await ns['throw-it'](step, ValueError("boom"))
+                else:
+                    with self.assertRaises(ValueError):
+                        step.throw(ValueError("boom"))
+                with self.assertRaises(RuntimeError) as caught:
+                    step.send(None)
+                self.assertEqual(str(caught.exception), _REUSE)
+                agen = ns['plain']()
+
+
     async def test_send_on_an_athrow_awaitable(self):
         ns = await self.load()
         agen = ns['catcher']()
