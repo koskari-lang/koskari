@@ -577,11 +577,8 @@ boundmethod_get_annotations(PyObject *self, void *closure) {
 
   (void) closure;
 
-  if (! resolved) {
-    if (KosDemand_Check(func))
-      return PyObject_GetAttrString(func, "__annotations__");
-    return NULL;
-  }
+  if (! resolved)
+    return PyObject_GetAttrString(func, "__annotations__");
 
   result = function_get_annotations(resolved, NULL);
   Py_DECREF(resolved);
@@ -811,11 +808,8 @@ boundmethod_get_signature(PyObject *self, void *closure) {
 
   (void) closure;
 
-  if (! resolved) {
-    if (KosDemand_Check(func))
-      return PyObject_GetAttrString(func, "__signature__");
-    return NULL;
-  }
+  if (! resolved)
+    return PyObject_GetAttrString(func, "__signature__");
 
   full = function_get_signature(resolved, NULL);
   Py_DECREF(resolved);
@@ -837,7 +831,8 @@ boundmethod_get_signature(PyObject *self, void *closure) {
   Identity metadata delegates to the callable this method binds, matching
   CPython bound-method behavior: reads forward to __func__, writes are
   refused (the getset has no setter). Plain attribute access covers
-  Function and Demand alike, since both expose these names.
+  Function, Demand and NativeMethod alike, since all expose these
+  names.
 */
 static PyObject *
 boundmethod_get_func_attr(PyObject *self, void *closure) {

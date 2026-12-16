@@ -24,14 +24,16 @@ evaluator; called from Python each gives the same answer.
 """
 
 import copy
+import inspect
 import pickle
+import sys
 import unittest
 
 import pytest
 
 import koskari.builtins
 from koskari import lib
-from koskari.lib import demand_call
+from koskari.lib import demand, demand_call
 from koskari.module import load_module_source_async, new_module
 
 
@@ -451,6 +453,50 @@ class TestNativeFromPython(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(copy.copy(fn), fn)
                 self.assertIs(copy.deepcopy(fn), fn)
                 self.assertIs(pickle.loads(pickle.dumps(fn)), fn)
+
+
+    def test_functions_have_a_qualname(self):
+        for fn in (lib.iter_next, lib.apply):
+            with self.subTest(fn=fn):
+                self.assertEqual(fn.__qualname__, fn.__name__)
+
+
+    async def test_methods_copy_as_themselves(self):
+        mod = await load()
+        made = mod["echo"]()
+        for owner in (type(iter(made)), lib.Generator):
+            for name in ("send", "throw", "close"):
+                method = getattr(owner, name)
+                with self.subTest(method=method):
+                    self.assertIs(method.__objclass__, owner)
+                    self.assertEqual(method.__module__, "koskari.lib")
+                    self.assertIs(copy.copy(method), method)
+                    self.assertIs(copy.deepcopy(method), method)
+
+
+    def test_a_method_of_an_exported_type_pickles(self):
+        send = lib.Generator.send
+        for proto in range(pickle.HIGHEST_PROTOCOL + 1):
+            with self.subTest(proto=proto):
+                self.assertIs(pickle.loads(pickle.dumps(send, proto)), send)
+
+
+    async def test_bound_methods_have_no_signature(self):
+        mod = await load()
+        bound = demand(mod["echo"])().send
+        for name in ("__signature__", "__annotations__"):
+            with self.subTest(name=name):
+                with self.assertRaises(AttributeError):
+                    getattr(bound, name)
+
+        # a callable whose __call__ is native and that has no
+        # __signature__: variadic from 3.11, ValueError before
+        if sys.version_info >= (3, 11):
+            self.assertEqual(
+                str(inspect.signature(bound)), "(*args, **kwargs)")
+        else:
+            with self.assertRaises(ValueError):
+                inspect.signature(bound)
 
 
     def test_a_structure_holding_next_deep_copies(self):

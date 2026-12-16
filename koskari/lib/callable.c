@@ -728,11 +728,20 @@ static PyObject *native_function_reduce(PyObject *self, PyObject *ignored) {
 }
 
 
-static PyObject *native_function_get_module(PyObject *self, void *closure) {
+static PyObject *native_get_module(PyObject *self, void *closure) {
 
   (void) self;
   (void) closure;
   return PyUnicode_FromString("koskari.lib");
+}
+
+
+/* A copy is the method itself. A pickle names it by its qualified name
+   in koskari.lib, and is refused when its type is not a global there. */
+static PyObject *native_method_reduce(PyObject *self, PyObject *ignored) {
+
+  (void) ignored;
+  return native_method_get_qualname(self, NULL);
 }
 
 
@@ -742,21 +751,39 @@ static PyMethodDef native_function_methods[] = {
 };
 
 
-static PyMemberDef native_members[] = {
+static PyMethodDef native_method_methods[] = {
+  { "__reduce__", native_method_reduce, METH_NOARGS, NULL },
+  { NULL, NULL, 0, NULL },
+};
+
+
+static PyMemberDef native_function_members[] = {
   { "__name__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { "__qualname__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { NULL, 0, 0, 0, NULL },
+};
+
+
+static PyMemberDef native_method_members[] = {
+  { "__name__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { "__objclass__", T_OBJECT, offsetof(KosNativeFunction, owner), READONLY,
     NULL },
   { NULL, 0, 0, 0, NULL },
 };
 
 
 static PyGetSetDef native_function_getsets[] = {
-  { "__module__", native_function_get_module, NULL, NULL, NULL },
+  { "__module__", native_get_module, NULL, NULL, NULL },
   { "__doc__", native_get_doc, NULL, NULL, NULL },
   { NULL, NULL, NULL, NULL, NULL },
 };
 
 
 static PyGetSetDef native_method_getsets[] = {
+  { "__module__", native_get_module, NULL, NULL, NULL },
   { "__qualname__", native_method_get_qualname, NULL, NULL, NULL },
   { "__doc__", native_get_doc, NULL, NULL, NULL },
   { NULL, NULL, NULL, NULL, NULL },
@@ -776,7 +803,7 @@ static KosEvaluatedTypeObject KosNativeFunctionType = {
     .tp_doc = "A function of the runtime, run on the calling evaluator"
               " when called from Koskari",
     .tp_methods = native_function_methods,
-    .tp_members = native_members,
+    .tp_members = native_function_members,
     .tp_getset = native_function_getsets,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
   },
@@ -804,7 +831,8 @@ static KosEvaluatedTypeObject KosNativeMethodType = {
         | Py_TPFLAGS_METHOD_DESCRIPTOR,
     .tp_doc = "A method of a runtime type, run on the calling evaluator"
               " when called from Koskari",
-    .tp_members = native_members,
+    .tp_methods = native_method_methods,
+    .tp_members = native_method_members,
     .tp_getset = native_method_getsets,
     .tp_descr_get = native_method_descr_get,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
