@@ -1832,19 +1832,22 @@ int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value);
    it reports or raises it.
 
    :param ctx: the context holding the suspended chain
+   :param closed: the iterator the close is of, which the error names;
+     borrowed
    :param typ: receives the held error's type, or NULL
    :param val: receives the held error's value, or NULL
    :param tb: receives the held error's traceback, or NULL
    :return: 0 when the chain wound down, with an error held only when
      the cleanup raised something other than GeneratorExit,
      StopIteration or StopAsyncIteration: what it raised, or
-     RuntimeError("async generator ignored GeneratorExit") with the
+     RuntimeError("... ignored GeneratorExit") with the
      refusal as its context when a refused await went uncaught; 1 when
      the chain was left in place, with that RuntimeError held when the
      body yielded, or the error that kept the throw from being made
 */
 int kos_close_drive(
     KosContext *ctx,
+    PyObject *closed,
     PyObject **typ,
     PyObject **val,
     PyObject **tb);

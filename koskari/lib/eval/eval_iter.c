@@ -77,13 +77,21 @@ void kos_iter_close(PyObject *iter) {
 }
 
 
+/* The error of a close whose iterator yielded, or tried to suspend, in
+   place of ending. */
+static void iter_raise_ignored_exit(PyObject *iter) {
+  PyErr_Format(PyExc_RuntimeError, "%s ignored GeneratorExit",
+               kos_gen_kind_name(iter));
+}
+
+
 /**
    Replace the refusal of a suspension, set and uncaught out of a close
    with no caller, by the error that close owes: the body met its
    GeneratorExit by trying to suspend. The refusal becomes the error's
    context.
 */
-static void close_drive_ignored_exit(void) {
+static void close_drive_ignored_exit(PyObject *closed) {
 
   PyObject *rtyp, *rval, *rtb;
   PyObject *typ, *val, *tb;
@@ -93,7 +101,7 @@ static void close_drive_ignored_exit(void) {
   if (rval && rtb)
     PyException_SetTraceback(rval, rtb);
 
-  PyErr_SetString(PyExc_RuntimeError, "async generator ignored GeneratorExit");
+  iter_raise_ignored_exit(closed);
   PyErr_Fetch(&typ, &val, &tb);
   PyErr_NormalizeException(&typ, &val, &tb);
   if (val && rval)
@@ -113,6 +121,7 @@ static void close_drive_ignored_exit(void) {
 */
 int kos_close_drive(
     KosContext *ctx,
+    PyObject *closed,
     PyObject **typ,
     PyObject **val,
     PyObject **tb) {
@@ -172,8 +181,7 @@ int kos_close_drive(
 
     case KOS_RES_YIELD:
       /* a yield under the close: cannot honor */
-      PyErr_SetString(
-          PyExc_RuntimeError, "async generator ignored GeneratorExit");
+      iter_raise_ignored_exit(closed);
       left = 1;
       break;
 
@@ -186,7 +194,7 @@ int kos_close_drive(
           || PyErr_ExceptionMatches(PyExc_StopAsyncIteration))
         PyErr_Clear();
       else if (kos_demand_sync_violation_set())
-        close_drive_ignored_exit();
+        close_drive_ignored_exit(closed);
       break;
   }
 
@@ -222,8 +230,7 @@ int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value) {
     Py_DECREF(value);
     if (req->kind != KOS_IREQ_KIND_PROVIDER)
       return 0;
-    PyErr_SetString(PyExc_RuntimeError,
-                    "async generator ignored GeneratorExit");
+    iter_raise_ignored_exit(req->iter);
     return -1;
   }
 

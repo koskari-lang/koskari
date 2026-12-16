@@ -291,7 +291,7 @@ static void stepper_abandon_drive(
      cleanup, which the close drive refuses and reports. */
   if (KosContext_DYN_TOP(st->ctx)
       || (KosContext_FLAGS(st->ctx) & KOS_CTX_CLEARED))
-    (void) kos_close_drive(st->ctx, typ, val, tb);
+    (void) kos_close_drive(st->ctx, st->provider, typ, val, tb);
 
   stepper_spend(st);
 }

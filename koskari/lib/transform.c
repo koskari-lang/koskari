@@ -477,7 +477,7 @@ static void transform_finalize(PyObject *self) {
   if (! (KosContext_FLAGS(ctx) & KOS_CTX_CLEARED))
     gens = transform_chain_gens(ctx);
 
-  (void) kos_close_drive(ctx, &typ, &val, &tb);
+  (void) kos_close_drive(ctx, self, &typ, &val, &tb);
   if (KosIter_CheckSlots(self, &islots))
     islots->ki_finish(self, 1);
   KosContext_ReleaseChain(ctx);

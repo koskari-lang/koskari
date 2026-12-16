@@ -86,6 +86,16 @@ struct KosPyAsyncGen {
 
 
 /**
+   What an error message calls the iterator it is about: a sync
+   generator goes by a python generator's name, and any other provider
+   by an async one's
+*/
+static inline const char *kos_gen_kind_name(PyObject *iter) {
+  return KosPyGen_CheckExact(iter) ? "generator" : "async generator";
+}
+
+
+/**
    A wrapper over an unstarted generator's frame, complete before it is
    GC-tracked: the state is what the traverse reads, so it is filled
    here rather than by the caller afterwards. Steals ctx (may be NULL)

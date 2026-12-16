@@ -110,7 +110,7 @@ static void asyncgen_teardown_chain_on_ctx(KosPyAsyncGen *agen, KosContext *ctx)
   /* the close drive begins and ends a drive of its own */
   KosContext_EvalExit(ctx);
 
-  if (kos_close_drive(ctx, &typ, &val, &tb))
+  if (kos_close_drive(ctx, (PyObject *) agen, &typ, &val, &tb))
     goto fallback;
 
   KosContext_EvalEnter(ctx, NULL);
@@ -192,7 +192,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     PyObject *typ, *val, *tb;
 
     PyErr_Fetch(&fence_typ, &fence_val, &fence_tb);
-    (void) kos_close_drive(agen->ctx, &typ, &val, &tb);
+    (void) kos_close_drive(agen->ctx, (PyObject *) agen, &typ, &val, &tb);
     asyncgen_free_chain_on(agen->ctx);
     asyncgen_free_span(agen);
     kos_close_report((PyObject *) agen, typ, val, tb);
@@ -667,9 +667,9 @@ static KosIterStepResult agen_iter_drive(
   started = state->started;
 
   if (send_val && send_val != Py_None && ! started) {
-    PyErr_SetString(PyExc_TypeError,
-                    "can't send non-None value to a just-started "
-                    "async generator");
+    PyErr_Format(PyExc_TypeError,
+                 "can't send non-None value to a just-started %s",
+                 kos_gen_kind_name((PyObject *) agen));
     return KOS_ITER_ERROR;
   }
 
