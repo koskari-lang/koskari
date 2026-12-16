@@ -104,7 +104,7 @@ class TestGlobal(SpecialsTestCase):
           d)
         """
         expr, mod = self.compile_expr(src, seq=(1, (2, 3), 4, 5))
-        self.assertEqual((4, 5), await expr())
+        self.assertEqual([4, 5], await expr())
         ns = vars(mod)
         self.assertEqual((1, 2, 3), (ns["a"], ns["b"], ns["c"]))
 

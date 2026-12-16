@@ -187,7 +187,10 @@ class TestUsingUnpackHelper(unittest.TestCase):
         self.assertEqual(frag.declares, [symbol("whole")])
         self.assertEqual(
             frag.instructions,
-            [(OpCode.VAR_STORE, symbol("whole"))])
+            [
+                (OpCode.UNPACK_STAR, (0, 0, 0, 0)),
+                (OpCode.VAR_STORE, symbol("whole")),
+            ])
 
     def test_nested_pair_tail(self):
         inner = cons(symbol("i"), symbol("j"), nil)

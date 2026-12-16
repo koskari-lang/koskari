@@ -254,14 +254,14 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
     async def test_unpack_with_a_rest(self):
         ns = await self.load()
         self.assertEqual(
-            await ns['unpack-rest'](ns['gen'](ns['nap'], 3)), [0, (1, 2)])
+            await ns['unpack-rest'](ns['gen'](ns['nap'], 3)), [0, [1, 2]])
 
 
     async def test_unpack_with_a_middle(self):
         ns = await self.load()
         self.assertEqual(
             await ns['unpack-middle'](ns['gen'](ns['nap'], 4)),
-            [0, (1, 2), 3])
+            [0, [1, 2], 3])
 
 
     async def test_list_splat(self):
@@ -468,7 +468,7 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                 ('star-method', (0, 1, 2)),
                 ('star-local', (0, 1, 2)),
                 ('unpack', [0, 1, 2]),
-                ('unpack-rest', [0, (1, 2)]),
+                ('unpack-rest', [0, [1, 2]]),
                 ('splat', [9, 0, 1, 2, 8]),
                 ('apply-it', (0, 1, 2)),
                 ('apply-tail', (0, 1, 2))):
@@ -708,7 +708,7 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             [[1, 2, 3], [1, 2, 30], [1, 2, 40]])
         self.assertEqual(
             await ns['reapply'](ns['unpack-rest']),
-            [[1, (2, 3)], [1, (2, 30)], [1, (2, 40)]])
+            [[1, [2, 3]], [1, [2, 30]], [1, [2, 40]]])
         self.assertEqual(
             await ns['reapply'](ns['apply-it']),
             [(1, 2, 3), (1, 2, 30), (1, 2, 40)])
@@ -814,7 +814,7 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
         cases = (
             ('star', (1, 20, 3, 4, 5)),
             ('apply-it', (1, 20, 3, 4, 5)),
-            ('unpack-rest', [1, (20, 3, 4, 5)]))
+            ('unpack-rest', [1, [20, 3, 4, 5]]))
         for name, result in cases:
             with self.subTest(form=name):
                 self.assertEqual(

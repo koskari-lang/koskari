@@ -54,7 +54,7 @@ class TestVarPattern(BindingFormsCase):
         var [a [b c] *: d] #[1 #[2 3] 4 5]
         """)
         self.assertEqual(
-            (1, 2, 3, (4, 5)),
+            (1, 2, 3, [4, 5]),
             (ns['a'], ns['b'], ns['c'], ns['d']))
 
 
@@ -75,7 +75,7 @@ class TestVarPattern(BindingFormsCase):
           var [x *: rest] seq
           #(x rest)
         """)
-        self.assertEqual((1, (2, 3)), demand_call(ns['f'], [1, 2, 3]))
+        self.assertEqual((1, [2, 3]), demand_call(ns['f'], [1, 2, 3]))
         self.assertNotIn('x', ns)
 
 

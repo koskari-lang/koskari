@@ -788,11 +788,6 @@ def using_unpack_helper(compiler, lhs, source=None, declare=True):
     if not is_symbol(star_name):
         fail("name after * in unpack pattern must be a symbol")
 
-    if not prefix and not suffix:
-        maybe_declare(star_name)
-        frag.instruction(OpCode.VAR_STORE, star_name)
-        return frag
-
     left = len(prefix)
     right = len(suffix)
     frag.instruction(OpCode.UNPACK_STAR, (left, right, 0, 0))

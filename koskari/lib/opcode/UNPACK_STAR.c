@@ -16,21 +16,16 @@
 
 /**
   UNPACK_STAR: arg = extra index. Schema COUNT left, COUNT right. Pop TOS,
-  materialize as fast sequence, require len >= left + right and left + right
-  > 0. Push suffix scalars (len-1 .. len-right), then middle as tuple, then
-  prefix (left-1 .. 0) so first prefix is TOS.
+  materialize as fast sequence, require len >= left + right. Push suffix
+  scalars (len-1 .. len-right), then middle as a new list, every
+  item when left and right are both 0, then prefix (left-1 .. 0) so
+  first prefix is TOS.
 */
 KOS_OP_HANDLER(UNPACK_STAR) {
   KOS_SYNC_PC(ctx, insn);
   const KosExtra *row = KosOp_ROW(insn);
   unsigned left = KosExtra_IMM(row, 0);
   unsigned right = KosExtra_IMM(row, 1);
-
-  if (unlikely(left + right == 0)) {
-    PyErr_SetString(PyExc_ValueError,
-                    "UNPACK_STAR requires left + right > 0");
-    RESULT_RAISE();
-  }
 
   PyObject *seq = KosContext_PopUnpackSequence(
       ctx, (Py_ssize_t) (left + right), 0);
@@ -48,18 +43,15 @@ KOS_OP_HANDLER(UNPACK_STAR) {
     }
   }
 
-  PyObject *mid_slice = PySequence_GetSlice(seq, (Py_ssize_t) left,
-                                            slen - (Py_ssize_t) right);
-  if (unlikely(! mid_slice)) {
-    Py_DECREF(seq);
-    RESULT_RAISE();
-  }
-
-  PyObject *middle = PySequence_Tuple(mid_slice);
-  Py_DECREF(mid_slice);
+  Py_ssize_t count = slen - (Py_ssize_t) left - (Py_ssize_t) right;
+  PyObject *middle = PyList_New(count);
   if (unlikely(! middle)) {
     Py_DECREF(seq);
     RESULT_RAISE();
+  }
+  for (k = 0; k < count; k++) {
+    PyObject *item = PySequence_Fast_GET_ITEM(seq, (Py_ssize_t) left + k);
+    PyList_SET_ITEM(middle, k, Py_NewRef(item));
   }
 
   if (unlikely(KosContext_StackPUSH(ctx, middle) < 0)) {
