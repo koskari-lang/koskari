@@ -39,7 +39,7 @@
    Demand, demand-call or demand-apply, makes the sync generator
    (KosPyGenType) in place of the AsyncGenerator the function's own
    call makes, and that generator's frame takes
-   KOS_FRAME_DEMAND at every entry, whoever steps it
+   the inherited demand mark at every entry, whoever steps it
    (KosGenState.demand). A generator made with no Demand is stepped
    from Python through a KosPyIter, which forces the bit onto its
    frame at each entry. Either way AWAIT denies in-eval exactly as in
@@ -679,6 +679,30 @@ static int demand_clear(PyObject *self) {
 
 
 /**
+   Ready the chain for a call of callable under demand. A function's
+   one frame takes the mark itself (demand_outcome). Any other
+   evaluated callable may install several, a continuation's copy among
+   them, and they take the mark from the frame they go on. In tail
+   position that is the caller's own, marked here, which runs nothing
+   more. Returns 1 when it has to be a frame pushed for the call, else
+   0.
+*/
+static inline int demand_wants_frame(
+    KosContext *ctx,
+    PyObject *callable,
+    int tail_call) {
+
+  if (Py_TYPE(callable) == KOS_EVALUATED_PYTYPE(KosFunctionType)
+      || ! KosCallable_Check(callable))
+    return 0;
+  if (! tail_call)
+    return 1;
+  KosDynFrame_FLAGS(KosContext_FRAME(ctx)) |= KOS_FRAME_DEMAND;
+  return 0;
+}
+
+
+/**
    Put the outcome of a call made through the call entry under demand.
    A settled value the call completed in hand passes; an awaitable
    settles under a code-less frame marked KOS_FRAME_DEMAND; an
@@ -766,6 +790,10 @@ static KosOpResult demand_kos_vinstall(
 
   if (unlikely(d->generator))
     return demand_generator_install(inner, args, nargs, kwnames);
+  if (demand_wants_frame(ctx, inner, tail_call))
+    return KosContext_CallInto(
+        ctx, inner, args, nargs, kwnames, &demand_resume_kind, NULL,
+        KOS_FRAME_DEMAND, NULL, 0);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, inner, args, nargs, kwnames, tail_call,
@@ -838,6 +866,10 @@ static KosOpResult demand_call_install(
 
   if (unlikely(KosDemand_WrapsGenerator(args[0])))
     return demand_generator_install(args[0], args + 1, nargs - 1, kwnames);
+  if (demand_wants_frame(ctx, args[0], tail_call))
+    return KosContext_CallInto(
+        ctx, args[0], args + 1, nargs - 1, kwnames, &demand_resume_kind,
+        NULL, KOS_FRAME_DEMAND, NULL, 0);
 
   return demand_outcome(
       ctx, KosContext_Call(ctx, args[0], args + 1, nargs - 1, kwnames,
@@ -910,6 +942,7 @@ static KosOpResult demand_apply_install(
 
   PyObject *given[3];
   KosOpResult r;
+  int generator;
 
   (void) callable;
 
@@ -918,14 +951,20 @@ static KosOpResult demand_apply_install(
       || demand_apply_check(given[1], &given[2]) < 0)
     return EVAL_RAISE();
 
-  if (unlikely(KosDemand_WrapsGenerator(given[0]))) {
+  generator = KosDemand_WrapsGenerator(given[0]);
+  if (generator || demand_wants_frame(ctx, given[0], tail_call)) {
     PyObject *small[8];
     KosArgSpread spread;
 
     if (KosArgSpread_Init(&spread, given[1], given[2], small, 8) < 0)
       return EVAL_RAISE();
-    r = demand_generator_install(given[0], spread.argv, spread.nargs,
-                                 spread.kwnames);
+    if (generator)
+      r = demand_generator_install(given[0], spread.argv, spread.nargs,
+                                   spread.kwnames);
+    else
+      r = KosContext_CallInto(
+          ctx, given[0], spread.argv, spread.nargs, spread.kwnames,
+          &demand_resume_kind, NULL, KOS_FRAME_DEMAND, NULL, 0);
     KosArgSpread_Clear(&spread);
     return r;
   }

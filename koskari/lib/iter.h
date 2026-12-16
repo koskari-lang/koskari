@@ -43,7 +43,7 @@ extern KosEvaluatedTypeObject KosPyAsyncGenType;
    suite, so the evaluator steps the two alike, with a python
    generator's protocol in place of the async one. What a demand
    function that is a generator function returns. Its frame takes
-   KOS_FRAME_DEMAND at every entry, whoever steps it
+   the inherited demand mark at every entry, whoever steps it
    (KosGenState.demand), so a suspension in its body is refused; and
    it reads no async generator hooks, so one dropped unfinished is
    closed where it is dropped, as a python generator is.

@@ -64,8 +64,9 @@ Current corrective work:
   `ITER_NEXT`, the iteration verbs and `yield-from` over an
   `AsyncGenerator` or a transform splice the provider's work into the
   running chain (`KosContext_IterResume`, `kos_iter_fetch`,
-  `dynchain/dyn_gen.c`). The splice copies `KOS_FRAME_DEMAND` from the
-  invoking frame. Every step, throw and close `yield-from` makes of
+  `dynchain/dyn_gen.c`). The splice sets `KOS_FRAME_DEMAND_INHERITED`
+  when the invoking frame has either demand mark, and clears it when it
+  has neither. Every step, throw and close `yield-from` makes of
   its delegate is a request on the delegating frame
   (`opcode/YIELD_FROM.c`), a close included, so a delegate's cleanup
   that awaits completes within the close.
@@ -117,10 +118,10 @@ Current corrective work:
   (`KosGen_NewFromFrame`), one object and no adapter over it. It has
   the `AsyncGenerator`'s layout and KosIter suite, so a Koskari
   consumer splices its frames as it does any generator's, and
-  `KosGenState.demand` is set so its frame takes `KOS_FRAME_DEMAND`
-  at every install, whoever the consumer is: an await in the body is
-  refused for Koskari as for Python. To Python it is a generator of
-  the sync protocol, its own iterator. A generator-function
+  `KosGenState.demand` is set so its frame takes
+  `KOS_FRAME_DEMAND_INHERITED` at every install, whoever the consumer
+  is: an await in the body is refused for Koskari as for Python. To
+  Python it is a generator of the sync protocol, its own iterator. A generator-function
   `__aiter__` is left unwrapped by the builder; its own call returns
   the `AsyncGenerator`, whose body may await.
   Only a generator function gets the sync generator. `demand-iter`

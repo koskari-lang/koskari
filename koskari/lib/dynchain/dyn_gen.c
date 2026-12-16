@@ -260,8 +260,8 @@ static inline void kos_dyn_gen_splice(
 
 
 /**
-   The demand bit is drive-state: forcibly assigned to the generator's
-   frame at every entry, inherited from the frame below the splice.
+   The inherited demand mark is drive-state: forcibly assigned to the
+   generator's frame at every entry, from the frame below the splice.
    Adapter-driven installs have no frame below (invoker 0), so an async
    drive self-cleans any bit a prior demand drive left behind; the
    demand boundary ORs its forced bit in after this install. The
@@ -278,9 +278,9 @@ static void kos_dyn_gen_inherit_demand(
   if (! surfaced)
     return;
   if (invoker_demand || state->demand)
-    KosDynFrame_FLAGS(surfaced) |= KOS_FRAME_DEMAND;
+    KosDynFrame_FLAGS(surfaced) |= KOS_FRAME_DEMAND_INHERITED;
   else
-    KosDynFrame_FLAGS(surfaced) &= ~KOS_FRAME_DEMAND;
+    KosDynFrame_FLAGS(surfaced) &= ~KOS_FRAME_DEMAND_INHERITED;
 }
 
 
@@ -290,7 +290,7 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state) {
   KosDynNode *bottom = state->bottom;
   KosDynFrame *invoker_frame = KosContext_FRAME(ctx);
   uint32_t invoker_demand = invoker_frame
-      ? (KosDynFrame_FLAGS(invoker_frame) & KOS_FRAME_DEMAND)
+      ? (KosDynFrame_FLAGS(invoker_frame) & KOS_FRAME_DEMAND_ANY)
       : 0;
   KosDynGen *gen;
 
@@ -577,7 +577,7 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
       ? piece + 1 : NULL;
   KosDynFrame *below = KosContext_FRAME(ctx);
   uint32_t demand = below
-      ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
+      ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND_ANY) : 0;
   size_t at = goal->piece_next;
 
   /* the effects go back while their nodes are still off the chain, so
@@ -669,7 +669,7 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
   goal->target = NULL;
 
   below = KosContext_FRAME(ctx);
-  demand = below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0;
+  demand = below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND_ANY) : 0;
   kos_live_regs_apply(ctx, &goal->shape.top);
   kos_dyn_gen_inherit_demand(ctx, state, demand);
   return 1;
@@ -746,7 +746,8 @@ void kos_dyn_gen_wind_load(KosContext *ctx, KosXferGoal *goal) {
      the splice recorded, as each later piece's runs under the one
      below it */
   kos_dyn_gen_inherit_demand(
-      ctx, state, below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND) : 0);
+      ctx, state,
+      below ? (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND_ANY) : 0);
 }
 
 
@@ -793,7 +794,7 @@ int kos_dyn_gen_install_bootstrap(
 
   invoker_frame = KosContext_FRAME(ctx);
   invoker_demand = invoker_frame
-      ? (KosDynFrame_FLAGS(invoker_frame) & KOS_FRAME_DEMAND)
+      ? (KosDynFrame_FLAGS(invoker_frame) & KOS_FRAME_DEMAND_ANY)
       : 0;
 
   /* The walk to the root counts the frames the room check and the

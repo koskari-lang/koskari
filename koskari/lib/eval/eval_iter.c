@@ -158,7 +158,8 @@ int kos_close_drive(
 
     for (node = KosContext_DYN_TOP(ctx); node; node = KosDynNode_PARENT(node))
       if (KosDynNode_IS_FRAME(node))
-        KosDynFrame_FLAGS((KosDynFrame *) node) |= KOS_FRAME_DEMAND;
+        KosDynFrame_FLAGS((KosDynFrame *) node) |=
+            KOS_FRAME_DEMAND_INHERITED;
   }
 
   res = koskari_eval(ctx, NULL, NULL, PyExc_GeneratorExit, exc);
@@ -514,7 +515,7 @@ static inline int iter_request_steps_sync_at(
     return 1;
   return unlikely((KosContext_FLAGS(ctx) & KOS_CTX_DEMAND)
                   || (frame
-                      && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND)))
+                      && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND_ANY)))
       && PyIter_Check(req->iter);
 }
 

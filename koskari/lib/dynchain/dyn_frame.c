@@ -352,7 +352,8 @@ KosDynFrame *kos_dyn_push_frame_unchecked(
      child frame on the demand path carries the flag directly, enabling O(1)
      checks in kos_eval_in_demand without walking the dynchain. */
   if (cur) {
-    KosDynFrame_FLAGS(frame) |= (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND);
+    if (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND_ANY)
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
     KosDynFrame_DEPTH(frame) = KosDynFrame_DEPTH(cur) + 1;
   }
 
@@ -418,7 +419,8 @@ KosDynFrame *kos_dynframe_new_aside(
   kos_dynnode_use_inline_segment((KosDynNode *) frame);
   KosDynFrame_NS(frame) = ns;  /* owned fill, the caller's reference */
   KosDynFrame_FLAGS(frame) =
-      base ? KosDynFrame_FLAGS(base) & KOS_FRAME_DEMAND : 0;
+      base && (KosDynFrame_FLAGS(base) & KOS_FRAME_DEMAND_ANY)
+          ? KOS_FRAME_DEMAND_INHERITED : 0;
   kos_dynframe_note_parent(frame);
   KosDynFrame_DEPTH(frame) = base ? KosDynFrame_DEPTH(base) + 1 : 1;
   KosDynFrame_CACHE_SLOT(frame) = NULL;
@@ -602,7 +604,7 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
   KosDynFrame_CODE(frame) = NULL;
   KosDynFrame_PC(frame) = NULL;
   KosDynFrame_ACTING_PC(frame) = NULL;
-  KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND;  /* preserve demand bit */
+  KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND_ANY;  /* it stays where it is */
   KosDynFrame_CACHE_SLOT(frame) = NULL;
   kos_dynframe_clear_resume(frame);
   /* the frame is being repurposed for a different function */
@@ -621,14 +623,14 @@ void kos_dyn_swap_frame_for_tail(KosContext *ctx, KosDynFrame *ready) {
   KosDynNode_PARENT(ready_node) = KosDynNode_PARENT(live_node);
   KosDynNode_SKIP(ready_node) = KosDynNode_SKIP(live_node);
   KosDynNode_NODE_ID(ready_node) = 0;
-  /* the demand bit and the parent-kind record are the live frame's,
+  /* the demand marks and the parent-kind record are the live frame's,
      the same parent; assigned, not merged, so a ready frame that
      arrived with either bit set does not keep it */
   KosDynFrame_FLAGS(ready) =
       (KosDynFrame_FLAGS(ready)
-       & ~(KOS_FRAME_DEMAND | KOS_FRAME_PARENT_IS_FRAME))
+       & ~(KOS_FRAME_DEMAND_ANY | KOS_FRAME_PARENT_IS_FRAME))
       | (KosDynFrame_FLAGS(live)
-         & (KOS_FRAME_DEMAND | KOS_FRAME_PARENT_IS_FRAME));
+         & (KOS_FRAME_DEMAND_ANY | KOS_FRAME_PARENT_IS_FRAME));
   KosDynFrame_DEPTH(ready) = KosDynFrame_DEPTH(live);
   KosDynFrame_BACK_FRAME(ready) = KosDynFrame_BACK_FRAME(live);
   KosSegment_BACK(KosDynNode_STACK(ready_node)) =

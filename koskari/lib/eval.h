@@ -1357,17 +1357,17 @@ static inline KosOpResult KosContext_StageResume(
 /**
    Is ctx in demand where it is running? Either the whole run is, the
    context having been entered from one in demand (KOS_CTX_DEMAND), or
-   the current frame carries KOS_FRAME_DEMAND, which each frame takes
-   from the one below it when it is installed, so the current frame
-   answers for the extent. Every async suspension under demand is
-   intercepted in eval_event_await.
+   the current frame carries a demand mark, its own or the inherited
+   one each frame takes from the one below it when it is installed, so
+   the current frame answers for the extent. Every async suspension
+   under demand is intercepted in eval_event_await.
 */
 static inline int kos_eval_in_demand(const KosContext *ctx) {
 
   const KosDynFrame *frame = KosContext_FRAME(ctx);
 
   return (KosContext_FLAGS(ctx) & KOS_CTX_DEMAND)
-      || (frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND));
+      || (frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND_ANY));
 }
 
 
@@ -1633,7 +1633,8 @@ KOS_OP_INLINE void kos_dyn_push_ready_frame(
   {
     KosDynFrame *cur = KosContext_FRAME(ctx);
     if (cur) {
-      KosDynFrame_FLAGS(frame) |= (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND);
+      if (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND_ANY)
+        KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
       KosDynFrame_DEPTH(frame) = KosDynFrame_DEPTH(cur) + 1;
       KosContext_FlushLiveRegsToFrame(ctx);
     } else {
@@ -1824,7 +1825,7 @@ int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value);
    raise into: the awaitable a mid-await chain holds is closed first,
    then the throw runs at the suspension point to an outcome. The
    close cannot suspend, and every frame on the chain is marked
-   KOS_FRAME_DEMAND before the throw, so an await made under it is
+   inside demand before the throw, so an await made under it is
    refused where it is made and the refusal unwinds through the
    cleanup outside it. No error is left set; one the close owes is
    held in the out-params instead, so the caller frees the chain before

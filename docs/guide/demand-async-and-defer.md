@@ -163,6 +163,11 @@ it calls in turn included. An event loop started within the call begins a
 new sequence: what it runs may suspend, since the loop takes the wait and
 the call still returns without suspending.
 
+A demand call is a [dynamic extent](dynamic-extents.md#the-demand-extent).
+A delimited continuation takes with it the demand calls made inside its
+`reset`, and no others. The rest of its body is in demand when the code
+that calls it is.
+
 A coroutine and an async generator each have a `demand()` method, for
 synchronous Python code:
 
@@ -208,7 +213,9 @@ demand path, or not, from the code that steps it, as it takes a
 Applied to a generator function, `demand` makes a **demand
 generator**. Every step of it runs on the demand path, whoever steps
 it, and Python is given a sync iterator: `for` and `next` take it
-directly, and `async for` refuses it.
+directly, and `async for` refuses it. Calling a generator function runs
+none of its body, so a demand call has nothing there to cover. `demand`
+on one chooses the kind of generator the call makes.
 
 | `demand` is applied to | What `demand` does | The generator |
 |---|---|---|

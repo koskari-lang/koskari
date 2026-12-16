@@ -383,7 +383,7 @@ typedef struct KosGenState {
                                   the drive's start to the owner's
                                   finish; any nonzero value is busy */
   uint8_t demand;              /* the generator a demand function made:
-                                  its frame takes KOS_FRAME_DEMAND at
+                                  its frame is marked in demand at
                                   every entry, whoever steps it */
   KosDynEffects effects;       /* what the freeze took out and the
                                   install puts back */
@@ -1324,7 +1324,7 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame);
 /**
    A tail call's install: ready, a bound root frame
    (KosFunction_ReadyFrameVector), takes the live frame's place on the
-   chain, at its depth, under its parent and with its demand bit, and
+   chain, at its depth, under its parent and with its demand marks, and
    the live frame is freed, which clears its operand block (the call's
    window with it) and offers it to its function's cache. The caller
    has torn the chain down to the live frame (kos_dyn_teardown_to_frame)
@@ -2258,7 +2258,7 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal);
   context that is not running, and at the goal's first run for a
   running context, whose winding in was pushed without them
   (kos_dyn_gen_install). The frame under the winder is live, and takes
-  the demand bit of the frame below the GEN, the one the splice
+  the demand of the frame below the GEN, the one the splice
   recorded in state->host.
 */
 void kos_dyn_gen_wind_load(KosContext *ctx, KosXferGoal *goal);
@@ -2588,7 +2588,11 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
 # define KOS_FRAME_DEPTH_DEFAULT  10000u
 #endif
 
-/* frame is a demand-sync root */
+/* Demand is a dynamic extent with no node of its own on the chain.
+   The two marks cache it on the frames, so a wait tests one frame and
+   walks nothing. This one: the frame owns a demand extent. It goes
+   with a continuation's copy of the frame, and to the frame that takes
+   this one's place in a tail call */
 #define KOS_FRAME_DEMAND          (1u << 0)
 
 /* the root frame of a Coroutine driven from Python; a trace fact, set
@@ -2605,6 +2609,18 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
    recorded wherever a frame is linked under a parent
    (kos_dynframe_note_parent) */
 #define KOS_FRAME_PARENT_IS_FRAME   (1u << 3)
+
+/* the frame is under a demand extent introduced elsewhere: by a frame
+   below it, by what runs the chain (a coroutine's demand(), a close
+   with no caller, a Python step of a provider), or by the step of a
+   demand generator. It is true of where the frame stands, so it is set
+   again wherever a frame is put on a chain: the pushes, a generator's
+   step, and a continuation's attach */
+#define KOS_FRAME_DEMAND_INHERITED  (1u << 4)
+
+/* the frame is in demand, by either */
+#define KOS_FRAME_DEMAND_ANY \
+  (KOS_FRAME_DEMAND | KOS_FRAME_DEMAND_INHERITED)
 #define KosDynFrame_CACHE_SLOT(f) (((KosDynNode *)(f))->u.frame.cache_slot)
 #define KosDynFrame_FN(f)         (((KosDynNode *)(f))->u.frame.fn)
 #define KosDynFrame_BACK_FRAME(f) (((KosDynNode *)(f))->u.frame.back_frame)

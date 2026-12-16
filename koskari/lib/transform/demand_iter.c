@@ -276,7 +276,7 @@ static KosIterStepResult demand_iter_step_body(
   /* a caller on the demand path already, with nothing to send: the
      fetch every provider makes, its frames inheriting the mark */
   if (! send_val && frame
-      && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND)) {
+      && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND_ANY)) {
     KosDynNode *pre_top = KosContext_DYN_TOP(ctx);
     PyObject *element;
 

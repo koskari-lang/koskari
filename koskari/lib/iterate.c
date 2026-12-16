@@ -1618,11 +1618,12 @@ typedef struct {
 /**
    The CPython iterator over a KosIter provider, filling a provider's
    tp_iter. A drive from Python (next, send, throw, close) is a
-   boundary drive: it forces KOS_FRAME_DEMAND onto the grafted frame,
-   so real suspension denies in-eval as KoskariSyncViolation; YIELD
-   surfaces as iteration. To the evaluator the adapter is its provider:
-   its iter suite forwards, so a Koskari drive flattens and carries
-   only its own invoking frame's demand state.
+   boundary drive: it forces the inherited demand mark onto the
+   grafted frame, so real suspension denies in-eval as
+   KoskariSyncViolation; YIELD surfaces as iteration. To the evaluator
+   the adapter is its provider: its iter suite forwards, so a Koskari
+   drive flattens and carries only its own invoking frame's demand
+   state.
 */
 typedef struct {
   PyObject_HEAD
@@ -1730,7 +1731,7 @@ static PyObject *pyiter_finish_exhausted(
    One demand-path step of the provider. Suite entries run against the
    provider's durable context when its suite has one, else the
    adapter-owned context; installed work runs there via koskari_eval under
-   KOS_FRAME_DEMAND, so genuine suspension denies in-eval as
+   the inherited demand mark, so genuine suspension denies in-eval as
    KoskariSyncViolation. The provider arrangements differ at the same
    points as the async stepper: a durable-context provider receives
    sends and throws through the eval ingress, exhausts on every root
@@ -1807,7 +1808,7 @@ static PyObject *pyiter_step_run(
     }
   }
 
-  /* Demand intent, embodied: force KOS_FRAME_DEMAND onto the
+  /* Demand intent, embodied: force the inherited mark onto the
      installed frame, so AWAIT denies in-eval as KoskariSyncViolation
      -- catchable by the body for sync fallback; uncaught, it unwinds
      and exits as KOS_RES_RAISE. YIELD is untouched: it surfaces as
@@ -1815,7 +1816,7 @@ static PyObject *pyiter_step_run(
   {
     KosDynFrame *frame = KosContext_FRAME(v->ctx);
     if (frame)
-      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND;
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
   }
 
   {
@@ -1840,7 +1841,7 @@ static PyObject *pyiter_step_run(
         return pyiter_finish_exhausted(v, res.val);
 
       case KOS_RES_AWAIT:
-        /* Unreachable: the frame carries KOS_FRAME_DEMAND (forced
+        /* Unreachable: the frame carries the demand mark (forced
            above), and every await that leaves the evaluator has been
            through eval_event_await, an await from a leave an unwind
            ran included, which raises KoskariSyncViolation in its

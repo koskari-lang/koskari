@@ -197,6 +197,7 @@ int kos_xfer_goal_capture_restore(
 
       r->pc = KosDynFrame_PC(tmpl);
       r->acting_pc = KosDynFrame_ACTING_PC(tmpl);
+      r->demand = KosDynFrame_FLAGS(tmpl) & KOS_FRAME_DEMAND;
       /* The template keeps its state for the next application: the record
          takes the kind's clone. The capture that built the template
          refused any kind without one; a template reaching here with
@@ -731,6 +732,59 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
 
 
 /**
+   Give the frame the seam's run ends at its own demand mark as it was
+   captured: a demand call it made in tail position since marked it,
+   and the transfer leaves that call. Before the first piece is
+   attached, which inherits from this frame. What the frame inherits is
+   as it was, nothing below it having moved.
+*/
+static void goal_restore_demand(KosXferGoal *goal) {
+
+  const KosXferRestore *r = &goal->restore[goal->restore_count - 1];
+
+  KosDynFrame_FLAGS(r->node) =
+      (KosDynFrame_FLAGS(r->node) & ~KOS_FRAME_DEMAND) | r->demand;
+}
+
+
+/**
+   Set what each frame of a piece inherits of demand from where the
+   piece now stands, as a push sets it: a frame inherits when the frame
+   below it has either mark. The marks the copy was captured with say
+   where it stood then; a frame's own mark is kept. top is the piece's
+   topmost frame, or below when it has none, and below the live frame
+   it was attached on. The back links go down only, so the frames above
+   one with a mark of its own are set when the walk reaches it. With no
+   frame below, the copy's root inherits as it was told to
+   (kos_invoke_prepare).
+*/
+static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
+
+  const int in_demand =
+      below && (KosDynFrame_FLAGS(below) & KOS_FRAME_DEMAND_ANY);
+  KosDynFrame *unset = top;
+  KosDynFrame *frame;
+  KosDynFrame *next;
+
+  for (frame = top; frame != below; frame = next) {
+    next = (KosDynFrame *) KosDynFrame_BACK_FRAME(frame);
+
+    if (in_demand) {
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
+      continue;
+    }
+    if (next || below)
+      KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_DEMAND_INHERITED;
+    if (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND_ANY) {
+      for (; unset != frame;
+           unset = (KosDynFrame *) KosDynFrame_BACK_FRAME(unset))
+        KosDynFrame_FLAGS(unset) |= KOS_FRAME_DEMAND_INHERITED;
+    }
+  }
+}
+
+
+/**
    ATTACHING: splice the next piece of the target onto the chain. A
    transfer re-enters the target outermost first, and each node it runs
    (KOS_DYN_CAP_WINDS) runs its enter with only the nodes outside it on
@@ -763,6 +817,9 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
   int had_target = goal->target != NULL;
   KosCloneShape *shape = &goal->shape;
 
+  if (first && goal->restore)
+    goal_restore_demand(goal);
+
   if (goal->target) {
     /* the rest of the target starts on the previous split point */
     KosDynNode *bottom = first
@@ -791,6 +848,7 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
     kos_dynnode_link(bottom, base);
     if (first)
       kos_dyn_repair_tail(shape->tail, bottom);
+    goal_settle_demand(KosContext_FRAME(ctx), (KosDynFrame *) regs->frame);
     kos_live_regs_apply(ctx, regs);
 
     /* a region captured while handling an exception handles it again */

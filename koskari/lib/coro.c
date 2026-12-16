@@ -239,7 +239,7 @@ static PyObject *coroutine_close(PyObject *self);
 
 
 /**
-   Mark every frame on the coroutine's chain as a demand root, so the
+   Mark every frame on the coroutine's chain as inside demand, so the
    demand() or the close that follows runs on the demand path: work
    that completes synchronously runs, and work that tries to suspend is
    refused in-eval with KoskariSyncViolation, which the remaining
@@ -250,7 +250,7 @@ static void coroutine_mark_demand(KosCoroutine *coro) {
   for (KosDynNode *node = KosContext_DYN_TOP(coro->ctx);
        node; node = KosDynNode_PARENT(node)) {
     if (KosDynNode_IS_FRAME(node))
-      KosDynFrame_FLAGS(node) |= KOS_FRAME_DEMAND;
+      KosDynFrame_FLAGS(node) |= KOS_FRAME_DEMAND_INHERITED;
   }
 }
 
