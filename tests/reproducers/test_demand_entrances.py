@@ -31,7 +31,7 @@ import unittest
 
 import pytest
 
-from koskari.lib import KoskariSyncViolation, demand, demand_call
+from koskari.lib import KoskariSyncViolation, demand, demand_call, map as kmap
 from koskari.module import init_module, load_module_async, new_module
 
 
@@ -142,6 +142,71 @@ class TestDemandEntrances(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             demand_call(lambda: made)
         self.assertEqual(made.demand(), SYNC)
+
+
+    async def test_python_code_between(self):
+        ns = await self.load()
+
+        async def awaits():
+            return await ns['collect']()
+
+        async def steps():
+            return [x async for x in kmap(lambda x: x, ns['Both']())]
+
+        for body in (awaits, steps):
+            for name, enter in (
+                    ('demand_call', lambda: demand_call(body)),
+                    ('demand', lambda: demand(body)()),
+                    ('koskari', lambda: demand_call(ns['call-it'], body))):
+                with self.subTest(body=body.__name__, entrance=name):
+                    self.assertEqual(enter(), SYNC)
+            with self.subTest(body=body.__name__, entrance='await'):
+                self.assertEqual(await body(), ASYNC)
+
+
+    async def test_a_new_event_loop_is_outside_demand(self):
+        ns = await self.load()
+        collect = ns['collect']
+
+        async def both():
+            return await collect(), demand_call(collect)
+
+        # in a thread with no event loop running, so that one may start
+        found = await asyncio.to_thread(
+            demand_call, lambda: asyncio.run(both()))
+        self.assertEqual(found, (ASYNC, SYNC))
+
+
+    async def test_a_task_made_under_demand_is_outside_it(self):
+        ns = await self.load()
+        made = []
+        demand_call(
+            lambda: made.append(asyncio.ensure_future(ns['collect']())))
+        self.assertEqual(await made[0], ASYNC)
+
+
+    async def test_stepped_by_hand_under_demand(self):
+        ns = await self.load()
+        log = []
+
+        def step(coro):
+            try:
+                coro.send(None)
+            except StopIteration as stop:
+                return stop.value
+            self.fail('the coroutine waited')
+
+        self.assertEqual(demand_call(step, ns['collect']()), SYNC)
+        with self.assertRaises(KoskariSyncViolation):
+            demand_call(step, ns['napping'](log))
+        self.assertEqual(log, ['finally'])
+
+
+    async def test_a_generator_follows_each_stepper(self):
+        ns = await self.load()
+        agen = ns['collect-gen-twice']()
+        self.assertEqual(demand_call(agen.__anext__), SYNC)
+        self.assertEqual(await agen.__anext__(), ASYNC)
 
 
     async def test_a_returned_awaitable_is_settled_once(self):

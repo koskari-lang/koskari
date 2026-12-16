@@ -53,6 +53,19 @@
    silently. */
 #define KOS_TLS_STACK_INITIAL 32
 
+/* One active context, with the thread's async generator hook as it was
+   when the context became active. An event loop sets the hook when it
+   starts, so a hook that differs now tells of one started since.
+   Compared only, never followed. A Python callable run under demand
+   has an entry too, with demand set: ctx is then the context that was
+   active already, or NULL when there was none. */
+typedef struct {
+  KosContext *ctx;
+  const PyObject *loop_hook;
+  int demand;
+} KosTlsEntry;
+
+
 struct KosTlsState {
   /* the thread state whose dict holds the capsule; NULL once that
      capsule is gone. Compared against the current thread state to
@@ -61,7 +74,7 @@ struct KosTlsState {
   /* one count for the capsule, one for the thread slot that names it,
      and one per drive holding the record across its run */
   Py_ssize_t refs;
-  KosContext **ctx_stack;
+  KosTlsEntry *ctx_stack;
   size_t ctx_depth;
   size_t ctx_cap;
   /* the thread's default domain (a reference of our own), minted on
@@ -78,17 +91,21 @@ struct KosTlsState {
 static _Thread_local KosTlsState *tls_state_slot KOS_TLS_INITIAL_EXEC;
 
 
-/* Grow `stack` (an array of pointer-sized slots) to admit index `depth`.
-   Returns the (possibly moved) array, or aborts on allocation failure. */
-static void *tls_stack_reserve(void *stack, size_t *cap, size_t depth) {
+/* Grow `stack` to admit index `depth`. Returns the (possibly moved)
+   array, or aborts on allocation failure. */
+static KosTlsEntry *tls_stack_reserve(
+    KosTlsEntry *stack,
+    size_t *cap,
+    size_t depth) {
+
   size_t ncap;
-  void *grown;
+  KosTlsEntry *grown;
 
   if (depth < *cap)
     return stack;
 
   ncap = *cap ? *cap * 2 : KOS_TLS_STACK_INITIAL;
-  grown = PyMem_Realloc(stack, ncap * sizeof(void *));
+  grown = (KosTlsEntry *) PyMem_Realloc(stack, ncap * sizeof(KosTlsEntry));
   if (! grown)
     Py_FatalError("koskari: TLS stack allocation failed");
   *cap = ncap;
@@ -278,14 +295,52 @@ KosTlsState *kos_tls_current(void) {
 }
 
 
-/* Push ctx as the active context. */
-static void tls_ctx_push(KosTlsState *s, KosContext *ctx) {
-  size_t depth = s->ctx_depth;
+/* The innermost active context's entry, or NULL when none is active. */
+static inline const KosTlsEntry *tls_active_entry(const KosTlsState *s) {
+  return s->ctx_depth > 0 ? &s->ctx_stack[s->ctx_depth - 1] : NULL;
+}
 
-  s->ctx_stack = (KosContext **) tls_stack_reserve(
-      s->ctx_stack, &s->ctx_cap, depth);
-  s->ctx_stack[depth] = ctx;
+
+/**
+   Set or clear ctx's demand flag for the run about to begin: set when
+   the innermost entry is a Python callable's under demand, or a
+   context in demand where it is running, and no event loop has started
+   on the thread since that entry was made.
+*/
+static inline void kos_tls_take_demand(KosTlsState *s, KosContext *ctx) {
+
+  const KosTlsEntry *outer = tls_active_entry(s);
+
+  if (outer && (outer->demand || kos_eval_in_demand(outer->ctx))
+      && outer->loop_hook == s->owner->async_gen_firstiter)
+    KosContext_FLAGS(ctx) |= KOS_CTX_DEMAND;
+  else
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_DEMAND;
+}
+
+
+static inline void tls_entry_push(
+    KosTlsState *s,
+    KosContext *ctx,
+    int demand) {
+
+  size_t depth = s->ctx_depth;
+  KosTlsEntry *entry;
+
+  s->ctx_stack = tls_stack_reserve(s->ctx_stack, &s->ctx_cap, depth);
+  entry = &s->ctx_stack[depth];
+  entry->ctx = ctx;
+  entry->loop_hook = s->owner->async_gen_firstiter;
+  entry->demand = demand;
   s->ctx_depth = depth + 1;
+}
+
+
+/* Push ctx as the active context, in demand when the entry it is made
+   from is. */
+static void tls_ctx_push(KosTlsState *s, KosContext *ctx) {
+  kos_tls_take_demand(s, ctx);
+  tls_entry_push(s, ctx, 0);
 }
 
 
@@ -321,11 +376,26 @@ void kos_tls_leave_drive(KosTlsState *s, KosContext *ctx) {
 }
 
 
+void kos_tls_enter_demand(KosTlsState *s) {
+  s->refs++;   /* the call's */
+  tls_entry_push(s, kos_tls_active_context(s), 1);
+}
+
+
+void kos_tls_leave_demand(KosTlsState *s) {
+  if (s->ctx_depth > 0)
+    s->ctx_depth--;
+  tls_state_release(s);
+}
+
+
 /* === domain-scoped ambient context API === */
 
 
 KosContext *kos_tls_active_context(const KosTlsState *s) {
-  return s->ctx_depth > 0 ? s->ctx_stack[s->ctx_depth - 1] : NULL;
+  const KosTlsEntry *entry = tls_active_entry(s);
+
+  return entry ? entry->ctx : NULL;
 }
 
 
@@ -494,7 +564,7 @@ static KosDomainScope *domain_scope_new(
 static PyObject *domain_ambient_peek(const KosTlsState *s) {
 
   KosDomainScope *top = domain_scope_top();
-  KosContext *c = s->ctx_depth > 0 ? s->ctx_stack[s->ctx_depth - 1] : NULL;
+  KosContext *c = kos_tls_active_context(s);
   PyObject *domain;
 
   if (top && top->base_ctx == (PyObject *) c)
@@ -1438,8 +1508,8 @@ static PyObject *domain_get_stack(PyObject *cls, PyObject *unused) {
     return out;
 
   for (size_t i = s->ctx_depth; i--; ) {
-    KosContext *ctx = s->ctx_stack[i];
-    if (! ctx)
+    KosContext *ctx = s->ctx_stack[i].ctx;
+    if (! ctx || s->ctx_stack[i].demand)
       continue;
     if (PyList_Append(out, (PyObject *) ctx) < 0) {
       Py_DECREF(out);
@@ -1465,8 +1535,8 @@ static PyObject *domain_get_contexts(const PyObject *self, PyObject *unused) {
   /* innermost first: the contexts running on this thread under this
      domain, as the Context objects themselves */
   for (size_t i = s->ctx_depth; i--; ) {
-    KosContext *ctx = s->ctx_stack[i];
-    if (! ctx || KosContext_DOMAIN(ctx) != self)
+    KosContext *ctx = s->ctx_stack[i].ctx;
+    if (! ctx || s->ctx_stack[i].demand || KosContext_DOMAIN(ctx) != self)
       continue;
     if (PyList_Append(out, (PyObject *) ctx) < 0) {
       Py_DECREF(out);

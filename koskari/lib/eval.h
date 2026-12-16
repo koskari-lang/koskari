@@ -132,6 +132,7 @@ typedef enum KosContextFlags {
   KOS_CTX_FROZEN          = 0x02,
   KOS_CTX_DEAD            = 0x04,
   KOS_CTX_CLEARED         = 0x08,  /* context_clear began: no eval, no recycle */
+  KOS_CTX_DEMAND          = 0x10,  /* entered from a context in demand */
 } KosContextFlags;
 
 
@@ -1353,6 +1354,23 @@ static inline KosOpResult KosContext_StageResume(
 }
 
 
+/**
+   Is ctx in demand where it is running? Either the whole run is, the
+   context having been entered from one in demand (KOS_CTX_DEMAND), or
+   the current frame carries KOS_FRAME_DEMAND, which each frame takes
+   from the one below it when it is installed, so the current frame
+   answers for the extent. Every async suspension under demand is
+   intercepted in eval_event_await.
+*/
+static inline int kos_eval_in_demand(const KosContext *ctx) {
+
+  const KosDynFrame *frame = KosContext_FRAME(ctx);
+
+  return (KosContext_FLAGS(ctx) & KOS_CTX_DEMAND)
+      || (frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND));
+}
+
+
 /** Empty the live registers derived from the chain. The caller has
     freed the chain or moved it elsewhere. */
 static inline void KosContext_ClearLiveRegs(KosContext *ctx) {
@@ -1980,6 +1998,20 @@ PyThreadState *kos_tls_thread_state(const KosTlsState *s);
   context are dropped and the record is released.
 */
 void kos_tls_leave_drive(KosTlsState *s, KosContext *ctx);
+
+
+/**
+  Enter a Python callable's call under demand on the thread record s:
+  the record is held for the call's length, and a context entered from
+  the call is in demand. The active context stays the one it was.
+*/
+void kos_tls_enter_demand(KosTlsState *s);
+
+
+/**
+  Leave the call kos_tls_enter_demand entered, and release the record.
+*/
+void kos_tls_leave_demand(KosTlsState *s);
 
 
 /**

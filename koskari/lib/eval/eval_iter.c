@@ -503,15 +503,18 @@ static KosIterRequestStatus iter_method_call(
    kind always does. An async kind does under demand when the iterator
    is a sync one too: a caller that cannot suspend prefers the method
    that will not ask it to. The demand test is kos_eval_in_demand's,
-   read off the frame that made the step.
+   read off the context and the frame that made the step.
 */
 static inline int iter_request_steps_sync_at(
+    KosContext *ctx,
     KosDynFrame *frame,
     const KosIterRequest *req) {
 
   if (! KOS_IREQ_KIND_IS_ASYNC(req->kind))
     return 1;
-  return unlikely(frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND))
+  return unlikely((KosContext_FLAGS(ctx) & KOS_CTX_DEMAND)
+                  || (frame
+                      && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND)))
       && PyIter_Check(req->iter);
 }
 
@@ -521,7 +524,7 @@ static inline int iter_request_steps_sync(
     KosContext *ctx,
     const KosIterRequest *req) {
 
-  return iter_request_steps_sync_at(KosContext_FRAME(ctx), req);
+  return iter_request_steps_sync_at(ctx, KosContext_FRAME(ctx), req);
 }
 
 
@@ -549,12 +552,13 @@ int kos_iter_request_ended(const KosIterRequest *req) {
    end exhaustion raises; a delivered element needs neither.
 */
 static inline int iter_request_stepped_async(
+    KosContext *ctx,
     KosDynFrame *frame,
     const KosIterRequest *req,
     KosIterRequestStatus status) {
 
   return status != KOS_IREQ_DELIVERED
-      && ! iter_request_steps_sync_at(frame, req);
+      && ! iter_request_steps_sync_at(ctx, frame, req);
 }
 
 

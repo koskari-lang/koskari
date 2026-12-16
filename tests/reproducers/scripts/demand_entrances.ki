@@ -59,6 +59,11 @@ def collect-gen []:
     yield (collect)
 
 
+def collect-gen-twice []:
+    yield (collect)
+    yield (collect)
+
+
 def napping [log]:
     try:
         (nap)

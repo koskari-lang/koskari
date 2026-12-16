@@ -158,6 +158,11 @@ the awaitable that tried to suspend:
   every wait, as if each were a `raise`. One that catches and waits
   without end loops without end.
 
+Demand covers everything the call runs, Python code and the Koskari code
+it calls in turn included. An event loop started within the call begins a
+new sequence: what it runs may suspend, since the loop takes the wait and
+the call still returns without suspending.
+
 A coroutine and an async generator each have a `demand()` method, for
 synchronous Python code:
 

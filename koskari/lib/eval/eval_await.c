@@ -99,21 +99,6 @@ static PyObject *get_await_next(PyObject *val) {
 }
 
 
-/* === Demand extent detection === */
-
-
-/**
-   Return 1 if the current frame carries KOS_FRAME_DEMAND. O(1): the flag is
-   inherited by kos_dyn_push_frame at install time, so the current frame always
-   answers for the entire demand extent. Every async suspension under a
-   demand extent is intercepted centrally in eval_event_await.
-*/
-static int kos_eval_in_demand(KosContext *ctx) {
-  KosDynFrame *frame = KosContext_FRAME(ctx);
-  return frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND);
-}
-
-
 /**
    Duck-typed mirror of asyncio.isfuture: the type provides
    _asyncio_future_blocking and the instance value is not None. Futures

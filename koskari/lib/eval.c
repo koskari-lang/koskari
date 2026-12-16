@@ -2541,7 +2541,8 @@ KosOpResult KosContext_NextResumeRequest(
   status = kos_iter_fetch(ctx, req, 1, &out);
 
   return kos_iter_route_status(
-      ctx, frame, status, out, iter_request_stepped_async(frame, req, status),
+      ctx, frame, status, out,
+      iter_request_stepped_async(ctx, frame, req, status),
       resume, async_resume, state);
 }
 
@@ -2630,7 +2631,8 @@ KosOpResult KosContext_NextResumeSite(
   }
 
   return kos_iter_route_status(
-      ctx, frame, status, out, iter_request_stepped_async(frame, &req, status),
+      ctx, frame, status, out,
+      iter_request_stepped_async(ctx, frame, &req, status),
       resume, async_resume, state);
 }
 
@@ -2738,7 +2740,7 @@ KosOpResult KosContext_SendResumeRequest(
     status = iter_send_python(ctx, req, slot, &out, &stepped_async);
   } else {
     status = kos_iter_fetch(ctx, req, 1, &out);
-    stepped_async = iter_request_stepped_async(frame, req, status);
+    stepped_async = iter_request_stepped_async(ctx, frame, req, status);
   }
 
   return kos_iter_route_status(ctx, frame, status, out, stepped_async,

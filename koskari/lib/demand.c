@@ -23,10 +23,12 @@
    The demand core is the Python boundary's entry into Koskari: a
    KosCallable of any kind is called through KosContext_Call from a
    code-less root frame marked KOS_FRAME_DEMAND, on the boundary's own
-   context. A Demand wrapper keeps that root frame, stripped inert,
-   for its next call, as it keeps the context. A simple call of a
-   non-yielding KosFunction instead installs the function's frame as
-   the root frame, marked the same.
+   context. A Python callable is called as it is, under an entry on
+   the thread's stack that puts a context entered from it in demand
+   (kos_tls_enter_demand). A Demand wrapper keeps that root frame,
+   stripped inert, for its next call, as it keeps the context. A simple
+   call of a non-yielding KosFunction instead installs the function's
+   frame as the root frame, marked the same.
    Any attempt to suspend (KOS_RES_AWAIT or KOS_RES_YIELD) under
    the mark is converted into an in-eval KoskariSyncViolation at the deny
    site so TRY/finally can run; uncaught, the exception surfaces as
@@ -103,59 +105,6 @@ static int register_koskari_sync_exception(PyObject *mod,
 }
 
 
-/* === Eager-await for Python awaitables at the demand boundary === */
-
-
-/**
-   Eagerly step a Python awaitable returned at the demand boundary,
-   through kos_await_first_step. On immediate completion, return the
-   value. On suspension, throw KoskariSyncViolation into the await
-   iterator; the callee may catch it and return a value, or re-raise.
-   One that suspends again is refused again, a fresh violation thrown
-   in at each suspension, until it returns or raises.
-
-   Steals the reference to `result`. Returns a new reference to the final
-   value, or NULL with PyErr set.
-*/
-static PyObject *demand_step_python_result(PyObject *result) {
-
-  PyObject *await_iter = NULL;
-  PyObject *yielded = NULL;
-  PyObject *value = kos_await_first_step(result, &await_iter, &yielded);
-
-  Py_DECREF(result);
-  if (value)
-    return value;
-  if (! await_iter)
-    return NULL;
-
-  /* Suspended: discard the yield, inject KoskariSyncViolation, at
-     this suspension and at each one after it. */
-  for (;;) {
-    PyObject *exc;
-    PySendResult step;
-
-    Py_DECREF(yielded);
-    exc = kos_demand_new_sync_violation(
-        "async suspension is not allowed in demand");
-    if (! exc)
-      break;
-    step = kos_iter_throw(await_iter, exc, &yielded);
-    Py_DECREF(exc);
-    if (step == PYGEN_ERROR)
-      break;
-    if (step == PYGEN_RETURN) {
-      /* Callee caught the violation and returned a value. */
-      Py_DECREF(await_iter);
-      return yielded;
-    }
-  }
-
-  Py_DECREF(await_iter);
-  return NULL;
-}
-
-
 /* === Demand core === */
 
 
@@ -191,6 +140,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_resume(
 
 KOS_RESUME_KIND(demand_resume_kind, "demand",
                 demand_resume, NULL, kos_resume_clone_shared);
+
+/* An awaitable with no await suite, left on its frame's stack. */
+KOS_RESUME_KIND_AS_IS(demand_await_kind, "await",
+                      kos_await_python, NULL, NULL);
 
 
 /**
@@ -231,20 +184,26 @@ static PyObject *demand_run_context(KosContext *ctx, KosTlsState *s) {
 
 
 /**
-   Settle a Koskari awaitable on a context of its own: the root frame
-   is the await frame its suite names, marked KOS_FRAME_DEMAND, with
-   the awaitable left on its stack as the delivery. awaitable is
-   borrowed. Returns a new reference, or NULL with PyErr set.
+   Settle an awaitable on a context of its own: the root frame is the
+   await frame its suite names, or a Python await's when it has no
+   suite, marked KOS_FRAME_DEMAND, with the awaitable left on its stack
+   as the delivery. awaitable is borrowed. Returns a new reference, or
+   NULL with PyErr set.
 */
-static PyObject *demand_settle(PyObject *awaitable, KosAwaitSlots *slots) {
+static PyObject *demand_settle(PyObject *awaitable) {
 
   KosTlsState *s = kos_tls_current();
   KosContext *ctx = KosContext_New(NULL, s);
+  const KosResumeKind *kind = &demand_await_kind;
+  KosAwaitSlots *slots;
 
   if (! ctx)
     return NULL;
 
-  if (! KosContext_InstallNativeFrame(ctx, slots->ka_install, NULL,
+  if (KosAwait_CheckSlots(awaitable, &slots))
+    kind = slots->ka_install;
+
+  if (! KosContext_InstallNativeFrame(ctx, kind, NULL,
                                       KOS_FRAME_DEMAND, NULL, 0)
       || KosContext_StackPushRef(ctx, awaitable) < 0) {
     Py_DECREF(ctx);
@@ -258,28 +217,21 @@ static PyObject *demand_settle(PyObject *awaitable, KosAwaitSlots *slots) {
    Finish a result at the demand boundary, a Python callable's or a
    Koskari return that left the eval as the root frame's own. A plain
    value passes through, and so does a Defer or a future, both exempt
-   from ambient await (KosEval_ResultIsValue).
-   A Koskari awaitable is settled by the evaluator on the demand path
-   (demand_settle); any other is stepped here, and refused if it
-   suspends (demand_step_python_result). The result is not settled
-   again.
+   from ambient await (KosEval_ResultIsValue). An awaitable is settled
+   by the evaluator on the demand path (demand_settle). The result is
+   not settled again.
 
    Steals value. Returns a new reference, or NULL with PyErr set.
 */
 static PyObject *demand_finish_value(PyObject *value) {
-
-  KosAwaitSlots *slots;
 
   switch (KosEval_ResultIsValue(value)) {
     case 1:
       return value;
 
     case 0: {
-      PyObject *settled;
+      PyObject *settled = demand_settle(value);
 
-      if (! KosAwait_CheckSlots(value, &slots))
-        return demand_step_python_result(value);
-      settled = demand_settle(value, slots);
       Py_DECREF(value);
       return settled;
     }
@@ -350,12 +302,34 @@ static PyObject *demand_run_koskari(
 
 
 /**
-   The demand core over a vectorcall-shaped argument vector. A plain
-   Python callable is called and its result finished; a KosCallable
-   runs through demand_run_koskari on a fresh context of its own.
-   cached_frame is the wrapper's slot, NULL when there is no wrapper.
-   args and kwnames are borrowed. Returns a new reference, or NULL with
-   PyErr set.
+   Call a Python callable under demand and finish its result. The call
+   runs on no context: its entry on the thread's stack is what a
+   context entered from it takes demand from. args and kwnames are
+   borrowed. Returns a new reference, or NULL with PyErr set.
+*/
+static PyObject *demand_run_python(
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames) {
+
+  KosTlsState *s = kos_tls_current();
+  PyObject *result;
+
+  kos_tls_enter_demand(s);
+  result = PyObject_Vectorcall(callable, args, (size_t) nargs, kwnames);
+  kos_tls_leave_demand(s);
+
+  return result ? demand_finish_value(result) : NULL;
+}
+
+
+/**
+   The demand core over a vectorcall-shaped argument vector: a
+   KosCallable runs on a fresh context of its own (demand_run_koskari),
+   any other callable on none (demand_run_python). cached_frame is the
+   wrapper's slot, NULL when there is no wrapper. args and kwnames are
+   borrowed. Returns a new reference, or NULL with PyErr set.
 */
 static PyObject *demand_sync_vector(
     PyObject *callable,
@@ -366,11 +340,8 @@ static PyObject *demand_sync_vector(
 
   SAYF("[demand_sync] callable = %p", callable);
 
-  if (! KosCallable_Check(callable)) {
-    PyObject *result = PyObject_Vectorcall(callable, args, (size_t) nargs,
-                                           kwnames);
-    return result ? demand_finish_value(result) : NULL;
-  }
+  if (! KosCallable_Check(callable))
+    return demand_run_python(callable, args, nargs, kwnames);
 
   return demand_run_koskari(callable, args, nargs, kwnames, cached_frame);
 }
@@ -387,11 +358,10 @@ PyObject *Koskari_DemandSyncVector(
 
 
 /**
-   The demand core over a tuple and a dict. A plain Python callable
-   takes them as they are through PyObject_Call; a KosCallable's are
-   spread once to a vector for demand_run_koskari. No buffer: this
-   frame sits on the C stack of every boundary re-entry, and keyword
-   calls here are rare enough to take the heap.
+   The demand core over a tuple and a dict, spread once to a vector for
+   demand_sync_vector. No buffer: this frame sits on the C stack of every
+   boundary re-entry, and keyword calls here are rare enough to take
+   the heap.
 */
 PyObject *Koskari_DemandSync(
     PyObject *callable,
@@ -401,25 +371,9 @@ PyObject *Koskari_DemandSync(
   KosArgSpread spread;
   PyObject *result;
 
-  SAYF("[demand_sync] callable = %p", callable);
-
-  if (! KosCallable_Check(callable)) {
-    PyObject *empty = NULL;
-
-    if (! args) {
-      empty = PyTuple_New(0);
-      if (! empty)
-        return NULL;
-      args = empty;
-    }
-    result = PyObject_Call(callable, args, kwargs);
-    Py_XDECREF(empty);
-    return result ? demand_finish_value(result) : NULL;
-  }
-
   if (KosArgSpread_Init(&spread, args, kwargs, NULL, 0) < 0)
     return NULL;
-  result = demand_run_koskari(callable, spread.argv, spread.nargs,
+  result = demand_sync_vector(callable, spread.argv, spread.nargs,
                               spread.kwnames, NULL);
   KosArgSpread_Clear(&spread);
   return result;

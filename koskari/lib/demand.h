@@ -100,11 +100,11 @@ int koskari_demand_clear(PyObject *mod);
 
 /**
    Run callable on the demand path from the Python boundary and return
-   its finished result: a KosCallable runs to completion on a fresh
-   context with suspension denied; a plain Python callable is called
-   and an awaitable result stepped, and denied if it suspends. args
-   (may be NULL) and kwargs (may be NULL) are borrowed. Returns a new
-   reference, or NULL with PyErr set.
+   its finished result: the call, Koskari's or Python's, runs to
+   completion on a fresh context with suspension denied, and an
+   awaitable it returns is settled the same way. args (may be NULL)
+   and kwargs (may be NULL) are borrowed. Returns a new reference, or
+   NULL with PyErr set.
 */
 PyObject *Koskari_DemandSync(PyObject *callable, PyObject *args, PyObject *kwargs);
 
