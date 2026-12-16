@@ -53,12 +53,7 @@ void KosCallShape_Init(KosCallShape *shape, PyObject *callable) {
 /* === KosArgSpread === */
 
 
-/* The keyword dict src as PyDict_Next may read it. PyDict_Next reads
-   the dict storage raw, so a dict subclass that relays its reads,
-   such as a module namespace, is copied into a plain dict first.
-   Returns src, borrowed, with *owned NULL; or the copy, which *owned
-   holds for the caller to release; or NULL with the error set. */
-static PyObject *keywords_plain(PyObject *src, PyObject **owned) {
+PyObject *KosKeywords_Plain(PyObject *src, PyObject **owned) {
 
   *owned = NULL;
   if (likely(PyDict_CheckExact(src)))
@@ -92,7 +87,7 @@ int KosArgSpread_Init(
   spread->held_tuple = NULL;
 
   if (kwds_dict) {
-    kwds_dict = keywords_plain(kwds_dict, &plain);
+    kwds_dict = KosKeywords_Plain(kwds_dict, &plain);
     if (! kwds_dict)
       return -1;
   }
@@ -321,7 +316,7 @@ int KosKeywords_Update(PyObject *dst, PyObject *src) {
   if (! src)
     return 0;
 
-  src = keywords_plain(src, &plain_src);
+  src = KosKeywords_Plain(src, &plain_src);
   if (! src)
     return -1;
 

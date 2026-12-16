@@ -375,6 +375,7 @@ static const KosNativeDef utils_native_functions[] = {
 PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
 
   PyObject *seq_args = NULL;
+  PyObject *plain = NULL;
   PyObject *result = NULL;
 
   if (! func) {
@@ -420,7 +421,16 @@ PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
   if (kwargs == Py_None)
     kwargs = NULL;
 
+  if (kwargs) {
+    kwargs = KosKeywords_Plain(kwargs, &plain);
+    if (! kwargs) {
+      Py_DECREF(seq_args);
+      return NULL;
+    }
+  }
+
   result = PyObject_Call(func, seq_args, kwargs);
+  Py_XDECREF(plain);
   Py_DECREF(seq_args);
 
   return result;

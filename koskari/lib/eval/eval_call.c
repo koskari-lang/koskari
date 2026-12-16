@@ -1247,11 +1247,12 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_from_handler(
 
 /**
    The one place a tuple and a dict meet a call: a plain Python
-   callable takes them as they are through PyObject_Call and its result
-   is reported in hand; a KosCallable, or an instance whose __call__ is
-   one, is spread once to the vector shape and dispatched. Keywords
-   take the heap, as PyObject_Call's own dict unpacking does. The
-   outcome is the install contract's.
+   callable takes them through PyObject_Call, the keywords as a plain
+   dict (KosKeywords_Plain), and its result is reported in hand; a
+   KosCallable, or an instance whose __call__ is one, is spread once to
+   the vector shape and dispatched. Keywords take the heap, as
+   PyObject_Call's own dict unpacking does. The outcome is the install
+   contract's.
 */
 static KosOpResult kos_call_dispatch_args(
     KosContext *ctx,
@@ -1266,16 +1267,25 @@ static KosOpResult kos_call_dispatch_args(
 
   if (! slots && ! KosInstanceCall_Check(callable)) {
     PyObject *empty = NULL;
+    PyObject *plain = NULL;
     PyObject *result;
 
+    if (kwds_dict) {
+      kwds_dict = KosKeywords_Plain(kwds_dict, &plain);
+      if (! kwds_dict)
+        return EVAL_RAISE();
+    }
     if (! args_tuple) {
       empty = PyTuple_New(0);
-      if (! empty)
+      if (! empty) {
+        Py_XDECREF(plain);
         return EVAL_RAISE();
+      }
       args_tuple = empty;
     }
     result = PyObject_Call(callable, args_tuple, kwds_dict);
     Py_XDECREF(empty);
+    Py_XDECREF(plain);
     return result ? EVAL_RETURN(result) : EVAL_RAISE();
   }
 

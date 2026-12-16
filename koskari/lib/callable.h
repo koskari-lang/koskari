@@ -184,6 +184,17 @@ void KosArgSpread_Clear(KosArgSpread *spread);
 
 
 /**
+   The keyword dict src as PyDict_Next and PyObject_Call may read it.
+   Both read the dict storage raw, so a dict subclass that relays its
+   reads, such as a module namespace, is copied into a plain dict
+   first. src is borrowed. Returns src, borrowed, with *owned NULL; or
+   the copy, which *owned holds for the caller to release; or NULL with
+   PyErr set.
+*/
+PyObject *KosKeywords_Plain(PyObject *src, PyObject **owned);
+
+
+/**
    Copy src's items into dst under exact str keys: a str subclass key
    is stored as a plain str, and any other key raises TypeError. The
    bound keywords of partial and values go through it, so the merge
