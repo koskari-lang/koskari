@@ -20,10 +20,10 @@
    Single-shot await-handle (DeferCoroutine). Invokes its target at
    construction; excluded from implicit auto-await; driven by explicit
    AWAIT or the coroutine protocol (send/throw/close, __await__
-   returning self), which makes it pass collections.abc.Coroutine's
-   structural hook and asyncio.iscoroutine. Driving to completion
-   consumes the handle (SPENT); reuse raises RuntimeError like a
-   finished coroutine.
+   returning a KosAwaitIter over it), which makes it pass
+   collections.abc.Coroutine's structural hook and asyncio.iscoroutine.
+   Driving to completion consumes the handle (SPENT); reuse raises
+   RuntimeError like a finished coroutine.
 
    :author: Christopher O'Brien <obriencj@preoccupied.net>
    :license: GNU General Public License v3
