@@ -120,25 +120,86 @@ class TestDemandEntrances(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(enter(), 'caught in body')
 
 
-    async def test_a_started_coroutine_goes_on_under_demand(self):
+    async def start(self, coro):
+        """
+        Run coro in a task up to its first wait
+
+        :return: the task, cancelled when the test ends
+        """
+
+        task = asyncio.ensure_future(coro)
+        self.addCleanup(task.cancel)
+        await asyncio.sleep(0)
+        return task
+
+
+    async def test_a_started_coroutine_resumes_under_demand(self):
         ns = await self.load()
-        told = []
+        ready = asyncio.get_running_loop().create_future()
+
+        async def waits():
+            return await ready
+
+        made = ns['collect-after'](waits)
+        task = await self.start(made)
+        ready.set_result(None)
+        self.assertEqual(made.demand(), SYNC)
+        with self.assertRaises(RuntimeError):
+            await task
+
+
+    async def test_a_started_coroutine_still_waiting_is_refused(self):
+        ns = await self.load()
+        log = []
 
         async def waits():
             try:
-                await asyncio.sleep(0)
-            except KoskariSyncViolation:
-                told.append('told')
+                await asyncio.sleep(60)
+            finally:
+                log.append('finally')
 
         made = ns['collect-after'](waits)
-        made.send(None)
+        await self.start(made)
+        with self.assertRaises(KoskariSyncViolation):
+            made.demand()
+        self.assertEqual(log, ['finally'])
+
+
+    async def test_a_started_coroutine_is_refused_a_later_wait(self):
+        ns = await self.load()
+        log = []
+
+        async def waits():
+            await asyncio.sleep(0)
+            try:
+                await asyncio.sleep(60)
+            except KoskariSyncViolation:
+                log.append('told')
+
+        made = ns['collect-after'](waits)
+        await self.start(made)
         self.assertEqual(made.demand(), SYNC)
+        self.assertEqual(log, ['told'])
+
+
+    async def test_an_active_coroutine_refuses_demand(self):
+        ns = await self.load()
+        found = []
+
+        def reenters():
+            with self.assertRaises(ValueError) as caught:
+                made.demand()
+            found.append(str(caught.exception))
+
+        made = ns['collect-after'](reenters)
+        self.assertEqual(await made, ASYNC)
+        self.assertEqual(found, ['coroutine already executing'])
 
 
     async def test_a_started_coroutine_is_refused_at_the_boundary(self):
         ns = await self.load()
         made = ns['collect-after'](lambda: asyncio.sleep(0))
-        made.send(None)
+        await self.start(made)
         with self.assertRaises(RuntimeError):
             demand_call(lambda: made)
         self.assertEqual(made.demand(), SYNC)
@@ -185,20 +246,15 @@ class TestDemandEntrances(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await made[0], ASYNC)
 
 
-    async def test_stepped_by_hand_under_demand(self):
+    async def test_python_code_between_is_refused_a_wait(self):
         ns = await self.load()
         log = []
 
-        def step(coro):
-            try:
-                coro.send(None)
-            except StopIteration as stop:
-                return stop.value
-            self.fail('the coroutine waited')
+        async def awaits():
+            return await ns['napping'](log)
 
-        self.assertEqual(demand_call(step, ns['collect']()), SYNC)
         with self.assertRaises(KoskariSyncViolation):
-            demand_call(step, ns['napping'](log))
+            demand_call(awaits)
         self.assertEqual(log, ['finally'])
 
 

@@ -828,60 +828,54 @@ static PyObject *coroutine_close(PyObject *self) {
 }
 
 
-static const char coroutine_demand_msg[] =
-    "async suspension is not allowed in demand";
-
-
 /**
-   The suspension a demand() met on a Python awaitable: the refusal,
-   KoskariSyncViolation, is thrown into the coroutine, which forwards
-   it into the awaitable it waits on (coroutine_throw_pair), so the
-   awaitable learns the wait was refused and may answer. A value it
-   returns completes the await and the coroutine runs on; an error it
-   raises, the refusal left uncaught included, is raised at the await
-   in the coroutine's body. One that suspends again leaves the
-   coroutine waiting on it, and demand() refuses it again.
-
-   :return: 0 -- the coroutine returned, its value in *out; 1 -- it
-     runs on and is suspended elsewhere; -1 -- PyErr set
+   The wait a started coroutine still makes when demand() resumes it:
+   refused in the awaitable (kos_demand_refuse_await), which may
+   answer. An answer completes the await and the coroutine runs on; an
+   error, the refusal left uncaught included, is raised at the await in
+   its body. The awaitable is held and in_send set across the throws,
+   as in coroutine_step. Returns coroutine_settle's code with *out as
+   it describes.
 */
 static int coroutine_demand_refuse(KosCoroutine *coro, PyObject **out) {
 
-  PyObject *exc = kos_demand_new_sync_violation(coroutine_demand_msg);
-  PyObject *yielded;
+  PyObject *await_iter = Py_NewRef(KosContext_PythonAwaitIter(coro->ctx));
+  PyObject *answer;
+  KosOpResult res;
 
-  *out = NULL;
-  if (! exc)
-    return -1;
+  coro->in_send = 1;
+  kos_domain_push_scope(coro->ctx);
+  answer = kos_demand_refuse_await(await_iter);
+  kos_domain_pop_scope(coro->ctx);
+  Py_DECREF(await_iter);
 
-  yielded = coroutine_throw_pair(coro, (PyObject *) Py_TYPE(exc), exc);
-  Py_DECREF(exc);
+  if (! answer)
+    return coroutine_settle(coro, coroutine_drive_await_error(coro), out);
 
-  if (yielded) {
-    Py_DECREF(yielded);
-    return 1;
-  }
+  KosContext_PythonAwaitClearIter(coro->ctx);
+  coro->state = KOS_CORO_RUNNING;
+  res = koskari_eval(coro->ctx, NULL, answer, NULL, NULL);
+  Py_DECREF(answer);
+  coro->in_send = 0;
 
-  if (! PyErr_ExceptionMatches(PyExc_StopIteration))
-    return -1;
-  return PyGen_FetchStopIterationValue(out) < 0 ? -1 : 0;
+  return coroutine_settle(coro, res, out);
 }
 
 
-/*
+/**
    demand() -- run the coroutine to completion on the demand path (no
-   asyncio), stepping it directly so the return is taken as a value and
-   never built into a StopIteration. Its frames are marked before the
-   first step, so what it does from here is on the demand path and a
-   wait it makes is refused in-eval. One already suspended on a Python
-   awaitable has the refusal thrown into that awaitable, at each
-   suspension, and runs on with what it answers
+   asyncio), from its start or from where it is suspended. Its frames
+   are marked before the first step, so a wait it makes from here is
+   refused in-eval. One suspended on a Python awaitable resumes that
+   first, and if it waits still, the wait is refused
    (coroutine_demand_refuse). A coroutine that is running or done is
    left unmarked: the step refuses it.
 */
 static PyObject *coroutine_demand(PyObject *self) {
 
   KosCoroutine *const coro = (KosCoroutine *) self;
+  PyObject *out;
+  int settled;
 
   if (! coro->in_send && coro->state != KOS_CORO_DONE) {
     if (coro->state == KOS_CORO_NEW && coroutine_materialize(coro) < 0)
@@ -889,27 +883,15 @@ static PyObject *coroutine_demand(PyObject *self) {
     coroutine_mark_demand(coro);
   }
 
-  for (;;) {
-    PyObject *out;
-    int settled = coroutine_step(coro, Py_None, &out);
-
-    if (settled < 0)
-      return NULL;
-    if (settled == 0) {
-      if (! out)
-        Py_RETURN_NONE;
-      return out;
-    }
-
+  settled = coroutine_step(coro, Py_None, &out);
+  while (settled == 1) {
     Py_DECREF(out);
-    while (coro->state == KOS_CORO_WAITING_PY) {
-      settled = coroutine_demand_refuse(coro, &out);
-      if (settled < 0)
-        return NULL;
-      if (settled == 0)
-        return out;
-    }
+    settled = coro->state == KOS_CORO_WAITING_PY
+        ? coroutine_demand_refuse(coro, &out)
+        : coroutine_step(coro, Py_None, &out);
   }
+
+  return settled == 0 ? out : NULL;
 }
 
 
