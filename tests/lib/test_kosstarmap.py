@@ -27,7 +27,7 @@ import unittest
 
 import pytest
 
-from koskari.lib import KosStarMap
+from koskari.lib import KosMap, KosStarMap, KoskariSyncViolation
 
 
 pytestmark = pytest.mark.phase_lib
@@ -195,6 +195,47 @@ class TestKosStarMapTeardown(unittest.IsolatedAsyncioTestCase):
 
         release.set()
         self.assertEqual(await first, 3)
+
+
+
+class TestKosStarMapElements(unittest.IsolatedAsyncioTestCase):
+    """
+    An element whose own items have to be waited for is unpacked as
+    the operand of a star call is
+    """
+
+    async def collect(self, func, source):
+        return [item async for item in KosStarMap(func, source)]
+
+    async def test_elements_that_wait(self):
+
+        async def slow(value):
+            await asyncio.sleep(0)
+            return value
+
+        async def slow_add(a, b):
+            await asyncio.sleep(0)
+            return a + b
+
+        for func in (operator.add, slow_add):
+            with self.subTest(func=func.__name__):
+                rows = [KosMap(slow, [1, 2]), (3, 4), agen([5, 6])]
+                self.assertEqual(await self.collect(func, rows), [3, 7, 11])
+
+    async def test_an_error_from_an_element_propagates(self):
+
+        async def failing():
+            yield 1
+            raise KeyError("row")
+
+        s = KosStarMap(operator.add, [failing(), (1, 2)])
+        with self.assertRaises(KeyError):
+            await s.__anext__()
+        self.assertEqual(await s.__anext__(), 3)
+
+    def test_an_element_that_waits_is_refused_under_demand(self):
+        with self.assertRaises(KoskariSyncViolation):
+            list(KosStarMap(operator.add, [agen([1, 2])]))
 
 
 # The end.
