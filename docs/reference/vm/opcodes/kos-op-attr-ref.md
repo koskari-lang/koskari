@@ -1,6 +1,6 @@
 # KOS_OP_ATTR_REF
 - **Style**: CONST. Arg = constant pool index of attribute name.
-- **Stack**: `[..., obj] → [..., obj, attr_ref]`. Push attribute reference.
+- **Stack**: `[..., obj] → [..., attr_ref]`. Pop the object; push a reference to its attribute.
 - **Invariants**: TOS is the object.
 
 **Example:** Push reference for obj.prop. Pool: 0 = "prop".
@@ -8,7 +8,7 @@
 | index | opcode   | arg | arg view  | comment |
 |------:|----------|-----|-----------|---------|
 | 0     | VAR      | 0   | 0 ('obj') | stack: [..., obj] |
-| 1     | ATTR_REF | 1   | 1 ('prop')| stack: [..., obj, attr_ref] |
+| 1     | ATTR_REF | 1   | 1 ('prop')| stack: [..., attr_ref] |
 
 
 ## 15. Items

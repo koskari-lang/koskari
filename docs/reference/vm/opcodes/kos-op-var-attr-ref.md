@@ -1,5 +1,5 @@
 # KOS_OP_VAR_ATTR_REF
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] → [..., attr_ref]`. Push attribute reference. Equivalent to ATTR_REF with object from namespace.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR_REF.c`
 

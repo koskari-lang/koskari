@@ -9,7 +9,7 @@
   six (LT/LE/EQ/NE/GT/GE, ordinals 0-5, matching CPython's Py_LT..Py_GE)
   chain over any COUNT; IS, IS_NOT, IN and NOT_IN require COUNT == 2;
   IS_INSTANCE and IS_SUBCLASS take any COUNT >= 2.
-- **Compiler form:** Produced by `Compiler.compress` fusing
+- **Compiler form:** Produced by `ByteCodeProcessor` fusing
   `OBJECT_COMPARE` + `JUMP_FALSE` into one instruction, and
   `OBJECT_COMPARE` + `JUMP_TRUE` into the same with the flag set. Never
   emitted directly by

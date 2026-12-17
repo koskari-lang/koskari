@@ -5,6 +5,6 @@
   empty-list singleton; fall through when it is.
 - **Invariants**: Jump locality for target. The squashed form of
   [NILP](kos-op-nilp.md) followed by JUMP_FALSE.
-- **Compiler form:** Produced by `Compiler.compress`; pre-compile arg = string
+- **Compiler form:** Produced by `ByteCodeProcessor`; pre-compile arg = string
   label, post-compile arg = pc.
 - **Implementation**: `koskari/lib/opcode/CHECK_NIL.c`

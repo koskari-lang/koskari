@@ -1,5 +1,5 @@
 # KOS_OP_FAST_ATTR_REF
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] → [..., attr_ref]`. Push attribute reference for object in fast slot.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR_REF.c`
 

@@ -6,19 +6,19 @@
   and the resume PC is `pop_pc + 1` (the instruction immediately after POP_CC).
 - **Stack**: Pushes CC block onto dynamic chain. Normal exit: body runs, then
   POP_CC runs, then execution continues at the next instruction (resume). On
-  invoke: jump to POP_CC with value on stack; POP_CC runs; continue at next
-  instruction (same resume PC from block table).
+  invoke: execution continues at the same resume PC with the value on the
+  stack; POP_CC does not run.
 - **Pushes:** KOS_DYN_CC (static extent KOS_EXT_CC).
 - **Example:** (call/cc (lambda (k) (k 42))) → 42. Body captures k, pushes 42,
-  CALL 1 invokes k(42); that jumps to POP_CC (index 4) with stack [..., 42];
-  POP_CC runs; execution continues at 5 (resume), RETURN 1 yields 42.
+  CALL 1 invokes k(42); that resumes at 5 (after POP_CC) with stack [..., 42],
+  and RETURN 1 returns 42.
 
 | index | opcode     | arg | arg view   | comment |
 |------:|------------|-----|------------|---------|
 | 0     | PUSH_CC    | 0   | 0          | push CC block; resume at 5 (= pop_pc+1 from block table) |
 | 1     | CAPTURE_CC | 0   | 0          | stack before: [...]; after: [..., continuation] |
 | 2     | CONST      | 0   | 0 (42)     | stack: [..., continuation, 42] |
-| 3     | CALL       | 1   | 1          | invoke continuation with one arg → jump to POP_CC (4) with [..., 42] |
-| 4     | POP_CC     | 0   | 0          | invoke arrives here with value on stack; pop CC; next pc = 5 (resume) |
-| 5     | RETURN     | 1   | 1          | yield TOS (42) |
+| 3     | CALL       | 1   | 1          | invoke continuation with one arg → resume at 5 with [..., 42] |
+| 4     | POP_CC     | 0   | 0          | normal exit of the body only; pop CC; next pc = 5 |
+| 5     | RETURN     | 1   | 1          | return TOS (42) |
 

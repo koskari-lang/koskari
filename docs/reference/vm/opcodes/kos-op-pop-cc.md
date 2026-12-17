@@ -1,10 +1,9 @@
 # KOS_OP_POP_CC
 - **Style**: NOARG.
-- **Stack**: Pops CC block from dynamic chain. When the captured continuation
-  is invoked, the VM jumps *to* this opcode with the invoked value (or values)
-  on the stack; this opcode then runs (pops the CC block) and execution
-  continues at the next instruction (the PUSH_CC resume target).
-- **Example:** In the PUSH_CC table above, POP_CC at index 4 is the jump target
-  when the continuation is invoked; stack holds the value(s) passed to the
-  continuation; after POP_CC, execution continues at index 5 (resume).
+- **Stack**: Pops CC block from dynamic chain, on the body's normal exit.
+  Invoking the captured continuation resumes after this instruction and does
+  not run it.
+- **Example:** In the PUSH_CC table, a body that returned without calling the
+  continuation would reach POP_CC at index 4 and go on at index 5; invoking the
+  continuation goes to index 5 directly.
 

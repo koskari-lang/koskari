@@ -7,8 +7,7 @@
 - **Invariants**: Names in constant pool.
 - **Compiler form:** As VAR2: produced only by `ByteCodeProcessor.pack_runs`
   from a run of three consecutive bare VAR loads (quads first, then one triple
-  or one pair). `convert_fast` lowers to FAST3 when all three names have fast
-  slots (all-or-nothing; a mixed-eligibility row stays VAR3).
+  or one pair).
 
 **Example:** Load "a", "b", "c". Pool: 0-2 = names.
 

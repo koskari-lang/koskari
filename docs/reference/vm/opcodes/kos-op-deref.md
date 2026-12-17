@@ -1,6 +1,6 @@
 # KOS_OP_DEREF
 - **Style**: NOARG.
-- **Stack**: `[..., ref] → [..., value]`. Pop one value (a Ref with a deref method). Call `ref.deref()`, push result. Raises TypeError if TOS has no deref method.
+- **Stack**: `[..., ref] → [..., value]`. Pop one value (a Ref with a deref method). Call `ref.deref()`, push result. Raises AttributeError if TOS has no deref method.
 - **Use-case**: Fast path for dereferencing a mutable reference. Used by the `(deref EXPR)` special form.
 
 **Example:** Dereference a ref. For `(deref r)` where r holds a Ref: VAR (or FAST) loads r, DEREF calls ref.deref().

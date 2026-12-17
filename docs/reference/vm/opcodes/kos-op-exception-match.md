@@ -2,8 +2,9 @@
 - **Style**: NOARG.
 - **Stack**: Pop TOS (exception type or tuple of types). Push True if current exception matches that value, else False.
 - **Invariants**: Used in handler. Compiler typically emits BUILD_ARGS before this to pack multiple types into one tuple.
+- **Compiler form:** `ByteCodeProcessor` fuses EXCEPTION_MATCH followed by JUMP_FALSE into one CHECK_EXCEPTION.
 
-**Example:** Match current exception against one type; push True/False.
+**Example:** Match current exception against one type; push True/False. Shown as emitted, before that fusion.
 
 | index | opcode          | arg | arg view | comment |
 |------:|-----------------|-----|----------|---------|
