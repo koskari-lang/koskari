@@ -87,6 +87,14 @@ PyObject *KosDemand_GetWrapped(PyObject *obj);
 
 
 /**
+   The Koskari function obj runs under demand, borrowed, when obj is a
+   demand over one that is not a generator function; NULL for anything
+   else.
+*/
+PyObject *KosDemand_GetFunction(PyObject *obj);
+
+
+/**
    Create a new Demand wrapping the given callable. Returns a new reference.
    Idempotent: if wrapped is already a Demand, the same object is returned.
 

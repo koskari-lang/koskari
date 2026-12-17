@@ -2588,11 +2588,7 @@ int KosContext_NextSiteElect(
       return 0;
   }
 
-  if (! method_slot_keep(
-      slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0))
-    return 0;
-  slot[1].u.elector.index = (long long) kind;
-  return 1;
+  return iter_site_keep(slot, tp, ver, meth);
 }
 
 
@@ -2600,6 +2596,7 @@ KosOpResult KosContext_NextResumeSite(
     KosContext *ctx,
     PyObject *iter,
     KosCacheSlot *slot,
+    unsigned kind,
     const KosResumeKind *resume,
     const KosResumeKind *async_resume,
     void *state) {
@@ -2613,7 +2610,7 @@ KosOpResult KosContext_NextResumeSite(
   req.iter = iter;
   req.send = NULL;
   req.islots = NULL;
-  req.kind = (uint8_t) slot[1].u.elector.index;
+  req.kind = (uint8_t) kind;
 
   if (req.kind == KOS_IREQ_KIND_PROVIDER) {
     req.islots = &((KosEvaluatedTypeObject *) Py_TYPE(iter))->kos_iter;

@@ -624,6 +624,55 @@ KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
 }
 
 
+/* Keep meth, the method a step of tp calls, or NULL, in a site's
+   method slot, with how to call it. */
+static int iter_site_keep(
+    KosCacheSlot *slot,
+    PyTypeObject *tp,
+    uint64_t ver,
+    PyObject *meth) {
+
+  if (! method_slot_keep(
+      slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0))
+    return 0;
+  if (meth && PyFunction_Check(meth))
+    slot->u.method.call = KOS_METHOD_CALL_PYTHON;
+  else if (meth && KosDemand_GetFunction(meth))
+    slot->u.method.call = KOS_METHOD_CALL_DEMAND;
+
+  return 1;
+}
+
+
+/* Install fn, a Koskari function a demand wraps, as a step of iter:
+   what the demand's own install does, with nothing left to classify. */
+static KosIterRequestStatus iter_function_call(
+    KosContext *ctx,
+    PyObject *fn,
+    PyObject *iter,
+    PyObject *end,
+    PyObject **out) {
+
+  KosOpResult r;
+
+  Py_INCREF(fn);
+  r = KosFunction_InstallCall(ctx, fn, 1, &iter, 1, NULL, 0);
+  switch (r.kind) {
+    case KOS_RES_NORMAL:
+    case KOS_RES_POLL:
+      KosDynFrame_FLAGS(KosContext_FRAME(ctx)) |= KOS_FRAME_DEMAND;
+      return KOS_IREQ_CONTINUES;
+
+    case KOS_RES_RETURN:
+      *out = r.val;
+      return KOS_IREQ_DELIVERED;
+
+    default:
+      return iter_method_failed(end, out);
+  }
+}
+
+
 /* The instance kinds: the Koskari __next__ or __anext__ called in the
    running evaluator. A site with a method slot remembers the method
    for the iterator's type and skips the lookup while the type is
@@ -646,6 +695,14 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
   if (slot && kos_iter_site_guard_ok(slot, iter)
       && slot->u.method.resolved) {
     meth = slot->u.method.resolved;
+    if (slot->u.method.call == KOS_METHOD_CALL_DEMAND) {
+      /* read again: a demand can be initialized over another callable */
+      PyObject *fn = KosDemand_GetFunction(meth);
+
+      if (likely(fn))
+        return iter_function_call(ctx, fn, iter, iter_step_end(is_async),
+                                  out);
+    }
     binds = Py_TYPE(meth)->tp_descr_get != NULL;
     return iter_method_call(ctx, meth, binds, iter, NULL,
                             iter_step_end(is_async), out);
@@ -659,8 +716,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
   if (meth) {
     Py_INCREF(meth);
     if (slot)
-      (void) method_slot_keep(
-          slot, Py_TYPE(iter), ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0);
+      (void) iter_site_keep(slot, Py_TYPE(iter), ver, meth);
     return iter_method_call_owned(ctx, meth, binds, iter, NULL,
                                   iter_step_end(is_async), out);
   }
@@ -1834,6 +1890,53 @@ static KOS_RESUME_KIND_STEP(kos_collect_element_kind, "collect",
                             collect_state_abandon);
 
 
+/* The request kind of iter, an instance of the class slot remembers
+   (KosContext_NextSiteElect): the method kept is a Koskari callable
+   or a python function, and a class stepped through its type's own
+   slot keeps none. */
+static inline unsigned collect_kept_kind(KosCacheSlot *slot, PyObject *iter) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+  PyObject *meth = slot->u.method.resolved;
+  int is_async = tp->tp_as_async && tp->tp_as_async->am_anext;
+
+  if (! meth || slot->u.method.call == KOS_METHOD_CALL_PYTHON)
+    return is_async ? KOS_IREQ_KIND_PY_ASYNC : KOS_IREQ_KIND_PY_SYNC;
+
+  return is_async ? KOS_IREQ_KIND_INSTANCE_ASYNC : KOS_IREQ_KIND_INSTANCE_SYNC;
+}
+
+
+/* One step of rec's iterator, an instance of a class. The last cache
+   slot of the instruction remembers the class and its method, and no
+   lookup is made while the class is the one it holds. */
+static KOS_NOINLINE KosOpResult collect_class_request(
+    KosContext *ctx,
+    KosCollect *rec) {
+
+  KosCacheSlot *slot = rec->insn ? KosOp_SLOT(rec->insn) : NULL;
+  KosIterRequest req;
+
+  if (slot)
+    slot += kos_opcode_cache_count((KosOpCode) KosOp_OP(rec->insn)) - 1;
+
+  if (slot && kos_iter_site_guard_ok(slot, rec->iter)) {
+    req.iter = rec->iter;
+    req.kind = (uint8_t) collect_kept_kind(slot, rec->iter);
+    rec->end = kos_iter_request_end(ctx, &req);
+    return KosContext_NextResumeSite(ctx, rec->iter, slot, req.kind,
+                                     &kos_collect_element_kind, NULL, rec);
+  }
+
+  kos_iter_request_set_next(&req, rec->iter);
+  rec->end = kos_iter_request_end(ctx, &req);
+  if (slot)
+    (void) KosContext_NextSiteElect(slot, rec->iter, req.kind);
+  return KosContext_NextResumeRequest(
+      ctx, &req, &kos_collect_element_kind, NULL, rec);
+}
+
+
 /* Ask rec's iterator for its next element, the answer reaching the
    element kind, with the protocol the step takes recorded in rec. A
    thread function's tail. */
@@ -1842,10 +1945,14 @@ static KOS_RESUME_KIND_STEP(kos_collect_element_kind, "collect",
     KosIterRequest kos_cs_req_;                                         \
     KosOpResult kos_cs_r_;                                              \
                                                                         \
-    kos_iter_request_set_next(&kos_cs_req_, (rec)->iter);               \
-    (rec)->end = kos_iter_request_end((ctx), &kos_cs_req_);             \
-    kos_cs_r_ = KosContext_NextResumeRequest(                           \
-        (ctx), &kos_cs_req_, &kos_collect_element_kind, NULL, (rec));   \
+    if (Py_TYPE((rec)->iter)->tp_flags & Py_TPFLAGS_HEAPTYPE) {         \
+      kos_cs_r_ = collect_class_request((ctx), (rec));                  \
+    } else {                                                            \
+      kos_iter_request_set_next(&kos_cs_req_, (rec)->iter);             \
+      (rec)->end = kos_iter_request_end((ctx), &kos_cs_req_);           \
+      kos_cs_r_ = KosContext_NextResumeRequest(                         \
+          (ctx), &kos_cs_req_, &kos_collect_element_kind, NULL, (rec)); \
+    }                                                                   \
     /* a request that failed before it deferred set no resume */        \
     if (kos_cs_r_.kind == KOS_RES_RAISE)                                \
       KosCollect_Free(rec);                                             \

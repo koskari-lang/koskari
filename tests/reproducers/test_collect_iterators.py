@@ -930,6 +930,78 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                     await ns['returned-to'](ns[name], True), later)
 
 
+    # === what an instruction remembers of a class ===
+
+
+    async def test_next_replaced_while_collecting(self):
+        # each run brings a new class to the same instruction, and the
+        # first step of each replaces that class's __next__
+        ns = await self.load()
+
+        def rebinding():
+            class Rebinds:
+                def __init__(self):
+                    self.n = 0
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    if self.n >= 3:
+                        raise StopIteration
+                    self.n += 1
+                    type(self).__next__ = ns['late-next']
+                    return self.n
+
+            return Rebinds()
+
+        cases = (
+            ('star', (1, 200, 300)),
+            ('star-method', (1, 200, 300)),
+            ('unpack-rest', [1, [200, 300]]),
+            ('splat', [9, 1, 200, 300, 8]),
+            ('apply-it', (1, 200, 300)))
+        for name, result in cases:
+            for run in range(3):
+                with self.subTest(form=name, run=run):
+                    self.assertEqual(await ns[name](rebinding()), result)
+
+
+    async def test_demand_changes_between_collections(self):
+        # one class through one instruction, its async methods taken
+        # outside demand and its sync ones under it
+        ns = await self.load()
+
+        class Both:
+            def __init__(self):
+                self.n = 0
+
+            def __iter__(self):
+                return self
+
+            def __aiter__(self):
+                return self
+
+            def __next__(self):
+                self.n += 1
+                if self.n > 2:
+                    raise StopIteration
+                return self.n
+
+            async def __anext__(self):
+                self.n += 1
+                if self.n > 2:
+                    raise StopAsyncIteration
+                return self.n * 100
+
+        for name in ('star', 'star-method', 'apply-it'):
+            with self.subTest(form=name):
+                form = ns[name]
+                self.assertEqual(await form(Both()), (100, 200))
+                self.assertEqual(demand_call(form, Both()), (1, 2))
+                self.assertEqual(await form(Both()), (100, 200))
+
+
     # === the other protocol's end is no end ===
 
 

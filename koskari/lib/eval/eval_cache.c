@@ -339,6 +339,7 @@ static int method_slot_keep(
   slot->u.method.type_version = ver;
   slot->u.method.mode = mode;
   slot->u.method.misses = misses;
+  slot->u.method.call = KOS_METHOD_CALL_ANY;
   slot->u.method.values_keys = NULL;   /* force a fresh name scan */
   slot->u.method.values_nentries = 0;
   slot->u.method.value_ix = KOS_VALUE_ABSENT;

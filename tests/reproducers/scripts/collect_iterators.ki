@@ -330,6 +330,14 @@ def stop-sync [x]:
     x
 
 
+def late-next [self]:
+    ;; set as a class's __next__ while one of its iterators is collected
+    when (>= self.n 3):
+        raise (StopIteration)
+    set! self.n (+ self.n 1)
+    (* 100 self.n)
+
+
 def splat-mapped [f]:
     #[*: (map f #[0 1 2])]
 

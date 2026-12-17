@@ -730,11 +730,11 @@ int kos_iter_request_ended(const KosIterRequest *req);
 /**
    Have a next site remember how iter is stepped, kind being what the
    classifier made of it (kos_iter_request_set_next). slot is the
-   site's pair of cache slots: the first takes iter's type, its
-   version, and the method to call when there is one, a class's
-   Koskari __next__ or __anext__ or a python function __next__; the
-   second, the site's elector slot, takes the kind. Returns 1 when
-   the site remembers, 0 when iter is stepped by nothing a site can
+   site's method slot: it takes iter's type, its version, and the
+   method to call when there is one, a class's Koskari __next__ or
+   __anext__ or a python function __next__, with how to call it. The
+   kind is not kept; a caller that needs it again keeps it. Returns 1
+   when the site remembers, 0 when iter is stepped by nothing a site can
    keep: no iterator, a heap subclass of a provider, a class that lost
    its method, a type that can change and has no version to guard it.
    iter is borrowed.
@@ -761,15 +761,17 @@ KosOpResult KosContext_NextResumeSyncEnded(
    KosContext_NextResumeRequest for a next site that remembered how
    iter is stepped (KosContext_NextSiteElect) and whose guard on
    iter's type holds (kos_iter_site_guard_ok): the request is made
-   with the kind the site kept and no classification, a provider's
-   suite read off its type, a remembered method called with no lookup.
-   The outcomes, and resume and async_resume, are
-   KosContext_NextResumeRequest's. iter is borrowed.
+   with kind, what iter was classified as when the site remembered it,
+   and no classification: a provider's suite is read off its type, and
+   a remembered method is called with no lookup. The outcomes, and
+   resume and async_resume, are KosContext_NextResumeRequest's. iter
+   is borrowed.
 */
 KosOpResult KosContext_NextResumeSite(
     KosContext *ctx,
     PyObject *iter,
     KosCacheSlot *slot,
+    unsigned kind,
     const KosResumeKind *resume,
     const KosResumeKind *async_resume,
     void *state);

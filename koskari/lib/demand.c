@@ -547,6 +547,19 @@ PyObject *KosDemand_GetWrapped(PyObject *obj) {
 }
 
 
+PyObject *KosDemand_GetFunction(PyObject *obj) {
+
+  KosDemandObject *const d = (KosDemandObject *) obj;
+
+  if (Py_TYPE(obj) != KOS_EVALUATED_PYTYPE(KosDemandCallableType)
+      || d->generator || ! d->wrapped
+      || Py_TYPE(d->wrapped) != KOS_EVALUATED_PYTYPE(KosFunctionType))
+    return NULL;
+
+  return d->wrapped;
+}
+
+
 PyObject *KosDemand_New(PyObject *wrapped) {
 
   return PyObject_CallOneArg(

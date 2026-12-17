@@ -2624,6 +2624,7 @@ static inline KosThreadFn kos_next_site_body(
 
   if (! KosContext_NextSiteElect(slot, iter, kind))
     return generic;
+  slot[1].u.elector.index = (long long) kind;
   if (kind == KOS_IREQ_KIND_PROVIDER)
     return provider;
   if (kind == KOS_IREQ_KIND_PY_SYNC
@@ -2731,9 +2732,9 @@ static inline void kos_next_site_missed(
     (void) value;                                                       \
     LOAD(ctx, insn, iter, n);                                           \
     if (likely(kos_iter_site_guard_ok(slot, iter))) {                   \
-      r = KosContext_NextResumeSite(ctx, iter, slot, KOS_NEXT_KIND(n),  \
-                                    KOS_NEXT_ASYNC_KIND(n),             \
-                                    iter);                              \
+      r = KosContext_NextResumeSite(                                    \
+          ctx, iter, slot, (unsigned) slot[1].u.elector.index,          \
+          KOS_NEXT_KIND(n), KOS_NEXT_ASYNC_KIND(n), iter);              \
     } else {                                                            \
       KosIterRequest req;                                               \
                                                                         \
