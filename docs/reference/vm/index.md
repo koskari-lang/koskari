@@ -666,10 +666,13 @@ The opcodes by family, each linking to its section.
 | OBJECT_COMPARE_VAR | EXTRA | The ternary bounds idiom with the middle operand resolved by name | [section 19](opcodes/kos-op-object-compare-var.md) |
 | OBJECT_COMPARE_FAST | EXTRA | The ternary bounds idiom with the middle operand from a fast slot | [section 19](opcodes/kos-op-object-compare-fast.md) |
 | OBJECT_OPERAND | OPCOUNT | Reduce the N operands left to right under the operator | [section 19](opcodes/kos-op-object-operand.md) |
-| OBJECT_OPERAND_VAR | EXTRA | The stack top under the operator with a named right operand | [section 19](opcodes/kos-op-object-operand.md) |
-| OBJECT_OPERAND_FAST | EXTRA | The stack top under the operator with a fast-slot right operand | [section 19](opcodes/kos-op-object-operand.md) |
-| VAR_OPERAND_VAR | EXTRA | Two named operands under the operator, the result pushed | [section 19](opcodes/kos-op-object-operand.md) |
-| FAST_OPERAND_FAST | EXTRA | Two fast-slot operands under the operator, the result pushed | [section 19](opcodes/kos-op-object-operand.md) |
+| OBJECT_OPERAND_VAR | EXTRA | The stack top under the operator with a named right operand | [section 19](opcodes/kos-op-object-operand-var.md) |
+| OBJECT_OPERAND_FAST | EXTRA | The stack top under the operator with a fast-slot right operand | [section 19](opcodes/kos-op-object-operand-fast.md) |
+| VAR_OPERAND_VAR | EXTRA | Two named operands under the operator, the result pushed | [section 19](opcodes/kos-op-var-operand-var.md) |
+| FAST_OPERAND_FAST | EXTRA | Two fast-slot operands under the operator, the result pushed | [section 19](opcodes/kos-op-fast-operand-fast.md) |
+| OBJECT_OPERAND_CONST | EXTRA | The stack top under the operator with a constant right operand | [section 19](opcodes/kos-op-object-operand-const.md) |
+| VAR_OPERAND_CONST | EXTRA | A named operand and a constant under the operator, the result pushed | [section 19](opcodes/kos-op-var-operand-const.md) |
+| FAST_OPERAND_CONST | EXTRA | A fast-slot operand and a constant under the operator, the result pushed | [section 19](opcodes/kos-op-fast-operand-const.md) |
 | OBJECT_INPLACE | OPCOUNT | In-place reduce the N operands left to right, through the `PyNumber_InPlace*` family | [section 19](opcodes/kos-op-object-inplace.md) |
 | OBJECT_BIT_INVERT | NOARG | Pop TOS, push its bitwise inverse | [section 19](opcodes/kos-op-object-bit-invert.md) |
 | OBJECT_DIR | NOARG | Pop TOS, push `dir(TOS)` | [section 19](opcodes/kos-op-object-dir.md) |
@@ -4121,7 +4124,7 @@ Context managers (`with` / `dyn-with`) at the language level: [with](../specials
 Object protocol opcodes: single Python operation on TOS (and optionally below); pop operands, push result. All **Implemented** unless noted.
 
 - **Comparisons and predicates**: OBJECT_COMPARE (CMPCOUNT) -- stack `[..., a1, a2, ... aN] -> [..., result]`, `N >= 2`, selector-keyed (KosCompare packs with the count); the fused OBJECT_COMPARE_VAR / OBJECT_COMPARE_FAST carry the ternary bounds idiom with no stack inputs.
-- **Numeric**: OBJECT_OPERAND (OPCOUNT) -- one opcode for every arithmetic and bitwise operator; the arg packs the operator with the operand count.
+- **Numeric**: OBJECT_OPERAND (OPCOUNT) -- one opcode for every arithmetic and bitwise operator; the arg packs the operator with the operand count. At a count of two a VAR or CONST load ahead of it fuses into OBJECT_OPERAND_VAR, OBJECT_OPERAND_CONST, VAR_OPERAND_VAR or VAR_OPERAND_CONST; the named ones lower to OBJECT_OPERAND_FAST, FAST_OPERAND_FAST and FAST_OPERAND_CONST.
 - **Numeric, in-place**: OBJECT_INPLACE (OPCOUNT) -- stack `[..., a1, a2, ... aN] -> [..., result]`, `N >= 2`, reducing left-to-right via the `PyNumber_InPlace*` API (POWER is strictly binary); used by the inplace-item and inplace-attr special forms.
 - **General**: OBJECT_ITER, OBJECT_LEN, OBJECT_NOT, OBJECT_REPR, OBJECT_STR, OBJECT_FORMAT, OBJECT_FORMAT_CONST, OBJECT_TYPE, OBJECT_DIR, OBJECT_VARS, OBJECT_TRUTH, OBJECT_DIVMOD, OBJECT_BIT_INVERT.
 
@@ -4205,6 +4208,138 @@ Each has its own subsection below. OBJECT_NEXT is in section 7 and OBJECT_APPEND
 - **Compiler form:** Emitted by the operator specials in
   `compile/specials/object.py`; the selector is a KosOperand name.
 - **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND.c`
+
+### KOS_OP_OBJECT_OPERAND_VAR
+
+- **Style**: EXTRA (OPERAND, VAR, NOARG, NOARG). Row a0 = the operator selector, a1 = the right
+  operand's name.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the value the
+  name resolves to, and replace TOS with the result.
+- **Errors**: `NameError` when the name is unbound; otherwise what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from `VAR y, OBJECT_OPERAND` at
+  an operand count of two. Lowers to [OBJECT_OPERAND_FAST](#kos_op_object_operand_fast) when the name has a
+  fast slot.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_VAR.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) y)` where `y` has no fast slot, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_VAR | 0 | (SUBTRACT, v#1 ('y'), 0, 0) | stack: [..., f() - y] |
+
+### KOS_OP_OBJECT_OPERAND_FAST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, NOARG, NOARG). Row a0 = the operator selector, a1 = the
+  right operand's fast slot.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the slot's
+  value, and replace TOS with the result. The slot is unchanged.
+- **Errors**: `NameError` when the slot is empty; otherwise what the operator raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [OBJECT_OPERAND_VAR](#kos_op_object_operand_var) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_FAST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) y)` with `y` in fast slot 1, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_FAST | 0 | (SUBTRACT, fast 1 ("y"), 0, 0) | stack: [..., f() - y] |
+
+### KOS_OP_OBJECT_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, CONST, NOARG, NOARG). Row a0 = the operator selector, a1 = the right
+  operand, a pool constant.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the constant,
+  and replace TOS with the result.
+- **Errors**: what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from `CONST k, OBJECT_OPERAND`
+  at an operand count of two.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) 3)`, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_CONST | 0 | (SUBTRACT, c#0 (3), 0, 0) | stack: [..., f() - 3] |
+
+### KOS_OP_VAR_OPERAND_VAR
+
+- **Style**: EXTRA (OPERAND, VAR, VAR, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's name, a2 = the right operand's name.
+- **Stack**: `[...] -> [..., result]`. Resolve both names, left first, apply the operator,
+  and push the result.
+- **Errors**: `NameError` when either name is unbound; otherwise what the operator
+  raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from
+  `VAR x, VAR y, OBJECT_OPERAND` at an operand count of two. Lowers to
+  [FAST_OPERAND_FAST](#kos_op_fast_operand_fast) when both names have fast slots. Three or more names stay
+  [OBJECT_OPERAND](#kos_op_object_operand).
+- **Implementation**: `koskari/lib/opcode/VAR_OPERAND_VAR.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- x y)` by name.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | VAR_OPERAND_VAR | 0 | (SUBTRACT, v#0 ('x'), v#1 ('y'), 0) | stack: [..., x - y] |
+
+### KOS_OP_FAST_OPERAND_FAST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, FASTVAR, NOARG). Row a0 = the operator selector, a1 = the
+  left operand's fast slot, a2 = the right operand's.
+- **Stack**: `[...] -> [..., result]`. Apply the operator to the two slots' values and push
+  the result. Both slots are unchanged.
+- **Errors**: `NameError` when either slot is empty; otherwise what the operator
+  raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [VAR_OPERAND_VAR](#kos_op_var_operand_var) when both names have fast slots.
+- **Implementation**: `koskari/lib/opcode/FAST_OPERAND_FAST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- x y)` on fast slots 0 and 1.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | FAST_OPERAND_FAST | 0 | (SUBTRACT, fast 0 ("x"), fast 1 ("y"), 0) | stack: [..., x - y] |
+
+### KOS_OP_VAR_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, VAR, CONST, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's name, a2 = the right operand, a pool constant.
+- **Stack**: `[...] -> [..., result]`. Resolve the name, apply the operator to its value and
+  the constant, and push the result.
+- **Errors**: `NameError` when the name is unbound; otherwise what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from
+  `VAR x, CONST k, OBJECT_OPERAND` at an operand count of two. Lowers to
+  [FAST_OPERAND_CONST](#kos_op_fast_operand_const) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/VAR_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(+ x 1)` by name.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | VAR_OPERAND_CONST | 0 | (ADD, v#0 ('x'), c#1 (1), 0) | stack: [..., x + 1] |
+
+### KOS_OP_FAST_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, CONST, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's fast slot, a2 = the right operand, a pool constant.
+- **Stack**: `[...] -> [..., result]`. Apply the operator to the slot's value and the
+  constant, and push the result. The slot is unchanged.
+- **Errors**: `NameError` when the slot is empty; otherwise what the operator raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [VAR_OPERAND_CONST](#kos_op_var_operand_const) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/FAST_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(+ x 1)` with `x` in fast slot 0.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | FAST_OPERAND_CONST | 0 | (ADD, fast 0 ("x"), c#0 (1), 0) | stack: [..., x + 1] |
 
 ### KOS_OP_OBJECT_INPLACE
 

@@ -3181,7 +3181,7 @@ static KosContinuation *cont_freelist = NULL;
 /**
    Allocate or reuse a KosContinuation struct and wire captured chain, resume
    pc, delimited bit, token ref. Callers: kos_shift_capture,
-   kos_capture_cc, kos_continuation_clone.
+   kos_capture_cc.
 */
 static KosContinuation *kos_continuation_create(
     KosDynNode *captured_chain,

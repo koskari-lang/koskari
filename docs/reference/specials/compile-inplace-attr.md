@@ -10,12 +10,12 @@ augmented assignment on an attribute (`obj.x += 1`). ATTR must be a symbol.
 Normally written as **`(inplace OP (attr OBJ ATTR) VALUE)`** -- the
 **`compile/inplace`** macro extension expands attribute forms to this special.
 
-**Behaviour:** When OBJ is a symbol, loads via VAR_ATTR and stores via
-VAR_ATTR_STORE. Otherwise evaluates OBJ once, uses DUP for the load/store
-sequence, loads via ATTR, applies the corresponding OBJECT_INPLACE_* operator
-(the `PyNumber_InPlace*` API, so mutable values such as lists and sets are
-updated in place; multiple values (except for `**`, which takes exactly one) reduce left-to-right through the single
-instruction), and stores via ATTR_STORE. The form evaluates to None.
+**Behaviour:** Evaluates OBJ once, then the VALUEs, and updates the attribute
+with one instruction: VAR_ATTR_INPLACE when OBJ is a symbol, ATTR_INPLACE
+otherwise. A symbol OBJ is fetched when the instruction runs, after the VALUEs.
+The operator is the in-place one, so a mutable value such as a list or set is
+updated in place. Multiple VALUEs reduce left to right, except for `**`, which
+takes exactly one. The form evaluates to None.
 
 **Supported operators:** Same set as [`compile/inplace`](compile-inplace.md).
 
