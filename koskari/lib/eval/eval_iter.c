@@ -1098,12 +1098,13 @@ static KosIterRequestStatus iter_close_python(
 
 
 /* The step is over: finish the region's request, exhausted at the
-   end. The region is at dyn_top when a delivery reaches the loop's
-   frame. */
+   end, when the step was the frame's own (kos_dynframe_take_step). The
+   region is at dyn_top when a delivery reaches the loop's frame. */
 KOS_OP_INLINE void kos_iter_step_finish(KosContext *ctx, int ended) {
   KosDynNode *region = KosContext_DYN_TOP(ctx);
 
-  if (region && KosDynNode_IS_FOREACH(region))
+  if (kos_dynframe_take_step(KosContext_FRAME(ctx))
+      && region && KosDynNode_IS_FOREACH(region))
     kos_dyn_iter_request_finish_req(KosDynForeach_REQ(region), ended);
 }
 
@@ -1127,18 +1128,20 @@ KOS_OP_INLINE void kos_iter_step_finish(KosContext *ctx, int ended) {
 KOS_OP_INLINE int kos_iter_step_ended_by_exception(KosContext *ctx) {
   KosDynNode *region = KosContext_DYN_TOP(ctx);
 
-  if (! region || ! KosDynNode_IS_FOREACH(region) || ! PyErr_Occurred())
+  if (! region || ! KosDynNode_IS_FOREACH(region) || ! PyErr_Occurred()) {
+    (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
     return 0;
+  }
   /* the region's own end: StopAsyncIteration from an async source,
      StopIteration from any other kind, either from a source of both
      protocols */
   if (! kos_iter_request_ended(KosDynForeach_REQ(region))) {
-    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(region), 0);
+    kos_iter_step_finish(ctx, 0);
     return 0;
   }
 
   PyErr_Clear();
-  kos_dyn_iter_request_finish_req(KosDynForeach_REQ(region), 1);
+  kos_iter_step_finish(ctx, 1);
   return 1;
 }
 
@@ -1251,14 +1254,17 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_next_store_var_resume(
 }
 
 
-KOS_RESUME_KIND_AS_IS(kos_iter_next_resume_kind, "for-each-step",
-                       iter_next_push_resume, NULL, kos_resume_clone_shared);
-KOS_RESUME_KIND_AS_IS(kos_iter_next_store_fast_resume_kind, "for-each-step",
-                       iter_next_store_fast_resume, NULL,
-                       kos_resume_clone_shared);
-KOS_RESUME_KIND_AS_IS(kos_iter_next_store_var_resume_kind, "for-each-step",
-                       iter_next_store_var_resume, NULL,
-                       kos_resume_clone_shared);
+/* No abandon: the region holds the iterator, and ends the step
+   (kos_dyn_foreach_end_step). */
+static KOS_RESUME_KIND_STEP(kos_iter_next_resume_kind, "for-each-step",
+                            iter_next_push_resume,
+                            NULL, kos_resume_clone_shared, NULL, NULL);
+static KOS_RESUME_KIND_STEP(kos_iter_next_store_fast_resume_kind,
+                            "for-each-step", iter_next_store_fast_resume,
+                            NULL, kos_resume_clone_shared, NULL, NULL);
+static KOS_RESUME_KIND_STEP(kos_iter_next_store_var_resume_kind,
+                            "for-each-step", iter_next_store_var_resume,
+                            NULL, kos_resume_clone_shared, NULL, NULL);
 
 
 /* A step instruction outside a FOREACH region. */
@@ -1404,7 +1410,7 @@ static inline KosOpResult next_step_deliver(
 
   /* The step is over: the instruction's iterator, owned by the
      resume's state, is finished when it is a provider and released. */
-  int ended = iter_frame_step_end(iter, value, end, "next resume");
+  int ended = iter_frame_step_end(ctx, iter, value, end, "next resume");
 
   if (likely(value != NULL)) {
     if (n == 2) {
@@ -1937,17 +1943,18 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
     PyObject *value) {
 
   KosCollect *rec = (KosCollect *) state;
-  KosIterSlots *islots;
   PyObject *seq;
   int ended = 0;
 
   if (unlikely(! rec)) {
+    (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
     collect_no_state(value);
     RESULT_RAISE();
   }
 
   if (! value) {
     if (unlikely(! PyErr_Occurred())) {
+      (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
       KosCollect_Free(rec);
       PyErr_SetString(PyExc_SystemError, "collect with no delivery");
       RESULT_RAISE();
@@ -1956,9 +1963,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
     ended = PyErr_ExceptionMatches(rec->end);
   }
 
-  /* the step is over */
-  if (KosIter_CheckSlots(rec->iter, &islots))
-    kos_iter_finish(rec->iter, islots, ended);
+  kos_frame_step_over(ctx, rec->iter, ended);
 
   if (value) {
     int rc = PyList_Append(rec->list, value);
@@ -2187,7 +2192,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult astep_resume(
     void *state,
     PyObject *value) {
 
-  int ended = iter_frame_step_end((PyObject *) state, value,
+  int ended = iter_frame_step_end(ctx, (PyObject *) state, value,
                                   PyExc_StopIteration, "awaited step");
 
   if (value)
@@ -2210,7 +2215,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult aclose_resume(
     void *state,
     PyObject *value) {
 
-  if (! iter_frame_close_end((PyObject *) state, value, "awaited close",
+  if (! iter_frame_close_end(ctx, (PyObject *) state, value, "awaited close",
                              "async generator ignored GeneratorExit"))
     return EVAL_RAISE();
 
@@ -2257,8 +2262,8 @@ KOS_RESUME_KIND_STEP(kos_aclose_resume_kind, "aclose", aclose_resume,
       void *state,                                                      \
       PyObject *value) {                                                \
                                                                         \
-    int ended = iter_frame_step_end((PyObject *) state, value, (end),   \
-                                    "called step");                     \
+    int ended = iter_frame_step_end(ctx, (PyObject *) state, value,     \
+                                    (end), "called step");              \
                                                                         \
     if (value)                                                          \
       RESULT_FRAME_RETURN(ctx, value, NULL);                            \
@@ -2283,7 +2288,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_close_resume(
     void *state,
     PyObject *value) {
 
-  if (! iter_frame_close_end((PyObject *) state, value, "called close",
+  if (! iter_frame_close_end(ctx, (PyObject *) state, value, "called close",
                              "generator ignored GeneratorExit"))
     return EVAL_RAISE();
 
@@ -2357,7 +2362,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult close_step_resume(
     void *state,
     PyObject *value) {
 
-  if (! iter_frame_close_end((PyObject *) state, value, "close",
+  if (! iter_frame_close_end(ctx, (PyObject *) state, value, "close",
                              "generator ignored GeneratorExit"))
     return EVAL_RAISE();
 
@@ -2422,11 +2427,9 @@ static void called_next_default_state_abandon(void *state) {
                                                                         \
     PyObject *pair = (PyObject *) state;                                \
     PyObject *iter = PyTuple_GET_ITEM(pair, 0);                         \
-    KosIterSlots *islots;                                               \
     int ended = ! value && PyErr_ExceptionMatches(end);                 \
                                                                         \
-    if (KosIter_CheckSlots(iter, &islots))                              \
-      kos_iter_finish(iter, islots, ended);                             \
+    kos_frame_step_over(ctx, iter, ended);                              \
                                                                         \
     if (ended) {                                                        \
       PyErr_Clear();                                                    \
@@ -2453,8 +2456,8 @@ static KOS_RESUME_KIND_STEP(kos_called_next_default_resume_kind, "next",
                             kos_next_state_traverse,
                             called_next_default_state_abandon);
 
-static KOS_RESUME_KIND_STEP(kos_called_next_default_async_resume_kind, "next",
-                            called_next_default_async_resume,
+static KOS_RESUME_KIND_STEP(kos_called_next_default_async_resume_kind,
+                            "next", called_next_default_async_resume,
                             kos_next_state_clear, kos_resume_clone_object,
                             kos_next_state_traverse,
                             called_next_default_state_abandon);

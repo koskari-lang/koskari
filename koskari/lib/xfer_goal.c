@@ -80,7 +80,7 @@ KosXferGoal *kos_xfer_goal_new(
 
   if (! goal) {
     if (target)
-      kos_dynchain_free_copy(target);
+      kos_dynchain_free(target, NULL);
     PyErr_NoMemory();
     return NULL;
   }
@@ -106,9 +106,7 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
     KosDynNode *target = goal->target;
 
     goal->target = NULL;
-    /* a copy not attached; a winding goal's span rests at its own
-       yield, so no frame of it waits on a step either */
-    kos_dynchain_free_copy(target);
+    kos_dynchain_free(target, NULL);
   }
   Py_CLEAR(goal->payload);
   if (goal->restore) {
@@ -240,9 +238,12 @@ fail:
    node's segment slot keeps its address, so every unwind cache aimed at
    it stays valid; the copy inherits the displaced segment's back link.
    An inline segment cannot leave its node: it is emptied and left
-   dormant, as a spill leaves it.
+   dormant, as a spill leaves it. A wait put back on the frame is a
+   copied one, so a step the frame still has open ends here.
 */
 static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
+
+  KosDynForeach *region = NULL;
 
   for (size_t i = 0; i < goal->restore_count; i++) {
     KosXferRestore *r = &goal->restore[i];
@@ -267,14 +268,21 @@ static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
       KosDynNode_STACK(node) = r->stack;
       r->stack = NULL;
     }
+    /* the innermost region is the one a step instruction steps */
+    if (! region && KosDynNode_IS_FOREACH(node))
+      region = (KosDynForeach *) node;
     if (KosDynNode_IS_FRAME(node)) {
       KosDynFrame_PC(node) = r->pc;
       KosDynFrame_ACTING_PC(node) = r->acting_pc;
       /* the resume the live frame held gets no delivery; the record's
          clone is handed over, so the goal no longer owns it */
+      if (region)
+        kos_dyn_foreach_end_step(region, (KosDynFrame *) node);
       kos_dynframe_clear_resume((KosDynFrame *) node);
       KosDynFrame_RESUME_KIND(node) = r->resume_kind;
       KosDynFrame_RESUME_STATE(node) = r->resume_state;
+      if (r->resume_kind && r->resume_kind->steps)
+        KosDynFrame_FLAGS(node) |= KOS_FRAME_STEP_COPIED;
       r->resume_kind = NULL;
       r->resume_state = NULL;
       /* The live registers are the authority for the current frame

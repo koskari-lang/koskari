@@ -143,10 +143,13 @@ static void kos_dynframe_keep(KosDynFrame *frame) {
   if (KosDynNode_STACK((KosDynNode *) frame))
     KosSegment_BACK(KosDynNode_STACK((KosDynNode *) frame)) = NULL;
 
-  /* the step the frame waited on ended with its leaving, as a kept
-     FOREACH's does; the state stays, for the copies to resume */
-  if (kind && kind->abandon)
-    kind->abandon(KosDynFrame_RESUME_STATE(frame));
+  /* the step the frame waited on ends with its leaving, as a kept
+     FOREACH's has; the state stays, for the copies to resume */
+  if (kind && kind->steps) {
+    if (kos_dynframe_take_step(frame) && kind->abandon)
+      kind->abandon(KosDynFrame_RESUME_STATE(frame));
+    KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
+  }
 }
 
 
@@ -183,7 +186,7 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
   KosDynFrame_NS(clone) = KosNamespace_Reveal(KosDynFrame_NS(frame));
 
   KosDynFrame_FLAGS(clone) = KosDynFrame_FLAGS(frame)
-      & ~KOS_FRAME_RETURN_TO_CACHE;
+      & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED);
   /* A snapshot stands where its source stood; kos_dyn_clone_segment
      renumbers a copy cloned for an attach. */
   KosDynFrame_DEPTH(clone) = KosDynFrame_DEPTH(frame);
@@ -201,6 +204,8 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
     KosDynFrame_RESUME_KIND(clone) = KosDynFrame_RESUME_KIND(frame);
     KosDynFrame_RESUME_STATE(clone) =
         KosDynFrame_RESUME_KIND(frame)->clone(KosDynFrame_RESUME_STATE(frame));
+    if (KosDynFrame_RESUME_KIND(frame)->steps)
+      KosDynFrame_FLAGS(clone) |= KOS_FRAME_STEP_COPIED;
   }
 
   return clone;
@@ -234,26 +239,9 @@ void kos_dynframe_clear_resume(KosDynFrame *frame) {
   KosDynFrame_RESUME_STATE(frame) = NULL;
   if (! kind)
     return;
-  if (kind->abandon)
+  if (kos_dynframe_take_step(frame) && kind->abandon)
     kind->abandon(state);
   if (kind->clear)
-    kind->clear(state);
-}
-
-
-/**
-   kos_dynframe_clear_resume for a frame that waits on nothing, a
-   template's or a copy's never attached: the state is only released.
-   Callers: kos_dynchain_free_copy.
-*/
-static void kos_dynframe_release_resume(KosDynFrame *frame) {
-
-  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
-  void *state = KosDynFrame_RESUME_STATE(frame);
-
-  KosDynFrame_RESUME_KIND(frame) = NULL;
-  KosDynFrame_RESUME_STATE(frame) = NULL;
-  if (kind && kind->clear)
     kind->clear(state);
 }
 
@@ -632,9 +620,9 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
   KosDynFrame_CODE(frame) = NULL;
   KosDynFrame_PC(frame) = NULL;
   KosDynFrame_ACTING_PC(frame) = NULL;
+  kos_dynframe_clear_resume(frame);
   KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND_ANY;  /* it stays where it is */
   KosDynFrame_CACHE_SLOT(frame) = NULL;
-  kos_dynframe_clear_resume(frame);
   /* the frame is being repurposed for a different function */
   Py_CLEAR(KosDynFrame_FN(frame));
 }

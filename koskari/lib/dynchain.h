@@ -599,11 +599,12 @@ typedef enum KosHandleResult {
    continuation capture and at each application of one; NULL means the
    capture refuses by name. A copy shares what its state refers to and
    may never run, so the clear of a kind with a clone only drops
-   references. abandon is for what a frame that waited on the chain
-   does besides: it tells the iterator it was stepping that the step is
-   over. It runs on the live frame alone, before the clear or as the
-   frame is kept for a continuation, and leaves the state as it is;
-   NULL means there is nothing to tell. throw_kind is the kind that
+   references. steps says the kind waits on a step of an iterator, and
+   abandon is how a frame gives such a step up with no delivery: it
+   tells the iterator the step is over, before the clear or as the
+   frame is kept for a continuation, and leaves the state as it is.
+   Neither it nor the resume tells the iterator of a step the frame
+   does not have open (KOS_FRAME_STEP_COPIED). throw_kind is the kind that
    takes a throw into this halt, with the exception object as its value
    and the same state: a throw ingress sets it on the frame in place of
    this kind and stages the exception; NULL means a throw raises at the
@@ -630,27 +631,31 @@ typedef struct KosResumeKind {
      delimiter's displaced resume, a transfer's restore record --
      visits through it. */
   int (*traverse)(void *state, visitproc visit, void *arg);
-  /* tells the iterator the live frame was stepping that the step is
-     over, leaving the state as it is; NULL when there is none */
+  /* tells the iterator the frame was stepping that the step is over,
+     leaving the state as it is; NULL for a kind that steps nothing,
+     and for a FOREACH step's, whose region holds the iterator
+     (kos_dyn_foreach_end_step) */
   void (*abandon)(void *state);
+  /* the kind waits on a step of an iterator */
+  int steps;
 } KosResumeKind;
 
 /* A kind that takes a call's result: the delivery is settled first. */
 #define KOS_RESUME_KIND(ident, label, fnp, clearp, clonep)              \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), NULL, 1, NULL, NULL }
+    (label), (fnp), (clearp), (clonep), NULL, 1, NULL, NULL, 0 }
 
 /* A kind that takes its delivery as it is. */
 #define KOS_RESUME_KIND_AS_IS(ident, label, fnp, clearp, clonep)        \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), NULL, 0, NULL, NULL }
+    (label), (fnp), (clearp), (clonep), NULL, 0, NULL, NULL, 0 }
 
 /* An as-is kind with a throw kind: a throw into the halt runs throwp
    with the exception object as its value. */
 #define KOS_RESUME_KIND_AS_IS_THROWABLE(ident, label, fnp, clearp,      \
                                         clonep, throwp)                 \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), (throwp), 0, NULL, NULL }
+    (label), (fnp), (clearp), (clonep), (throwp), 0, NULL, NULL, 0 }
 
 /* An as-is kind whose state owns a Python object: its clear, clone
    and traverse keep that object's reference count and visibility to
@@ -658,21 +663,22 @@ typedef struct KosResumeKind {
 #define KOS_RESUME_KIND_AS_IS_OWNING(ident, label, fnp, clearp,         \
                                      clonep, traversep)                 \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), NULL, 0, (traversep), NULL }
+    (label), (fnp), (clearp), (clonep), NULL, 0, (traversep), NULL, 0 }
 
-/* An owning as-is kind that waits on a step of an iterator, with what
-   tells the iterator the step was abandoned. */
+/* An as-is kind that waits on a step of an iterator, with what tells
+   the iterator the step was abandoned. The linkage is the use's own. */
 #define KOS_RESUME_KIND_STEP(ident, label, fnp, clearp, clonep,         \
                              traversep, abandonp)                       \
   const KosResumeKind ident = {                                         \
     (label), (fnp), (clearp), (clonep), NULL, 0, (traversep),           \
-    (abandonp) }
+    (abandonp), 1 }
 
 #define KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE(ident, label, fnp,       \
                                                clearp, clonep,          \
                                                traversep, throwp)       \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), (throwp), 0, (traversep), NULL }
+    (label), (fnp), (clearp), (clonep), (throwp), 0, (traversep),       \
+    NULL, 0 }
 
 /* GC traverse of a held resume state through its kind. */
 static inline int kos_resume_traverse(
@@ -1135,16 +1141,6 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
 
 
 /**
-   Free a chain off every context whose frames wait on nothing: a
-   continuation's template, or a copy of one no transfer attached. As
-   kos_dynchain_free with no stop, but a frame's resume is only
-   released: the iterator its state names may be in a step of some
-   live frame.
-*/
-void kos_dynchain_free_copy(KosDynNode *node);
-
-
-/**
    Clone a chain segment from top down to (but not including) stop.
 
    Each node in the segment is cloned and linked, in one pass from top
@@ -1363,11 +1359,12 @@ void kos_dyn_swap_frame_for_tail(KosContext *ctx, KosDynFrame *ready);
 
 
 /**
-   Clear a live frame's resume that will get no delivery: the kind and
-   state are nulled, what the frame was waiting on is abandoned, and
-   the kind's clear, when it has one, releases what the state holds.
-   The one rule behind free, cache, tail reset and a transfer restore
-   writing over the live frame's resume
+   Clear a resume that will get no delivery: the kind and state are
+   nulled, the step the frame has open is abandoned, and the kind's
+   clear, when it has one, releases what the state holds. A copied
+   wait has no step open, so a template is freed with nothing said to
+   any iterator. The one rule behind free, cache, tail reset and a
+   transfer restore writing over the live frame's resume
 */
 void kos_dynframe_clear_resume(KosDynFrame *frame);
 
@@ -1669,6 +1666,15 @@ KosDynForeach *kos_dyn_push_foreach(
    frame's resume cleared. Callers: kos_dyn_uninstall_handler,
    kos_dyn_release_top. */
 void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node);
+
+
+/**
+   End the step of node's iterator that frame waits on, with no
+   delivery coming. The resume stays on the frame, marked as a copied
+   wait, so nothing after this tells the iterator again. A no-op when
+   the frame waits on anything else.
+*/
+void kos_dyn_foreach_end_step(KosDynForeach *node, KosDynFrame *frame);
 
 
 
@@ -2647,6 +2653,15 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
    step, and a continuation's attach */
 #define KOS_FRAME_DEMAND_INHERITED  (1u << 4)
 
+/* the resume the frame waits on came from a continuation: the frame is
+   owed the value, and has no step of the iterator open. Set with a
+   resume that steps (KosResumeKind.steps) on a clone, on a frame kept
+   for a continuation and on a live frame whose wait a transfer put
+   back; cleared as that resume is delivered to or dropped, so the
+   frame's next request is a step of its own. Tested and cleared by
+   kos_dynframe_take_step */
+#define KOS_FRAME_STEP_COPIED       (1u << 5)
+
 /* the frame is in demand, by either */
 #define KOS_FRAME_DEMAND_ANY \
   (KOS_FRAME_DEMAND | KOS_FRAME_DEMAND_INHERITED)
@@ -2656,6 +2671,21 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
 
 #define KosDynFrame_RESUME_KIND(f)  (((KosDynNode *)(f))->u.frame.resume_kind)
 #define KosDynFrame_RESUME_STATE(f) (((KosDynNode *)(f))->u.frame.resume_state)
+
+
+/**
+   The step frame waits on is over, by a delivery or with none. Returns
+   1 when the step was the frame's own, whose iterator is to be told; 0
+   for a copied wait, which had no step open.
+*/
+KOS_OP_INLINE int kos_dynframe_take_step(KosDynFrame *frame) {
+
+  if (likely(! (KosDynFrame_FLAGS(frame) & KOS_FRAME_STEP_COPIED)))
+    return 1;
+
+  KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_STEP_COPIED;
+  return 0;
+}
 
 
 /**

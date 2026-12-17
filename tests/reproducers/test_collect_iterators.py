@@ -881,6 +881,55 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
                     await ns['held'](ns[name]), ["aborted", 3, result])
 
 
+    async def test_a_copy_applied_in_a_running_step(self):
+        # the copy ends by asking the running iterator for more, by
+        # returning, by an exception and by a second shift; the step
+        # that applied it is still the iterator's own each time
+        ns = await self.load()
+        collect = ('star', 'apply-it', 'unpack-rest', 'next-all',
+                   'next-value-all', 'walk-all')
+        cases = [(name, 20, "refused") for name in collect]
+        cases.extend((name, 20, (1, 20)) for name in ('next-two', 'walk-two'))
+        for name in collect + ('next-two', 'walk-two'):
+            cases.append((name, "raise", "raised"))
+            cases.append((name, "leave", "left"))
+        for name, value, answer in cases:
+            with self.subTest(form=name, value=value):
+                self.assertEqual(
+                    await ns['applied-in-a-step'](ns[name], value),
+                    ["aborted", [answer, "refused"], 3, 4])
+
+
+    async def test_a_copy_applied_in_a_step_python_made(self):
+        ns = await self.load()
+        for name in ('next-two', 'walk-two'):
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns['applied-in-a-python-step'](
+                        ns[name], lambda it: next(iter(it))),
+                    ["aborted", 3, [(1, 20), "refused", "finally"], 4])
+
+
+    async def test_a_call_cc_returns_to_a_form_in_a_step(self):
+        # what a form keeps in a list of its own is not restored, so
+        # only the collecting forms go back to the first element alone
+        ns = await self.load()
+        cases = (
+            ('star', (1, 20, 3, 4, 5), (1, 20, 4, 5)),
+            ('apply-it', (1, 20, 3, 4, 5), (1, 20, 4, 5)),
+            ('unpack-rest', [1, [20, 3, 4, 5]], [1, [20, 4, 5]]),
+            ('next-all', (1, 20, 3, 4, 5), (1, 2, 20, 4, 5)),
+            ('next-value-all', (1, 20, 3, 4, 5), (1, 2, 20, 4, 5)),
+            ('walk-all', (1, 20, 3, 4, 5), (1, 2, 20, 4, 5)))
+        for name, same, later in cases:
+            with self.subTest(form=name, step="same"):
+                self.assertEqual(
+                    await ns['returned-to'](ns[name], False), same)
+            with self.subTest(form=name, step="later"):
+                self.assertEqual(
+                    await ns['returned-to'](ns[name], True), later)
+
+
     # === the other protocol's end is no end ===
 
 

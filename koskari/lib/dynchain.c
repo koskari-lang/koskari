@@ -1818,25 +1818,12 @@ void kos_dynnode_free(KosDynNode *node) {
 
 /**
    Free nodes from node toward the root, stopping before stop (stop is not
-   freed). Used to tear down a suffix of chain.
+   freed). Used to tear down a suffix of chain or a cloned template.
 */
 void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop) {
 
   while (node && node != stop) {
     KosDynNode *parent = node->parent;
-    kos_dynnode_free(node);
-    node = parent;
-  }
-}
-
-
-void kos_dynchain_free_copy(KosDynNode *node) {
-
-  while (node) {
-    KosDynNode *parent = KosDynNode_PARENT(node);
-
-    if (KosDynNode_IS_FRAME(node))
-      kos_dynframe_release_resume((KosDynFrame *) node);
     kos_dynnode_free(node);
     node = parent;
   }
@@ -2036,7 +2023,7 @@ KosDynNode *kos_dyn_clone_segment(
   return shape->top.top;
 
 fail:
-  kos_dynchain_free_copy(shape->top.top);
+  kos_dynchain_free(shape->top.top, NULL);
   PyMem_Free(shape->pieces);
   memset(shape, 0, sizeof(*shape));
   return NULL;
@@ -3265,7 +3252,7 @@ static KosContinuation *kos_continuation_capture_segment(
 
   if (! shape.top.frame) {
     if (captured_chain)
-      kos_dynchain_free_copy(captured_chain);
+      kos_dynchain_free(captured_chain, NULL);
     PyErr_SetString(PyExc_RuntimeError, no_frame_err);
     return NULL;
   }
@@ -3273,7 +3260,7 @@ static KosContinuation *kos_continuation_capture_segment(
   token = (PyObject *) KosContext_EnsureToken(ctx);
   if (! token) {
     if (captured_chain)
-      kos_dynchain_free_copy(captured_chain);
+      kos_dynchain_free(captured_chain, NULL);
     return NULL;
   }
   k = kos_continuation_create(
@@ -3283,7 +3270,7 @@ static KosContinuation *kos_continuation_capture_segment(
       token);
   if (! k) {
     if (captured_chain)
-      kos_dynchain_free_copy(captured_chain);
+      kos_dynchain_free(captured_chain, NULL);
     return NULL;
   }
   /* what an invoke's depth check needs, counted once here */
@@ -3398,7 +3385,7 @@ int kos_shift_capture(
   token = (PyObject *) KosContext_EnsureToken(ctx);
   k = token ? kos_continuation_create(bottom, NULL, 1, token) : NULL;
   if (! k) {
-    kos_dynchain_free_copy(bottom);
+    kos_dynchain_free(bottom, NULL);
     return -1;
   }
 
@@ -3483,7 +3470,7 @@ void kos_continuation_free(KosContinuation *k) {
      struct before calling here; the order holds on its own too. */
   chain = KosContinuation_CAPTURED_CHAIN(k);
   KosContinuation_CAPTURED_CHAIN(k) = NULL;
-  kos_dynchain_free_copy(chain);
+  kos_dynchain_free(chain, NULL);
 
   kos_continuation_release_struct(k);
 }

@@ -1238,10 +1238,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_stepped_resume(
     void *state,
     PyObject *value) {
 
-  int ended = iter_frame_step_end((PyObject *) state, value,
+  int ended = iter_frame_step_end(ctx, (PyObject *) state, value,
                                   PyExc_StopIteration, "stepped");
-
-  (void) ctx;
 
   if (value) {
     PyObject *exc = PyObject_CallOneArg(PyExc_StopIteration, value);
@@ -1267,9 +1265,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_closed_resume(
     void *state,
     PyObject *value) {
 
-  (void) ctx;
-
-  if (iter_frame_close_end((PyObject *) state, value, "stepped close",
+  if (iter_frame_close_end(ctx, (PyObject *) state, value, "stepped close",
                            "async generator ignored GeneratorExit"))
     PyErr_SetNone(PyExc_StopIteration);
   return EVAL_RAISE();

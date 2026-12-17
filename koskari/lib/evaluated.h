@@ -397,6 +397,24 @@ static inline int kos_iter_check(PyObject *obj) {
 
 
 /**
+   The step of iter that the live frame waited on was delivered: tell
+   the provider, exhausted when ended, unless the wait is a copied one
+   (KOS_FRAME_STEP_COPIED), whose frame had no step open.
+*/
+KOS_OP_INLINE void kos_frame_step_over(
+    KosContext *ctx,
+    PyObject *iter,
+    int ended) {
+
+  KosIterSlots *islots;
+
+  if (kos_dynframe_take_step(KosContext_FRAME(ctx))
+      && KosIter_CheckSlots(iter, &islots))
+    kos_iter_finish(iter, islots, ended);
+}
+
+
+/**
    A step taken from a native frame is over: tell the provider and
    release the state's reference to it. end is the end exception of
    the protocol the step took, as the caller's resume kind records it.
@@ -406,16 +424,17 @@ static inline int kos_iter_check(PyObject *obj) {
    as a SystemError naming what.
 */
 KOS_OP_INLINE int iter_frame_step_end(
+    KosContext *ctx,
     PyObject *iter,
     PyObject *value,
     PyObject *end,
     const char *what) {
 
-  KosIterSlots *islots;
   int ended = 0;
 
   if (! value) {
     if (unlikely(! PyErr_Occurred())) {
+      (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
       Py_DECREF(iter);
       PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
       return -1;
@@ -423,8 +442,7 @@ KOS_OP_INLINE int iter_frame_step_end(
     ended = PyErr_ExceptionMatches(end);
   }
 
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, ended);
+  kos_frame_step_over(ctx, iter, ended);
   Py_DECREF(iter);
   return ended;
 }
@@ -441,16 +459,17 @@ KOS_OP_INLINE int iter_frame_step_end(
    ignored as the message.
 */
 static inline int iter_frame_close_end(
+    KosContext *ctx,
     PyObject *iter,
     PyObject *value,
     const char *what,
     const char *ignored) {
 
-  KosIterSlots *islots;
   int ended = 0;
 
   if (! value) {
     if (unlikely(! PyErr_Occurred())) {
+      (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
       Py_DECREF(iter);
       PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
       return 0;
@@ -459,8 +478,7 @@ static inline int iter_frame_close_end(
         || PyErr_ExceptionMatches(PyExc_GeneratorExit);
   }
 
-  if (KosIter_CheckSlots(iter, &islots))
-    kos_iter_finish(iter, islots, 1);
+  kos_frame_step_over(ctx, iter, 1);
   Py_DECREF(iter);
 
   if (value) {

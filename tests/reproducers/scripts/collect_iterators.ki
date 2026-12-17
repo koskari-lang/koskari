@@ -597,4 +597,106 @@ def held [form]:
     #[first between ((ks.__getitem__ 0) 20)]
 
 
+def walk-all [it]:
+    ;; iterating in place, the region holding the iterator
+    var out #[]
+    for-each [x it]:
+        out.append x
+    (tuple out)
+
+
+def next-two [it]:
+    var a (iter-next it)
+    var b (iter-next it)
+    #(a b)
+
+
+def walk-two [it]:
+    var out #[]
+    for-each [x it]:
+        out.append x
+        when (== (len out) 2):
+            return (tuple out)
+    (tuple out)
+
+
+def attempt [k v]:
+    try:
+        (k v)
+    except [e ValueError]:
+        return "refused"
+    except [e KeyError]:
+        return "raised"
+
+
+def applied-in-a-step [form v]:
+    ;; a held continuation is applied from inside a later step of the
+    ;; iterator it waits on. The copy has no step of its own, so
+    ;; however it goes the running step stays the iterator's one step
+    var ks #[]
+    var seen #[]
+    var box #[None]
+    def step [x]:
+        (cond
+          [(== x 2) (begin
+                      (var got (shift k (begin (ks.append k) "aborted")))
+                      (when (== got "raise") (raise (KeyError got)))
+                      (if (== got "leave") (shift k "left") got))]
+          [(== x 3) (begin
+                      (seen.append (attempt (ks.__getitem__ 0) v))
+                      (seen.append (refused-next (box.__getitem__ 0)))
+                      x)]
+          [True x])
+    var m (map step #[1 2 3 4 5])
+    (box.__setitem__ 0 m)
+    var first (reset (form m))
+    #[first seen (iter-next m) (iter-next m)]
+
+
+def applied-in-a-python-step [form pynext]:
+    ;; as above, the running step and the copy's request both made by
+    ;; Python's next, each of which would run on the iterator's context
+    var ks #[]
+    var seen #[]
+    var box #[None]
+    def step [x]:
+        (cond
+          [(== x 2) (shift k (begin (ks.append k) "aborted"))]
+          [(== x 3) (try
+                      (begin
+                        (seen.append ((ks.__getitem__ 0) 20))
+                        (try
+                          (pynext (box.__getitem__ 0))
+                          ([e ValueError] (seen.append "refused")))
+                        x)
+                      (finally: (seen.append "finally")))]
+          [True x])
+    var m (map step #[1 2 3 4 5])
+    (box.__setitem__ 0 m)
+    var first (reset (form m))
+    #[first (pynext m) seen (pynext m)]
+
+
+def returned-to [form late]:
+    ;; a call/cc continuation applied from inside a step of the form it
+    ;; returns to, the same step or a later one, ends that step, and
+    ;; the form goes on from the value it is given
+    var ks #[]
+    var spent #[]
+    def step [x]:
+        (cond
+          [(== x 2) (begin
+                      (var got (call/cc (lambda [k]
+                                          (begin (ks.append k) x))))
+                      (when (and (not late) (not spent))
+                        (spent.append x)
+                        ((ks.__getitem__ 0) 20))
+                      got)]
+          [(and (== x 3) late (not spent)) (begin
+                      (spent.append x)
+                      ((ks.__getitem__ 0) 20))]
+          [True x])
+    (form (map step #[1 2 3 4 5]))
+
+
 ;; The end.

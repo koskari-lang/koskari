@@ -462,13 +462,13 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
 #define KOS_TRANSFORM_STEP_KIND_AS_IS(ident, label, fnp)                \
   static const KosResumeKind ident = {                                  \
     (label), (fnp), kos_transform_step_clear, NULL, NULL, 0,            \
-    kos_transform_step_traverse, NULL }
+    kos_transform_step_traverse, NULL, 0 }
 
 /* A provider step kind taking a call's result, settled first. */
 #define KOS_TRANSFORM_STEP_KIND(ident, label, fnp)                      \
   static const KosResumeKind ident = {                                  \
     (label), (fnp), kos_transform_step_clear, NULL, NULL, 1,            \
-    kos_transform_step_traverse, NULL }
+    kos_transform_step_traverse, NULL, 0 }
 
 
 /**
