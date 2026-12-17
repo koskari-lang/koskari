@@ -103,7 +103,7 @@ jobs:
       # images (manylinux: dnf; musllinux: apk) get clang and lld before
       # building, and CC selects clang. macOS builds with Apple clang.
       - name: Build wheels
-        uses: pypa/cibuildwheel@v4.3
+        uses: pypa/cibuildwheel@v4.4
         env:
           CIBW_BUILD: cp39-* cp310-* cp311-* cp312-* cp313-* cp314-* cp315-*
           CIBW_ARCHS: ${{ matrix.archs }}
@@ -136,7 +136,7 @@ jobs:
         run: sed -i "s/^version = .*/version = ${{ inputs.version }}/" setup.cfg
 
       - name: Build and test the Pyodide wheel
-        uses: pypa/cibuildwheel@v4.3
+        uses: pypa/cibuildwheel@v4.4
         with:
           only: cp314-pyodide_wasm32
           config-file: tools/cibuildwheel-pyodide.toml
