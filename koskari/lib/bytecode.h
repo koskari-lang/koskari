@@ -522,7 +522,7 @@ typedef enum KosMethodMode {
 */
 typedef enum KosMethodCall {
   KOS_METHOD_CALL_ANY = 0,
-  KOS_METHOD_CALL_PYTHON,             /* a python function */
+  KOS_METHOD_CALL_PYTHON,             /* not a Koskari callable */
   KOS_METHOD_CALL_DEMAND,             /* a demand over a Koskari function */
 } KosMethodCall;
 

@@ -549,9 +549,11 @@ KOS_NOINLINE static int kos_resolve_named_attr_cold(
      fall-through starts the count over. */
   if (caching) {
     uint8_t n = occupied_miss ? (uint8_t) (slot->u.method.misses + 1) : 0;
+    int kept = method_slot_keep(slot, tp, ver, mode, descr, n);
 
-    if (method_slot_keep(slot, tp, ver, mode, descr, n)
-        && n >= KOS_METHOD_MISS_LIMIT) {
+    if (kept && mode == KOS_METHOD_DIRECT_METHOD_GUARDED)
+      slot->u.method.call = kos_method_call(descr);
+    if (kept && n >= KOS_METHOD_MISS_LIMIT) {
       /* Churn: stop caching this site. */
       method_slot_clear(slot);
       slot->u.method.type_version = 0;

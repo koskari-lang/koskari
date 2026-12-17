@@ -46,9 +46,8 @@ KOS_OP_HANDLER(CALL_ATTR) {
      under-slot, dropped with the window but not passed. */
   KosOpResult r;
   if (send_self == 0) {
-    r = kos_call_invoke_from_handler(
-        ctx, tail, resolved, NULL, ptr, (Py_ssize_t) n + 1, NULL,
-        KOS_CALL_ARGV_WINDOW | KOS_CALL_CALLABLE_OWNED);
+    r = kos_call_invoke_method(
+        ctx, tail, 1, resolved, NULL, ptr, (Py_ssize_t) n + 1);
   } else {
     r = kos_call_invoke_from_handler(
         ctx, tail, resolved, NULL, (n > 0) ? &ptr[1] : NULL,

@@ -55,10 +55,9 @@ KOS_OP_HANDLER(CALL_VAR_ATTR) {
 
   /* Prologue only: kos_call_invoke owns the window drop; an unbound
      resolution injects obj as self via the core's prepend. */
-  KosOpResult r = kos_call_invoke_from_handler(
-      ctx, tail, resolved, (send_self == 0) ? obj : NULL, ptr,
-      (Py_ssize_t) n, NULL,
-      KOS_CALL_ARGV_WINDOW | KOS_CALL_CALLABLE_OWNED);
+  KosOpResult r = kos_call_invoke_method(
+      ctx, tail, send_self == 0, resolved, (send_self == 0) ? obj : NULL, ptr,
+      (Py_ssize_t) n);
   Py_DECREF(obj);
   RESULT_RELAY(ctx, r);
 }

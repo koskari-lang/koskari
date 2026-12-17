@@ -624,6 +624,18 @@ KOS_OP_INLINE int kos_iter_site_guard_ok(KosCacheSlot *slot, PyObject *iter) {
 }
 
 
+/* What meth, the method a slot is to keep, is known to be. */
+static uint8_t kos_method_call(PyObject *meth) {
+
+  if (KosDemand_GetFunction(meth))
+    return KOS_METHOD_CALL_DEMAND;
+  if (! KosCallable_Check(meth) && ! KosInstanceCall_Check(meth))
+    return KOS_METHOD_CALL_PYTHON;
+
+  return KOS_METHOD_CALL_ANY;
+}
+
+
 /* Keep meth, the method a step of tp calls, or NULL, in a site's
    method slot, with how to call it. */
 static int iter_site_keep(
@@ -635,10 +647,8 @@ static int iter_site_keep(
   if (! method_slot_keep(
       slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0))
     return 0;
-  if (meth && PyFunction_Check(meth))
-    slot->u.method.call = KOS_METHOD_CALL_PYTHON;
-  else if (meth && KosDemand_GetFunction(meth))
-    slot->u.method.call = KOS_METHOD_CALL_DEMAND;
+  if (meth)
+    slot->u.method.call = kos_method_call(meth);
 
   return 1;
 }
