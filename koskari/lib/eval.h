@@ -1107,6 +1107,10 @@ struct KosContext {
                                a shared table copies it first
                                (kos_context_param_refs). Lazy; NULL when
                                empty. */
+  PyObject *param_snapshot; /* the table param_refs was last forked from,
+                               for a context kept between runs
+                               (KosContext_TakeSnapshot); NULL on one
+                               made for a single run */
 
   /* --- Python bridge: await/yield suspend and resume --- */
   PyObject *py_resume_inject;  /* value to push on next koskari_eval when resuming */
@@ -1697,6 +1701,7 @@ PyObject *KosContext_PopUnpackSequence(
 KosContext *KosContext_New(KosDynFrame *top, KosTlsState *s);
 PyObject *KosContext_Snapshot(KosTlsState *s);
 KosContext *KosContext_NewFromSnapshot(KosDynFrame *top, PyObject *cells);
+void KosContext_TakeSnapshot(KosContext *ctx, KosTlsState *s);
 KosEvaluatorToken *KosContext_EnsureToken(KosContext *ctx);
 
 

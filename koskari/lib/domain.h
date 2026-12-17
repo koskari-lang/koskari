@@ -104,22 +104,22 @@ PyObject *kos_param_root_resolve_ambient(PyObject *key);
 PyObject *kos_context_param_refs(KosContext *ctx);
 
 
-/* Set once a Python parameterize span has been entered anywhere in
-   the process, never cleared: before that no stack has one and the
-   span chain is not consulted, so a boundary entry pays one load;
-   after it a chain may be open on any task, so the var is read. */
-extern int kos_param_spans_used;
+/* The Python parameterize spans alive in the process. At zero no stack
+   has one and the span chain is not consulted, so a boundary entry pays
+   one load; above it a chain may be open on any task, so the var is
+   read. */
+extern Py_ssize_t kos_param_spans_held;
 
-/* Set once a context's own cell table has been made anywhere in the
-   process, never cleared. Every table an ambient read can see comes
-   from a span or from kos_context_param_refs, so with both flags clear
-   a snapshot is NULL without resolving the thread. */
+/* Set once a cell table, a span's or a context's own, has been made
+   anywhere in the process, never cleared. Every table an ambient read
+   can see comes from one or the other, so with the flag clear a snapshot
+   is NULL without resolving the thread. */
 extern int kos_param_tables_used;
 
 
 /** Whether any parameterize cell table can exist on this process. */
 static inline int kos_param_cells_possible(void) {
-  return kos_param_spans_used || kos_param_tables_used;
+  return kos_param_tables_used;
 }
 
 
@@ -143,7 +143,7 @@ static inline PyObject *kos_param_ambient_cells(
     KosTlsState *s,
     KosContext *active) {
 
-  if (unlikely(kos_param_spans_used)) {
+  if (unlikely(kos_param_spans_held)) {
     PyObject *table = kos_param_span_cells(s);
     if (table)
       return table;

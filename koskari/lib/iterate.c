@@ -87,7 +87,7 @@ static int iterate_acquire_context(
     return 0;
   }
 
-  *ctx_slot = KosContext_New(NULL, kos_tls_current());
+  *ctx_slot = KosContext_NewFromSnapshot(NULL, NULL);
   if (! *ctx_slot)
     return -1;
   *owned = 1;
@@ -96,15 +96,18 @@ static int iterate_acquire_context(
 
 
 /**
-   Step the provider under a drive on the adapter's context. The
-   provider's busy check (ki_busy) runs before the drive begins: the
-   context may be the provider's durable one, shared with a drive in
-   flight through another adapter, and beginning a drive on it would
-   replace that drive's breaker and terminal flag, and ending one would flush registers into its frame and move its
-   staged delivery. method names the Python method driving, for the
-   refusal's wording, or is NULL.
+   Step the provider under a drive on the adapter's context. Each step
+   is a boundary into that context and takes the snapshot in force
+   here, as a call from Python into Koskari does. The provider's busy
+   check (ki_busy) runs before the drive begins: the context may be the
+   provider's durable one, shared with a drive in flight through another
+   adapter, and beginning a drive on it would replace that drive's
+   breaker and terminal flag, and ending one would flush registers into
+   its frame and move its staged delivery. method names the Python method driving, for the
+   refusal's wording, or is NULL. s is the calling thread's record.
 */
 static KosIterStepResult iterate_suite_step(
+    KosTlsState *s,
     KosContext **ctx_slot,
     uint8_t *ctx_owned,
     KosIterSlots *islots,
@@ -122,7 +125,8 @@ static KosIterStepResult iterate_suite_step(
   {
     KosIterStepResult r;
 
-    KosContext_EvalEnter(*ctx_slot, NULL);
+    KosContext_TakeSnapshot(*ctx_slot, s);
+    KosContext_EvalEnter(*ctx_slot, kos_tls_thread_state(s));
     r = islots->ki_step(*ctx_slot, provider, send_val, out);
     KosContext_EvalExit(*ctx_slot);
     return r;
@@ -132,10 +136,11 @@ static KosIterStepResult iterate_suite_step(
 
 /**
    Throw into the provider under a drive on the adapter's context, with
-   the busy check ahead of the drive for the reason iterate_suite_step
-   gives, worded for method when it is given
+   the snapshot and the busy check ahead of the drive for the reasons
+   iterate_suite_step gives, worded for method when it is given
 */
 static KosIterStepResult iterate_suite_throw(
+    KosTlsState *s,
     KosContext **ctx_slot,
     uint8_t *ctx_owned,
     KosIterSlots *islots,
@@ -154,7 +159,8 @@ static KosIterStepResult iterate_suite_throw(
   {
     KosIterStepResult r;
 
-    KosContext_EvalEnter(*ctx_slot, NULL);
+    KosContext_TakeSnapshot(*ctx_slot, s);
+    KosContext_EvalEnter(*ctx_slot, kos_tls_thread_state(s));
     r = islots->ki_throw(*ctx_slot, provider, throw_typ, throw_exc, out);
     KosContext_EvalExit(*ctx_slot);
     return r;
@@ -605,6 +611,7 @@ static PyObject *stepper_drive(
   PyObject *httyp = NULL;
   PyObject *htexc = NULL;
   int eval_pending = 0;          /* enter the eval without a suite step */
+  KosTlsState *s = NULL;         /* the step's, passed on to its eval */
 
   if (st->awaiting && st->ctx) {
     /* Mid-work await: drive the context's in-flight awaitable; its
@@ -645,8 +652,10 @@ static PyObject *stepper_drive(
     const char *method = st->closing ? "aclose"
         : st->is_throw ? "athrow" : "anext";
 
+    s = kos_tls_current();
+
     if (throw_exc && ! durable) {
-      r = iterate_suite_throw(&st->ctx, &st->ctx_owned, islots,
+      r = iterate_suite_throw(s, &st->ctx, &st->ctx_owned, islots,
                               st->provider, throw_typ, throw_exc, method,
                               &out);
       Py_CLEAR(throw_typ);
@@ -654,7 +663,7 @@ static PyObject *stepper_drive(
     } else {
       /* A durable provider's throw pair rides the eval ingress below,
          delivered at the suspended point inside its chain. */
-      r = iterate_suite_step(&st->ctx, &st->ctx_owned, islots,
+      r = iterate_suite_step(s, &st->ctx, &st->ctx_owned, islots,
                              st->provider, send_val, method, &out);
     }
 
@@ -723,7 +732,7 @@ static PyObject *stepper_drive(
   }
 
   {
-    KosOpResult res = koskari_eval(st->ctx, NULL, hsend, httyp, htexc);
+    KosOpResult res = koskari_eval(st->ctx, s, hsend, httyp, htexc);
     Py_CLEAR(hsend);
     Py_CLEAR(httyp);
     Py_CLEAR(htexc);
@@ -1748,6 +1757,7 @@ static PyObject *pyiter_step_run(
     PyObject *throw_exc) {
 
   KosIterSlots *islots = v->islots;
+  KosTlsState *s = kos_tls_current();
   int durable = 0;
   int drive_mode = 0;   /* 1: value graft (frame return is element) */
 
@@ -1765,12 +1775,12 @@ static PyObject *pyiter_step_run(
     int thrown = (throw_exc != NULL);
 
     if (throw_exc && ! durable) {
-      r = iterate_suite_throw(&v->ctx, &v->ctx_owned, islots,
+      r = iterate_suite_throw(s, &v->ctx, &v->ctx_owned, islots,
                               v->provider, throw_typ, throw_exc, NULL,
                               &out);
     } else {
       /* A durable provider's throw pair rides the eval ingress below. */
-      r = iterate_suite_step(&v->ctx, &v->ctx_owned, islots,
+      r = iterate_suite_step(s, &v->ctx, &v->ctx_owned, islots,
                              v->provider, send_val, NULL, &out);
     }
 
@@ -1820,7 +1830,7 @@ static PyObject *pyiter_step_run(
   }
 
   {
-    KosOpResult res = koskari_eval(v->ctx, NULL,
+    KosOpResult res = koskari_eval(v->ctx, s,
                                    durable ? send_val : NULL,
                                    durable ? throw_typ : NULL,
                                    durable ? throw_exc : NULL);

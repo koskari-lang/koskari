@@ -853,14 +853,15 @@ typedef struct {
 /* The top span of the running stack, None when no span is open. */
 static PyObject *param_span_var = NULL;
 
-/* Set once the first span is entered in the process and never
-   cleared: before that kos_param_ambient_cells skips the chain, which
-   keeps the boundary entry free of the ContextVar read; after it a
-   chain may be open on any task, so the var is read. */
-int kos_param_spans_used = 0;
+/* The spans alive in the process. At zero no stack's chain has one,
+   and kos_param_ambient_cells skips the chain, which keeps the
+   boundary entry free of the ContextVar read; above it a chain may be
+   open on any task, so the var is read. */
+Py_ssize_t kos_param_spans_held = 0;
 
-/* Set once the first context table is made in the process and never
-   cleared: a snapshot taken before that has nothing to find, so a
+/* Set once the first table, a span's or a context's, is made in the
+   process and never cleared, as a context keeps a span's table past the
+   span: a snapshot taken before that has nothing to find, so a
    coroutine's creation skips resolving the thread for it. */
 int kos_param_tables_used = 0;
 
@@ -891,6 +892,7 @@ static int param_node_clear(PyObject *self) {
 
 static void param_node_dealloc(PyObject *self) {
   PyObject_GC_UnTrack(self);
+  kos_param_spans_held--;
   param_node_clear(self);
   Py_TYPE(self)->tp_free(self);
 }
@@ -913,7 +915,7 @@ static PyTypeObject KosParamNodeType = {
 static KosParamNode *param_node_top(void) {
   PyObject *top = NULL;
 
-  if (! kos_param_spans_used || ! param_span_var)
+  if (! kos_param_spans_held || ! param_span_var)
     return NULL;
   if (PyContextVar_Get(param_span_var, NULL, &top) < 0) {
     PyErr_Clear();
@@ -988,6 +990,8 @@ static KosParamNode *param_node_new(
   node->base = chained ? NULL : Py_XNewRef(base);
   node->prev = Py_XNewRef((PyObject *) prev);
   node->base_ctx = Py_XNewRef(base_ctx);
+  kos_param_spans_held++;
+  kos_param_tables_used = 1;
   PyObject_GC_Track(node);
   return node;
 }
@@ -1059,7 +1063,6 @@ static PyObject *param_span_enter(KosParamSpan *self, PyObject *unused) {
   if (! node)
     return NULL;
 
-  kos_param_spans_used = 1;
   token = param_node_set_top((PyObject *) node);
   if (! token) {
     Py_DECREF(node);

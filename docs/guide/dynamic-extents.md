@@ -406,8 +406,7 @@ def nested []:
 A `parameterize` in a generator is in effect for the generator's body
 and not for its consumer: a `yield` takes the bindings out, and the next
 step puts them back. A read in the generator of a parameter it has not
-bound itself sees the binding of the Koskari code making the current
-step. A step made from Python reads other bindings, described below.
+bound itself sees the binding of the code making the current step.
 
 Each entering and leaving action runs in the extent of its own form, as
 on a transfer. A `dyn-wind` segment does not see a `parameterize`
@@ -440,15 +439,32 @@ blocks entered across its own `yield` statements, as Python does, while
 the Koskari generator's dynamic extents are left and entered at each
 step.
 
-Python code stepping a Koskari generator does not lend the generator
-its bindings. The first step made from Python takes the `parameterize`
-bindings in force at that moment, as a task created there would, and
-every later step from Python reads those same bindings, whatever the
-stepping code has bound since. A `with parameterize(...)` block opened
-around a later `next` or `anext` is not seen, and a block around the
-first one stays in effect for the generator after the block exits. A
-step made from Koskari code reads that code's bindings, even after
-Python has stepped the generator.
+A step reads the `parameterize` bindings of the code making it, from
+Python as from Koskari. A `with parameterize(...)` block around one
+`next` is seen by that step alone. The step of an async generator that
+Python awaits takes its bindings when the await starts, and keeps them
+until the step ends, however often it suspends.
+
+```python
+def step_twice(gen):
+    with parameterize(width=1):
+        first = next(gen)
+    with parameterize(width=2):
+        second = next(gen)
+    return [first, second]
+```
+
+```koskari
+(define-parameter width 0)
+
+@demand
+def widths []:
+    while True:
+        (yield width)
+
+(helpers.step_twice (widths))
+;; => #[1 2]
+```
 
 ### Closing, throwing and dropping
 

@@ -100,7 +100,9 @@ static void asyncgen_teardown_chain_on_ctx(KosPyAsyncGen *agen, KosContext *ctx)
 
   /* Install the span onto ctx so the chain is restored before eval; in
      the flatten path the chain rests in the state and agen->ctx was
-     never the running ctx. */
+     never the running ctx. The close is a boundary as a step is, and
+     takes the snapshot in force here. */
+  KosContext_TakeSnapshot(ctx, kos_tls_current());
   KosContext_EvalEnter(ctx, NULL);
   if (kos_dyn_gen_install(ctx, (PyObject *) agen, &agen->state) < 0) {
     KosContext_EvalExit(ctx);
@@ -211,7 +213,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     if (! ctx) {
       PyObject *fence_typ, *fence_val, *fence_tb;
       PyErr_Fetch(&fence_typ, &fence_val, &fence_tb);
-      ctx = KosContext_New(NULL, kos_tls_current());
+      ctx = KosContext_NewFromSnapshot(NULL, NULL);
       if (! ctx)
         PyErr_Clear();
       PyErr_Restore(fence_typ, fence_val, fence_tb);
@@ -891,20 +893,20 @@ static void agen_iter_finish(PyObject *self, int exhausted) {
 
 /**
    The wrapper's context, for a step from Python: created on the first
-   such step with the parameterize cells in force then, and kept for
-   the generator's life. A generator only ever spliced from
-   Koskari never has one. NULL with the error set on a creation
-   failure, and the step fails: the generator's span runs only on
-   this context or on a Koskari consumer's chain. The Python adapter
-   that borrows this context holds the wrapper, and releases the
-   context first.
+   such step and kept for the generator's life; each step hands it the
+   snapshot in force then (KosContext_TakeSnapshot). A
+   generator only ever spliced from Koskari never has one. NULL with
+   the error set on a creation failure, and the step fails: the
+   generator's span runs only on this context or on a Koskari
+   consumer's chain. The Python adapter that borrows this context
+   holds the wrapper, and releases the context first.
 */
 static KosContext *agen_iter_pyctx(PyObject *self) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
 
   if (! agen->ctx)
-    agen->ctx = KosContext_New(NULL, kos_tls_current());
+    agen->ctx = KosContext_NewFromSnapshot(NULL, NULL);
   return agen->ctx;
 }
 

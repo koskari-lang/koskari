@@ -83,6 +83,43 @@ PyObject *KosContext_Snapshot(KosTlsState *s) {
 
 
 /**
+   The boundary into a context kept between runs: hand it the snapshot
+   in force at this moment (KosContext_Snapshot), as the creation of a
+   context does for a run of its own. Entered again under the snapshot
+   it was last given, it keeps the table it has, its own copy
+   included: the reference held here makes every writer of the snapshot
+   copy it first, so the same table is the same bindings. The context
+   was created without cells (KosContext_NewFromSnapshot) and is at
+   rest, every parameterize extent of its last run left. s is the
+   calling thread's record.
+*/
+void KosContext_TakeSnapshot(KosContext *ctx, KosTlsState *s) {
+
+  PyObject *cells;
+  PyObject *last;
+  PyObject *table;
+
+  if (! kos_param_cells_possible())
+    return;
+
+  cells = KosContext_Snapshot(s);
+  last = ctx->param_snapshot;
+  if (cells == last) {
+    Py_XDECREF(cells);
+    return;
+  }
+
+  /* both are in place before either old table goes, whose values can
+     run a finalizer */
+  table = KosContext_PARAM_REFS(ctx);
+  ctx->param_snapshot = cells;
+  KosContext_PARAM_REFS(ctx) = Py_XNewRef(cells);
+  Py_XDECREF(last);
+  Py_XDECREF(table);
+}
+
+
+/**
    A context over top, starting from a snapshot taken earlier with
    KosContext_Snapshot. cells is stolen (may be NULL); top's ownership
    transfers to the context on success and stays with the caller on
@@ -235,6 +272,7 @@ static int context_clear(PyObject *self) {
   KosContext_DOMAIN(ctx) = NULL;
   Py_XDECREF(KosContext_PARAM_REFS(ctx));
   KosContext_PARAM_REFS(ctx) = NULL;
+  Py_CLEAR(ctx->param_snapshot);
 
   ctx->breaker = NULL;
   ctx->terminal = 0;
@@ -317,6 +355,7 @@ static int context_traverse(PyObject *self, visitproc visit, void *arg) {
   Py_VISIT(KosContext_TOKEN(ctx));
   Py_VISIT(KosContext_DOMAIN(ctx));
   Py_VISIT(KosContext_PARAM_REFS(ctx));
+  Py_VISIT(ctx->param_snapshot);
   Py_VISIT(ctx->py_await_iter);
   Py_VISIT(KosContext_PY_RESUME_INJECT(ctx));
   res = KosExc_Traverse(KosContext_EXC_INFO(ctx), visit, arg);
