@@ -233,6 +233,16 @@ binding the cdr whatever its shape, used by the rule tail and a dotted
 
 Ref: [language/improper-list-patterns.md](language/improper-list-patterns.md).
 
+### Drop the `OBJECT_INPLACE` opcode (investigate)
+
+No form compiles to it: every in-place form ends in a store, and the
+name, item and attribute targets each have an instruction that includes
+it. Only hand-built bytecode reaches it. Dropping it takes its handler,
+generic body, tests and docs, and needs a bytecode version bump. Python's
+`operator.iadd` and its kin cover a direct in-place call.
+
+Ref: [OPCODES.md](OPCODES.md#kos_op_object_inplace).
+
 ### Dict literal compression (review)
 
 A theoretical `compile/#dict` form could compress `(#dict ...)` calls
@@ -358,6 +368,24 @@ Gaps per [documentation-goals.md](documentation-goals.md):
 ---
 
 ## To design (broader)
+
+### Generators captured by `call/cc` (0.4.0)
+
+A `call/cc` whose capture would cross a generator is refused with
+`KoskariPromptUnreachable`. Lift the refusal so a generator is restored
+as a `map` step is, in a 0.4.0 branch of its own. The limit that stays:
+once a step has returned to Python, a continuation captured inside that
+step is dead.
+Ref: [EVALUATOR.md](EVALUATOR.md) §5.7, §6.4.
+
+### More dunders that flatten (design)
+
+`(item s 1)`, `==`, `str`, `len` and the rest reach a Koskari class's
+dunder through Python and run a nested evaluation, so a `shift` inside
+one cannot reach a `reset` outside it. Call the dunder from the
+instruction instead, item access first; iteration over a class that has
+only `__getitem__` follows from that.
+Ref: [FLATTENING.md](FLATTENING.md) (Future).
 
 ### A generator's return value through `yield-from` (design)
 
@@ -533,6 +561,14 @@ Ref: [corpus-bracket-kind.md](corpus-bracket-kind.md).
 ---
 
 ## Tooling
+
+### Test suite and phase layout (refactor)
+
+Arrange `tests/` so the directories show which tests exist and which
+phase each runs in. Settled so far: the `phase_basics` files under
+`tests/importer/` move to `tests/basics/`. Directory moves wait for this
+and are made together.
+Ref: `tools/pyphase.py`; the phase markers in `setup.cfg`.
 
 ### `koskari.lint` advisory validator ("flake8 for Koskari")
 
