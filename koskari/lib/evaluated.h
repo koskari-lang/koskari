@@ -665,10 +665,11 @@ static inline void kos_iter_request_set_next(
 /**
    One step of a provider through its suite, with no request record:
    ki_step, with a StopIteration ending the step read as the
-   provider's exhaustion, the provider finished and the exception's
-   value in *out as the end's payload. The step entries with a record
-   and the ones without share it. send_val borrowed; *out a new ref on
-   VALUE and EXHAUSTED.
+   provider's exhaustion and the exception's value in *out as the
+   end's payload. The provider is not finished here: the consumer that
+   takes the end finishes it. The step entries with a record and the
+   ones without share it. send_val borrowed; *out a new ref on VALUE
+   and EXHAUSTED.
 */
 KosIterStepResult kos_iter_step_provider(
     struct KosContext *ctx,

@@ -336,13 +336,13 @@ unchanged. A generator function gets what `demand` gives it. A
 def doubled [xs]:
     (map (lambda [x] (* x 2)) xs)
 
-(list (demand-iter (doubled #[1 2 3])))    ; [2, 4, 6]
+(list (demand-iter (doubled #[1 2 3])))    ; #[2 4 6]
 
 @demand-iter
 def tripled [xs]:
     (map (lambda [x] (* x 3)) xs)
 
-(list (tripled #[1 2 3]))                  ; [3, 6, 9]
+(list (tripled #[1 2 3]))                  ; #[3 6 9]
 ```
 
 See [demand-iter](../../guide/demand-async-and-defer.md#demand-iter).

@@ -1919,8 +1919,8 @@ KosOpResult koskari_eval(
    it and then raises GeneratorExit at the yield. Any other frame gets
    exc raised at the yield by KosContext_RaiseThrownAtYield; a
    GeneratorExit at a delegation whose delegate is mid-step is offered
-   by that raise to the frame's resume as a NULL, and the kind closes
-   the delegate without awaiting.
+   by that raise to the frame's resume as a NULL, and the kind releases
+   the delegate without closing it.
 
    Callers: revive_yield, the flattened throw (agen_iter_drive), and
    the winding in of a generator's dyn-wind and dyn-with extents

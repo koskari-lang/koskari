@@ -91,7 +91,7 @@ def quasi-splice-then-tail [log]:
     `(,@(note log "A" (stepping log "A")) . ,(note log "t" 9))
 
 
-def quasi-splice-of-pairs [first second value]:
+def quasi-splice-of-lists [first second value]:
     (str `(a ,@first ,value ,@second z))
 
 

@@ -127,12 +127,13 @@ are bound in every module by the bootstrap; importing them is a
 python reflex, harmless but never needed:
 
 - from `operator`: `itemgetter`, `attrgetter`
-- the natives `map`, `filter`, `partial`, `demand`, `next`, `iter`
-  (see [Native builtins](native-builtins.md))
+- the natives `map`, `filter`, `zip`, `partial`, `demand`, `next`,
+  `iter` (see [Native builtins](native-builtins.md))
+- koskari's own `print`, `repr` and `sorted`, in place of python's
 - python builtins: `abs`, `chr`, `dir`, `enumerate`, `format`,
   `getattr`, `hash`, `id`, `input`, `len`, `max`, `min`,
-  `open`, `ord`, `print`, `repr`, `reversed`, `round`,
-  `setattr`, `sorted`, `sum`, `super`, `vars`, `zip`
+  `open`, `ord`, `reversed`, `round`, `setattr`, `sum`, `super`,
+  `vars`
 - predicates with the `?` suffix in place of the python name:
   `instance?`, `subclass?`, `callable?`, `hasattr?`, `all?`, `any?`,
   `None?`, `nil?`

@@ -18,9 +18,10 @@ path is where it may not.
 - `for-each`, `yield-from`, unpacking, a `*:` argument, `,@` and
   `apply` step a generator, a class written in Koskari or an async
   iterator in place. A step that awaits suspends the caller, where it
-  raised `KoskariSyncViolation` before. An object with both protocols
-  is stepped through its async methods, and through its sync ones on
-  the demand path. See
+  raised `KoskariSyncViolation` before; a class's `__next__` runs on
+  the demand path, and a wait in it still raises. An object with both
+  protocols is stepped through its async methods, and through its sync
+  ones on the demand path. See
   [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
 - A `*:` or `**:` operand of a call, a tuple or set literal, or a
   quasiquote's `,@`, is iterated where it is written, before the

@@ -125,9 +125,9 @@ class TestSplatOrder(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ['A', 'A-step', 't'])
 
 
-    async def test_a_settled_splice_keeps_a_pair_whole(self):
+    async def test_lists_splice_around_a_value(self):
         ns = await self.load()
-        first = (await ns['quasi-splice-of-pairs']([1, 2], [3], 9))
+        first = (await ns['quasi-splice-of-lists']([1, 2], [3], 9))
         self.assertEqual(first, "(a 1 2 9 3 z)")
 
 
