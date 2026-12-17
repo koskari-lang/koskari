@@ -26,6 +26,7 @@ caller, and the demand path refuses it.
 """
 
 import asyncio
+import gc
 import os
 import unittest
 from collections import namedtuple
@@ -828,6 +829,56 @@ class TestCollectIterators(unittest.IsolatedAsyncioTestCase):
             with self.subTest(form=name):
                 self.assertEqual(
                     await ns['discarded'](ns[name]), ["aborted", 3])
+
+
+    async def test_a_freed_call_cc_leaves_the_running_step(self):
+        # the form that was stepping at the call/cc goes on stepping,
+        # and freeing the continuation says nothing to the iterator
+        ns = await self.load()
+        cases = (
+            ('star', (1, 2, 3, 4, 5)),
+            ('apply-it', (1, 2, 3, 4, 5)),
+            ('unpack-rest', [1, [2, 3, 4, 5]]),
+            ('next-all', (1, 2, 3, 4, 5)),
+            ('next-value-all', (1, 2, 3, 4, 5)))
+        for name, result in cases:
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns['cc-freed-in-a-step'](ns[name]),
+                    [result, ["refused"]])
+
+
+    async def test_a_dropped_caller_ends_its_step(self):
+        # the live frames go with their coroutine, and the iterator
+        # they were stepping can be stepped again
+        ns = await self.load()
+        for name in ('star', 'apply-it', 'unpack-rest', 'next-all',
+                     'next-value-all'):
+            with self.subTest(form=name):
+                fut = asyncio.get_running_loop().create_future()
+                seen = []
+                coro = ns['waiting-step'](ns[name], fut, seen)
+                waiting = coro.send(None)
+                with self.assertRaises(ValueError):
+                    next(iter(seen[0]))
+                del coro, waiting
+                gc.collect()
+                fut.cancel()
+                self.assertEqual(next(iter(seen[0])), 3)
+
+
+    async def test_a_shift_ends_the_step_it_leaves(self):
+        ns = await self.load()
+        cases = (
+            ('star', (1, 20, 4)),
+            ('apply-it', (1, 20, 4)),
+            ('unpack-rest', [1, [20, 4]]),
+            ('next-all', (1, 20, 4)),
+            ('next-value-all', (1, 20, 4)))
+        for name, result in cases:
+            with self.subTest(form=name):
+                self.assertEqual(
+                    await ns['held'](ns[name]), ["aborted", 3, result])
 
 
     # === the other protocol's end is no end ===

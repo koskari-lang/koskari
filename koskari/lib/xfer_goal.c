@@ -80,7 +80,7 @@ KosXferGoal *kos_xfer_goal_new(
 
   if (! goal) {
     if (target)
-      kos_dynchain_free(target, NULL);
+      kos_dynchain_free_copy(target);
     PyErr_NoMemory();
     return NULL;
   }
@@ -106,7 +106,9 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
     KosDynNode *target = goal->target;
 
     goal->target = NULL;
-    kos_dynchain_free(target, NULL);
+    /* a copy not attached; a winding goal's span rests at its own
+       yield, so no frame of it waits on a step either */
+    kos_dynchain_free_copy(target);
   }
   Py_CLEAR(goal->payload);
   if (goal->restore) {
@@ -121,7 +123,7 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
       r->resume_state = NULL;
       if (stack)
         KosStack_Release(stack);
-      /* a cloned resume state never applied gets its kind's clear */
+      /* a cloned resume state never applied is only released */
       if (kind && kind->clear)
         kind->clear(state);
     }

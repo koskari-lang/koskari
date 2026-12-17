@@ -522,8 +522,8 @@ def freed-in-a-step [form]:
 
 
 def discarded [form]:
-    ;; a continuation captured in a step and never applied gives the
-    ;; iterator back when it is freed
+    ;; a continuation captured in a step and never applied leaves the
+    ;; iterator free
     var ks #[]
     def step [x]:
         (if (== x 2) (shift k (begin (ks.append k) "aborted")) x)
@@ -532,6 +532,69 @@ def discarded [form]:
     (ks.clear)
     (gc.collect)
     #[first (iter-next m)]
+
+
+def next-all [it]:
+    ;; the iteration verb, each step waiting at the instruction
+    var out #[]
+    while True:
+        var x (iter-next it None)
+        when (is x None):
+            return (tuple out)
+        out.append x
+
+
+def next-value-all [it]:
+    ;; the same verb called as a function value
+    var step iter-next
+    var out #[]
+    while True:
+        var x (step it None)
+        when (is x None):
+            return (tuple out)
+        out.append x
+
+
+def cc-freed-in-a-step [form]:
+    ;; call/cc leaves the stepping form running, and the continuation
+    ;; is freed inside a later step of it
+    var ks #[]
+    var seen #[]
+    var box #[None]
+    def step [x]:
+        (cond
+          [(== x 2) (call/cc (lambda [k] (begin (ks.append k) x)))]
+          [(== x 3) (begin
+                      (ks.clear)
+                      (gc.collect)
+                      (seen.append (refused-next (box.__getitem__ 0)))
+                      x)]
+          [True x])
+    var m (map step #[1 2 3 4 5])
+    (box.__setitem__ 0 m)
+    var result (form m)
+    #[result seen]
+
+
+def waiting-step [form fut seen]:
+    ;; the step of x waits on fut, and the coroutine is dropped there
+    def step [x]:
+        (if (== x 2) (await fut) x)
+    var m (map step #[1 2 3])
+    (seen.append m)
+    (form m)
+
+
+def held [form]:
+    ;; a shift ends the step it is made in, so the iterator is free
+    ;; while the continuation is held
+    var ks #[]
+    def step [x]:
+        (if (== x 2) (shift k (begin (ks.append k) "aborted")) x)
+    var m (map step #[1 2 3 4])
+    var first (reset (form m))
+    var between (iter-next m)
+    #[first between ((ks.__getitem__ 0) 20)]
 
 
 ;; The end.

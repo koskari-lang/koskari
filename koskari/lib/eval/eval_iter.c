@@ -1350,26 +1350,29 @@ static KOS_NOINLINE void kos_iter_step_misplaced(const KosOp *insn) {
    and an in-hand end through the prologue with the protocol's end
    pending. The two-argument form's default stays on
    the operand stack under the halt and is the result at the end. A
-   resume cleared without a delivery, as a transfer arriving at the
-   frame clears it, finishes the step. */
+   resume a live frame gives up without a delivery, as a transfer
+   arriving at the frame makes it, finishes the step. */
 
 
 /**
-   The kind's clear: a resume cleared without its delivery, as a
-   transfer arriving at the frame clears it, abandons the step in
-   flight. The provider is finished as not exhausted so it can be
-   stepped again, and the iterator released.
+   The kind's abandon: the live frame gives up its step with no
+   delivery, as when a transfer arriving at the frame clears the
+   resume. The provider is finished as not exhausted so it can be
+   stepped again.
 */
-static void kos_next_state_clear(void *state) {
+static void kos_next_state_abandon(void *state) {
 
   PyObject *iter = (PyObject *) state;
   KosIterSlots *islots;
 
-  if (! iter)
-    return;
-  if (KosIter_CheckSlots(iter, &islots))
+  if (iter && KosIter_CheckSlots(iter, &islots))
     kos_iter_finish(iter, islots, 0);
-  Py_DECREF(iter);
+}
+
+
+/* The kind's clear: the one owned object is released. */
+static void kos_next_state_clear(void *state) {
+  Py_XDECREF((PyObject *) state);
 }
 
 
@@ -1464,25 +1467,29 @@ KOS_NEXT_STEP_RESUME(next_default_async_step_resume, 2,
    step, StopIteration, the second the end of an async one,
    StopAsyncIteration. The request picks the one its step's protocol
    names (KosContext_NextResumeRequest's async_resume). */
-KOS_RESUME_KIND_AS_IS_OWNING(kos_next_resume_kind, "next",
-                             next_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_next_resume_kind, "next",
+                            next_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_next_async_resume_kind, "next",
-                             next_async_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_next_async_resume_kind, "next",
+                            next_async_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_next_default_resume_kind, "next",
-                             next_default_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_next_default_resume_kind, "next",
+                            next_default_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_next_default_async_resume_kind, "next",
-                             next_default_async_step_resume,
-                             kos_next_state_clear, kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_next_default_async_resume_kind, "next",
+                            next_default_async_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
 
 /* === The acquire: OBJECT_ITER, its fused twins and PUSH_FOREACH ===
@@ -1619,8 +1626,6 @@ struct KosCollect {
   /* an exact unpack's target count, or -1: one element past it is
      refused where it arrives */
   Py_ssize_t need;
-  /* whether a request is in flight */
-  int stepping;
   /* the end exception of the protocol the request in flight took
      (kos_iter_request_end), borrowed */
   PyObject *end;
@@ -1698,7 +1703,6 @@ KosCollect *KosCollect_New(
   rec->finish = finish;
   rec->depth = depth;
   rec->need = need;
-  rec->stepping = 0;
   rec->end = PyExc_StopIteration;
   return rec;
 }
@@ -1742,30 +1746,27 @@ int KosCollect_Store(KosContext *ctx, KosCollect *rec, PyObject *seq) {
 }
 
 
-/* The kinds' clear: a collection torn down with no delivery coming. A
-   provider with a step in flight is finished as not exhausted, by the
-   record that holds the step: a kept record whose step a copy took
-   finishes nothing. */
-static void collect_state_clear(void *state) {
+/* The element kind's abandon: the live frame gives up its step. */
+static void collect_state_abandon(void *state) {
 
   KosCollect *rec = (KosCollect *) state;
-  KosIterSlots *islots;
 
-  if (! rec)
-    return;
-  if (rec->stepping && KosIter_CheckSlots(rec->iter, &islots))
-    kos_iter_finish(rec->iter, islots, 0);
-  KosCollect_Free(rec);
+  if (rec)
+    kos_next_state_abandon(rec->iter);
+}
+
+
+/* The kinds' clear: the record is released. */
+static void collect_state_clear(void *state) {
+  KosCollect_Free((KosCollect *) state);
 }
 
 
 /* The kinds' clone: the elements so far are copied, so each
    application of a continuation captured during the collection goes
    on from the elements collected before the capture. The iterator is
-   shared, and so is its one step in flight: the first copy takes it
-   from the kept record, whose clear then leaves the iterator to the
-   copy running in it. NULL when the copy cannot be made, which the
-   kinds raise as. */
+   shared. NULL when the copy cannot be made, which the kinds raise
+   as. */
 static void *collect_state_clone(void *state) {
 
   KosCollect *rec = (KosCollect *) state;
@@ -1785,7 +1786,6 @@ static void *collect_state_clone(void *state) {
   }
   Py_INCREF(copy->iter);
   Py_XINCREF(copy->held);
-  rec->stepping = 0;
   return copy;
 }
 
@@ -1821,9 +1821,11 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_acquired_kind, "collect",
                              collect_state_clone, collect_state_traverse);
 
 /* The wait on an element or the end. */
-KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_element_kind, "collect",
-                             collect_element_resume, collect_state_clear,
-                             collect_state_clone, collect_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_collect_element_kind, "collect",
+                            collect_element_resume,
+                            collect_state_clear, collect_state_clone,
+                            collect_state_traverse,
+                            collect_state_abandon);
 
 
 /* Ask rec's iterator for its next element, the answer reaching the
@@ -1835,7 +1837,6 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_collect_element_kind, "collect",
     KosOpResult kos_cs_r_;                                              \
                                                                         \
     kos_iter_request_set_next(&kos_cs_req_, (rec)->iter);               \
-    (rec)->stepping = 1;                                                \
     (rec)->end = kos_iter_request_end((ctx), &kos_cs_req_);             \
     kos_cs_r_ = KosContext_NextResumeRequest(                           \
         (ctx), &kos_cs_req_, &kos_collect_element_kind, NULL, (rec));   \
@@ -1947,7 +1948,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
 
   if (! value) {
     if (unlikely(! PyErr_Occurred())) {
-      rec->stepping = 0;
       KosCollect_Free(rec);
       PyErr_SetString(PyExc_SystemError, "collect with no delivery");
       RESULT_RAISE();
@@ -1957,7 +1957,6 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult collect_element_resume(
   }
 
   /* the step is over */
-  rec->stepping = 0;
   if (KosIter_CheckSlots(rec->iter, &islots))
     kos_iter_finish(rec->iter, islots, ended);
 
@@ -2219,13 +2218,13 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult aclose_resume(
 }
 
 
-const KosResumeKind kos_astep_resume_kind = {
-  "anext", astep_resume, kos_next_state_clear, kos_resume_clone_object,
-  NULL, 0, kos_next_state_traverse };
+KOS_RESUME_KIND_STEP(kos_astep_resume_kind, "anext", astep_resume,
+                     kos_next_state_clear, kos_resume_clone_object,
+                     kos_next_state_traverse, kos_next_state_abandon);
 
-const KosResumeKind kos_aclose_resume_kind = {
-  "aclose", aclose_resume, kos_next_state_clear, kos_resume_clone_object,
-  NULL, 0, kos_next_state_traverse };
+KOS_RESUME_KIND_STEP(kos_aclose_resume_kind, "aclose", aclose_resume,
+                     kos_next_state_clear, kos_resume_clone_object,
+                     kos_next_state_traverse, kos_next_state_abandon);
 
 
 /* === The called step: send, throw, close, __next__ by name ===
@@ -2292,27 +2291,23 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_close_resume(
 }
 
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_called_step_resume_kind, "send",
-                             called_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_called_step_resume_kind, "send",
+                            called_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_called_async_step_resume_kind, "send",
-                             called_async_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_called_async_step_resume_kind, "send",
+                            called_async_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_called_close_resume_kind, "close",
-                             called_close_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
-
-
-/* An entry kind's clear: no step is in flight until the entry has
-   made its request, so the receiver is only released. */
-static void kos_iter_entry_state_clear(void *state) {
-  Py_XDECREF((PyObject *) state);
-}
+static KOS_RESUME_KIND_STEP(kos_called_close_resume_kind, "close",
+                            called_close_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
 
 /**
@@ -2341,7 +2336,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult called_closed_resume(
 
 KOS_RESUME_KIND_AS_IS_OWNING(kos_called_closed_resume_kind, "close",
                              called_closed_resume,
-                             kos_iter_entry_state_clear,
+                             kos_next_state_clear,
                              kos_resume_clone_object,
                              kos_next_state_traverse);
 
@@ -2388,13 +2383,14 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult closed_step_resume(
 }
 
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_close_resume_kind, "close",
-                             close_step_resume, kos_next_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_close_resume_kind, "close",
+                            close_step_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            kos_next_state_abandon);
 
 KOS_RESUME_KIND_AS_IS_OWNING(kos_closed_resume_kind, "close",
-                             closed_step_resume, kos_iter_entry_state_clear,
+                             closed_step_resume, kos_next_state_clear,
                              kos_resume_clone_object,
                              kos_next_state_traverse);
 
@@ -2402,18 +2398,13 @@ KOS_RESUME_KIND_AS_IS_OWNING(kos_closed_resume_kind, "close",
 /* The state of a next with a default: the pair (iterator, default). */
 
 
-/* The kind's clear: the step in flight is abandoned, as the next
-   kinds' clear abandons it, and the pair released. */
-static void called_next_default_state_clear(void *state) {
+/* The kind's abandon: as the next kinds', for the pair's iterator. */
+static void called_next_default_state_abandon(void *state) {
 
   PyObject *pair = (PyObject *) state;
-  KosIterSlots *islots;
 
-  if (! pair)
-    return;
-  if (KosIter_CheckSlots(PyTuple_GET_ITEM(pair, 0), &islots))
-    kos_iter_finish(PyTuple_GET_ITEM(pair, 0), islots, 0);
-  Py_DECREF(pair);
+  if (pair)
+    kos_next_state_abandon(PyTuple_GET_ITEM(pair, 0));
 }
 
 
@@ -2456,17 +2447,17 @@ KOS_CALLED_NEXT_DEFAULT_RESUME(called_next_default_async_resume,
 #undef KOS_CALLED_NEXT_DEFAULT_RESUME
 
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_called_next_default_resume_kind, "next",
-                             called_next_default_resume,
-                             called_next_default_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_called_next_default_resume_kind, "next",
+                            called_next_default_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            called_next_default_state_abandon);
 
-KOS_RESUME_KIND_AS_IS_OWNING(kos_called_next_default_async_resume_kind,
-                             "next", called_next_default_async_resume,
-                             called_next_default_state_clear,
-                             kos_resume_clone_object,
-                             kos_next_state_traverse);
+static KOS_RESUME_KIND_STEP(kos_called_next_default_async_resume_kind, "next",
+                            called_next_default_async_resume,
+                            kos_next_state_clear, kos_resume_clone_object,
+                            kos_next_state_traverse,
+                            called_next_default_state_abandon);
 
 
 /**
@@ -2687,23 +2678,23 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_acquire_entry_resume(
 
 
 const KosResumeKind kos_iter_acquire_entry_kind = {
-  "iter", iter_acquire_entry_resume, kos_iter_entry_state_clear,
+  "iter", iter_acquire_entry_resume, kos_next_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 const KosResumeKind kos_iter_next_entry_kind = {
-  "next", iter_next_entry_resume, kos_iter_entry_state_clear,
+  "next", iter_next_entry_resume, kos_next_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 const KosResumeKind kos_iter_send_entry_kind = {
-  "send", iter_send_entry_resume, kos_iter_entry_state_clear,
+  "send", iter_send_entry_resume, kos_next_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 const KosResumeKind kos_iter_throw_entry_kind = {
-  "throw", iter_throw_entry_resume, kos_iter_entry_state_clear,
+  "throw", iter_throw_entry_resume, kos_next_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 const KosResumeKind kos_iter_close_entry_kind = {
-  "close", iter_close_entry_resume, kos_iter_entry_state_clear,
+  "close", iter_close_entry_resume, kos_next_state_clear,
   kos_resume_clone_object, NULL, 0, kos_next_state_traverse };
 
 

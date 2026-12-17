@@ -1277,20 +1277,23 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_closed_resume(
 
 
 /**
-   The two kinds' clear: a resume cleared without its delivery
-   abandons the step in flight. The provider is finished as not
-   exhausted, so it can be stepped again, and released.
+   The two kinds' abandon: the live frame gives up its step with no
+   delivery. The provider is finished as not exhausted, so it can be
+   stepped again.
 */
-static void stepper_stepped_state_clear(void *state) {
+static void stepper_stepped_state_abandon(void *state) {
 
   PyObject *iter = (PyObject *) state;
   KosIterSlots *islots;
 
-  if (! iter)
-    return;
-  if (KosIter_CheckSlots(iter, &islots))
+  if (iter && KosIter_CheckSlots(iter, &islots))
     kos_iter_finish(iter, islots, 0);
-  Py_DECREF(iter);
+}
+
+
+/* Every stepper kind's clear: the one owned object is released. */
+static void stepper_state_clear(void *state) {
+  Py_XDECREF((PyObject *) state);
 }
 
 
@@ -1301,13 +1304,17 @@ static int stepper_state_traverse(void *state, visitproc visit, void *arg) {
 }
 
 
-static const KosResumeKind stepper_stepped_kind = {
-  "send", stepper_stepped_resume, stepper_stepped_state_clear,
-  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+static KOS_RESUME_KIND_STEP(stepper_stepped_kind, "send",
+                            stepper_stepped_resume,
+                            stepper_state_clear, kos_resume_clone_object,
+                            stepper_state_traverse,
+                            stepper_stepped_state_abandon);
 
-static const KosResumeKind stepper_closed_kind = {
-  "send", stepper_closed_resume, stepper_stepped_state_clear,
-  kos_resume_clone_object, NULL, 0, stepper_state_traverse };
+static KOS_RESUME_KIND_STEP(stepper_closed_kind, "send",
+                            stepper_closed_resume,
+                            stepper_state_clear, kos_resume_clone_object,
+                            stepper_state_traverse,
+                            stepper_stepped_state_abandon);
 
 
 /**
@@ -1430,23 +1437,16 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_close_entry_resume(
 }
 
 
-/* An entry kind's clear: no step is in flight until the entry has
-   made its request, so the stepper is only released. */
-static void stepper_entry_state_clear(void *state) {
-  Py_XDECREF((PyObject *) state);
-}
-
-
 static const KosResumeKind stepper_send_entry_kind = {
-  "send", stepper_send_entry_resume, stepper_entry_state_clear,
+  "send", stepper_send_entry_resume, stepper_state_clear,
   kos_resume_clone_object, NULL, 0, stepper_state_traverse };
 
 static const KosResumeKind stepper_throw_entry_kind = {
-  "throw", stepper_throw_entry_resume, stepper_entry_state_clear,
+  "throw", stepper_throw_entry_resume, stepper_state_clear,
   kos_resume_clone_object, NULL, 0, stepper_state_traverse };
 
 static const KosResumeKind stepper_close_entry_kind = {
-  "close", stepper_close_entry_resume, stepper_entry_state_clear,
+  "close", stepper_close_entry_resume, stepper_state_clear,
   kos_resume_clone_object, NULL, 0, stepper_state_traverse };
 
 

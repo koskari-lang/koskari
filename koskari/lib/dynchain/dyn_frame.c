@@ -124,10 +124,12 @@ static int kos_dynframe_capturable(KosDynFrame *frame) {
    segment below it. Its namespace is revealed, since the continuation
    can be stored back into scope, and the function's frame cache takes
    no frame with a revealed namespace, so the frame gives up its
-   function reference too, as a clone does. Callers:
-   kos_dyn_keep_node.
+   function reference too, as a clone does. A step it was waiting on is
+   abandoned. Callers: kos_dyn_keep_node.
 */
 static void kos_dynframe_keep(KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
 
   KosNamespace_TrackChain(KosDynFrame_NS(frame));
 
@@ -140,6 +142,11 @@ static void kos_dynframe_keep(KosDynFrame *frame) {
   KosDynFrame_BACK_FRAME(frame) = NULL;
   if (KosDynNode_STACK((KosDynNode *) frame))
     KosSegment_BACK(KosDynNode_STACK((KosDynNode *) frame)) = NULL;
+
+  /* the step the frame waited on ended with its leaving, as a kept
+     FOREACH's does; the state stays, for the copies to resume */
+  if (kind && kind->abandon)
+    kind->abandon(KosDynFrame_RESUME_STATE(frame));
 }
 
 
@@ -223,6 +230,27 @@ void kos_dynframe_clear_resume(KosDynFrame *frame) {
   /* The clear can run code (a delegate's close, a release) that
      reaches this frame, a collection's traverse included; the frame
      no longer names the state it is releasing. */
+  KosDynFrame_RESUME_KIND(frame) = NULL;
+  KosDynFrame_RESUME_STATE(frame) = NULL;
+  if (! kind)
+    return;
+  if (kind->abandon)
+    kind->abandon(state);
+  if (kind->clear)
+    kind->clear(state);
+}
+
+
+/**
+   kos_dynframe_clear_resume for a frame that waits on nothing, a
+   template's or a copy's never attached: the state is only released.
+   Callers: kos_dynchain_free_copy.
+*/
+static void kos_dynframe_release_resume(KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
+  void *state = KosDynFrame_RESUME_STATE(frame);
+
   KosDynFrame_RESUME_KIND(frame) = NULL;
   KosDynFrame_RESUME_STATE(frame) = NULL;
   if (kind && kind->clear)
