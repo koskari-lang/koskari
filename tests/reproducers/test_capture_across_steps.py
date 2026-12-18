@@ -318,4 +318,20 @@ class TestIterMethodCapture(CaptureAcrossSteps):
             [["a", 1, 2, 3, "z", 1, 2, 3], ["iter", "iter"]])
 
 
+class TestRefusedApplication(CaptureAcrossSteps):
+    """
+    A provider that refuses while a continuation's copy is going on
+    the chain
+    """
+
+    async def test_a_refusal_is_a_failed_enter(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['refusal-between-winds'](),
+            [["a", "b", "c"],
+             ["outer in", "inner in", "inner out", "outer out",
+              "calling", "outer in", "outer out",
+              "cannot resume a chain step: its sources have changed"]])
+
+
 # The end.

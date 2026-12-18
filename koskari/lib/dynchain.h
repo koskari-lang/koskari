@@ -242,11 +242,14 @@ typedef struct KosLiveRegs {
 
 
 /**
-   A point where a transfer attaches its copy in pieces: a node the
-   transfer runs (KOS_DYN_CAP_WINDS) at regs.top, the node resting on
-   it in the copy at rest (NULL when it is the copy's top), and the
-   registers live with regs.top at dyn_top. Borrowed: they belong to
-   the copy until attached and to the chain after.
+   A point where a transfer attaches its copy in pieces: a node with
+   an enter of its own at regs.top, the node resting on it in the copy
+   at rest (NULL when it is the copy's top), and the registers live
+   with regs.top at dyn_top. The node is one that winds
+   (KOS_DYN_CAP_WINDS), whose enter is its thunk, or one that is
+   applied (kos_dyn_apply): a GEN, a frame whose resume is held as a
+   capture, a TRY or FINALLY holding its handled exception. Borrowed:
+   they belong to the copy until attached and to the chain after.
 */
 typedef struct KosXferPiece {
   struct KosDynNode *rest;
@@ -284,10 +287,6 @@ typedef struct KosCloneShape {
   struct KosDynNode *ns_open;
   KosXferPiece *pieces;        /* outermost first; owned */
   size_t piece_count;
-  /* a node with work of its own once linked was met (kos_dyn_apply):
-     a TRY or FINALLY holding its handled exception, a GEN, a frame
-     whose resume is held as a capture */
-  int attach_work;
   /* the GEN nodes met */
   unsigned gens;
 } KosCloneShape;
@@ -2006,9 +2005,12 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
 
 /**
-   What a node of a continuation's copy does once the piece that holds
-   it is linked, by kind. Generic dispatch over the node kinds, as
-   kos_dyn_clone is.
+   What a node of a continuation's copy does as it goes onto a chain,
+   by kind. Generic dispatch over the node kinds, as kos_dyn_clone is.
+   A node with such work is a split point of its copy
+   (kos_dyn_clone_segment): a transfer's ENTERING applies it at
+   dyn_top with nothing above it linked, as it runs the enter of a
+   node that winds, and a refusal is that enter's failure.
 
    A TRY or FINALLY holding its handled exception puts it back on the
    thread: the region's exception becomes handler-visible and the
@@ -2017,8 +2019,7 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
    exception again, as a generator resumed there is.
 
    A GEN opens a step of its generator, which refuses when it has one
-   open elsewhere, and makes the nodes above it the generator's span,
-   in place of one resting in the state record.
+   open elsewhere, and gives up a span resting in the state record.
 
    A frame whose resume is held as a capture
    (KOS_FRAME_RESUME_CAPTURED) takes its live state from the kind's
@@ -2028,28 +2029,19 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
    applied, holds the step opened there: KOS_FRAME_STEP_COPIED comes
    off it.
 
-   :param ctx: the context whose chain holds node, the piece's
-       registers live
-   :param node: a node of the piece
-   :param above: the node resting on node, or NULL at the piece's top
+   A node a piece was linked onto is told so, with above the piece's
+   bottom: the split point applied before the piece, or the seam. A
+   GEN takes above as the root of its generator's span; no other kind
+   has anything to do, and none refuses.
+
+   :param ctx: the context whose chain holds node, the registers live
+       with node at dyn_top, or with the piece linked onto it
+   :param node: the split point, or the node a piece was linked onto
+   :param above: NULL for a split point being applied; else the bottom
+       of the piece just linked onto node
    :return: 0, or -1 with the refusal set and node as it was
 */
 int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above);
-
-
-/**
-   kos_dyn_apply for each node from top down to stop (not included),
-   outermost first. Run when the clone met a node with such work
-   (KosCloneShape.attach_work).
-
-   :return: NULL, or the node that refused, with the refusal set:
-       every node below it was applied, and it and every node above
-       it were not
-*/
-KosDynNode *kos_dyn_apply_piece(
-    KosContext *ctx,
-    KosDynNode *top,
-    const KosDynNode *stop);
 
 
 /**

@@ -1817,6 +1817,26 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop) {
 
 
 /**
+   Whether a node of a copy made for an attach is a split point: one
+   with an enter of its own, which a transfer runs with only the nodes
+   outside it on the chain. A node that winds runs its thunk
+   (KOS_DYN_CAP_WINDS); a GEN, a frame whose resume is held as a
+   capture, and a TRY or FINALLY holding its handled exception are
+   applied (kos_dyn_apply).
+*/
+static int kos_dyn_copy_splits(KosDynNode *node) {
+
+  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS))
+    return 1;
+  if (KosDynNode_IS_GEN(node))
+    return 1;
+  if (KosDynNode_IS_FRAME(node))
+    return (KosDynFrame_FLAGS(node) & KOS_FRAME_RESUME_CAPTURED) != 0;
+  return kos_dyn_region_frozen(node);
+}
+
+
+/**
    Record cut as a split point of a copy, with rest the node resting on
    it, its registers open. Grows the array by doubling.
 
@@ -1920,9 +1940,6 @@ KosDynNode *kos_dyn_clone_segment(
     /* a new instance: the clone base took the source's id */
     if (fresh_ids)
       KosDynNode_NODE_ID(cloned) = 0;
-    /* a region holding its handled exception: its apply puts it back */
-    if (for_attach && kos_dyn_region_frozen(cloned))
-      shape->attach_work = 1;
     if (prev) {
       KosDynNode_PARENT(prev) = cloned;
       kos_dynnode_note_parent(prev);
@@ -1937,16 +1954,13 @@ KosDynNode *kos_dyn_clone_segment(
         KosDynNode_SKIP(n) = cloned;
       run = cloned;
       shape->tail = cloned;
-      /* a generator's span begins here: its apply makes it so */
-      if (KosDynNode_IS_GEN(cloned)) {
+      if (KosDynNode_IS_GEN(cloned))
         shape->gens++;
-        shape->attach_work = 1;
-      }
     } else if (! run) {
       run = cloned;
     }
 
-    if (for_attach && KosDynNode_HAS_CAP(cloned, KOS_DYN_CAP_WINDS)
+    if (for_attach && kos_dyn_copy_splits(cloned)
         && kos_clone_add_piece(shape, &cap, cloned, prev) < 0)
       goto fail;
 
@@ -1958,9 +1972,6 @@ KosDynNode *kos_dyn_clone_segment(
         shape->open_frame = cloned;
         for (; open_frame < shape->piece_count; open_frame++)
           shape->pieces[open_frame].regs.frame = cloned;
-        /* a resume held as a capture: its apply makes the live state */
-        if (KosDynFrame_FLAGS(cloned) & KOS_FRAME_RESUME_CAPTURED)
-          shape->attach_work = 1;
       }
       if (! shape->top.frame)
         shape->top.frame = cloned;
@@ -3219,37 +3230,6 @@ int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above) {
       /* a copy of any other kind is whole as it was cloned */
       return 0;
   }
-}
-
-
-/**
-   kos_dyn_apply_piece with the node resting on node.
-*/
-static KosDynNode *kos_dyn_apply_under(
-    KosContext *ctx,
-    KosDynNode *node,
-    const KosDynNode *stop,
-    KosDynNode *above) {
-
-  KosDynNode *refused;
-
-  if (! node || node == stop)
-    return NULL;
-
-  refused = kos_dyn_apply_under(ctx, KosDynNode_PARENT(node), stop, node);
-  if (refused)
-    return refused;
-
-  return kos_dyn_apply(ctx, node, above) < 0 ? node : NULL;
-}
-
-
-KosDynNode *kos_dyn_apply_piece(
-    KosContext *ctx,
-    KosDynNode *top,
-    const KosDynNode *stop) {
-
-  return kos_dyn_apply_under(ctx, top, stop, NULL);
 }
 
 

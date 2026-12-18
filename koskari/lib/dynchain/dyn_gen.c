@@ -920,30 +920,32 @@ static KosDynGen *kos_dyngen_clone(KosDynGen *gen) {
 
 
 /**
-   What a GEN copy of a continuation's does once its piece is linked:
-   the nodes above it are its generator's span from here on, as after
-   an install. A step of the generator is opened first, and a
+   What a GEN of a continuation's copy does as it goes onto a chain,
+   and what a GEN on a chain does as a piece is linked onto it.
+
+   A copy (KOS_DYNF_OWNER_HELD) is a split point, applied at dyn_top
+   with nothing above it: a step of its generator is opened, and a
    generator with a step open elsewhere refuses with its own error,
    the copy left as it was. A span resting in the state record is
    freed, and the resting GEN with it, with nothing of the span run
    and no provider told: each of its frames whose resume holds a step
    is marked KOS_FRAME_STEP_COPIED first. The record's effect and
    winding lists, which named nodes of that span, are emptied. The
-   record takes bottom and the depth of the frame beneath the GEN; the
-   consumer's registers are not recorded, so the yield's freeze
-   rebuilds them from the chain. The copy gives up its reference to
-   the owner (KOS_DYNF_OWNER_HELD), and the frame beneath it holds the
-   step.
+   record takes the depth of the frame beneath the GEN; the consumer's
+   registers are not recorded, so the yield's freeze rebuilds them
+   from the chain. The copy gives up its reference to the owner, and
+   the frame beneath it holds the step.
 
-   A GEN that was on the chain already is the seam the first piece
-   went onto: it keeps its span and its open step, and the record
-   takes bottom, the root of the span from here on. Callers:
-   kos_dyn_apply.
+   With bottom, a piece was linked onto gen, a copy applied before it
+   or the seam: the record takes bottom, the root of the generator's
+   span from here on, and the frames of the piece run in demand when
+   the generator does. Callers: kos_dyn_apply.
 
-   :param ctx: the context whose chain holds gen, its piece's registers
-       live
-   :param gen: the GEN copy, or the seam
-   :param bottom: the node resting on gen, the span's root frame
+   :param ctx: the context whose chain holds gen, the registers live
+       with gen at dyn_top, or with the piece linked onto it
+   :param gen: the GEN
+   :param bottom: the bottom of the piece just linked onto gen, the
+       span's root frame; NULL for a copy being applied
    :return: 0, or -1 with the generator's refusal set
 */
 static int kos_dyngen_apply(
@@ -953,71 +955,62 @@ static int kos_dyngen_apply(
 
   PyObject *owner = KosDynGen_OWNER(gen);
   KosGenState *state = KosDynGen_STATE(gen);
-  KosDynFrame *below;
-  KosIterSlots *islots;
 
-  if (! (KosDynNode_FLAGS(gen) & KOS_DYNF_OWNER_HELD)) {
-    if (bottom)
-      state->bottom = bottom;
-    return 0;
-  }
-
-#if KOS_EVAL_SAFETYNET
-  if (! bottom) {
-    PyErr_SetString(PyExc_SystemError,
-        "a generator's copy with no span above it");
-    return -1;
-  }
-#endif
-
-  if (KosIter_CheckSlots(owner, &islots)) {
-    if (islots->ki_busy && islots->ki_busy(owner, NULL))
-      return -1;
-    if (islots->ki_open)
-      islots->ki_open(owner);
-  }
-
-  below = KosDynNode_IS_FRAME(bottom)
-      ? (KosDynFrame *) KosDynFrame_BACK_FRAME(bottom) : NULL;
-
-  /* A span resting in the record is given up for the copy. A frame of
-     it that holds a step is freed as a copied one is: nothing is told
-     to the provider, which the span may share with the copy. */
-  for (KosDynNode *n = state->active; n; n = KosDynNode_PARENT(n)) {
-    if (KosDynNode_IS_FRAME(n) && KosDynFrame_RESUME_KIND(n)
-        && KosDynFrame_RESUME_KIND(n)->steps)
-      KosDynFrame_FLAGS(n) |= KOS_FRAME_STEP_COPIED;
-  }
-  kos_gen_state_clear(state);
-
-  state->bottom = bottom;
-  state->base_depth = below ? KosDynFrame_DEPTH(below) : 0;
-  state->started = 1;
-  /* neither set of registers is recorded: the freeze rebuilds the
-     consumer's from the chain, and the install after it loads what
-     that freeze records */
-  state->host.top = NULL;
-  state->frozen.top = NULL;
-
-  /* the generator a demand function made runs in demand wherever its
-     span stands; any other took its marks from the frame below
-     (goal_settle_demand) */
-  if (state->demand) {
-    KosDynFrame *frame = KosContext_FRAME(ctx);
-
-    for (; frame && frame != below;
-         frame = (KosDynFrame *) KosDynFrame_BACK_FRAME(frame))
-      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
-  }
-
-  /* on the chain a GEN borrows its owner, which the record that steps
-     it holds */
   if (KosDynNode_FLAGS(gen) & KOS_DYNF_OWNER_HELD) {
+    /* gen is dyn_top: the live frame is the one beneath it */
+    KosDynFrame *below = KosContext_FRAME(ctx);
+    KosIterSlots *islots;
+
+    if (KosIter_CheckSlots(owner, &islots)) {
+      if (islots->ki_busy && islots->ki_busy(owner, NULL))
+        return -1;
+      if (islots->ki_open)
+        islots->ki_open(owner);
+    }
+
+    /* A span resting in the record is given up for the copy. A frame
+       of it that holds a step is freed as a copied one is: nothing is
+       told to the provider, which the span may share with the copy. */
+    for (KosDynNode *n = state->active; n; n = KosDynNode_PARENT(n)) {
+      if (KosDynNode_IS_FRAME(n) && KosDynFrame_RESUME_KIND(n)
+          && KosDynFrame_RESUME_KIND(n)->steps)
+        KosDynFrame_FLAGS(n) |= KOS_FRAME_STEP_COPIED;
+    }
+    kos_gen_state_clear(state);
+
+    state->base_depth = below ? KosDynFrame_DEPTH(below) : 0;
+    state->started = 1;
+    /* neither set of registers is recorded: the freeze rebuilds the
+       consumer's from the chain, and the install after it loads what
+       that freeze records */
+    state->host.top = NULL;
+    state->frozen.top = NULL;
+
+    /* on the chain a GEN borrows its owner, which the record that
+       steps it holds */
     KosDynNode_FLAGS(gen) &= ~KOS_DYNF_OWNER_HELD;
     Py_DECREF(owner);
+
+    kos_dynframe_holds_step_beneath((KosDynNode *) gen);
   }
 
-  kos_dynframe_holds_step_beneath((KosDynNode *) gen);
+  if (bottom) {
+    KosDynFrame *below = KosDynNode_IS_FRAME(bottom)
+        ? (KosDynFrame *) KosDynFrame_BACK_FRAME(bottom) : NULL;
+
+    state->bottom = bottom;
+
+    /* the generator a demand function made runs in demand wherever
+       its span stands; any other took its marks from the frame below
+       (goal_settle_demand) */
+    if (state->demand) {
+      KosDynFrame *frame = KosContext_FRAME(ctx);
+
+      for (; frame && frame != below;
+           frame = (KosDynFrame *) KosDynFrame_BACK_FRAME(frame))
+        KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
+    }
+  }
   return 0;
 }
 

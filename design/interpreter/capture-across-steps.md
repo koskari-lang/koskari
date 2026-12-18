@@ -113,7 +113,7 @@ static in that kind's own file under `dynchain/`:
 | --- | --- | --- | --- |
 | `kos_dyn_capture` | a live node | a template node | a `call/cc` capture; a shift's copy of its prompt |
 | `kos_dyn_clone` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
-| `kos_dyn_apply` | a copy, linked | the same node, live | ATTACHING, once the piece is linked and the restore put back |
+| `kos_dyn_apply` | a copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
 
 A shift keeps live nodes into its template without copying them
 (`kos_dyn_keep_node`), and does for a kept frame what `kos_dyn_capture`
@@ -159,15 +159,16 @@ not cleared.
 ### The node kind
 
 `kos_dyn_node_capturable` is where a node kind refuses a capture.
-`KosCloneShape.attach_work` is the note that a copy for an attach holds
-a node with something to do in `kos_dyn_apply`, and
-`kos_dyn_apply_piece` runs it over a piece, outermost first. Three
-kinds have an apply:
+Three kinds have an apply:
 
 - a TRY or FINALLY captured while handling an exception:
   `kos_exc_slot_in`;
 - a FRAME whose resume is held as a capture: the kind's `apply`;
 - a GEN: below.
+
+A node with an apply is a split point of the copy made for an attach
+(`kos_dyn_copy_splits`), as a node that winds is. The apply is that
+node's enter.
 
 ### The provider suite
 
@@ -187,32 +188,43 @@ A consumer kind's frame opens nothing at an attach. A copied frame with
 no node of its provider above it, as over a `map` with a sync source,
 is delivered its value and tells the provider nothing.
 
-### The order of an attach
+### How a copy goes on, and how that fails
 
-1. **The steps the frames of the seam's run hold are given up.** First
-   piece only (`goal_restore_end_steps`). It comes first because giving
-   a step up finishes the provider as not exhausted, which takes off
-   the mark an apply is about to set.
-2. **The piece is linked and the registers loaded.**
-3. **The restore puts back** operands, pcs and resumes
-   (`goal_apply_restore`). First piece only. It stays after the link:
-   retargeting the live frame flushes the live pc into the frame it
-   leaves.
-4. **The nodes of the piece are applied,** outermost first. With the
-   first piece the seam is applied before them: a seam that is a
-   generator's GEN takes the piece's bottom as its span's root.
+A transfer attaches its copy a piece at a time. A piece ends at the
+next split point, a node with an enter of its own: one that winds
+(`KOS_DYN_CAP_WINDS`), whose enter is its thunk, or one with an apply.
+ATTACHING links the piece; ENTERING runs the split point's enter with
+only the nodes outside it on the chain; the next piece goes on above
+it.
 
-A refusal comes from a provider, in step 3 or 4. The nodes of the
-piece not yet applied come off the chain as copies that never went on,
-with nothing run and no provider told (`goal_drop_unapplied`), the
-rest of the target is freed with the goal, and the raise goes on from
-the last node applied. At the first piece that is the seam's run as
-the restore left it, at the capture point. A GEN applied beneath a
-refused node is left with `bottom` naming a freed node; `bottom` is
-read by the freeze and the install, which the raise does not reach
-before the GEN is unlinked.
+1. **The seam's run is put back,** before the first piece goes on.
+   The steps its frames hold are given up (`goal_restore_end_steps`):
+   giving a step up finishes the provider as not exhausted, which
+   takes off the mark an apply is about to set. The restore then puts
+   back operands, pcs and resumes (`goal_apply_restore`), and applies
+   a resume held as a capture. The seam's frame is the live one, so
+   its pcs go into the live registers, and the first piece's register
+   load flushes them back into it.
+2. **A piece is linked and its registers loaded.** The node it went
+   onto, the seam or the split point entered before it, is told what
+   rests on it: a GEN takes the piece's bottom as the root of its
+   generator's span, and marks the piece's frames as running in demand
+   when the generator does.
+3. **The split point is entered.** A wind runs its `before` thunk. A
+   GEN opens a step of its generator; a frame takes its live resume
+   from the kind's `apply`; a TRY or FINALLY puts its exception back.
 
-A piece with no node that has work in `kos_dyn_apply` costs one test.
+An enter that fails is one event whichever kind the node is: a thunk
+that raises, a provider that refuses. Nothing above the node was
+linked, the rest of the target is freed with the goal, and the raise
+goes on from beneath the node. A wind whose thunk raised is left
+without its `after`; a node whose apply refused comes off the chain as
+a copy that never went on (`goal_drop_refused`). A capture the restore
+puts back in step 1 can refuse too: no piece is linked yet, and the
+raise goes on from the seam's run as far as the restore left it.
+
+A GEN has its span's root only once the piece above it is linked, so
+a refusal never leaves a generator naming nodes that did not go on.
 
 ### The restore beneath a GEN
 
@@ -266,9 +278,10 @@ an application record the runs beneath each GEN.
 
 **Applying a GEN copy** (`kos_dyngen_apply`). It is the splice of
 `kos_dyn_gen_splice`, with the span above the GEN coming from the
-template. It asks `ki_busy`, which refuses a generator with a step in
-flight elsewhere, and calls `ki_open`, which marks the generator as
-stepping and clears `closed`. Then it:
+template. The copy is a split point, applied at `dyn_top` with its
+span not yet linked. It asks `ki_busy`, which refuses a generator with
+a step in flight elsewhere, and calls `ki_open`, which marks the
+generator as stepping and clears `closed`. Then it:
 
 - frees the span resting in the state record, and the GEN resting
   there, if there are any (`kos_gen_state_clear`). Each frame of that
@@ -281,15 +294,18 @@ stepping and clears `closed`. Then it:
   held the last reference to is collected as any dropped iterator is;
 - empties the state record's effect and winding lists
   (`kos_dyn_gen_wind_reset`), which named nodes of the freed span;
-- records `bottom` and `base_depth` as the splice does, and gives the
-  frame above the GEN the record's demand mark through
-  `kos_dyn_gen_inherit_demand`;
+- records `base_depth` as the splice does;
 - clears `host.top`, which leaves the yield's freeze to rebuild the
   consumer's registers from the chain;
 - sets `started`;
 - gives up the copy's reference to the generator
   (`KOS_DYNF_OWNER_HELD`), which a linked GEN borrows;
 - clears `KOS_FRAME_STEP_COPIED` on the frame beneath.
+
+As the next piece is linked onto the GEN, the record takes that
+piece's bottom as `bottom`, and the piece's frames are marked as
+running in demand when the generator does. A seam that is a GEN takes
+the first piece the same way.
 
 Nothing of the copy's own effects comes from the state record. A TRY
 handling an exception is installed as a frozen region and a
@@ -485,8 +501,8 @@ no bytecode changes.
 
 - `capture` and `apply` on `KosResumeKind`, and
   `KOS_FRAME_RESUME_CAPTURED`.
-- `kos_dyn_capture` and `kos_dyn_apply` beside `kos_dyn_clone`, with
-  `kos_dyn_apply_piece` and `KosCloneShape.attach_work`.
+- `kos_dyn_capture` and `kos_dyn_apply` beside `kos_dyn_clone`, and a
+  split point for each node with an apply (`kos_dyn_copy_splits`).
 - `ki_open` on `KosIterSlots`.
 - `KOS_RESUME_KIND_STEP_THROWABLE`, a step-kind declaration that
   carries a throw kind.

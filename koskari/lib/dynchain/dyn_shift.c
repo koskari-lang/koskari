@@ -88,7 +88,6 @@ KosOpResult kos_abort_to_prompt(
   goal.shape.ns_open = NULL;
   goal.shape.pieces = NULL;
   goal.shape.piece_count = 0;
-  goal.shape.attach_work = 0;
   goal.shape.gens = 0;
   return kos_xfer_goal_run(ctx, &goal);
 }

@@ -295,7 +295,7 @@ fail:
 /**
    The steps the frames of the seam's run hold are given up: the half
    of the restore that tells a provider, done before the copy's own
-   providers are marked as stepping (kos_dyn_apply). Giving a step up
+   providers are marked as stepping (ENTERING). Giving a step up
    finishes its provider as not exhausted, which takes the mark off; a
    generator LEAVING unlinked and the copy is about to bring back
    would lose the one just set. A frame beneath a GEN both chains hold
@@ -428,22 +428,19 @@ static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
 
 
 /**
-   The nodes of a piece just linked, from top down to keep (not
-   included), were refused before they were applied: they come off the
-   chain as copies that never went on, with nothing run and no
-   provider told, and keep is dyn_top. The refusal stays set.
+   A split point that refused as it was applied comes off the chain,
+   a copy that never went on: nothing of it is run and no provider is
+   told, and the node beneath it is dyn_top. The refusal stays set.
 */
-static void goal_drop_unapplied(
-    KosContext *ctx,
-    KosDynNode *top,
-    KosDynNode *keep) {
+static void goal_drop_refused(KosContext *ctx, KosDynNode *node) {
 
+  KosDynNode *keep = KosDynNode_PARENT(node);
   PyObject *typ, *val, *tb;
 
   PyErr_Fetch(&typ, &val, &tb);
   KosContext_DYN_TOP(ctx) = keep;
   kos_dyn_resync_chain(ctx);
-  kos_dynchain_free(top, keep);
+  kos_dynchain_free(node, keep);
   PyErr_Restore(typ, val, tb);
 }
 
@@ -957,11 +954,12 @@ static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
 
 /**
    ATTACHING: splice the next piece of the target onto the chain. A
-   transfer re-enters the target outermost first, and each node it runs
-   (KOS_DYN_CAP_WINDS) runs its enter with only the nodes outside it on
-   the chain, as dynamic-wind runs a before thunk in the extent of the
-   dynamic-wind itself. So a piece is the rest of the target from its
-   bottom up to and including the next split point, or the whole rest
+   transfer re-enters the target outermost first, and each node with
+   an enter of its own, a split point, runs it with only the nodes
+   outside it on the chain, as dynamic-wind runs a before thunk in the
+   extent of the dynamic-wind itself. So a piece is the rest of the
+   target from its bottom up to and including the next split point
+   (kos_dyn_clone_segment), or the whole rest
    when no split point is left; what rests on the split point stays in
    goal->target, and ENTERING runs the split point before the next
    piece goes on. The first piece goes onto the seam, each later one
@@ -974,23 +972,20 @@ static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
    registers live at the seam; after that a piece is a relink and a
    register load, and nothing walks the chain.
 
-   A piece that holds a provider's own node, a GEN or a frame whose
-   resume is held as a capture, opens a step of that provider as it
-   goes on. The order is: the steps the frames of the seam's run hold
-   are given up (first piece only); the piece is linked and the
-   registers loaded; the restore puts back operands, pcs and resumes
-   (first piece only); the piece's nodes are applied, outermost first
-   (kos_dyn_apply), the seam before them, which takes what the first
-   piece put on it.
+   The first ATTACHING also puts the seam's run back, before its piece
+   goes on: the steps the frames of the run hold are given up, and the
+   restore puts back operands, pcs and resumes. A resume held as a
+   capture is applied there, and its provider can refuse: nothing of
+   the target is linked then, and the raise goes on from the seam.
 
-   It refuses only where a provider does, as its node is applied or
-   its capture put back. The nodes of the piece not yet applied then
-   come off the chain as copies that never went on, and the raise goes
-   on from the last node applied, with the rest of the target freed
-   with the goal. An outer goal whose frontier LEAVING unlinked is
-   void: the node it waited on and everything above it are gone, and
-   the extent it was moving through no longer exists. With a NULL seam
-   that is every outer.
+   The node a piece was linked onto, the seam or the split point
+   ENTERING applied, is told what rests on it (kos_dyn_apply): a GEN
+   takes the piece's bottom as the root of its generator's span.
+
+   An outer goal whose frontier LEAVING unlinked is void: the node it
+   waited on and everything above it are gone, and the extent it was
+   moving through no longer exists. With a NULL seam that is every
+   outer.
 */
 static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
 
@@ -999,13 +994,27 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
   int first = goal->piece_next == 0;
   KosDynNode *base = first ? goal->seam : KosContext_DYN_TOP(ctx);
   KosCloneShape *shape = &goal->shape;
-  /* the top of the piece linked here, when one is */
-  KosDynNode *linked = NULL;
 
+  /* the registers live now are the ones below the copy */
+  if (first && goal->target)
+    kos_dyn_settle_clone(ctx, shape);
+
+  /* Below the seam the extents are the ones the capture ran in; only
+     the operands they held come back. The records cover the seam's
+     run, below the first piece, and the run beneath each GEN below
+     that. The seam's frame is the live one, so its pcs go into the
+     live registers, and the first piece's register load flushes them
+     back into it. */
   if (first && goal->restore) {
     goal_restore_demand(goal);
     if (goal_restore_end_steps(goal) < 0)
       return EVAL_RAISE();
+    if (goal_apply_restore(ctx, goal) < 0) {
+      kos_dyn_resync_chain(ctx);
+      return EVAL_RAISE();
+    }
+    if (! goal->target)
+      kos_dyn_resync_chain(ctx);
   }
 
   if (goal->target) {
@@ -1016,9 +1025,14 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
         ? &shape->pieces[goal->piece_next] : NULL;
     const KosLiveRegs *regs = piece ? &piece->regs : &shape->top;
 
-    /* the registers live now are the ones below the copy */
+    /* A later piece goes back onto the split point it was cut from,
+       which its skip links name already. The first goes onto the seam,
+       and the links that reached below the copy are set from there,
+       while the target is whole: the nodes they are set on can lie
+       above a split point with no skip bit of its own. */
+    kos_dynnode_link(bottom, base);
     if (first)
-      kos_dyn_settle_clone(ctx, shape);
+      kos_dyn_repair_tail(shape->tail, bottom);
 
     if (piece) {
       goal->piece_next++;
@@ -1030,49 +1044,12 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
       goal->target = NULL;
     }
 
-    /* A later piece goes back onto the split point it was cut from,
-       which its skip links name already. The first goes onto the seam,
-       and the links that reached below the copy are set from there. */
-    kos_dynnode_link(bottom, base);
-    if (first)
-      kos_dyn_repair_tail(shape->tail, bottom);
     goal_settle_demand(KosContext_FRAME(ctx), (KosDynFrame *) regs->frame);
     kos_live_regs_apply(ctx, regs);
-    linked = regs->top;
-  }
 
-  /* Below the seam the extents are the ones the capture ran in; only
-     the operands they held come back. This runs after the splice and
-     its register load: retargeting the live frame flushes the live pc
-     into the frame it leaves, which would overwrite a restore done
-     first. The records cover the seam's run, below the first piece,
-     and the run beneath each GEN below that. */
-  if (first && goal->restore) {
-    if (goal_apply_restore(ctx, goal) < 0) {
-      if (linked)
-        goal_drop_unapplied(ctx, linked, base);
-      return EVAL_RAISE();
-    }
-    if (! linked)
-      kos_dyn_resync_chain(ctx);
-  }
-
-  /* What the piece's nodes do once linked: a region captured while
-     handling an exception handles it again, a GEN's generator has its
-     span in the nodes above it, a resume held as a capture becomes
-     the live one, and the frame beneath a provider's own node holds
-     the step opened above. After the restore, which marks a resume it
-     puts back as holding no step. The seam goes first with the first
-     piece: a seam that is a generator's GEN takes the piece's bottom
-     as its span's. */
-  if (linked && shape->attach_work) {
-    KosDynNode *refused = kos_dyn_apply_piece(
-        ctx, linked, first && base ? KosDynNode_PARENT(base) : base);
-
-    if (refused) {
-      goal_drop_unapplied(ctx, linked, KosDynNode_PARENT(refused));
-      return EVAL_RAISE();
-    }
+    /* a node already on the chain refuses nothing */
+    if (base)
+      (void) kos_dyn_apply(ctx, base, bottom);
   }
 
   /* the resume pc is the copy's top frame's: set once the target is
@@ -1112,11 +1089,21 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
 
 /**
    ENTERING: run the enter of the split point the last ATTACHING put at
-   dyn_top, if it ended at one: a wind, a dyn-with or a param extent
-   (KOS_DYN_CAP_WINDS). Its thunk or __enter__ frame installs directly
-   above it, and the goal waits on it. A node already entered answers
-   NORMAL, so the pass after the wait re-derives its place. A node
-   without the cap, a plain with among them, is not re-entered.
+   dyn_top, if it ended at one. A node that winds, a wind, a dyn-with
+   or a param extent (KOS_DYN_CAP_WINDS), runs its thunk: its thunk or
+   __enter__ frame installs directly above it, and the goal waits on
+   it. A node already entered answers NORMAL, so the pass after the
+   wait re-derives its place. Any other split point is applied
+   (kos_dyn_apply): a provider's own node opens a step of its
+   provider, and a region holding its handled exception puts it back.
+   A node without an enter, a plain with among them, is no split
+   point.
+
+   An enter that fails is one event, whichever kind it is: nothing
+   above the node was linked, the rest of the target is freed with the
+   goal, and the raise goes on from beneath the node. A wind whose
+   thunk raised is left without its after; a node that refused its
+   apply comes off the chain as a copy that never went on.
 */
 static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
 
@@ -1127,6 +1114,15 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
     return EVAL_NORMAL();
 
   node = goal->shape.pieces[goal->piece_entered].regs.top;
+  if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
+    if (kos_dyn_apply(ctx, node, NULL) < 0) {
+      goal_drop_refused(ctx, node);
+      return EVAL_RAISE();
+    }
+    goal->piece_entered++;
+    return EVAL_NORMAL();
+  }
+
   r = kos_dyn_extent_enter(ctx, node);
   if (r.kind == KOS_RES_NORMAL)
     goal->piece_entered++;

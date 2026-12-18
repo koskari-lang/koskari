@@ -480,3 +480,39 @@ def iter-method-under-chain []:
         when (and (== x "z") (< (len calls) 2)):
             ((box.__getitem__ 0) 0)
     #[out calls]
+
+
+;; === a refusal among dyn-winds ===
+
+
+def gen-wound [box log]:
+    ;; captures inside a dyn-wind it has left by its first yield
+    (dyn-wind
+      (before: (log.append "inner in"))
+      (body: (call/cc (lambda [k] (begin (box.append k) 0))))
+      (after: (log.append "inner out")))
+    yield "a"
+    yield "b"
+
+
+def refusal-between-winds []:
+    ;; the chain has ended by the time the continuation is applied, so
+    ;; its step frame refuses. The dyn-wind outside that frame is
+    ;; entered and left again; the one above it, inside the generator,
+    ;; is never entered. The error is raised where the consumer was at
+    ;; the capture.
+    var box #[]
+    var log #[]
+    var out #[]
+    try:
+        (dyn-wind
+          (before: (log.append "outer in"))
+          (body:
+            (for-each [x (chain (gen-wound box log) #["c"])]
+              (out.append x)))
+          (after: (log.append "outer out")))
+        (log.append "calling")
+        ((box.__getitem__ 0) 7)
+    except [e ValueError]:
+        (log.append (str e))
+    #[out log]

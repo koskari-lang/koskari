@@ -569,15 +569,22 @@ iterators it crosses:
 Three cases are refused:
 
 - The generator or lazy iterator is in the middle of another step when
-  the continuation is called. The call raises the error a second
-  `next` on it would raise.
+  the continuation is called. The error is the one a second `next` on
+  it would raise.
 - A lazy iterator no longer holds the sources it held at the capture: a
   `chain` that has gone on to its next iterable, or an iterator that
-  was closed. The call raises `ValueError`.
+  was closed. The error is `ValueError`.
 - The step in which the continuation was captured was made by Python,
   and has returned. The continuation is dead, as one whose evaluation
   has returned always is, and the call raises
   `KoskariContinuationDead`.
+
+The first two are found while the continuation is being entered, as an
+error from a `before` thunk run for the call is. The extent of the
+call has been left by then, so its `after` thunks have run. The error
+is raised inside the continuation, at the generator or lazy iterator
+that refused: a `dyn-wind` the continuation entered outside that point
+is left again, and one inside it is never entered.
 
 A `shift` in a generator whose `reset` is outside it, and an `abort`
 across a generator, raise `KoskariPromptUnreachable`. A `reset` and its

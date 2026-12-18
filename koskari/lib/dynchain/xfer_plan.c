@@ -160,11 +160,6 @@ int kos_invoke_continuation(
     return -1;
   }
   goal->shape = shape;
-  /* a template that names a generator can have its seam at the GEN,
-     which takes what the first piece puts on it: the pieces' nodes
-     are applied whatever the copy itself holds */
-  if (KosContinuation_GENS(k))
-    goal->shape.attach_work = 1;
   if (tmpl_stop
       && kos_xfer_goal_capture_restore(
              goal, seam, tmpl_stop, KosContinuation_GENS(k) != 0) < 0) {
