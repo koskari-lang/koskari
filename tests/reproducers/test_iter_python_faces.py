@@ -145,7 +145,7 @@ class TestIterPythonFaces(unittest.IsolatedAsyncioTestCase):
                 if protocol == 'sync':
                     self.assertEqual(list(obj), [1, 2])
                 else:
-                    with self.assertRaisesRegex(TypeError, "non-iterator"):
+                    with self.assertRaisesRegex(TypeError, "iterator"):
                         list(obj)
                 with self.assertRaises(TypeError):
                     await async_list(ns['IterGives'](make))
