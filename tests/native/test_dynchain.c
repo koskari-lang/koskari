@@ -278,9 +278,11 @@ static int test_chain_clone_segment(void) {
     /* Clone from p3 down to (but not including) p1, keeping ids as a
        call/cc capture does */
     KosCloneShape shape;
+    KosExcState handled;
+    KosExc_Init(&handled);
     KosDynNode *cloned = kos_dyn_clone_segment((KosDynNode *) p3,
                                                  (KosDynNode *) p1, 0,
-                                                 0, 0, &shape);
+                                                 0, 0, &handled, &shape);
     TEST_ASSERT_NOT_NULL(cloned, "clone segment");
     TEST_ASSERT_EQ(kos_dynnode_id(cloned), kos_dynnode_id((KosDynNode *) p3),
                    "a clone that keeps ids has its source's");
@@ -317,18 +319,20 @@ static int test_chain_clone_segment_fresh_ids(void) {
     KosDynPrompt *p1 = kos_dynprompt_new(NULL, NULL);
     KosDynPrompt *p2 = kos_dynprompt_new((KosDynNode *) p1, Py_True);
     KosCloneShape shape;
+    KosExcState handled;
     KosDynNode *first;
     KosDynNode *second;
     uint32_t source;
 
+    KosExc_Init(&handled);
     TEST_ASSERT_NOT_NULL(p1, "create prompt 1");
     TEST_ASSERT_NOT_NULL(p2, "create prompt 2");
     source = kos_dynnode_id((KosDynNode *) p2);
 
     first = kos_dyn_clone_segment((KosDynNode *) p2, (KosDynNode *) p1, 1,
-                                  0, 0, &shape);
+                                  0, 0, &handled, &shape);
     second = kos_dyn_clone_segment((KosDynNode *) p2, (KosDynNode *) p1, 1,
-                                   0, 0, &shape);
+                                   0, 0, &handled, &shape);
     TEST_ASSERT_NOT_NULL(first, "clone once");
     TEST_ASSERT_NOT_NULL(second, "clone twice");
 
@@ -863,14 +867,16 @@ static int clone_segment_skip_links(int where) {
     KosDynNode *b = where == 1 ? skip_node(a) : plain_node(a);
     KosDynNode *c = where == 0 ? skip_node(b) : plain_node(b);
     KosCloneShape shape;
+    KosExcState handled;
     KosDynNode *top;
     KosDynNode *mid;
     KosDynNode *bottom;
 
+    KosExc_Init(&handled);
     TEST_ASSERT_NOT_NULL(c, "build the segment");
     TEST_ASSERT_NOT_NULL(onto, "build the node to attach onto");
 
-    top = kos_dyn_clone_segment(c, stop, 1, 0, 0, &shape);
+    top = kos_dyn_clone_segment(c, stop, 1, 0, 0, &handled, &shape);
     TEST_ASSERT_NOT_NULL(top, "clone the segment");
     mid = KosDynNode_PARENT(top);
     bottom = KosDynNode_PARENT(mid);

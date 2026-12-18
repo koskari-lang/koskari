@@ -33,7 +33,12 @@ not run on the transfer. Extents the continuation re-enters are entered
 outermost first, each `dyn-wind` before thunk and `dyn-with` enter running
 before anything inside it; when one raises, nothing inside it sees the
 exception, and it reaches the call of the continuation as the extents
-already entered unwind.
+already entered unwind. A copy of an `except` body that the `call/cc`
+was written in, or of a `finally` body running for an exception, is
+handling that exception again: an `except` clause's name is still
+bound, a bare `raise` raises the exception, and when the copy's `try`
+ends the handled exception is that of the `except` body around it, or
+none.
 
 **Errors:** A `with`, `dyn-with` or `dyn-wind` inside the captured region
 is captured with it. A capture taken from inside one of their calls while it runs, the body of

@@ -162,7 +162,12 @@ not cleared.
 Three kinds have an apply:
 
 - a TRY or FINALLY captured while handling an exception:
-  `kos_exc_slot_in`;
+  `kos_exc_slot_in`. The capture copies its slot frozen, holding the
+  region's own exception (`kos_exc_slot_capture`, from
+  `kos_dyntry_capture` and `kos_dynfinally_capture`): the capture
+  walk carries the handler-visible state down the chain, from what the
+  thread shows; each handling region's copy takes it and gives the
+  walk what the region displaced. The live slot is not touched;
 - a FRAME whose resume is held as a capture: the kind's `apply`;
 - a GEN: below.
 

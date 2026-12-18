@@ -334,4 +334,125 @@ class TestRefusedApplication(CaptureAcrossSteps):
               "cannot resume a chain step: its sources have changed"]])
 
 
+class TestHandledExceptionCapture(CaptureAcrossSteps):
+    """
+    A continuation captured in an except body, or in a finally body run
+    for an exception, is handling that exception again in each copy,
+    and gives back what was handled at the application when the copy's
+    region ends
+    """
+
+    async def test_except_body_handles_its_exception_again(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-once'](ns['exc-body']),
+            [["handling", "ValueError('boom')", "ValueError('boom')", 0],
+             ["back", "None"],
+             ["handling", "ValueError('boom')", "ValueError('boom')", 5],
+             ["back", "None"]])
+
+
+    async def test_bare_raise_in_the_copy_raises_it(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-once'](ns['exc-bare-raise']),
+            [["raised", "ValueError('boom')", 0],
+             ["back", "None"],
+             ["raised", "ValueError('boom')", 5],
+             ["back", "None"]])
+
+
+    async def test_finally_body_run_for_an_exception(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-once'](ns['exc-finally']),
+            [["finally", "ValueError('boom')", 0],
+             ["caught", "ValueError('boom')"],
+             ["back", "None"],
+             ["finally", "ValueError('boom')", 5],
+             ["caught", "ValueError('boom')"],
+             ["back", "None"]])
+
+
+    async def test_nested_handlers_both_copied(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-once'](ns['exc-nested']),
+            [["inner", "ValueError('inner')", 0],
+             ["outer", "KeyError('outer')", 0],
+             ["after", "None"],
+             ["back", "None"],
+             ["inner", "ValueError('inner')", 5],
+             ["outer", "KeyError('outer')", 5],
+             ["after", "None"],
+             ["back", "None"]])
+
+
+    async def test_outer_handler_shared_below_the_seam(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['exc-shared-outer'](),
+            [["inner", "ValueError('inner')", 0],
+             ["outer", "KeyError('outer')"],
+             ["inner", "ValueError('inner')", 5],
+             ["outer", "KeyError('outer')"],
+             ["after", "None"]])
+
+
+    async def test_applied_from_inside_another_handler(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['apply-in-handler'](ns['exc-bare-raise']),
+            [["raised", "ValueError('boom')", 0],
+             ["applier", "TypeError('applier')"],
+             ["raised", "ValueError('boom')", 5],
+             ["end", "None"]])
+
+
+    async def test_generator_except_body_applied_while_resting(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['exc-in-generator'](),
+            [[0, "applying", 7, "b", None],
+             [["first", "ValueError('gen')", 0],
+              ["consumer", "None"],
+              ["first", "ValueError('gen')", 7],
+              ["consumer", "None"],
+              ["second", "ValueError('gen')", 7],
+              ["consumer", "None"],
+              ["after", "None"]]])
+
+
+    async def test_dyn_wind_inside_the_except_body(self):
+        ns = await self.load()
+        boom = "ValueError('boom')"
+        self.assertEqual(
+            await ns['apply-once'](ns['exc-dyn-wind']),
+            [["in", boom], ["body", boom, 0], ["out", boom],
+             ["handler", boom], ["after", "None"], ["back", "None"],
+             ["in", boom], ["body", boom, 5], ["out", boom],
+             ["handler", boom], ["after", "None"], ["back", "None"]])
+
+
+    async def test_capture_in_an_after_thunk_is_refused(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['refused-capture'](ns['exc-in-after']),
+            [["in",
+              ["KoskariPromptUnreachable",
+               "cannot capture a continuation from inside a dyn-wind"
+               " whose after segment is in flight"]],
+             0])
+
+
+    async def test_capture_in_an_exit_is_refused(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['refused-capture'](ns['exc-in-exit']),
+            [[["KoskariPromptUnreachable",
+               "cannot capture a continuation from inside a with whose"
+               " exit is in flight"]],
+             0])
+
+
 # The end.

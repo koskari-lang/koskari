@@ -4,6 +4,7 @@
 ;; applied. pycall and resume_holder are injected by the test.
 
 
+(import sys)
 (import-from koskari.itertools batched chain)
 
 
@@ -516,3 +517,193 @@ def refusal-between-winds []:
     except [e ValueError]:
         (log.append (str e))
     #[out log]
+
+
+;; === a capture in a region handling an exception ===
+
+
+def handled []:
+    ;; the handled exception sys.exception shows
+    (repr (sys.exception))
+
+
+def apply-once [f]:
+    ;; runs f, then applies the continuation it captured with 5
+    var box #[]
+    var log #[]
+    var done #[]
+    (f box log)
+    (log.append #["back" (handled)])
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 5)
+    log
+
+
+def apply-in-handler [f]:
+    ;; as apply-once, applying from inside another except body
+    var box #[]
+    var log #[]
+    var done #[]
+    (f box log)
+    when (not done):
+        (done.append 1)
+        try:
+            (raise (TypeError "applier"))
+        except [t TypeError]:
+            (log.append #["applier" (handled)])
+            ((box.__getitem__ 0) 5)
+    (log.append #["end" (handled)])
+    log
+
+
+def exc-body [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (log.append #["handling" (handled) (repr e) n])
+    "done"
+
+
+def exc-bare-raise [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        try:
+            (raise)
+        except [again BaseException]:
+            (log.append #["raised" (repr again) n])
+    "done"
+
+
+def exc-finally [box log]:
+    try:
+        try:
+            (raise (ValueError "boom"))
+        finally:
+            var n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["finally" (handled) n])
+    except [e ValueError]:
+        (log.append #["caught" (repr e)])
+    "done"
+
+
+def exc-nested [box log]:
+    try:
+        (raise (KeyError "outer"))
+    except [o KeyError]:
+        var n None
+        try:
+            (raise (ValueError "inner"))
+        except [e ValueError]:
+            set! n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["inner" (handled) n])
+        (log.append #["outer" (handled) n])
+    (log.append #["after" (handled)])
+    "done"
+
+
+def exc-shared-outer []:
+    ;; the outer handler is still running at the application, so only
+    ;; the inner one is copied
+    var box #[]
+    var log #[]
+    var done #[]
+    try:
+        (raise (KeyError "outer"))
+    except [o KeyError]:
+        try:
+            (raise (ValueError "inner"))
+        except [e ValueError]:
+            var n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["inner" (handled) n])
+        (log.append #["outer" (handled)])
+        when (not done):
+            (done.append 1)
+            ((box.__getitem__ 0) 5)
+    (log.append #["after" (handled)])
+    log
+
+
+def gen-exc [box log]:
+    try:
+        (raise (ValueError "gen"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (log.append #["first" (handled) n])
+        yield n
+        (log.append #["second" (handled) n])
+        yield "b"
+    (log.append #["after" (handled)])
+
+
+def exc-in-generator []:
+    ;; applied while the generator rests after its first yield, then
+    ;; stepped on
+    var box #[]
+    var log #[]
+    var out #[]
+    var it (iter (gen-exc box log))
+    (out.append (next it))
+    (log.append #["consumer" (handled)])
+    when (< (len out) 3):
+        (out.append "applying")
+        ((box.__getitem__ 0) 7)
+    (out.append (next it))
+    (log.append #["consumer" (handled)])
+    (out.append (next it None))
+    #[out log]
+
+
+def exc-dyn-wind [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        (dyn-wind
+          (before: (log.append #["in" (handled)]))
+          (body:
+            (begin
+              (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+              (log.append #["body" (handled) n])))
+          (after: (log.append #["out" (handled)])))
+        (log.append #["handler" (handled)])
+    (log.append #["after" (handled)])
+    "done"
+
+
+def exc-in-after [box log]:
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (raise (ValueError "boom")))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append n))))
+
+
+class ExitCapture [object]:
+    def __init__ [self box log]:
+        set! self.box box
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var n (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.log.append n)
+        False
+
+
+def exc-in-exit [box log]:
+    with [(ExitCapture box log)]:
+        (raise (ValueError "boom"))
+
+
+def refused-capture [f]:
+    var box #[]
+    var log #[]
+    (log.append (attempt (lambda [] (f box log))))
+    #[log (len box)]

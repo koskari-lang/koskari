@@ -45,7 +45,9 @@ KosDynTry *kos_dyntry_new(KosDynNode *parent, KosOp *handler_pc) {
 
 
 /**
-   Clone enabled flag and handler_pc for continuation capture.
+   Copy enabled flag, handler_pc and the exception slot as they stand:
+   a template's node for an attach, and the base of a live node's
+   capture (kos_dyntry_capture).
 */
 KosDynTry *kos_dyntry_clone(KosDynTry *node) {
   KosDynTry *clone = kos_dynnode_clone_base(node);
@@ -59,15 +61,29 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
 
 
 /**
+   The template's copy of a live TRY: its clone, and a region handling
+   an exception holds it at rest in the copy (kos_exc_slot_capture),
+   handled giving the exception and taking what the region displaced.
+   Callers: kos_dyn_capture.
+*/
+static KosDynTry *kos_dyntry_capture(KosDynTry *node, KosExcState *handled) {
+  KosDynTry *clone = kos_dyntry_clone(node);
+
+  if (clone)
+    kos_exc_slot_capture(KosDynTry_EXC(clone), handled);
+  return clone;
+}
+
+
+/**
    What a TRY of a continuation's copy does once its piece is linked:
-   one captured while handling an exception puts it back on the
-   thread, and records what was handler-visible before it. Callers:
+   one captured while handling an exception, its slot FROZEN, puts it
+   back on the thread and records what was handler-visible before it
+   (kos_exc_slot_in, which leaves any other slot as it is). Callers:
    kos_dyn_apply.
 */
 static void kos_dyntry_apply(KosContext *ctx, KosDynTry *node) {
-
-  if (KosDynTry_EXC(node)->state == KOS_EXC_FROZEN)
-    kos_exc_slot_in(ctx, KosDynTry_EXC(node));
+  kos_exc_slot_in(ctx, KosDynTry_EXC(node));
 }
 
 

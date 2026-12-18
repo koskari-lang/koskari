@@ -90,7 +90,7 @@ static int kos_invoke_prepare(
      ATTACHING needs with the registers live at each. */
   KosDynNode *target = kos_dyn_clone_segment(
       KosContinuation_CAPTURED_CHAIN(k), tmpl_stop, is_delimited, 1,
-      top_depth, out_shape);
+      top_depth, NULL, out_shape);
   if (! target && KosContinuation_CAPTURED_CHAIN(k) != tmpl_stop) {
     if (! PyErr_Occurred())
       PyErr_SetString(PyExc_RuntimeError,

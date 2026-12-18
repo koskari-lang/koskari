@@ -47,7 +47,9 @@ KosDynFinally *kos_dynfinally_new(KosDynNode *parent, KosOp *handler_pc) {
 
 
 /**
-   Clone finally state for continuation templates.
+   Copy the finally state and the exception slot as they stand: a
+   template's node for an attach, and the base of a live node's
+   capture (kos_dynfinally_capture).
 */
 KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
   KosDynFinally *clone = kos_dynnode_clone_base(node);
@@ -65,15 +67,32 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
 
 
 /**
+   The template's copy of a live FINALLY: its clone, and a region
+   handling an exception holds it at rest in the copy
+   (kos_exc_slot_capture), handled giving the exception and taking
+   what the region displaced. Callers: kos_dyn_capture.
+*/
+static KosDynFinally *kos_dynfinally_capture(
+    KosDynFinally *node,
+    KosExcState *handled) {
+
+  KosDynFinally *clone = kos_dynfinally_clone(node);
+
+  if (clone)
+    kos_exc_slot_capture(KosDynFinally_EXC(clone), handled);
+  return clone;
+}
+
+
+/**
    What a FINALLY of a continuation's copy does once its piece is
-   linked: one captured while handling an exception puts it back on
-   the thread, and records what was handler-visible before it.
+   linked: one captured while handling an exception, its slot FROZEN,
+   puts it back on the thread and records what was handler-visible
+   before it (kos_exc_slot_in, which leaves any other slot as it is).
    Callers: kos_dyn_apply.
 */
 static void kos_dynfinally_apply(KosContext *ctx, KosDynFinally *node) {
-
-  if (KosDynFinally_EXC(node)->state == KOS_EXC_FROZEN)
-    kos_exc_slot_in(ctx, KosDynFinally_EXC(node));
+  kos_exc_slot_in(ctx, KosDynFinally_EXC(node));
 }
 
 

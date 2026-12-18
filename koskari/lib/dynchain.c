@@ -1257,6 +1257,32 @@ static inline void kos_exc_slot_in(KosContext *ctx, KosExcSlot *slot) {
 }
 
 
+/**
+   A template's copy of a live slot goes to rest as kos_exc_slot_out
+   takes a live one there, with handled in the thread's place: handled
+   holds the handler-visible state above the owner at the capture,
+   which is the owner's own exception, and the two are exchanged. The
+   copy is FROZEN with its own exception, and handled holds what the
+   owner displaced, the state the next owner down shows. Only a
+   HANDLING slot acts; the live slot the copy came from is untouched.
+*/
+static inline void kos_exc_slot_capture(
+    KosExcSlot *slot,
+    KosExcState *handled) {
+
+  KosExcState own;
+
+  if (slot->state != KOS_EXC_HANDLING)
+    return;
+
+  KosExc_Init(&own);
+  KosExc_Move(&own, handled);
+  KosExc_Move(handled, &slot->saved);
+  KosExc_Move(&slot->saved, &own);
+  slot->state = KOS_EXC_FROZEN;
+}
+
+
 /* The slot of a TRY or FINALLY region */
 static inline KosExcSlot *kos_dyn_region_slot(KosDynNode *node) {
   return KosDynNode_IS_TRY(node)
@@ -1905,6 +1931,10 @@ static void kos_clone_fill_ns(
    registers the same way: each frame, block or namespace met is the
    one live at every split point recorded since the last such. A run
    of nodes with no namespace waits for the next namespace met.
+
+   For a template, handled is the handler-visible state above the node
+   the pass is at: each region handling an exception takes it into its
+   copy and gives it what the region displaced (kos_dyn_capture).
 */
 KosDynNode *kos_dyn_clone_segment(
     KosDynNode *top,
@@ -1912,6 +1942,7 @@ KosDynNode *kos_dyn_clone_segment(
     int fresh_ids,
     int for_attach,
     unsigned top_depth,
+    KosExcState *handled,
     KosCloneShape *shape) {
 
   KosDynNode *prev = NULL;
@@ -1930,7 +1961,7 @@ KosDynNode *kos_dyn_clone_segment(
     /* a copy for an attach is of a template's node; a template's is
        of a live one */
     KosDynNode *cloned = for_attach
-        ? kos_dyn_clone(node) : kos_dyn_capture(node);
+        ? kos_dyn_clone(node) : kos_dyn_capture(node, handled);
 
     if (! cloned) {
       SAYF("[xfer] clone_segment failed node=%p kind=%u",
@@ -3125,10 +3156,15 @@ static KosDynNode *kos_dyn_clone_dispatch(KosDynNode *node) {
 
 /**
    The copy of a live node for a continuation's template, by kind: the
-   kind's clone, but for a frame, whose resume may be captured.
-   Returns NULL on error or if the node kind does not support it.
+   kind's clone, but for a frame, whose resume may be captured, and a
+   TRY or FINALLY, whose copy holds a handled exception at rest with
+   handled (see kos_dyn_capture). Returns NULL on error or if the node
+   kind does not support it.
 */
-static KosDynNode *kos_dyn_capture_dispatch(KosDynNode *node) {
+static KosDynNode *kos_dyn_capture_dispatch(
+    KosDynNode *node,
+    KosExcState *handled) {
+
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_FRAME:
       return (KosDynNode *) kos_dynframe_capture((KosDynFrame *) node);
@@ -3137,9 +3173,10 @@ static KosDynNode *kos_dyn_capture_dispatch(KosDynNode *node) {
     case KOS_DYN_WIND:
       return (KosDynNode *) kos_dynwind_clone((KosDynWind *) node);
     case KOS_DYN_TRY:
-      return (KosDynNode *) kos_dyntry_clone((KosDynTry *) node);
+      return (KosDynNode *) kos_dyntry_capture((KosDynTry *) node, handled);
     case KOS_DYN_FINALLY:
-      return (KosDynNode *) kos_dynfinally_clone((KosDynFinally *) node);
+      return (KosDynNode *) kos_dynfinally_capture(
+          (KosDynFinally *) node, handled);
     case KOS_DYN_LOOP:
       return (KosDynNode *) kos_dynloop_clone((KosDynLoop *) node);
     case KOS_DYN_FOREACH:
@@ -3204,12 +3241,12 @@ KosDynNode *kos_dyn_clone(KosDynNode *node) {
 }
 
 
-KosDynNode *kos_dyn_capture(KosDynNode *node) {
+KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled) {
 
   if (! node)
     return NULL;
 
-  return kos_dyn_copy_fill(kos_dyn_capture_dispatch(node), node);
+  return kos_dyn_copy_fill(kos_dyn_capture_dispatch(node, handled), node);
 }
 
 
@@ -3320,14 +3357,26 @@ static KosContinuation *kos_continuation_capture_segment(
     const char *no_frame_err) {
 
   KosCloneShape shape;
+  KosExcState handled;
   KosDynNode *captured_chain;
   KosContinuation *k;
   PyObject *token;
 
+  /* What the handlers above segment_top show: nothing above it handles
+     an exception, so this is the handled exception of the region
+     innermost on the chain, which the pass gives to that region's copy
+     and replaces with the one below (kos_exc_slot_capture). */
+  KosExc_Init(&handled);
+  if (kos_exc_on_thread(ctx))
+    KosExc_Fetch(&handled);
+  else
+    KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
+
   /* a delimited template's nodes are new instances, and so is each
      copy attached from it; call/cc clones keep their source's id */
   captured_chain = kos_dyn_clone_segment(segment_top, stop, delimited, 0, 0,
-                                         &shape);
+                                         &handled, &shape);
+  KosExc_Clear(&handled);
   if (! captured_chain && segment_top != stop) {
     /* a clone that refused names the boundary; the construct and the
        prompt are known here */
@@ -3467,7 +3516,8 @@ int kos_shift_capture(
      in the frame, so no resume pc is recorded. */
   KosContext_FlushLiveRegsToFrame(ctx);
 
-  bottom = kos_dyn_capture((KosDynNode *) prompt);
+  /* a prompt holds no exception slot */
+  bottom = kos_dyn_capture((KosDynNode *) prompt, NULL);
   if (! bottom)
     return -1;
   KosDynNode_NODE_ID(bottom) = 0;

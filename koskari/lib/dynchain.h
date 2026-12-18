@@ -324,7 +324,10 @@ typedef enum KosGenBusy {
    chain, in a generator's span or a continuation: the two are
    exchanged, so the thread shows what it showed before and saved
    holds the owner's own. kos_exc_slot_out and kos_exc_slot_in make
-   that exchange and nothing else does. lent is three bytes of the
+   that exchange on the chain. A call/cc capture makes the template's
+   copy of a HANDLING slot FROZEN by the same exchange with the state
+   the capture carries in the thread's place (kos_exc_slot_capture),
+   and leaves the live slot as it is. lent is three bytes of the
    record's own padding, the embedding payload's to use for its small
    fields.
 */
@@ -1205,6 +1208,11 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
       below it one less, as they stand once attached. Zero for a
       template, whose frames keep their source's depths
    :param top_depth: the depth the copy's topmost frame takes
+   :param handled: for a template, the handler-visible exception state
+      above top, owned by the caller, which clears it after the pass
+      whatever its answer: the pass exchanges it with the copy of each
+      region handling an exception (kos_dyn_capture). NULL for a copy
+      an invoke attaches
    :param shape: filled with what the pass met; see KosCloneShape
 
    :return: cloned chain top, or NULL on error (shape is then empty)
@@ -1215,6 +1223,7 @@ KosDynNode *kos_dyn_clone_segment(
     int fresh_ids,
     int for_attach,
     unsigned top_depth,
+    KosExcState *handled,
     KosCloneShape *shape);
 
 
@@ -2397,9 +2406,14 @@ KosDynNode *kos_dyn_clone(KosDynNode *node);
   The copy of a live node that a continuation's template holds, by
   kind, dispatched as kos_dyn_clone is. A frame's resume is copied by
   its kind's capture when it has one (KosResumeKind.capture), else by
-  its clone. NULL on error or when the kind refuses.
+  its clone. A TRY or FINALLY handling an exception is copied FROZEN:
+  handled, the handler-visible state above the node, which is the
+  region's own exception, goes into the copy, and handled takes what
+  the region displaced, the state above the node below it. handled is
+  NULL only for a node holding no exception slot. NULL on error or
+  when the kind refuses.
 */
-KosDynNode *kos_dyn_capture(KosDynNode *node);
+KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled);
 
 
 /**
