@@ -2472,7 +2472,7 @@ static int iter_pending_traverse(void *state, visitproc visit, void *arg) {
 
 
 /* No clone: the record is the one request's, so a capture across the
-   frame is refused, as a provider's own step refuses it. */
+   frame is refused by name. */
 KOS_RESUME_KIND_AS_IS_OWNING(iter_pending_kind, "iter",
                              iter_pending_resume, iter_pending_clear,
                              NULL, iter_pending_traverse);

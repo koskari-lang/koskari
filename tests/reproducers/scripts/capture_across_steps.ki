@@ -1,0 +1,408 @@
+;; Reproducer: a call/cc capture across a step in flight -- inside a
+;; generator, a yield-from delegate, or the function of a transform --
+;; and the application of that continuation from each place it can be
+;; applied. pycall and resume_holder are injected by the test.
+
+
+(import-from koskari.itertools batched chain)
+
+
+def attempt [thunk]:
+    ;; the thunk's result, or what it raised
+    try:
+        (thunk)
+    except [e Exception]:
+        #[(getattr (type e) "__name__") (str e)]
+
+
+def tag [x]:
+    #["m" x]
+
+
+def apply-to [k v]:
+    (k v)
+
+
+;; === the generators ===
+
+
+def gen-same-step [log]:
+    ;; applies its own continuation twice before its first yield
+    var box #[]
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append n)
+    when (< n 2):
+        ((box.__getitem__ 0) (+ n 1))
+    yield n
+    yield "end"
+
+
+def gen-later [box log]:
+    ;; applies, in its second step, the continuation of its first
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append #["first" n])
+    yield #["a" n]
+    when (< n 1):
+        ((box.__getitem__ 0) (+ n 1))
+    yield #["b" n]
+
+
+def gen-later-guarded [box log]:
+    ;; as gen-later, recording what the application answers
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    (log.append (attempt (lambda [] ((box.__getitem__ 0) (+ n 1)))))
+    yield #["b" n]
+
+
+def gen-rest [box log]:
+    ;; captures in its first step and applies nothing itself
+    (log.append "start")
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    yield #["b" n]
+
+
+def gen-foreign [box]:
+    ;; applies its continuation from the far side of a Python call
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    when (< n 1):
+        (pycall apply-to (box.__getitem__ 0) 1)
+    yield #["a" n]
+
+
+def gen-busy [box log]:
+    ;; its second step resumes the coroutine that holds its continuation
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    (log.append (attempt resume_holder))
+    yield #["b" n]
+
+
+def inner-logged [log]:
+    try:
+        yield "i1"
+        yield "i2"
+    finally:
+        (log.append "inner finally")
+
+
+def outer-yf [box log]:
+    (log.append "outer")
+    yield-from (gen-rest box log)
+    yield "outer-end"
+
+
+def outer-before [box log inner]:
+    ;; captures before its yield-from begins
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append #["outer" n])
+    yield-from inner
+
+
+def src4 []:
+    yield 1
+    yield 2
+    yield 3
+    yield 4
+
+
+def gen-second [box]:
+    ;; captures as it makes its second element
+    yield "x"
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["y" n]
+    yield "z"
+
+
+;; === a generator: where the continuation is applied ===
+
+
+def same-step []:
+    var log #[]
+    var out #[]
+    for-each [x (gen-same-step log)]:
+        (out.append x)
+    #[log out]
+
+
+def later-step-for-each []:
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (gen-later box log)]:
+        (out.append x)
+    #[log out]
+
+
+def later-step-two-nexts []:
+    ;; the frame beneath the generator is at another next by the time
+    ;; the continuation is applied, and goes back to the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    var a (next g)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def later-step-other-frame []:
+    ;; the second step is made from another frame than the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-it []:
+        (next g)
+    var a (step-it)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def from-consumer-resting []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-rest box log)
+    var a (next g)
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 5)
+    var b (next g)
+    #[a b (list g) log]
+
+
+def from-consumer-finished []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var seen #[]
+    for-each [x (gen-rest box log)]:
+        (seen.append x)
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 7)
+    #[seen log]
+
+
+def from-another-context []:
+    var box #[]
+    var out #[]
+    for-each [x (gen-foreign box)]:
+        (out.append x)
+    out
+
+
+def freed-unapplied []:
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (gen-rest box log)]:
+        (box.clear)
+        (out.append x)
+    #[out log]
+
+
+def holder [g box fut]:
+    ;; steps g on this chain, then is resumed from inside a step of g
+    ;; that Python made, and applies the continuation there
+    var a (next g)
+    (await fut)
+    ((box.__getitem__ 0) 9)
+
+
+def splat-over-generator []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var xs #[0 *: (gen-rest box log)]
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 7)
+    xs
+
+
+;; === a generator that Python steps ===
+
+
+def python-stepped-same-step []:
+    var log #[]
+    #[(list (gen-same-step log)) log]
+
+
+def python-stepped-later-step []:
+    var box #[]
+    var log #[]
+    #[(list (gen-later-guarded box log)) log]
+
+
+def python-stepped-finished []:
+    var box #[]
+    var log #[]
+    var xs (list (gen-rest box log))
+    #[xs (attempt (lambda [] ((box.__getitem__ 0) 7)))]
+
+
+;; === yield-from ===
+
+
+def yield-from-from-consumer []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var seen #[]
+    for-each [x (outer-yf box log)]:
+        (seen.append x)
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 7)
+    #[seen log]
+
+
+def yield-from-later-step []:
+    ;; the delegate applies, in its second step, the continuation of
+    ;; its first
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (outer-before #[] #[] (gen-later box log))]:
+        (out.append x)
+    #[log out]
+
+
+def resting-delegate-not-closed []:
+    ;; the span the application frees was resting in a yield-from: its
+    ;; delegate is not closed, and the copy delegates to it again
+    var box #[]
+    var log #[]
+    var done #[]
+    var inner (inner-logged log)
+    var g (outer-before box log inner)
+    var a (next g)
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 1)
+    #[a (list g) log]
+
+
+;; === transforms ===
+
+
+def map-consumer-restored []:
+    ;; no generator: the consumer frame goes back to the first next
+    var box #[]
+    var applied #[]
+    def step [x]:
+        when (and (== x 2) (not applied)):
+            (applied.append 1)
+            ((box.__getitem__ 0) 100)
+        (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
+    var m (map step #[1 2 3 4])
+    var a (next m)
+    var b (next m)
+    #[a b (list m)]
+
+
+def filter-over-list []:
+    ;; the copy of the step frame yields the element its own step held
+    var box #[]
+    var done #[]
+    var out #[]
+    def keep [x]:
+        (call/cc (lambda [k] (begin (when (== x 2) (box.append k)) True)))
+    for-each [x (filter keep #[1 2 3 4])]:
+        (out.append x)
+        when (and (== x 3) (not done)):
+            (done.append 1)
+            ((box.__getitem__ 0) True)
+    out
+
+
+def map-over-generator []:
+    var box #[]
+    var applied #[]
+    var out #[]
+    def step [x]:
+        when (and (== x 3) (not applied)):
+            (applied.append 1)
+            ((box.__getitem__ 0) 20)
+        (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
+    for-each [x (map step (src4))]:
+        (out.append x)
+    out
+
+
+def generator-feeds-map []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var out #[]
+    for-each [x (map tag (gen-rest box log))]:
+        (out.append x)
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            ((box.__getitem__ 0) 7)
+    out
+
+
+def zip-row-restored []:
+    ;; the row holds the first source's element when the second source
+    ;; captures: the copy of the step frame has that element again, and
+    ;; the first source goes on from where it is
+    var box #[]
+    var log #[]
+    var done #[]
+    var out #[]
+    for-each [row (zip (iter #["p" "q" "r" "s"]) (gen-rest box log))]:
+        (out.append (list row))
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            ((box.__getitem__ 0) 7)
+    out
+
+
+def batched-partial-restored []:
+    ;; the batch holds one element when the source captures; the
+    ;; batched has ended by the time the continuation is applied, and
+    ;; stays ended once the copy's batch is delivered
+    var box #[]
+    var done #[]
+    var out #[]
+    for-each [b (batched (gen-second box) 2)]:
+        (out.append (list b))
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            ((box.__getitem__ 0) 7)
+    out
+
+
+def map-row-restored []:
+    ;; a map of two sources holds the first one's element as the second
+    ;; captures
+    var box #[]
+    var done #[]
+    var out #[]
+    def both [a b]:
+        #[a b]
+    for-each [v (map both (iter #["p" "q" "r"]) (gen-second box))]:
+        (out.append v)
+        when (and (== (len out) 3) (not done)):
+            (done.append 1)
+            ((box.__getitem__ 0) 7)
+    out
+
+
+def chain-moved-on []:
+    ;; the chain is on its second source when the continuation captured
+    ;; in a step of its first is applied: the chain refuses, and the
+    ;; error is raised where the consumer was when it captured
+    var box #[]
+    var log #[]
+    var out #[]
+    try:
+        for-each [x (chain (gen-rest box log) #["c" "d"])]:
+            (out.append x)
+            when (== x "c"):
+                ((box.__getitem__ 0) 7)
+    except [e ValueError]:
+        (out.append (str e))
+    out

@@ -113,6 +113,12 @@ typedef struct KosXferRestore {
   const KosResumeKind *resume_kind;
   void *resume_state;          /* the kind's clone of the template's
                                   state, owned until applied */
+  uint8_t keep_step;           /* a node beneath a GEN both chains hold:
+                                  the frame's step stays open */
+  uint8_t captured;            /* resume_state is the template's
+                                  capture, a reference: the put-back
+                                  takes the live state from the kind's
+                                  apply */
 } KosXferRestore;
 
 
@@ -152,6 +158,8 @@ struct KosXferGoal {
   KosOp *resume_pc;            /* NULL when unset */
   KosXferRestore *restore;     /* owned array, or NULL */
   size_t restore_count;
+  size_t restore_seam;         /* the entries of the seam's own run,
+                                  which come first */
 
   uint8_t phase;               /* KosXferGoalPhase */
   uint8_t is_cc_unwind;        /* delivery is a boundary raise of payload */
@@ -241,12 +249,20 @@ void kos_xfer_goal_free(KosXferGoal *goal);
    counterpart's operand segment and, for the frame, its registers.
    The two runs must match by node id.
 
+   A generator's span stays on the chain from one step to the next, and
+   the frame beneath its GEN runs in between: with gens set, the
+   template holding a GEN, the same is recorded for each GEN beneath
+   the seam's frame, from the GEN's parent down to and including its
+   frame. Such a frame has its step open at the GEN above it, and
+   keeps it open through the restore (KosXferRestore.keep_step).
+
    :return: 0, or -1 with PyErr set
 */
 int kos_xfer_goal_capture_restore(
     KosXferGoal *goal,
     KosDynNode *live_seam,
-    KosDynNode *tmpl_seam);
+    KosDynNode *tmpl_seam,
+    int gens);
 
 
 /**

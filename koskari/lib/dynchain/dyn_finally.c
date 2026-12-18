@@ -65,6 +65,19 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
 
 
 /**
+   What a FINALLY of a continuation's copy does once its piece is
+   linked: one captured while handling an exception puts it back on
+   the thread, and records what was handler-visible before it.
+   Callers: kos_dyn_apply.
+*/
+static void kos_dynfinally_apply(KosContext *ctx, KosDynFinally *node) {
+
+  if (KosDynFinally_EXC(node)->state == KOS_EXC_FROZEN)
+    kos_exc_slot_in(ctx, KosDynFinally_EXC(node));
+}
+
+
+/**
    Release both exception states; return node to freelist.
 */
 void kos_dynfinally_free(KosDynFinally *node) {

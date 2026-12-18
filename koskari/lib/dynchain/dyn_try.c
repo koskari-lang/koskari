@@ -59,6 +59,19 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
 
 
 /**
+   What a TRY of a continuation's copy does once its piece is linked:
+   one captured while handling an exception puts it back on the
+   thread, and records what was handler-visible before it. Callers:
+   kos_dyn_apply.
+*/
+static void kos_dyntry_apply(KosContext *ctx, KosDynTry *node) {
+
+  if (KosDynTry_EXC(node)->state == KOS_EXC_FROZEN)
+    kos_exc_slot_in(ctx, KosDynTry_EXC(node));
+}
+
+
+/**
    Release the saved exception state; return TRY node to freelist.
 */
 void kos_dyntry_free(KosDynTry *node) {

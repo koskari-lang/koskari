@@ -765,6 +765,9 @@ static PyObject *stepper_drive(
           return NULL;
         }
         islots->ki_finish(st->provider, 0);
+        /* the step is one evaluation: a continuation captured in it
+           is dead once Python has the value */
+        Py_CLEAR(KosContext_TOKEN(st->ctx));
         return stepper_finish_yield(st, res.val);
 
       case KOS_RES_RAISE:
@@ -1834,6 +1837,9 @@ static PyObject *pyiter_step_run(
     switch (res.kind) {
       case KOS_RES_YIELD:
         islots->ki_finish(v->provider, 0);
+        /* the step is one evaluation: a continuation captured in it
+           is dead once Python has the value */
+        Py_CLEAR(KosContext_TOKEN(v->ctx));
         return res.val;
 
       case KOS_RES_RETURN:

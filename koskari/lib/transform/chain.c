@@ -63,16 +63,14 @@ static int chain_take_source(KosChain *c, PyObject *iterable) {
 
 /* === the step's CPS resumes ===
 
-   No frame-carrying capture: replaying a captured step would
-   re-consume source elements, so continuation capture across a live
-   chain-step frame refuses by name (see the kos_transform_stage call
-   site below and kos_dynframe_clone's resume refusal). */
+   A continuation holds a step in flight through the kinds' capture,
+   and their apply opens the step again (transform.h). A step resumed
+   that way fetches from where the sources are by then. */
 
 
 /* the resume kinds: one static record per resume function, its
    name and lifecycle; the step clear releases the record's busy mark
-   and pending value when the frame is torn down mid-step, and no
-   clone (a step in flight refuses capture by name) */
+   and pending value when the frame is torn down mid-step */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_deliver(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_fetch(

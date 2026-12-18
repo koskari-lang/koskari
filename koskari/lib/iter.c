@@ -608,6 +608,22 @@ static int agen_iter_busy(PyObject *self, const char *method) {
 
 
 /**
+   The suite's ki_open: a continuation's copy of the generator's span
+   is about to go onto a consumer's chain, in the step it was captured
+   in. The generator is stepping there from here on, and one that was
+   finished or closed has a span again, so it is neither. The caller
+   has asked agen_iter_busy.
+*/
+static void agen_iter_open(PyObject *self) {
+
+  KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
+
+  agen->state.busy = KOS_GEN_BUSY_CONSUMER;
+  agen->closed = 0;
+}
+
+
+/**
    The step of a generator whose yield left a dyn-wind or a dyn-with:
    the span is on the chain only up to the outermost, and the goal the
    install pushed enters each and attaches the rest. It takes what this
@@ -939,6 +955,7 @@ KosEvaluatedTypeObject KosPyAsyncGenType = {
     .ki_finish = agen_iter_finish,
     .ki_pyctx = agen_iter_pyctx,
     .ki_busy = agen_iter_busy,
+    .ki_open = agen_iter_open,
   },
 };
 
@@ -988,6 +1005,7 @@ KosEvaluatedTypeObject KosPyGenType = {
     .ki_finish = agen_iter_finish,
     .ki_pyctx = agen_iter_pyctx,
     .ki_busy = agen_iter_busy,
+    .ki_open = agen_iter_open,
   },
 };
 

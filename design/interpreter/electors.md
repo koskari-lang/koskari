@@ -413,10 +413,12 @@ as its state; the state is now the delegate. The opcode then runs once per node,
 arrives at the phase function, which reads its node, does the phase's work,
 and either sets the next phase's resume or threads on past the opcode.
 
-A step resume's state (map, filter) is owned by the step object and
-cannot be replayed, so `kos_dynframe_clone` refuses by name. The node
-resume, set with `resume_state` NULL, went with the node: a yield-from
-kind owns its delegate as its state, and refuses a clone by name too.
+A step resume's state (map, filter) is the step object, which also
+holds what the step keeps between its resumes, so the kind has no
+`clone`: a continuation holds the step through the kind's `capture`
+and `apply`. The node resume, set with `resume_state` NULL, went with
+the node: a yield-from kind owns its delegate as its state, and its
+clone is a new reference to it.
 The delivery step hands a yield-from kind its value raw. A bytecode
 frame's delivery is always the pending slot, never its operand stack,
 which is what lets a frame with live operands carry a resume at all.

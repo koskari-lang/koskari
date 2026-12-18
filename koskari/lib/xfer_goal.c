@@ -61,6 +61,7 @@ void kos_xfer_goal_init(
   goal->resume_pc = resume_pc;
   goal->restore = NULL;
   goal->restore_count = 0;
+  goal->restore_seam = 0;
   goal->phase = KOS_GOAL_LEAVING;
   goal->is_cc_unwind = (uint8_t) (is_cc_unwind != 0);
   goal->voided_outer = 0;
@@ -89,6 +90,22 @@ KosXferGoal *kos_xfer_goal_new(
       goal, target, seam, payload, resume_pc, continuation_ref,
       is_cc_unwind);
   return goal;
+}
+
+
+/**
+   Release the resume state a restore record never put back: a capture
+   is an object, and a clone goes through its kind's clear.
+*/
+static void goal_restore_release(
+    const KosResumeKind *kind,
+    void *state,
+    int captured) {
+
+  if (captured)
+    Py_DECREF((PyObject *) state);
+  else if (kind && kind->clear)
+    kind->clear(state);
 }
 
 
@@ -121,9 +138,8 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
       r->resume_state = NULL;
       if (stack)
         KosStack_Release(stack);
-      /* a cloned resume state never applied is only released */
-      if (kind && kind->clear)
-        kind->clear(state);
+      /* a resume state never put back is only released */
+      goal_restore_release(kind, state, r->captured);
     }
     PyMem_Free(goal->restore);
     goal->restore = NULL;
@@ -149,12 +165,20 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
 int kos_xfer_goal_capture_restore(
     KosXferGoal *goal,
     KosDynNode *live_seam,
-    KosDynNode *tmpl_seam) {
+    KosDynNode *tmpl_seam,
+    int gens) {
 
   KosDynNode *live;
   KosDynNode *tmpl;
   size_t count = 0;
+  size_t seam_count;
+  size_t i = 0;
   KosXferRestore *recs;
+  /* in a run: the seam's own to begin with, and the seam is a GEN only
+     when the copy's bottom is the span's own, the frame beneath as it
+     is under any GEN both chains hold */
+  int in_run = 1;
+  int keep_step = KosDynNode_IS_GEN(live_seam);
 
   /* The run is the seam down to and including its frame. */
   for (live = live_seam; live; live = KosDynNode_PARENT(live)) {
@@ -167,6 +191,24 @@ int kos_xfer_goal_capture_restore(
         "transfer: no frame at or below the seam");
     return -1;
   }
+  seam_count = count;
+
+  /* and under each GEN below it, the GEN's parent down to and
+     including its frame */
+  if (gens) {
+    int run = 0;
+
+    for (live = KosDynNode_PARENT(live); live;
+         live = KosDynNode_PARENT(live)) {
+      if (run) {
+        count++;
+        if (KosDynNode_IS_FRAME(live))
+          run = 0;
+      } else if (KosDynNode_IS_GEN(live)) {
+        run = 1;
+      }
+    }
+  }
 
   recs = PyMem_Calloc(count, sizeof(KosXferRestore));
   if (! recs) {
@@ -174,17 +216,28 @@ int kos_xfer_goal_capture_restore(
     return -1;
   }
 
-  live = live_seam;
-  tmpl = tmpl_seam;
-  for (size_t i = 0; i < count; i++) {
-    KosXferRestore *r = &recs[i];
+  for (live = live_seam, tmpl = tmpl_seam; i < count;
+       live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
+    KosXferRestore *r;
 
-    if (! tmpl || kos_dynnode_id(tmpl) != kos_dynnode_id(live)) {
+    if (! live || ! tmpl || kos_dynnode_id(tmpl) != kos_dynnode_id(live)) {
       PyErr_SetString(PyExc_SystemError,
           "transfer: the template does not mirror the chain"
           " below the seam");
       goto fail;
     }
+    if (! in_run) {
+      if (KosDynNode_IS_GEN(live)) {
+        in_run = 1;
+        keep_step = 1;
+      }
+      continue;
+    }
+
+    r = &recs[i++];
+    if (KosDynNode_IS_FRAME(live))
+      in_run = 0;
+    r->keep_step = (uint8_t) keep_step;
     r->node = live;
     r->node_id = kos_dynnode_id(live);
     if (KosDynNode_STACK(tmpl)) {
@@ -199,10 +252,17 @@ int kos_xfer_goal_capture_restore(
       r->acting_pc = KosDynFrame_ACTING_PC(tmpl);
       r->demand = KosDynFrame_FLAGS(tmpl) & KOS_FRAME_DEMAND;
       /* The template keeps its state for the next application: the record
-         takes the kind's clone. The capture that built the template
-         refused any kind without one; a template reaching here with
-         one is refused the same way rather than called through. */
-      if (kind) {
+         takes a reference to a capture, which is never changed, and
+         otherwise the kind's clone. The capture that built the
+         template refused any kind with neither; a template reaching
+         here with one is refused the same way rather than called
+         through. */
+      if (kind && (KosDynFrame_FLAGS(tmpl) & KOS_FRAME_RESUME_CAPTURED)) {
+        r->resume_kind = kind;
+        r->resume_state = Py_NewRef(
+            (PyObject *) KosDynFrame_RESUME_STATE(tmpl));
+        r->captured = 1;
+      } else if (kind) {
         if (unlikely(! kind->clone)) {
           PyErr_Format(PyExc_SystemError,
               "transfer: a template resume '%s' that cannot be cloned",
@@ -213,23 +273,67 @@ int kos_xfer_goal_capture_restore(
         r->resume_state = kind->clone(KosDynFrame_RESUME_STATE(tmpl));
       }
     }
-    live = KosDynNode_PARENT(live);
-    tmpl = KosDynNode_PARENT(tmpl);
   }
 
   goal->restore = recs;
   goal->restore_count = count;
+  goal->restore_seam = seam_count;
   return 0;
 
 fail:
-  for (size_t i = 0; i < count; i++) {
-    if (recs[i].stack)
-      KosStack_Release(recs[i].stack);
-    if (recs[i].resume_kind && recs[i].resume_kind->clear)
-      recs[i].resume_kind->clear(recs[i].resume_state);
+  for (size_t at = 0; at < count; at++) {
+    if (recs[at].stack)
+      KosStack_Release(recs[at].stack);
+    goal_restore_release(recs[at].resume_kind, recs[at].resume_state,
+                         recs[at].captured);
   }
   PyMem_Free(recs);
   return -1;
+}
+
+
+/**
+   The steps the frames of the seam's run hold are given up: the half
+   of the restore that tells a provider, done before the copy's own
+   providers are marked as stepping (kos_dyn_apply). Giving a step up
+   finishes its provider as not exhausted, which takes the mark off; a
+   generator LEAVING unlinked and the copy is about to bring back
+   would lose the one just set. A frame beneath a GEN both chains hold
+   gives up nothing: its step is open at that GEN.
+*/
+static int goal_restore_end_steps(KosXferGoal *goal) {
+
+  KosDynForeach *region = NULL;
+
+#if KOS_EVAL_SAFETYNET
+  for (size_t i = 0; i < goal->restore_count; i++) {
+    const KosXferRestore *r = &goal->restore[i];
+
+    if (kos_dynnode_id(r->node) != r->node_id) {
+      PyErr_SetString(PyExc_SystemError,
+          "transfer: a restored node left the chain");
+      return -1;
+    }
+  }
+#endif
+
+  for (size_t i = 0; i < goal->restore_seam; i++) {
+    const KosXferRestore *r = &goal->restore[i];
+    KosDynNode *node = r->node;
+
+    if (r->keep_step)
+      break;
+    /* the innermost region is the one a step instruction steps */
+    if (! region && KosDynNode_IS_FOREACH(node))
+      region = (KosDynForeach *) node;
+    if (KosDynNode_IS_FRAME(node)) {
+      /* the resume the live frame held gets no delivery */
+      if (region)
+        kos_dyn_foreach_end_step(region, (KosDynFrame *) node);
+      kos_dynframe_clear_resume((KosDynFrame *) node);
+    }
+  }
+  return 0;
 }
 
 
@@ -238,24 +342,46 @@ fail:
    node's segment slot keeps its address, so every unwind cache aimed at
    it stays valid; the copy inherits the displaced segment's back link.
    An inline segment cannot leave its node: it is emptied and left
-   dormant, as a spill leaves it. A wait put back on the frame is a
-   copied one, so a step the frame still has open ends here.
+   dormant, as a spill leaves it. A resume put back on the seam's frame
+   is a copied one: the step that frame had open ended before the link
+   (goal_restore_end_steps). One put back on a frame beneath a GEN both
+   chains hold takes over the step the frame has open there: the live
+   resume's references are dropped and the provider is told nothing.
+
+   A record that holds a capture takes the live state from the kind's
+   apply. A frame that kept its step open under a kind with the same
+   apply hands it the state it holds: an apply that answers with that
+   state has put the capture on it, and the frame's resume is not
+   cleared. Any other has its step opened.
+
+   :return: 0, or -1 with the kind's refusal set, the records from the
+       refused one on not put back
 */
 static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
-
-  KosDynForeach *region = NULL;
 
   for (size_t i = 0; i < goal->restore_count; i++) {
     KosXferRestore *r = &goal->restore[i];
     KosDynNode *node = r->node;
+    /* whether the state the live frame held is the one put back */
+    int taken = 0;
 
-#if KOS_EVAL_SAFETYNET
-    if (kos_dynnode_id(node) != r->node_id) {
-      PyErr_SetString(PyExc_SystemError,
-          "transfer: a restored node left the chain");
-      return -1;
+    if (r->captured) {
+      const KosResumeKind *held = KosDynFrame_RESUME_KIND(node);
+      PyObject *capture = (PyObject *) r->resume_state;
+      void *live = NULL;
+      void *state;
+
+      if (r->keep_step && held && held->apply == r->resume_kind->apply)
+        live = KosDynFrame_RESUME_STATE(node);
+      state = r->resume_kind->apply(ctx, capture, live);
+      if (! state)
+        return -1;
+      taken = live && state == live;
+      r->resume_state = state;
+      r->captured = 0;
+      Py_DECREF(capture);
     }
-#endif
+
     if (r->stack) {
       KosSegment *old = KosDynNode_STACK(node);
 
@@ -268,23 +394,26 @@ static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
       KosDynNode_STACK(node) = r->stack;
       r->stack = NULL;
     }
-    /* the innermost region is the one a step instruction steps */
-    if (! region && KosDynNode_IS_FOREACH(node))
-      region = (KosDynForeach *) node;
     if (KosDynNode_IS_FRAME(node)) {
+      const KosResumeKind *held = KosDynFrame_RESUME_KIND(node);
+      void *held_state = KosDynFrame_RESUME_STATE(node);
+
       KosDynFrame_PC(node) = r->pc;
       KosDynFrame_ACTING_PC(node) = r->acting_pc;
-      /* the resume the live frame held gets no delivery; the record's
-         clone is handed over, so the goal no longer owns it */
-      if (region)
-        kos_dyn_foreach_end_step(region, (KosDynFrame *) node);
-      kos_dynframe_clear_resume((KosDynFrame *) node);
+      /* the record's clone is handed over, so the goal no longer owns
+         it */
       KosDynFrame_RESUME_KIND(node) = r->resume_kind;
       KosDynFrame_RESUME_STATE(node) = r->resume_state;
-      if (r->resume_kind && r->resume_kind->steps)
+      if (r->keep_step)
+        KosDynFrame_FLAGS(node) &= ~KOS_FRAME_STEP_COPIED;
+      else if (r->resume_kind && r->resume_kind->steps)
         KosDynFrame_FLAGS(node) |= KOS_FRAME_STEP_COPIED;
       r->resume_kind = NULL;
       r->resume_state = NULL;
+      /* only a frame that kept its step still held a resume; a state
+         the capture was put on is the frame's still */
+      if (held && held->clear && ! taken)
+        held->clear(held_state);
       /* The live registers are the authority for the current frame
          and are flushed back into it whenever the frame changes; a
          restore of that frame must go into them too. */
@@ -295,6 +424,27 @@ static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
     }
   }
   return 0;
+}
+
+
+/**
+   The nodes of a piece just linked, from top down to keep (not
+   included), were refused before they were applied: they come off the
+   chain as copies that never went on, with nothing run and no
+   provider told, and keep is dyn_top. The refusal stays set.
+*/
+static void goal_drop_unapplied(
+    KosContext *ctx,
+    KosDynNode *top,
+    KosDynNode *keep) {
+
+  PyObject *typ, *val, *tb;
+
+  PyErr_Fetch(&typ, &val, &tb);
+  KosContext_DYN_TOP(ctx) = keep;
+  kos_dyn_resync_chain(ctx);
+  kos_dynchain_free(top, keep);
+  PyErr_Restore(typ, val, tb);
 }
 
 
@@ -621,6 +771,10 @@ int kos_xfer_goal_traverse(KosXferGoal *goal, visitproc visit, void *arg) {
     int r = KosStack_Traverse(goal->restore[i].stack, visit, arg);
     if (r)
       return r;
+    if (goal->restore[i].captured) {
+      Py_VISIT((PyObject *) goal->restore[i].resume_state);
+      continue;
+    }
     r = kos_resume_traverse(goal->restore[i].resume_kind,
                             goal->restore[i].resume_state, visit, arg);
     if (r)
@@ -699,8 +853,11 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
        it is freed or kept in one step. */
     if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP)) {
       if (goal->keep) {
-        kos_dyn_keep_top(ctx, top);
+        int kept_whole = kos_dyn_keep_top(ctx, top);
+
         goal_keep_node(goal, top);
+        if (kept_whole < 0)
+          return EVAL_RAISE();
       } else {
         kos_dyn_release_top(ctx, top);
       }
@@ -723,6 +880,10 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
     }
     if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT)
       goal_wait(goal, top);
+    /* a frame that left and could not be kept whole is the
+       template's all the same */
+    else if (kept)
+      goal_keep_node(goal, kept);
     return r;
   }
 
@@ -750,7 +911,7 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
 */
 static void goal_restore_demand(KosXferGoal *goal) {
 
-  const KosXferRestore *r = &goal->restore[goal->restore_count - 1];
+  const KosXferRestore *r = &goal->restore[goal->restore_seam - 1];
 
   KosDynFrame_FLAGS(r->node) =
       (KosDynFrame_FLAGS(r->node) & ~KOS_FRAME_DEMAND) | r->demand;
@@ -813,10 +974,23 @@ static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
    registers live at the seam; after that a piece is a relink and a
    register load, and nothing walks the chain.
 
-   Infallible but for the restore. An outer goal whose frontier LEAVING
-   unlinked is void: the node it waited on and everything above it are
-   gone, and the extent it was moving through no longer exists. With a
-   NULL seam that is every outer.
+   A piece that holds a provider's own node, a GEN or a frame whose
+   resume is held as a capture, opens a step of that provider as it
+   goes on. The order is: the steps the frames of the seam's run hold
+   are given up (first piece only); the piece is linked and the
+   registers loaded; the restore puts back operands, pcs and resumes
+   (first piece only); the piece's nodes are applied, outermost first
+   (kos_dyn_apply), the seam before them, which takes what the first
+   piece put on it.
+
+   It refuses only where a provider does, as its node is applied or
+   its capture put back. The nodes of the piece not yet applied then
+   come off the chain as copies that never went on, and the raise goes
+   on from the last node applied, with the rest of the target freed
+   with the goal. An outer goal whose frontier LEAVING unlinked is
+   void: the node it waited on and everything above it are gone, and
+   the extent it was moving through no longer exists. With a NULL seam
+   that is every outer.
 */
 static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
 
@@ -824,26 +998,30 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
      follows a split, since without one the first used the target up. */
   int first = goal->piece_next == 0;
   KosDynNode *base = first ? goal->seam : KosContext_DYN_TOP(ctx);
-  int had_target = goal->target != NULL;
   KosCloneShape *shape = &goal->shape;
+  /* the top of the piece linked here, when one is */
+  KosDynNode *linked = NULL;
 
-  if (first && goal->restore)
+  if (first && goal->restore) {
     goal_restore_demand(goal);
+    if (goal_restore_end_steps(goal) < 0)
+      return EVAL_RAISE();
+  }
 
   if (goal->target) {
     /* the rest of the target starts on the previous split point */
     KosDynNode *bottom = first
         ? shape->bottom : shape->pieces[goal->piece_next - 1].rest;
-    const KosLiveRegs *regs = &shape->top;
+    KosXferPiece *piece = goal->piece_next < shape->piece_count
+        ? &shape->pieces[goal->piece_next] : NULL;
+    const KosLiveRegs *regs = piece ? &piece->regs : &shape->top;
 
     /* the registers live now are the ones below the copy */
     if (first)
       kos_dyn_settle_clone(ctx, shape);
 
-    if (goal->piece_next < shape->piece_count) {
-      KosXferPiece *piece = &shape->pieces[goal->piece_next++];
-
-      regs = &piece->regs;
+    if (piece) {
+      goal->piece_next++;
       if (piece->rest)
         KosDynNode_PARENT(piece->rest) = NULL;
       else
@@ -860,23 +1038,43 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
       kos_dyn_repair_tail(shape->tail, bottom);
     goal_settle_demand(KosContext_FRAME(ctx), (KosDynFrame *) regs->frame);
     kos_live_regs_apply(ctx, regs);
-
-    /* a region captured while handling an exception handles it again */
-    if (shape->frozen)
-      kos_dyn_install_regions(ctx, regs->top, base);
+    linked = regs->top;
   }
 
   /* Below the seam the extents are the ones the capture ran in; only
      the operands they held come back. This runs after the splice and
      its register load: retargeting the live frame flushes the live pc
      into the frame it leaves, which would overwrite a restore done
-     first. The records cover the seam's run, below the first piece. */
+     first. The records cover the seam's run, below the first piece,
+     and the run beneath each GEN below that. */
   if (first && goal->restore) {
-    if (goal_apply_restore(ctx, goal) < 0)
+    if (goal_apply_restore(ctx, goal) < 0) {
+      if (linked)
+        goal_drop_unapplied(ctx, linked, base);
       return EVAL_RAISE();
-    if (! had_target)
+    }
+    if (! linked)
       kos_dyn_resync_chain(ctx);
   }
+
+  /* What the piece's nodes do once linked: a region captured while
+     handling an exception handles it again, a GEN's generator has its
+     span in the nodes above it, a resume held as a capture becomes
+     the live one, and the frame beneath a provider's own node holds
+     the step opened above. After the restore, which marks a resume it
+     puts back as holding no step. The seam goes first with the first
+     piece: a seam that is a generator's GEN takes the piece's bottom
+     as its span's. */
+  if (linked && shape->attach_work) {
+    KosDynNode *refused = kos_dyn_apply_piece(
+        ctx, linked, first && base ? KosDynNode_PARENT(base) : base);
+
+    if (refused) {
+      goal_drop_unapplied(ctx, linked, KosDynNode_PARENT(refused));
+      return EVAL_RAISE();
+    }
+  }
+
   /* the resume pc is the copy's top frame's: set once the target is
      used up */
   if (! goal->target && goal->resume_pc && KosContext_FRAME(ctx))

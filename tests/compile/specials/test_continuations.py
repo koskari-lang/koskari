@@ -507,20 +507,16 @@ class TestWaitingGoalThunkDeliveries(SpecialsTestCase):
 class TestCaptureRefusalsAreTyped(SpecialsTestCase):
     """
     A capture that cannot be taken raises KoskariPromptUnreachable
-    naming what stood in the way: a generator, or a with or dyn-wind
-    whose call is in flight. A with or dyn-wind at rest inside the
-    region is captured. Never a bare RuntimeError
+    naming what stood in the way: a with or dyn-wind whose call is in
+    flight. A with or dyn-wind at rest inside the region is captured,
+    and so is a generator a call/cc is taken inside. Never a bare
+    RuntimeError
     """
 
-    async def test_let_cc_inside_a_generator(self):
+    async def test_let_cc_inside_a_generator_is_captured(self):
         expr, mod = self.compile_expr("((lambda [] (yield (let/cc k 2))))")
         gen = await expr()
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await gen.__anext__()
-        self.assertEqual("generator", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
-        self.assertIsNone(caught.exception.tag)
-        self.assertIsInstance(caught.exception, RuntimeError)
+        self.assertEqual(await gen.__anext__(), 2)
 
 
     async def test_call_cc_inside_a_running_exit(self):

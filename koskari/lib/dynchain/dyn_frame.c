@@ -97,22 +97,31 @@ KosDynFrame *kos_dynframe_new(
 
 
 /**
+   The refusal of a frame whose resume cannot go into a continuation,
+   naming the frame. Returns -1.
+*/
+static int kos_dynframe_refuse(KosDynFrame *frame) {
+
+  PyErr_Format(PyExc_RuntimeError,
+               "cannot capture a continuation across native"
+               " frame '%s'",
+               KosDynFrame_RESUME_NAME(frame)
+                   ? KosDynFrame_RESUME_NAME(frame) : "?");
+  return -1;
+}
+
+
+/**
    Whether a frame can be part of a continuation's template: one with
-   a resume whose kind cannot clone its state (a provider step, whose
-   state is the step's own) cannot. Returns 0, or -1 with the refusal
-   set, naming the frame.
+   a resume whose kind has neither a capture nor a clone cannot.
+   Returns 0, or -1 with the refusal set, naming the frame.
 */
 static int kos_dynframe_capturable(KosDynFrame *frame) {
 
-  if (KosDynFrame_RESUME_KIND(frame)
-      && ! KosDynFrame_RESUME_KIND(frame)->clone) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "cannot capture a continuation across native"
-                 " frame '%s'",
-                 KosDynFrame_RESUME_NAME(frame)
-                     ? KosDynFrame_RESUME_NAME(frame) : "?");
-    return -1;
-  }
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
+
+  if (kind && ! kind->capture && ! kind->clone)
+    return kos_dynframe_refuse(frame);
   return 0;
 }
 
@@ -125,9 +134,15 @@ static int kos_dynframe_capturable(KosDynFrame *frame) {
    can be stored back into scope, and the function's frame cache takes
    no frame with a revealed namespace, so the frame gives up its
    function reference too, as a clone does. A step it was waiting on is
-   abandoned. Callers: kos_dyn_keep_node.
+   abandoned. A resume whose kind has a capture is captured in place:
+   the frame holds the capture from here on, and the live state is
+   released as it is for any frame that gets no delivery. Callers:
+   kos_dyn_keep_node.
+
+   :return: 0, or -1 with the error set when the capture could not be
+       made: the frame is kept with no resume
 */
-static void kos_dynframe_keep(KosDynFrame *frame) {
+static int kos_dynframe_keep(KosDynFrame *frame) {
 
   const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
 
@@ -150,23 +165,50 @@ static void kos_dynframe_keep(KosDynFrame *frame) {
       kind->abandon(KosDynFrame_RESUME_STATE(frame));
     KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
   }
+
+  if (kind && kind->capture) {
+    void *state = KosDynFrame_RESUME_STATE(frame);
+    PyObject *capture = kind->capture(state);
+
+    if (! capture) {
+      kos_dynframe_clear_resume(frame);
+      return -1;
+    }
+    KosDynFrame_RESUME_STATE(frame) = capture;
+    KosDynFrame_FLAGS(frame) |= KOS_FRAME_RESUME_CAPTURED;
+    if (kind->clear)
+      kind->clear(state);
+  }
+  return 0;
 }
 
 
 /**
-   Clone a frame with its operand segment (continuation capture).
-   Callers: kos_dyn_clone and kos_frame_clone; the segment copy happens
-   here so a direct caller stays faithful without the dispatcher.
+   The copy of a frame with its operand segment, for kos_dynframe_clone
+   and kos_dynframe_capture. With capturing the frame is a live one
+   going into a template, and a resume whose kind has a capture is
+   copied by it; otherwise the resume is copied by the kind's clone. A
+   resume held as a capture (KOS_FRAME_RESUME_CAPTURED) is shared
+   either way.
 */
-KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
+static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame, int capturing) {
+
+  const KosResumeKind *kind;
+  int captured;
+  KosDynFrame *clone;
 
   if (! frame)
     return NULL;
 
-  if (kos_dynframe_capturable(frame) < 0)
+  kind = KosDynFrame_RESUME_KIND(frame);
+  captured = (KosDynFrame_FLAGS(frame) & KOS_FRAME_RESUME_CAPTURED) != 0;
+  if (kind && ! captured && ! kind->clone
+      && ! (capturing && kind->capture)) {
+    kos_dynframe_refuse(frame);
     return NULL;
+  }
 
-  KosDynFrame *clone = kos_dynnode_clone_base(frame);
+  clone = kos_dynnode_clone_base(frame);
   if (! clone)
     return NULL;
 
@@ -186,7 +228,8 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
   KosDynFrame_NS(clone) = KosNamespace_Reveal(KosDynFrame_NS(frame));
 
   KosDynFrame_FLAGS(clone) = KosDynFrame_FLAGS(frame)
-      & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED);
+      & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED
+          | KOS_FRAME_RESUME_CAPTURED);
   /* A snapshot stands where its source stood; kos_dyn_clone_segment
      renumbers a copy cloned for an attach. */
   KosDynFrame_DEPTH(clone) = KosDynFrame_DEPTH(frame);
@@ -196,19 +239,103 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
   /* borrowed unwind cache is meaningless off the source's chain */
   KosDynFrame_BACK_FRAME(clone) = NULL;
 
-  /* a resume copies through its kind, which kos_dynframe_capturable
-     found able to */
+  /* a resume copies through its kind, found able to above */
   KosDynFrame_RESUME_KIND(clone) = NULL;
   KosDynFrame_RESUME_STATE(clone) = NULL;
-  if (KosDynFrame_RESUME_KIND(frame)) {
-    KosDynFrame_RESUME_KIND(clone) = KosDynFrame_RESUME_KIND(frame);
-    KosDynFrame_RESUME_STATE(clone) =
-        KosDynFrame_RESUME_KIND(frame)->clone(KosDynFrame_RESUME_STATE(frame));
-    if (KosDynFrame_RESUME_KIND(frame)->steps)
+  if (kind) {
+    void *state = KosDynFrame_RESUME_STATE(frame);
+
+    if (captured) {
+      /* a capture is never changed: the copy shares it */
+      Py_INCREF((PyObject *) state);
+    } else if (capturing && kind->capture) {
+      state = kind->capture(state);
+      if (! state) {
+        kos_dynnode_free((KosDynNode *) clone);
+        return NULL;
+      }
+      captured = 1;
+    } else {
+      state = kind->clone(state);
+    }
+    KosDynFrame_RESUME_KIND(clone) = kind;
+    KosDynFrame_RESUME_STATE(clone) = state;
+    if (captured)
+      KosDynFrame_FLAGS(clone) |= KOS_FRAME_RESUME_CAPTURED;
+    if (kind->steps)
       KosDynFrame_FLAGS(clone) |= KOS_FRAME_STEP_COPIED;
   }
 
   return clone;
+}
+
+
+/**
+   Clone a frame with its operand segment: the copy of a template's
+   frame an application attaches. Callers: kos_dyn_clone and
+   kos_frame_clone; the segment copy happens here so a direct caller
+   stays faithful without the dispatcher.
+*/
+KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
+
+  return kos_dynframe_copy(frame, 0);
+}
+
+
+/**
+   The copy of a live frame that a continuation's template holds.
+   Callers: kos_dyn_capture.
+*/
+static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
+
+  return kos_dynframe_copy(frame, 1);
+}
+
+
+/**
+   A provider's own node, a GEN or a frame whose capture was applied,
+   opened a step of its provider as it went onto the chain: the frame
+   beneath node waits on that step and finishes it when it takes the
+   outcome.
+*/
+static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
+
+  KosDynNode *below = KosDynNode_PARENT(node);
+
+  while (below && ! KosDynNode_IS_FRAME(below))
+    below = KosDynNode_PARENT(below);
+  if (below)
+    KosDynFrame_FLAGS(below) &= ~KOS_FRAME_STEP_COPIED;
+}
+
+
+/**
+   What a frame of a continuation's copy does once its piece is
+   linked: a resume held as a capture takes its live state from the
+   kind's apply, which opens the step the frame beneath waits on.
+   Callers: kos_dyn_apply.
+
+   :return: 0, or -1 with the kind's refusal set and the frame holding
+       its capture still
+*/
+static int kos_dynframe_apply(KosContext *ctx, KosDynFrame *frame) {
+
+  PyObject *capture;
+  void *state;
+
+  if (! (KosDynFrame_FLAGS(frame) & KOS_FRAME_RESUME_CAPTURED))
+    return 0;
+
+  capture = (PyObject *) KosDynFrame_RESUME_STATE(frame);
+  state = KosDynFrame_RESUME_KIND(frame)->apply(ctx, capture, NULL);
+  if (! state)
+    return -1;
+
+  KosDynFrame_RESUME_STATE(frame) = state;
+  KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_RESUME_CAPTURED;
+  Py_DECREF(capture);
+  kos_dynframe_holds_step_beneath((KosDynNode *) frame);
+  return 0;
 }
 
 
@@ -239,6 +366,13 @@ void kos_dynframe_clear_resume(KosDynFrame *frame) {
   KosDynFrame_RESUME_STATE(frame) = NULL;
   if (! kind)
     return;
+  if (KosDynFrame_FLAGS(frame) & KOS_FRAME_RESUME_CAPTURED) {
+    /* a capture holds no step, and the kind's clear is not for it */
+    KosDynFrame_FLAGS(frame) &=
+        ~(KOS_FRAME_RESUME_CAPTURED | KOS_FRAME_STEP_COPIED);
+    Py_DECREF((PyObject *) state);
+    return;
+  }
   if (kos_dynframe_take_step(frame) && kind->abandon)
     kind->abandon(state);
   if (kind->clear)
@@ -704,6 +838,10 @@ static int dynnode_traverse_frame(KosDynNode *node, visitproc visit, void *arg) 
   KosDynFrame *frame = (KosDynFrame *) node;
   Py_VISIT(KosDynFrame_CODE(frame));
   Py_VISIT(KosDynFrame_FN(frame));
+  if (KosDynFrame_FLAGS(frame) & KOS_FRAME_RESUME_CAPTURED) {
+    Py_VISIT((PyObject *) KosDynFrame_RESUME_STATE(frame));
+    return 0;
+  }
   return kos_resume_traverse(KosDynFrame_RESUME_KIND(frame),
                              KosDynFrame_RESUME_STATE(frame), visit, arg);
 }

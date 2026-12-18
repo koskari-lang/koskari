@@ -100,11 +100,17 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          the wait ends, never copied to a clone. A
                          goal's LEAVING that unlinks a node carrying it
                          voids the waiting goal (see xfer_goal.c)
+  KOS_DYNF_OWNER_HELD  - A GEN copy in a continuation's template, or
+                         in a transfer's target, holds a reference to
+                         its owner; the attach gives it up, and the
+                         node borrows from then on as an installed GEN
+                         does (kos_dyn_apply)
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
   KOS_DYNF_CLONED      = 0x01,
   KOS_DYNF_GOAL_WAIT   = 0x02,
+  KOS_DYNF_OWNER_HELD  = 0x04,
 } KosDynFlags;
 
 
@@ -278,9 +284,12 @@ typedef struct KosCloneShape {
   struct KosDynNode *ns_open;
   KosXferPiece *pieces;        /* outermost first; owned */
   size_t piece_count;
-  /* a TRY or FINALLY holding its handled exception was met, which
-     the attach puts back on the thread (kos_dyn_install_regions) */
-  int frozen;
+  /* a node with work of its own once linked was met (kos_dyn_apply):
+     a TRY or FINALLY holding its handled exception, a GEN, a frame
+     whose resume is held as a capture */
+  int attach_work;
+  /* the GEN nodes met */
+  unsigned gens;
 } KosCloneShape;
 
 
@@ -610,6 +619,18 @@ typedef enum KosHandleResult {
    this kind and stages the exception; NULL means a throw raises at the
    frame.
    Clean completion is the owner's business as ever.
+
+   capture and apply are for a kind whose step keeps state off the
+   frame, where a clone of the state alone would not carry it (a
+   transform's step, whose state is the transform and whose value in
+   flight is on it). capture runs in clone's place as a continuation
+   is captured and answers the capture, an owned object the template's
+   frame holds as its state (KOS_FRAME_RESUME_CAPTURED). A capture is
+   never changed once made: a copy of the template shares it, and
+   nothing of the kind but apply is handed one. apply runs as a copy
+   of the frame goes onto a live chain, and as a capture is put back
+   on a frame that never left one, and answers the live state. With
+   both NULL the clone copies the state at every step.
 */
 typedef struct KosResumeKind {
   const char *name;
@@ -638,6 +659,19 @@ typedef struct KosResumeKind {
   void (*abandon)(void *state);
   /* the kind waits on a step of an iterator */
   int steps;
+  /* what a continuation holds in the state's place: a new reference,
+     or NULL with the error set. The state is left as it is */
+  PyObject *(*capture)(void *state);
+  /* the live state a capture makes, for a frame on ctx's chain, or
+     NULL with the error set. live is NULL for a copy of the frame
+     just linked: the step is opened, and a provider with a step open
+     elsewhere refuses with its own error. Otherwise live is the state
+     a frame holds under a kind with this apply, its step still open:
+     when it is the state the capture names, the capture is put on it
+     and live is the answer, the frame's resume then left uncleared;
+     when it is not, a step is opened as for NULL. The capture stays
+     the caller's */
+  void *(*apply)(struct KosContext *ctx, PyObject *capture, void *live);
 } KosResumeKind;
 
 /* A kind that takes a call's result: the delivery is settled first. */
@@ -671,6 +705,16 @@ typedef struct KosResumeKind {
                              traversep, abandonp)                       \
   const KosResumeKind ident = {                                         \
     (label), (fnp), (clearp), (clonep), NULL, 0, (traversep),           \
+    (abandonp), 1 }
+
+/* A step kind with a throw kind: a throw into the halt runs throwp
+   with the exception object as its value. The linkage is the use's
+   own. */
+#define KOS_RESUME_KIND_STEP_THROWABLE(ident, label, fnp, clearp,       \
+                                       clonep, traversep, abandonp,     \
+                                       throwp)                          \
+  const KosResumeKind ident = {                                         \
+    (label), (fnp), (clearp), (clonep), (throwp), 0, (traversep),       \
     (abandonp), 1 }
 
 #define KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE(ident, label, fnp,       \
@@ -958,6 +1002,7 @@ struct KosContinuation {
   uint8_t delimited;            /* 1 = shift capture, 0 = call/cc */
   PyObject *token_ref;          /* KosEvaluatorToken (ownership marker) */
   unsigned frames;              /* frames in captured_chain */
+  unsigned gens;                /* GEN nodes in captured_chain */
 };
 
 
@@ -966,6 +1011,7 @@ struct KosContinuation {
 #define KosContinuation_DELIMITED(k)       (((KosContinuation *)(k))->delimited)
 #define KosContinuation_TOKEN_REF(k)       (((KosContinuation *)(k))->token_ref)
 #define KosContinuation_FRAMES(k)          (((KosContinuation *)(k))->frames)
+#define KosContinuation_GENS(k)            (((KosContinuation *)(k))->gens)
 
 
 /* === DynNode allocation and lifecycle === */
@@ -1413,7 +1459,9 @@ void kos_dyngen_rest(KosDynGen *gen);
    Free a GEN node: return it to the freelist, touching neither its
    owner nor the owner's state, which may already be gone. The chain
    free reaches it through kos_dynnode_free; the state's clear frees a
-   resting one, taking it out of the state first.
+   resting one, taking it out of the state first. A continuation's
+   copy that was never attached gives up the reference it holds to
+   its owner (KOS_DYNF_OWNER_HELD).
 */
 void kos_dyngen_free(KosDynGen *gen);
 
@@ -1462,6 +1510,8 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state);
    :param state: the owner's state record
 */
 void kos_dyn_gen_unsplice(KosContext *ctx, KosGenState *state);
+
+
 
 
 /**
@@ -1917,7 +1967,8 @@ KosOpResult kos_dyn_unlink_top(
 
    :param ctx: execution context
    :param out_kept: receives the node, owned by the caller, with no
-     parent; written only on EVAL_NORMAL
+     parent; written on EVAL_NORMAL, and on the EVAL_RAISE of a frame
+     that left the chain and whose resume could not be captured
    :return: EVAL_NORMAL when the node is the caller's; EVAL_REPROLOGUE
      or EVAL_AWAIT when its leave is in flight and it stays on the
      chain; EVAL_RAISE
@@ -1949,20 +2000,53 @@ size_t kos_dyn_kind_size(KosDynKind kind);
 */
 void kos_dyn_release_top(KosContext *ctx, KosDynNode *node);
 
-void kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
+/* -1 with the error set when the node could not be kept whole; it is
+   off the chain and the caller's either way */
+int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
 
 /**
-   Put the handled exception of each frozen TRY or FINALLY from top
-   down to stop (not included) back on the thread, outermost first:
-   the region's exception becomes handler-visible and the region
-   records what was visible before it, which it gives back when it
-   leaves. Run on each piece of a continuation's copy as it is
-   attached, when the clone met such a region, so a body resumed
-   inside a handler is handling its exception again, as a generator
-   resumed there is.
+   What a node of a continuation's copy does once the piece that holds
+   it is linked, by kind. Generic dispatch over the node kinds, as
+   kos_dyn_clone is.
+
+   A TRY or FINALLY holding its handled exception puts it back on the
+   thread: the region's exception becomes handler-visible and the
+   region records what was visible before it, which it gives back when
+   it leaves, so a body resumed inside a handler is handling its
+   exception again, as a generator resumed there is.
+
+   A GEN opens a step of its generator, which refuses when it has one
+   open elsewhere, and makes the nodes above it the generator's span,
+   in place of one resting in the state record.
+
+   A frame whose resume is held as a capture
+   (KOS_FRAME_RESUME_CAPTURED) takes its live state from the kind's
+   apply, which opens the step and refuses as the GEN does.
+
+   The frame beneath a GEN, or beneath a frame whose capture was
+   applied, holds the step opened there: KOS_FRAME_STEP_COPIED comes
+   off it.
+
+   :param ctx: the context whose chain holds node, the piece's
+       registers live
+   :param node: a node of the piece
+   :param above: the node resting on node, or NULL at the piece's top
+   :return: 0, or -1 with the refusal set and node as it was
 */
-void kos_dyn_install_regions(
+int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above);
+
+
+/**
+   kos_dyn_apply for each node from top down to stop (not included),
+   outermost first. Run when the clone met a node with such work
+   (KosCloneShape.attach_work).
+
+   :return: NULL, or the node that refused, with the refusal set:
+       every node below it was applied, and it and every node above
+       it were not
+*/
+KosDynNode *kos_dyn_apply_piece(
     KosContext *ctx,
     KosDynNode *top,
     const KosDynNode *stop);
@@ -2311,9 +2395,19 @@ void kos_dyn_gen_wind_reset(KosGenState *state);
   invokes the per-kind implementation directly, so the compiler emits
   a jump table with inlined handlers rather than an indirect call.
   Allocate a copy of the node; NULL on error or when the kind forbids
-  cloning.
+  cloning. This is the copy of a node of a continuation's template; a
+  live node goes into a template through kos_dyn_capture.
 */
 KosDynNode *kos_dyn_clone(KosDynNode *node);
+
+
+/**
+  The copy of a live node that a continuation's template holds, by
+  kind, dispatched as kos_dyn_clone is. A frame's resume is copied by
+  its kind's capture when it has one (KosResumeKind.capture), else by
+  its clone. NULL on error or when the kind refuses.
+*/
+KosDynNode *kos_dyn_capture(KosDynNode *node);
 
 
 /**
@@ -2661,6 +2755,14 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
    frame's next request is a step of its own. Tested and cleared by
    kos_dynframe_take_step */
 #define KOS_FRAME_STEP_COPIED       (1u << 5)
+
+/* the frame's resume state is a capture, an owned object its kind's
+   capture made (KosResumeKind.capture), where a live frame holds the
+   kind's own state. Set on a frame of a continuation's template and
+   on a copy of one until the copy is applied (kos_dyn_apply). The
+   kind's resume, clear, clone, traverse and abandon are never handed
+   a capture: a holder releases and visits it as an object */
+#define KOS_FRAME_RESUME_CAPTURED   (1u << 6)
 
 /* the frame is in demand, by either */
 #define KOS_FRAME_DEMAND_ANY \

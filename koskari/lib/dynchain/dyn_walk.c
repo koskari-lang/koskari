@@ -196,13 +196,13 @@ void kos_dyn_release_top(KosContext *ctx, KosDynNode *node) {
 }
 
 
-void kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
+int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
 
   if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
     kos_dyn_foreach_keep(ctx, (KosDynForeach *) node);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
-  kos_dyn_keep_node(node);
+  return kos_dyn_keep_node(node);
 }
 
 

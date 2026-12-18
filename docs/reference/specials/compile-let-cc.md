@@ -39,6 +39,6 @@ namespace. `K` is not visible after the `compile/let/cc` form.
 ```
 
 **Errors:** As for [`call/cc`](compile-call-cc.md): a capture from inside a
-running `__enter__`, `__exit__`, before thunk or after thunk, or one that
-would cross a generator, raises `KoskariPromptUnreachable` naming the
-boundary.
+running `__enter__`, `__exit__`, before thunk or after thunk raises
+`KoskariPromptUnreachable` naming the boundary. A capture inside a
+generator succeeds.

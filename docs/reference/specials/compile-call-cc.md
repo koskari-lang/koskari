@@ -37,11 +37,16 @@ already entered unwind.
 
 **Errors:** A `with`, `dyn-with` or `dyn-wind` inside the captured region
 is captured with it. A capture taken from inside one of their calls while it runs, the body of
-`__enter__` or `__exit__` or a before or after thunk, is refused, as is a
-capture that would cross a generator: `KoskariPromptUnreachable`, with the
-`boundary` attribute naming what refused (`enter`, `exit`, `before`,
-`after` or `generator`) and `operation` set to `call/cc`. The same applies
-to [`let/cc`](compile-let-cc.md) and [`capture/cc`](compile-capture-cc.md).
+`__enter__` or `__exit__` or a before or after thunk, is refused:
+`KoskariPromptUnreachable`, with the `boundary` attribute naming what
+refused (`enter`, `exit`, `before` or `after`) and `operation` set to
+`call/cc`. The same applies to [`let/cc`](compile-let-cc.md) and
+[`capture/cc`](compile-capture-cc.md).
+A capture inside a generator, or inside the function of a lazy iterator
+such as `map`, succeeds. Calling such a continuation while that
+generator or iterator is in the middle of another step raises the error
+a second `next` on it would raise; see
+[Continuations and generators](../../guide/dynamic-extents.md#continuations-and-generators).
 Invoking the continuation while the evaluation that captured it is not
 running -- it has returned, or it is suspended on an `await` -- raises
 `KoskariContinuationDead`; each top-level form of a module is its own

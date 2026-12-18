@@ -1240,7 +1240,7 @@ Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, e
 | WIND, dyn-with | the after thunk or `__exit__` runs |
 | plain WITH | a call in flight is discharged |
 
-What a clone would refuse (`kos_dyn_node_capturable`: a GEN, a WIND or WITH with a call in flight or an obligation stored, a frame whose resume kind cannot clone its state) is refused by the prompt seek, before the first node leaves. A leave that raises abandons the transfer, and the goal drops its payload, the continuation, with the partial template; one that waits leaves the partial template on the goal.
+What a capture would refuse (`kos_dyn_node_capturable`: a WIND or WITH with a call in flight or an obligation stored, a frame whose resume kind has neither a `capture` nor a `clone`) is refused by the prompt seek, before the first node leaves, as is a GEN, which the seek denies by a test of its own. A frame kept whose resume kind has a `capture` is captured in place as it is kept (`kos_dynframe_keep`): the capture takes the state's place, the frame is marked `KOS_FRAME_RESUME_CAPTURED`, and the kind's `clear` ends the step the frame held. A leave that raises abandons the transfer, and the goal drops its payload, the continuation, with the partial template; one that waits leaves the partial template on the goal.
 
 The **extent contract** for WIND and WITH is one machine (`kos_dyn_extent_enter`, `_leave`, `_settle`, `_abort`, `_in_flight`, over the `KosExtent` each payload embeds; phases `KOS_EXTENT_IDLE`, `_ENTERING`, `_LEAVING`, `_LEFT`). The kind supplies two calls: a WIND runs its before or after aside, a WITH calls `__enter__` or `__exit__`. The contract is total and re-entrant: `enter` / `leave` answer NORMAL when discharged, REPROLOGUE when a thunk or `__enter__`/`__exit__` frame was installed, AWAIT when the call suspended, RAISE when the node's own code raised; a node in a pending phase is in flight, answers REPROLOGUE while its thunk frame sits above it, and is aborted by a leave once it is `dyn_top` with the thunk gone. `settle` takes the returned call result off the block and advances the phase; `abort` advances without one. The node never unlinks itself and never reads the transfer state.
 
@@ -1254,11 +1254,15 @@ The **extent contract** for WIND and WITH is one machine (`kos_dyn_extent_enter`
 
 **Shift capture** (`kos_shift_capture(ctx, tag, &k, &prompt)`). `SHIFT` pops its tag first, so the tag is no part of the continuation, and seeks its prompt as an abort does; on the way each node crossed must be one a continuation can hold (`kos_dyn_node_capturable`), so every refusal is raised while the chain is whole. The live pc is flushed into the running frame, which then stands at the instruction after the SHIFT, and the continuation is made with a clone of the prompt as its only node. `SHIFT` then calls `kos_abort_to_prompt` with the continuation as both payload and `keep`: the abort's LEAVING keeps each node it unlinks into the template (§6.3), so the template is whole frames from the running one down through the prompt, the same content a clone of that run would have held, without the clone or the frees. The reset's body frame rests on the prompt's copy, which ends the copy of the body as the prompt ends the body. DELIVERING pushes the continuation on the handler's stack, where the handler's first instruction stores it into the handler's own namespace: k is a local of the aside's spec, so each run of the handler has its own and no cycle forms through the enclosing function's names.
 
-**Application of a delimited continuation** (`kos_call_continuation`). Every call does the same thing; no call reuses the live chain. It checks the frame depth limit against the template's frame count above the caller's frame, clones the template in one pass (node id 0, so each application is a new set of extent instances; the pass numbers the copy's frames, links their back links and records the split points in a `KosCloneShape`), and runs a goal in place (`kos_xfer_goal_run`) with the caller's `dyn_top` as seam and the copy as target; the goal is kept on the heap only if a step pauses or fails. The apply path in the raise walk pushes the same goal through `kos_invoke_continuation`. Nothing leaves. ATTACHING and ENTERING alternate, outermost extent first (§6.2). A clone that met a frozen TRY or FINALLY sets `shape->frozen`, and each ATTACHING then installs the frozen regions of its piece (`kos_dyn_install_regions`, outermost first): the region's exception goes back on the thread and the node records what was handled at the call, which it gives back when it leaves. A copy of an except body is therefore handling its exception again, as a generator resumed there is. ATTACHING also sets the demand marks of each piece it links (`goal_settle_demand`): a frame keeps its own mark, and its inherited mark is set or cleared from the frame now below it, so the copy is in demand where it is applied and not where it was captured. DELIVERING pushes the argument on the stack of the copy's top frame, where the shift expression's value was expected. The copy's body frame returns into the copy's prompt; that return pops both and delivers the value to the caller as any callee's return (§2.6). A continuation called from Python raises `TypeError` (`delimited_continuation_call`).
+**Application of a delimited continuation** (`kos_call_continuation`). Every call does the same thing; no call reuses the live chain. It checks the frame depth limit against the template's frame count above the caller's frame, clones the template in one pass (node id 0, so each application is a new set of extent instances; the pass numbers the copy's frames, links their back links and records the split points in a `KosCloneShape`), and runs a goal in place (`kos_xfer_goal_run`) with the caller's `dyn_top` as seam and the copy as target; the goal is kept on the heap only if a step pauses or fails. The apply path in the raise walk pushes the same goal through `kos_invoke_continuation`. Nothing leaves. ATTACHING and ENTERING alternate, outermost extent first (§6.2). A clone that holds a node with work to do once it is linked -- a frozen TRY or FINALLY, a GEN, a frame whose resume is held as a capture -- sets `shape->attach_work`, and each ATTACHING then applies the nodes of its piece (`kos_dyn_apply_piece`, outermost first; `kos_dyn_apply` switches on the node kind to that kind's own function). A frozen region's exception goes back on the thread and the node records what was handled at the call, which it gives back when it leaves. A copy of an except body is therefore handling its exception again, as a generator resumed there is. ATTACHING also sets the demand marks of each piece it links (`goal_settle_demand`): a frame keeps its own mark, and its inherited mark is set or cleared from the frame now below it, so the copy is in demand where it is applied and not where it was captured. DELIVERING pushes the argument on the stack of the copy's top frame, where the shift expression's value was expected. The copy's body frame returns into the copy's prompt; that return pops both and delivers the value to the caller as any callee's return (§2.6). A continuation called from Python raises `TypeError` (`delimited_continuation_call`).
 
-**call/cc capture** (`kos_capture_cc`). The captured chain is a clone of the whole chain from the CC node's parent to the root. The clones keep their source node ids.
+**call/cc capture** (`kos_capture_cc`). The captured chain is a copy of the whole chain from the CC node's parent to the root, made node by node with `kos_dyn_capture`. The copies keep their source node ids. `kos_dyn_capture` is `kos_dyn_clone` but for a frame whose resume kind has a `capture`: the copy holds what `capture` returns in the state's place and is marked `KOS_FRAME_RESUME_CAPTURED`. A GEN is copied as a marker: its generator, which the copy holds a reference to (`KOS_DYNF_OWNER_HELD`), and the generator's state record. The continuation counts the GENs its template holds (`KosContinuation_GENS`).
 
 **Application of an undelimited continuation.** `kos_chain_common_ancestor` finds the lowest common ancestor of the live chain and the captured chain by node id and phase (clones keep their source's id, so an attached clone of this captured chain counts as the same extent). The ancestor is the seam; `kos_dyn_clone_segment` clones only the captured chain above the ancestor's counterpart, and the clone's bottom is unlinked from the captured chain. LEAVING runs the leaves of the `KOS_DYN_CAP_WINDS` nodes above the seam, ATTACHING restores the captured operand stacks of the shared nodes from the seam down to its frame (`kos_xfer_goal_capture_restore` records them at the call, `goal_apply_restore` puts them back), and ENTERING runs their enters above the seam, outermost first. Before the first piece is linked, the seam's frame gets back its own demand mark as captured (`goal_restore_demand`), since a demand call it made in tail position may have marked it; the frames attached above it are then settled as a delimited copy's are. The chains share no node when a tail call has replaced the root frame since the capture; then the seam is NULL, the whole chain is replaced, and the copy's root inherits demand as the live root did (`kos_invoke_prepare`).
+
+**A step in flight under capture and application.** A template is three things for a step: the stepping frame's resume, the nodes the provider put above that frame (a GEN and its span, a transform's step frame), and nothing of the provider object itself. `kos_dyn_capture` makes the template's nodes from live ones; `kos_dyn_clone` makes the copy an application attaches, at `kos_invoke_prepare`, before anything leaves, calling nothing on a resume kind and sharing a capture by reference; `kos_dyn_apply` runs on each node of a piece once ATTACHING has linked it and the restore has put the seam's run back. Each of the three is a switch on the node kind to a static in that kind's own file. A FRAME's apply hands its capture to the resume kind's `apply`, which opens a step of the provider for the frame and answers with the live state. A GEN's apply (`kos_dyngen_apply`) asks the generator through `ki_busy`, opens its step through `ki_open`, frees a span resting in the state record with nothing of it run (its step frames marked `KOS_FRAME_STEP_COPIED` first), and gives the record the nodes above the copy as the generator's span. Either clears `KOS_FRAME_STEP_COPIED` on the frame beneath it, which then holds the step and finishes it at its delivery. A provider with a step open elsewhere refuses with its own error; a transform also refuses when it no longer holds the sources its capture recorded. A refusal takes the nodes of the piece not yet applied off the chain as copies that never went on (`goal_drop_unapplied`), and the raise goes on from the last node applied.
+
+A generator's span stays on the chain from one step to the next and the frame beneath its GEN runs in between, so with the seam inside a span the restore also records the run beneath each GEN below the seam (`kos_xfer_goal_capture_restore`, taken when the continuation holds a GEN). A frame of such a run has its step open at the GEN above it: the restore gives no step up for it, and a record that holds a capture hands the kind's `apply` the state the frame holds, which the capture is put on. A seam that is itself a GEN takes the first piece's bottom as its span's root. A continuation captured in a step of a generator that Python made is dead once that step has returned: the generator's context drops its token at each yield to Python.
 
 **Continuation signal.** A `KoskariContinuationApply` reaching `process_raise` goes to `handle_continuation_apply`, which compares the signal's target token with the context's: on a match it calls `kos_invoke_continuation`; otherwise it pushes a cc-unwind goal that leaves the chain and re-raises the signal at the boundary.
 
@@ -1711,7 +1715,9 @@ its name, `fn`, and its lifecycle: `clear` for a teardown with no
 delivery coming, `steps` (the kind waits on a step of an iterator) and
 `abandon`, which tells the iterator that a step given up with no
 delivery is over, `clone` for a continuation capture and a transfer
-restore (NULL refuses by the kind's name), `throw_kind` for a throw
+restore, `capture` and `apply` for a kind whose state a copy cannot
+stand for (a kind with neither `capture` nor `clone` refuses by its
+name), `throw_kind` for a throw
 into the halt, `settle` (1 when the delivery is settled before `fn`
 sees it, 0 when it is data and arrives as it is), and `traverse` for
 a state that owns a Python object. Two shapes exist. A **step resume**
@@ -1735,14 +1741,22 @@ never sees an unsettled value, and an as-is kind takes its delivery
 as it is (a delegate's yielded awaitable, a for-each element, a next's
 element are data). A continuation clone copies the state through the
 kind's `clone` (`kos_resume_clone_object` on the next kinds, a shared
-pointer on the for-each step, procedure and demand kinds) or refuses by the kind's
-name (every provider step kind and every yield-from kind); a frame
+pointer on the for-each step, procedure and demand kinds, a new reference
+to the delegate on the yield-from kinds), or holds what the kind's
+`capture` returns in the state's place (every provider step kind: the
+state is the transform, and what the step holds between its resumes --
+the value in flight, the position, a row being filled -- is on the
+transform, so the capture records it with the transform's sources and
+`apply` puts it back and opens the step), or refuses by the kind's
+name (`iter_pending_kind`); a frame
 freed, cached or reset with its resume still set runs the kind's
 `abandon`, when the frame has a step open, and then its
 `clear` (`kos_transform_step_clear` on the provider kinds, releasing
 the record's busy mark and pending value; the next kinds finish the
 provider as not exhausted in `abandon` and release the iterator in
-`clear`; the yield-from kinds close the delegate). A bytecode frame's delivery is always the
+`clear`; the yield-from kinds close the delegate in `abandon`). A frame
+whose resume is held as a capture runs neither: the capture is
+released. A bytecode frame's delivery is always the
 pending slot, never its operand stack: the revive, the generator
 install, and the flattened step route a sent value there when the
 frame is waiting, and the delivery step pops a stack only on a
@@ -2399,12 +2413,11 @@ delimited, tag, no_frame_err)`**: clone `segment_top..stop` in one pass
 reports the clone's bottom, its frame count and its top registers),
 unlink the clone's bottom from the live chain, check that the clone
 holds a frame, then **`kos_continuation_create`**, recording the frame
-count. A node that refuses to clone fails the capture: a GEN raises
-`KoskariPromptUnreachable`, and a frame whose resume kind has no `clone`
-refuses by the kind's name.
+count. A node that refuses fails the capture: a frame whose resume kind
+has neither a `capture` nor a `clone` refuses by the kind's name.
 
 **`kos_shift_capture`** clones nothing but the prompt. It seeks the
-prompt, refusing on the way what a clone would refuse
+prompt, refusing on the way a GEN and what a capture would refuse
 (`kos_dyn_node_capturable`), and creates the continuation over the
 prompt's copy; the abort that follows keeps the nodes above the prompt
 into it and counts its frames (§6.3, §6.4).

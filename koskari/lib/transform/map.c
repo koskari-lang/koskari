@@ -70,16 +70,14 @@ static void map_finish(PyObject *self, int exhausted) {
 
 /* === the step's CPS resumes ===
 
-   No frame-carrying capture: replaying a captured step would
-   re-consume source elements, so continuation capture across a live
-   map-step frame refuses by name (see the kos_transform_stage call
-   sites below and kos_dynframe_clone's resume refusal). */
+   A continuation holds a step in flight through the kinds' capture,
+   and their apply opens the step again (transform.h). A step resumed
+   that way fetches from where the sources are by then. */
 
 
 /* the resume kinds: one static record per resume function, its
    name and lifecycle; the step clear releases the record's busy mark
-   and pending value when the frame is torn down mid-step, and no
-   clone (a step in flight refuses capture by name) */
+   and pending value when the frame is torn down mid-step */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_after_fetch(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_after_result(
@@ -91,16 +89,67 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_fetch_row(
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
     KosContext *ctx, void *state, PyObject *value);
 
-KOS_TRANSFORM_STEP_KIND_AS_IS(map_resume_after_fetch_kind, "map-step",
-    map_resume_after_fetch);
-KOS_TRANSFORM_STEP_KIND(map_resume_after_result_kind, "map-step",
-    map_resume_after_result);
-KOS_TRANSFORM_STEP_KIND_AS_IS(map_resume_start_fetch_kind, "map-step",
-    map_resume_start_fetch);
-KOS_TRANSFORM_STEP_KIND_AS_IS(map_resume_fetch_row_kind, "map-step",
-    map_resume_fetch_row);
-KOS_TRANSFORM_STEP_KIND_AS_IS(map_resume_deliver_row_kind, "map-step",
-    map_resume_deliver_row);
+/* The capture of a map step: for a map of several sources, the
+   elements filed in the argument vector so far. The vector is empty
+   once the call has its arguments. */
+static PyObject *map_step_capture(void *state) {
+
+  KosTransformMulti *z = (KosTransformMulti *) state;
+  KosTransform *t = &z->base;
+  PyObject *filed = NULL;
+  Py_ssize_t count = 0;
+  Py_ssize_t i;
+
+  if (z->row) {
+    while (count < (Py_ssize_t) t->idx && PyTuple_GET_ITEM(z->row, count))
+      count++;
+    filed = PyTuple_New(count);
+    if (! filed)
+      return NULL;
+    for (i = 0; i < count; i++)
+      PyTuple_SET_ITEM(filed, i, Py_NewRef(PyTuple_GET_ITEM(z->row, i)));
+  }
+  return kos_transform_capture_new(t, filed, count);
+}
+
+
+/* The apply of a map step: the captured elements filed in the
+   argument vector again, the rest of it emptied for the step to
+   fill. */
+static void *map_step_apply(
+    KosContext *ctx,
+    PyObject *capture,
+    void *live) {
+
+  KosTransformCapture *c = (KosTransformCapture *) capture;
+  KosTransformMulti *z = (KosTransformMulti *) c->transform;
+  Py_ssize_t i;
+
+  if (! kos_transform_capture_open(ctx, capture, live))
+    return NULL;
+
+  if (z->row) {
+    for (i = 0; i < (Py_ssize_t) z->base.nsrc; i++) {
+      PyObject *element = i < c->count
+          ? Py_NewRef(PyTuple_GET_ITEM(c->pending, i)) : NULL;
+
+      kos_transform_row_set(z->row, i, element);
+    }
+  }
+  return z;
+}
+
+
+KOS_TRANSFORM_STEP_KIND_OF(map_resume_after_fetch_kind, "map-step",
+    map_resume_after_fetch, 0, map_step_capture, map_step_apply);
+KOS_TRANSFORM_STEP_KIND_OF(map_resume_after_result_kind, "map-step",
+    map_resume_after_result, 1, map_step_capture, map_step_apply);
+KOS_TRANSFORM_STEP_KIND_OF(map_resume_start_fetch_kind, "map-step",
+    map_resume_start_fetch, 0, map_step_capture, map_step_apply);
+KOS_TRANSFORM_STEP_KIND_OF(map_resume_fetch_row_kind, "map-step",
+    map_resume_fetch_row, 0, map_step_capture, map_step_apply);
+KOS_TRANSFORM_STEP_KIND_OF(map_resume_deliver_row_kind, "map-step",
+    map_resume_deliver_row, 0, map_step_capture, map_step_apply);
 
 
 /**

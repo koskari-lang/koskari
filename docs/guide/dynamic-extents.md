@@ -515,10 +515,70 @@ close.
 
 ### Continuations and generators
 
-A continuation cannot be captured across a generator: a `shift` in a
-generator whose `reset` is outside it, and a `call/cc` capture that
-would cross a generator, raise `KoskariPromptUnreachable`. A `reset`
-and its `shift` between two yields of one generator are unaffected.
+A `call/cc`, `let/cc` or `capture/cc` continuation captured inside a
+generator holds the generator's body from the capture point, together
+with the code that was stepping it. Calling it puts both back: the body
+runs again from the capture point, and the code that made the step
+takes what the body yields next at the step it was making then.
+
+```koskari
+def pair [box]:
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (yield #["first" n])
+    (yield #["second" n])
+
+def twice []:
+    var box #[]
+    var out #[]
+    for-each [x (pair box)]:
+        (out.append x)
+    when (< (len out) 4):
+        ((box.pop) 1)
+    out
+
+(twice)
+;; => #[#["first" 0] #["second" 0] #["first" 1] #["second" 1]]
+```
+
+The continuation is called after the generator has finished. The
+`for-each` is back at its first step, and the generator yields both of
+its values again with `n` as `1`.
+
+The same holds for a generator that delegates with `yield-from`, for a
+capture inside the delegate, and for a capture inside the function of a
+`map`, `filter` or another lazy iterator, or inside a generator that
+feeds one.
+
+A continuation resumes the flow of control, not the state of the
+iterators it crosses:
+
+- A generator has one body. Calling a continuation captured in it
+  replaces the point the body was resting at, and a generator that had
+  finished runs again from the capture point.
+- A lazy iterator's sources stay where they are. A `zip` that held the
+  first element of a row when the continuation was captured holds that
+  element again, and takes the rest of the row from where its sources
+  are now. An iterator that has since ended stays ended once the step
+  the continuation resumed is complete.
+- Variables and the objects they name keep their present values, as
+  with any continuation.
+
+Three cases are refused:
+
+- The generator or lazy iterator is in the middle of another step when
+  the continuation is called. The call raises the error a second
+  `next` on it would raise.
+- A lazy iterator no longer holds the sources it held at the capture: a
+  `chain` that has gone on to its next iterable, or an iterator that
+  was closed. The call raises `ValueError`.
+- The step in which the continuation was captured was made by Python,
+  and has returned. The continuation is dead, as one whose evaluation
+  has returned always is, and the call raises
+  `KoskariContinuationDead`.
+
+A `shift` in a generator whose `reset` is outside it, and an `abort`
+across a generator, raise `KoskariPromptUnreachable`. A `reset` and its
+`shift` between two yields of one generator are unaffected.
 
 ## The demand extent
 

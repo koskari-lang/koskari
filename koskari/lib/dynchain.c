@@ -1565,20 +1565,6 @@ static int kos_dyn_region_frozen(KosDynNode *node) {
 }
 
 
-void kos_dyn_install_regions(
-    KosContext *ctx,
-    KosDynNode *top,
-    const KosDynNode *stop) {
-
-  if (! top || top == stop)
-    return;
-
-  kos_dyn_install_regions(ctx, KosDynNode_PARENT(top), stop);
-  if (kos_dyn_region_frozen(top))
-    kos_exc_slot_in(ctx, kos_dyn_region_slot(top));
-}
-
-
 int kos_dyn_span_handles(const KosDynNode *top) {
 
   const uint32_t region = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT;
@@ -1921,7 +1907,10 @@ KosDynNode *kos_dyn_clone_segment(
 
   for (KosDynNode *node = top; node && node != stop;
        node = KosDynNode_PARENT(node)) {
-    KosDynNode *cloned = kos_dyn_clone(node);
+    /* a copy for an attach is of a template's node; a template's is
+       of a live one */
+    KosDynNode *cloned = for_attach
+        ? kos_dyn_clone(node) : kos_dyn_capture(node);
 
     if (! cloned) {
       SAYF("[xfer] clone_segment failed node=%p kind=%u",
@@ -1931,9 +1920,9 @@ KosDynNode *kos_dyn_clone_segment(
     /* a new instance: the clone base took the source's id */
     if (fresh_ids)
       KosDynNode_NODE_ID(cloned) = 0;
-    /* a region holding its handled exception: the attach installs it */
+    /* a region holding its handled exception: its apply puts it back */
     if (for_attach && kos_dyn_region_frozen(cloned))
-      shape->frozen = 1;
+      shape->attach_work = 1;
     if (prev) {
       KosDynNode_PARENT(prev) = cloned;
       kos_dynnode_note_parent(prev);
@@ -1948,6 +1937,11 @@ KosDynNode *kos_dyn_clone_segment(
         KosDynNode_SKIP(n) = cloned;
       run = cloned;
       shape->tail = cloned;
+      /* a generator's span begins here: its apply makes it so */
+      if (KosDynNode_IS_GEN(cloned)) {
+        shape->gens++;
+        shape->attach_work = 1;
+      }
     } else if (! run) {
       run = cloned;
     }
@@ -1964,6 +1958,9 @@ KosDynNode *kos_dyn_clone_segment(
         shape->open_frame = cloned;
         for (; open_frame < shape->piece_count; open_frame++)
           shape->pieces[open_frame].regs.frame = cloned;
+        /* a resume held as a capture: its apply makes the live state */
+        if (KosDynFrame_FLAGS(cloned) & KOS_FRAME_RESUME_CAPTURED)
+          shape->attach_work = 1;
       }
       if (! shape->top.frame)
         shape->top.frame = cloned;
@@ -2820,9 +2817,9 @@ static KosOpResult kos_dyn_uninstall_handler(
    is handling an exception freezes as it does with a generator's
    span, taking its own exception off the thread into itself and
    giving back the one it displaced. A copy of the region is handling
-   that exception again once it is attached
-   (kos_dyn_install_regions). A GEN never comes here: the capture
-   refused it. Callers: kos_dyn_unlink_top_keep.
+   that exception again once it is attached (kos_dyn_apply). A GEN
+   never comes here: the seek for the shift's prompt denied it.
+   Callers: kos_dyn_unlink_top_keep.
 */
 static void kos_dyn_keep_leave(KosContext *ctx, KosDynNode *node) {
 
@@ -2839,22 +2836,24 @@ static void kos_dyn_keep_leave(KosContext *ctx, KosDynNode *node) {
    on the node ended with its leave. A frame gives up a holder's
    cache slot and the links below it; a node that introduces a
    namespace has it revealed, as the clone that shares it would.
-   Callers: kos_dyn_unlink_top_keep.
+   Callers: kos_dyn_unlink_top_keep, kos_dyn_keep_top.
+
+   :return: 0, or -1 with the error set when a frame's resume could not
+       be captured; the node is the caller's either way
 */
-KOS_OP_INLINE void kos_dyn_keep_node(KosDynNode *node) {
+KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
 
   KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_FRAME:
-      kos_dynframe_keep((KosDynFrame *) node);
-      break;
+      return kos_dynframe_keep((KosDynFrame *) node);
     case KOS_DYN_NS:
     case KOS_DYN_COLLECT:
       KosNamespace_TrackChain(KosDynNode_NS(node));
-      break;
+      return 0;
     default:
-      break;
+      return 0;
   }
 }
 
@@ -2867,12 +2866,13 @@ KOS_OP_INLINE void kos_dyn_keep_node(KosDynNode *node) {
    detached and, once the node is off the chain, discarded, as a
    transfer discards it. Any other kind does what its leaving does
    outside itself. Then the parent becomes dyn_top and the node is the
-   caller's.
+   caller's, also when the keep fails and the answer is EVAL_RAISE.
 */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
   KosObligation ob;
+  int kept;
 
   ob.kind = KOS_OB_NONE;
 
@@ -2901,10 +2901,10 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
-  kos_dyn_keep_node(node);
+  kept = kos_dyn_keep_node(node);
   *out_kept = node;
   kos_dyn_ob_clear(&ob);
-  return EVAL_NORMAL();
+  return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
 }
 
 
@@ -2917,11 +2917,6 @@ int kos_dyn_node_capturable(KosDynNode *node) {
       return kos_dynwind_capturable((KosDynWind *) node);
     case KOS_DYN_WITH:
       return kos_dyn_with_capturable((KosDynWith *) node);
-    case KOS_DYN_GEN:
-      kos_raise_prompt_unreachable(
-          NULL, "generator",
-          "cannot capture a continuation across a %s boundary");
-      return -1;
     default:
       return 0;
   }
@@ -3105,10 +3100,7 @@ static KosDynNode *kos_dyn_clone_dispatch(KosDynNode *node) {
       return (KosDynNode *) kos_dyn_with_clone((KosDynWith *) node);
 
     case KOS_DYN_GEN:
-      kos_raise_prompt_unreachable(
-          NULL, "generator",
-          "cannot capture a continuation across a %s boundary");
-      return NULL;
+      return (KosDynNode *) kos_dyngen_clone((KosDynGen *) node);
     case KOS_DYN_COLLECT:
       return (KosDynNode *) kos_dyncollect_clone((KosDynCollect *) node);
     default:
@@ -3120,28 +3112,144 @@ static KosDynNode *kos_dyn_clone_dispatch(KosDynNode *node) {
 }
 
 
-KosDynNode *kos_dyn_clone(KosDynNode *node) {
-  if (! node)
-    return NULL;
+/**
+   The copy of a live node for a continuation's template, by kind: the
+   kind's clone, but for a frame, whose resume may be captured.
+   Returns NULL on error or if the node kind does not support it.
+*/
+static KosDynNode *kos_dyn_capture_dispatch(KosDynNode *node) {
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      return (KosDynNode *) kos_dynframe_capture((KosDynFrame *) node);
+    case KOS_DYN_PROMPT:
+      return (KosDynNode *) kos_dynprompt_clone((KosDynPrompt *) node);
+    case KOS_DYN_WIND:
+      return (KosDynNode *) kos_dynwind_clone((KosDynWind *) node);
+    case KOS_DYN_TRY:
+      return (KosDynNode *) kos_dyntry_clone((KosDynTry *) node);
+    case KOS_DYN_FINALLY:
+      return (KosDynNode *) kos_dynfinally_clone((KosDynFinally *) node);
+    case KOS_DYN_LOOP:
+      return (KosDynNode *) kos_dynloop_clone((KosDynLoop *) node);
+    case KOS_DYN_FOREACH:
+      return (KosDynNode *) kos_dynforeach_clone((KosDynForeach *) node);
+    case KOS_DYN_NS:
+      return (KosDynNode *) kos_dynns_clone((KosDynNs *) node);
+    case KOS_DYN_CC:
+      return (KosDynNode *) kos_dyncc_clone((KosDynCC *) node);
+    case KOS_DYN_PARAM:
+      return (KosDynNode *) kos_dynparam_clone((KosDynParam *) node);
+    case KOS_DYN_WITH:
+      return (KosDynNode *) kos_dyn_with_clone((KosDynWith *) node);
 
-  KosDynNode *cloned = kos_dyn_clone_dispatch(node);
+    case KOS_DYN_GEN:
+      return (KosDynNode *) kos_dyngen_clone((KosDynGen *) node);
+    case KOS_DYN_COLLECT:
+      return (KosDynNode *) kos_dyncollect_clone((KosDynCollect *) node);
+    default:
+      PyErr_Format(PyExc_RuntimeError,
+                   "kos_dyn_capture: unknown node kind %u",
+                   (unsigned) KosDynNode_KIND(node));
+      return NULL;
+  }
+}
+
+
+/**
+   What every kind's copy takes from its source once the kind has made
+   it: the namespace fill and the operand segment. Frees the copy and
+   returns NULL when the segment cannot be copied.
+*/
+static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
+
+  if (! cloned)
+    return NULL;
 
   /* Filled namespaces are copied generically: a per-kind clone that
      attached no ns of its own (every non-introducing kind) carries
      the same live-ns fill its source held. Introducing kinds handle
      their own (frame goes through KosNamespace_Reveal). */
-  if (cloned && ! KosDynNode_NS(cloned) && KosDynNode_NS(node))
+  if (! KosDynNode_NS(cloned) && KosDynNode_NS(node))
     KosDynNode_NS(cloned) = KosNamespace_Reveal(KosDynNode_NS(node));
 
-  /* Segment copy is centralized here for clones built through this
-     dispatcher; kos_dynframe_clone copies its own segment so a direct
+  /* Segment copy is centralized here for clones built through the
+     dispatchers; kos_dynframe_clone copies its own segment so a direct
      caller (kos_frame_clone) stays faithful too. */
-  if (cloned && kos_dyn_clone_copy_segment(cloned, node) < 0) {
+  if (kos_dyn_clone_copy_segment(cloned, node) < 0) {
     kos_dynnode_free(cloned);
     return NULL;
   }
 
   return cloned;
+}
+
+
+KosDynNode *kos_dyn_clone(KosDynNode *node) {
+
+  if (! node)
+    return NULL;
+
+  return kos_dyn_copy_fill(kos_dyn_clone_dispatch(node), node);
+}
+
+
+KosDynNode *kos_dyn_capture(KosDynNode *node) {
+
+  if (! node)
+    return NULL;
+
+  return kos_dyn_copy_fill(kos_dyn_capture_dispatch(node), node);
+}
+
+
+int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      return kos_dynframe_apply(ctx, (KosDynFrame *) node);
+    case KOS_DYN_TRY:
+      kos_dyntry_apply(ctx, (KosDynTry *) node);
+      return 0;
+    case KOS_DYN_FINALLY:
+      kos_dynfinally_apply(ctx, (KosDynFinally *) node);
+      return 0;
+    case KOS_DYN_GEN:
+      return kos_dyngen_apply(ctx, (KosDynGen *) node, above);
+    default:
+      /* a copy of any other kind is whole as it was cloned */
+      return 0;
+  }
+}
+
+
+/**
+   kos_dyn_apply_piece with the node resting on node.
+*/
+static KosDynNode *kos_dyn_apply_under(
+    KosContext *ctx,
+    KosDynNode *node,
+    const KosDynNode *stop,
+    KosDynNode *above) {
+
+  KosDynNode *refused;
+
+  if (! node || node == stop)
+    return NULL;
+
+  refused = kos_dyn_apply_under(ctx, KosDynNode_PARENT(node), stop, node);
+  if (refused)
+    return refused;
+
+  return kos_dyn_apply(ctx, node, above) < 0 ? node : NULL;
+}
+
+
+KosDynNode *kos_dyn_apply_piece(
+    KosContext *ctx,
+    KosDynNode *top,
+    const KosDynNode *stop) {
+
+  return kos_dyn_apply_under(ctx, top, stop, NULL);
 }
 
 
@@ -3273,8 +3381,10 @@ static KosContinuation *kos_continuation_capture_segment(
       kos_dynchain_free(captured_chain, NULL);
     return NULL;
   }
-  /* what an invoke's depth check needs, counted once here */
+  /* what an invoke's depth check needs, counted once here, and what
+     says whether its restore looks for a GEN below the seam */
   KosContinuation_FRAMES(k) = shape.frames;
+  KosContinuation_GENS(k) = shape.gens;
   return k;
 }
 
@@ -3377,7 +3487,7 @@ int kos_shift_capture(
      in the frame, so no resume pc is recorded. */
   KosContext_FlushLiveRegsToFrame(ctx);
 
-  bottom = kos_dyn_clone((KosDynNode *) prompt);
+  bottom = kos_dyn_capture((KosDynNode *) prompt);
   if (! bottom)
     return -1;
   KosDynNode_NODE_ID(bottom) = 0;

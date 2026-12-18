@@ -74,7 +74,13 @@ void kos_dyngen_rest(KosDynGen *gen) {
 
 void kos_dyngen_free(KosDynGen *gen) {
 
+  /* a continuation's copy that was never attached holds its owner; the
+     node goes back first, the owner's dealloc reaching its own state */
+  PyObject *held = (KosDynNode_FLAGS(gen) & KOS_DYNF_OWNER_HELD)
+      ? KosDynGen_OWNER(gen) : NULL;
+
   kos_dynnode_return_minor((KosDynNode *) gen);
+  Py_XDECREF(held);
 }
 
 
@@ -886,17 +892,148 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
 }
 
 
+/* === a continuation's copy === */
+
+
+/**
+   A GEN's copy for a continuation: the owner and its state record,
+   and the source's id, so a live GEN and its copy are one extent to
+   kos_chain_common_ancestor. The copy can outlive every record that
+   steps the generator, so off the chain it holds its owner
+   (KOS_DYNF_OWNER_HELD) until kos_dyngen_apply or its free. A live
+   GEN going into a template and a template's GEN copied for an attach
+   are copied alike. Callers: kos_dyn_capture, kos_dyn_clone.
+*/
+static KosDynGen *kos_dyngen_clone(KosDynGen *gen) {
+
+  KosDynGen *clone = (KosDynGen *) kos_dynnode_clone_base_minor(
+      (KosDynNode *) gen);
+
+  if (! clone)
+    return NULL;
+
+  KosDynGen_OWNER(clone) = Py_NewRef(KosDynGen_OWNER(gen));
+  KosDynGen_STATE(clone) = KosDynGen_STATE(gen);
+  KosDynNode_FLAGS(clone) |= KOS_DYNF_OWNER_HELD;
+  return clone;
+}
+
+
+/**
+   What a GEN copy of a continuation's does once its piece is linked:
+   the nodes above it are its generator's span from here on, as after
+   an install. A step of the generator is opened first, and a
+   generator with a step open elsewhere refuses with its own error,
+   the copy left as it was. A span resting in the state record is
+   freed, and the resting GEN with it, with nothing of the span run
+   and no provider told: each of its frames whose resume holds a step
+   is marked KOS_FRAME_STEP_COPIED first. The record's effect and
+   winding lists, which named nodes of that span, are emptied. The
+   record takes bottom and the depth of the frame beneath the GEN; the
+   consumer's registers are not recorded, so the yield's freeze
+   rebuilds them from the chain. The copy gives up its reference to
+   the owner (KOS_DYNF_OWNER_HELD), and the frame beneath it holds the
+   step.
+
+   A GEN that was on the chain already is the seam the first piece
+   went onto: it keeps its span and its open step, and the record
+   takes bottom, the root of the span from here on. Callers:
+   kos_dyn_apply.
+
+   :param ctx: the context whose chain holds gen, its piece's registers
+       live
+   :param gen: the GEN copy, or the seam
+   :param bottom: the node resting on gen, the span's root frame
+   :return: 0, or -1 with the generator's refusal set
+*/
+static int kos_dyngen_apply(
+    KosContext *ctx,
+    KosDynGen *gen,
+    KosDynNode *bottom) {
+
+  PyObject *owner = KosDynGen_OWNER(gen);
+  KosGenState *state = KosDynGen_STATE(gen);
+  KosDynFrame *below;
+  KosIterSlots *islots;
+
+  if (! (KosDynNode_FLAGS(gen) & KOS_DYNF_OWNER_HELD)) {
+    if (bottom)
+      state->bottom = bottom;
+    return 0;
+  }
+
+#if KOS_EVAL_SAFETYNET
+  if (! bottom) {
+    PyErr_SetString(PyExc_SystemError,
+        "a generator's copy with no span above it");
+    return -1;
+  }
+#endif
+
+  if (KosIter_CheckSlots(owner, &islots)) {
+    if (islots->ki_busy && islots->ki_busy(owner, NULL))
+      return -1;
+    if (islots->ki_open)
+      islots->ki_open(owner);
+  }
+
+  below = KosDynNode_IS_FRAME(bottom)
+      ? (KosDynFrame *) KosDynFrame_BACK_FRAME(bottom) : NULL;
+
+  /* A span resting in the record is given up for the copy. A frame of
+     it that holds a step is freed as a copied one is: nothing is told
+     to the provider, which the span may share with the copy. */
+  for (KosDynNode *n = state->active; n; n = KosDynNode_PARENT(n)) {
+    if (KosDynNode_IS_FRAME(n) && KosDynFrame_RESUME_KIND(n)
+        && KosDynFrame_RESUME_KIND(n)->steps)
+      KosDynFrame_FLAGS(n) |= KOS_FRAME_STEP_COPIED;
+  }
+  kos_gen_state_clear(state);
+
+  state->bottom = bottom;
+  state->base_depth = below ? KosDynFrame_DEPTH(below) : 0;
+  state->started = 1;
+  /* neither set of registers is recorded: the freeze rebuilds the
+     consumer's from the chain, and the install after it loads what
+     that freeze records */
+  state->host.top = NULL;
+  state->frozen.top = NULL;
+
+  /* the generator a demand function made runs in demand wherever its
+     span stands; any other took its marks from the frame below
+     (goal_settle_demand) */
+  if (state->demand) {
+    KosDynFrame *frame = KosContext_FRAME(ctx);
+
+    for (; frame && frame != below;
+         frame = (KosDynFrame *) KosDynFrame_BACK_FRAME(frame))
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
+  }
+
+  /* on the chain a GEN borrows its owner, which the record that steps
+     it holds */
+  if (KosDynNode_FLAGS(gen) & KOS_DYNF_OWNER_HELD) {
+    KosDynNode_FLAGS(gen) &= ~KOS_DYNF_OWNER_HELD;
+    Py_DECREF(owner);
+  }
+
+  kos_dynframe_holds_step_beneath((KosDynNode *) gen);
+  return 0;
+}
+
+
 /* === GC traversal === */
 
 
 /**
-   GC traverse a KOS_DYN_GEN: nothing. The owner is borrowed, and the
-   resting span is the owner's to traverse.
+   GC traverse a KOS_DYN_GEN: the owner a continuation's copy holds
+   (KOS_DYNF_OWNER_HELD). On a chain the owner is borrowed and nothing
+   is visited, and the resting span is the owner's to traverse.
 */
 static int dynnode_traverse_gen(KosDynNode *node, visitproc visit, void *arg) {
-  (void) node;
-  (void) visit;
-  (void) arg;
+
+  if (KosDynNode_FLAGS(node) & KOS_DYNF_OWNER_HELD)
+    Py_VISIT(KosDynGen_OWNER(node));
   return 0;
 }
 

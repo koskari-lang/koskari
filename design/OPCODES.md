@@ -5190,7 +5190,7 @@ owns it is released by the transfer, and a frame cache would otherwise
 reclaim it. SHIFT passes the one it built.
 
 SHIFT captures by keeping. `kos_shift_capture` seeks the prompt
-(`kos_prompt_seek`), refusing on the way any node
+(`kos_prompt_seek`), refusing on the way a GEN and any node
 `kos_dyn_node_capturable` refuses, flushes the live pc into the running
 frame, and makes the continuation with a clone of the prompt as its
 only node. The abort's goal carries the continuation (`goal->keep`),
@@ -5222,10 +5222,12 @@ which records the split points with their live registers in a
 a transfer goal. Nothing on the caller's side is left. ATTACHING and
 ENTERING alternate, outermost extent first, so each node a transfer runs
 (**`KOS_DYN_CAP_WINDS`**: a WIND, a PARAM, a dyn-with) re-enters with
-only the extents outside it on the chain. A clone that meets a frozen
-TRY or FINALLY sets `shape->frozen`, and ATTACHING then runs
-`kos_dyn_install_regions` on each piece, so a copy of an except body is
-handling its exception again. DELIVERING pushes k's argument on the
+only the extents outside it on the chain. A clone that holds a frozen
+TRY or FINALLY, a GEN, or a frame whose resume is held as a capture
+sets `shape->attach_work`, and ATTACHING then runs
+`kos_dyn_apply_piece` on each piece, so a copy of an except body is
+handling its exception again and a copy of a step in flight has its
+step open. DELIVERING pushes k's argument on the
 stack of the copy's top frame, which stands at the instruction after
 its SHIFT. The copy's body frame returns into the copy's prompt, which
 pops both and delivers the value to the caller as a call's return. Every

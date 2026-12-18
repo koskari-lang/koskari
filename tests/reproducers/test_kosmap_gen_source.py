@@ -63,6 +63,9 @@ def consume [it]:
 def grab [x]:
     (shift k x)
 
+def regrab [x]:
+    (shift k (k (+ x 100)))
+
 def capture-attempt [m]:
     (reset (consume m))
 """
@@ -157,19 +160,30 @@ class TestKosMapGenSource(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(KoskariSyncViolation):
             list(m)
 
-    async def test_capture_across_map_helper_frame_refused(self):
+    async def test_capture_across_map_helper_frame(self):
         """
         a continuation captured while the map's helper frame is live (a
-        driven source keeps it on the chain) is refused with an error
-        naming the native program; a sync-source step installs only the
-        function's own frame and captures like any call
+        driven source keeps it on the chain) holds the step, as one
+        captured in a sync-source step holds the function's own frame:
+        the shift aborts to the reset with its value, and the map can
+        be stepped again
         """
         mod = await self.load("kmgs_capture")
         v = vars(mod)
         m = KosMap(v["grab"], v["gen-plain"]())
-        with self.assertRaises(RuntimeError) as ctx:
-            await v["capture-attempt"](m)
-        self.assertIn("native frame 'map-step'", str(ctx.exception))
+        self.assertEqual(await v["capture-attempt"](m), 1)
+        self.assertEqual(await v["capture-attempt"](m), 2)
+
+    async def test_resume_across_map_helper_frame(self):
+        """
+        a continuation captured across the map's helper frame and
+        called resumes the step: the value it is given is the function's
+        result, and the map delivers it to its consumer
+        """
+        mod = await self.load("kmgs_capture_resume")
+        v = vars(mod)
+        m = KosMap(v["regrab"], v["gen-plain"]())
+        self.assertEqual(await v["capture-attempt"](m), 306)
 
     async def test_gen_source_exhaustion_is_clean(self):
         """

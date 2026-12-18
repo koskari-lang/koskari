@@ -58,10 +58,9 @@ static PyObject *batched_short(KosBatched *b) {
 
 /* === the step's CPS resumes ===
 
-   No frame-carrying capture: replaying a captured step would
-   re-consume source elements, so continuation capture across a live
-   batched-step frame refuses by name (see the kos_transform_stage
-   call site below and kos_dynframe_clone's resume refusal).
+   A continuation holds a step in flight through the kinds' capture,
+   and their apply opens the step again (transform.h). A step resumed
+   that way fetches from where the sources are by then.
 
    The fill is carried by b->filled rather than by a resume per
    element: FILL runs the loop and only leaves it for a fetch that
@@ -70,17 +69,62 @@ static PyObject *batched_short(KosBatched *b) {
 
 /* the resume kinds: one static record per resume function, its
    name and lifecycle; the step clear releases the record's busy mark
-   and pending value when the frame is torn down mid-step, and no
-   clone (a step in flight refuses capture by name) */
+   and pending value when the frame is torn down mid-step */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_deliver(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_fill(
     KosContext *ctx, void *state, PyObject *value);
 
-KOS_TRANSFORM_STEP_KIND_AS_IS(batched_resume_deliver_kind, "batched-step",
-    batched_resume_deliver);
-KOS_TRANSFORM_STEP_KIND_AS_IS(batched_resume_fill_kind, "batched-step",
-    batched_resume_fill);
+/* The capture of a batched step: the elements already in the batch
+   under construction, and how many. */
+static PyObject *batched_step_capture(void *state) {
+
+  KosBatched *b = (KosBatched *) state;
+  KosTransform *t = &b->base;
+  PyObject *filed = NULL;
+
+  if (t->pending) {
+    filed = PyTuple_GetSlice(t->pending, 0, b->filled);
+    if (! filed)
+      return NULL;
+  }
+  return kos_transform_capture_new(t, filed, filed ? b->filled : 0);
+}
+
+
+/* The apply of a batched step: a batch of the transform's own holding
+   the captured elements, the rest for the step to fill. The batch is
+   made before the step is opened, so a failure opens nothing. */
+static void *batched_step_apply(
+    KosContext *ctx,
+    PyObject *capture,
+    void *live) {
+
+  KosTransformCapture *c = (KosTransformCapture *) capture;
+  KosBatched *b = (KosBatched *) c->transform;
+  PyObject *batch = NULL;
+
+  if (c->pending) {
+    batch = kos_transform_row_from(c->pending, b->n);
+    if (! batch)
+      return NULL;
+  }
+
+  if (! kos_transform_capture_open(ctx, capture, live)) {
+    Py_XDECREF(batch);
+    return NULL;
+  }
+
+  Py_XSETREF(b->base.pending, batch);
+  b->filled = c->count;
+  return b;
+}
+
+
+KOS_TRANSFORM_STEP_KIND_OF(batched_resume_deliver_kind, "batched-step",
+    batched_resume_deliver, 0, batched_step_capture, batched_step_apply);
+KOS_TRANSFORM_STEP_KIND_OF(batched_resume_fill_kind, "batched-step",
+    batched_resume_fill, 0, batched_step_capture, batched_step_apply);
 
 
 /**
