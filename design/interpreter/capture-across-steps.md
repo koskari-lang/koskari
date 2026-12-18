@@ -50,7 +50,8 @@ put the awaited frame in the await frame's place (`coro.c:1028`), and
 awaited from Koskari succeeds.
 
 `KOS_FRAME_STEP_COPIED` says a frame's resume holds no open step of
-its iterator. It is set by `kos_dynframe_clone`, by `kos_dynframe_keep`
+its iterator. It is set by `kos_dynframe_clone` and
+`kos_dynframe_capture` on a copy, by `kos_dynframe_keep`
 for a frame kept by a shift, by `goal_apply_restore` on a live frame
 whose resume a transfer put back, and by `kos_dyn_foreach_end_step`.
 `kos_dynframe_take_step` reads and clears it, on the delivery path
@@ -132,6 +133,17 @@ handling an exception with the exception held frozen. For the other
 kinds it is the kind's clone. Apply's copy is the kind's clone for
 every kind: a template frame whose kind has a `capture` holds a
 capture object, which the copy shares.
+
+A frame has three functions for this in `dyn_frame.c`:
+
+| Function | Makes | Decides |
+| --- | --- | --- |
+| `kos_dynframe_copy` | the frame without its resume | nothing |
+| `kos_dynframe_clone` | that copy with the resume as it stands: a held capture shared, any other state through the kind's `clone` | nothing; a template's resume of a kind with neither is a `SystemError` |
+| `kos_dynframe_capture` | the copy of a live frame for a template: the clone, or for a kind with a `capture` the copy holding what `capture` answers | whether the frame can go into a template (`kos_dynframe_capturable`), before anything is made |
+
+A shift's seek asks `kos_dynframe_capturable` too, of every frame it
+will keep, while each is still on the chain.
 
 A shift keeps live nodes into its template without copying them
 (`kos_dyn_keep_node`), and does for a kept frame what `kos_dyn_capture`

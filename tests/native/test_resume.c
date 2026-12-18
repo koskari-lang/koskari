@@ -1072,7 +1072,7 @@ static int test_capture_restore_apply_unnames_prior_before_clear(void) {
 /* A transfer restore record clones a template frame's resume state
    through its kind; a template whose kind cannot clone is refused
    with an error in every build, never called through. The template
-   is hand-built here, since kos_dynframe_clone refuses to make one. */
+   is hand-built here, since a capture refuses to make one. */
 static int test_capture_restore_refuses_uncloneable_kind(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
@@ -1108,7 +1108,7 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
 
 /* A step resume's state is the step's own and has no clone story, so
    capture across that frame refuses by name. */
-static int test_clone_refuses_step_resume_frame(void) {
+static int test_capture_refuses_step_resume_frame(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
 
@@ -1118,8 +1118,8 @@ static int test_clone_refuses_step_resume_frame(void) {
   KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
   KosDynFrame_RESUME_STATE(frame) = (void *) frame;
 
-  KosDynFrame *clone = kos_dynframe_clone(frame);
-  TEST_ASSERT_NULL(clone, "clone refuses a step resume frame");
+  KosDynNode *copy = kos_dyn_capture((KosDynNode *) frame, NULL);
+  TEST_ASSERT_NULL(copy, "capture refuses a step resume frame");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_RuntimeError),
               "refusal raises RuntimeError");
 
@@ -1137,6 +1137,30 @@ static int test_clone_refuses_step_resume_frame(void) {
     Py_XDECREF(val);
     Py_XDECREF(tb);
   }
+
+  kos_dynframe_free(frame);
+  return 0;
+}
+
+
+/* A template frame holds no resume of a kind with neither a capture
+   nor a clone; the clone of one that does is refused with an error in
+   every build, never called through. */
+static int test_clone_refuses_uncloneable_template_frame(void) {
+  PyObject *ns = PyDict_New();
+  TEST_ASSERT_NOT_NULL(ns, "create ns");
+
+  KosDynFrame *frame = kos_dynframe_new(NULL, NULL, ns);
+  TEST_ASSERT_NOT_NULL(frame, "create frame");
+
+  KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
+  KosDynFrame_RESUME_STATE(frame) = (void *) frame;
+
+  KosDynFrame *clone = kos_dynframe_clone(frame);
+  TEST_ASSERT_NULL(clone, "clone refuses a resume it cannot clone");
+  TEST_ASSERT(PyErr_ExceptionMatches(PyExc_SystemError),
+              "the refusal is a SystemError");
+  PyErr_Clear();
 
   kos_dynframe_free(frame);
   return 0;
@@ -1542,7 +1566,8 @@ int run_resume_tests(void) {
   RUN_TEST(test_free_unnames_resume_before_clear);
   RUN_TEST(test_capture_restore_apply_unnames_prior_before_clear);
   RUN_TEST(test_capture_restore_refuses_uncloneable_kind);
-  RUN_TEST(test_clone_refuses_step_resume_frame);
+  RUN_TEST(test_capture_refuses_step_resume_frame);
+  RUN_TEST(test_clone_refuses_uncloneable_template_frame);
   RUN_TEST(test_cache_inert_clears_resume_triple);
   RUN_TEST(test_reset_for_tail_clears_resume_triple);
   RUN_TEST(test_call_resume_null_returns_value_in_hand);

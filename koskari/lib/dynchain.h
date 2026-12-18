@@ -607,13 +607,14 @@ typedef enum KosHandleResult {
    KosThreadFn. clear releases the state when no delivery is coming (a
    frame freed or cached with the resume still set); NULL means the
    state is borrowed and its owner cleans up. clone runs at a
-   continuation capture and at each application of one; NULL means the
-   capture refuses by name. A copy shares what its state refers to and
-   may never run, so the clear of a kind with a clone only drops
-   references. steps says the kind waits on a step of an iterator, and
-   abandon is how a frame gives such a step up with no delivery: it
-   tells the iterator the step is over, before the clear or as the
-   frame is kept for a continuation, and leaves the state as it is.
+   continuation capture of a kind with no capture, and at each
+   application of one; a kind with neither is refused by name at the
+   capture. A copy shares what its state refers to and may never run,
+   so the clear of a kind with a clone only drops references. steps
+   says the kind waits on a step of an iterator, and abandon is how a
+   frame gives such a step up with no delivery: it tells the iterator
+   the step is over, before the clear or as the frame is kept for a
+   continuation, and leaves the state as it is.
    Neither it nor the resume tells the iterator of a step the frame
    does not have open (KOS_FRAME_STEP_COPIED). throw_kind is the kind that
    takes a throw into this halt, with the exception object as its value
@@ -1040,19 +1041,22 @@ KosDynFrame *kos_dynframe_new(
 
 
 /**
-   Clone a template's frame node: the copy an application attaches
-   (kos_dyn_apply_copy).
+   Clone a frame node with the frame's resume as it stands: the copy an
+   application attaches (kos_dyn_apply_copy), and the copy a capture
+   makes of a live frame whose resume has nothing to capture.
 
    Copies the frame's operand segment: into the clone's inline segment
    when it fits, by KosStack_DeepCopy otherwise. A resume held as a
    capture (KOS_FRAME_RESUME_CAPTURED) is shared, and any other is
-   copied by its kind's clone. Does NOT clone the parent chain; use
-   kos_dyn_clone_segment for that.
+   copied by its kind's clone. A frame whose kind has neither a capture
+   nor a clone is refused by capture (kos_dynframe_capturable) and
+   never reaches a template; one reaching here is an error in every
+   build (SystemError), never called through. Does NOT clone the
+   parent chain; use kos_dyn_clone_segment for that.
 
    :param frame: frame to clone
 
-   :return: the clone, or NULL with the error set; a resume whose kind
-       has no clone is refused by name
+   :return: the clone, or NULL with the error set
 */
 KosDynFrame *kos_dynframe_clone(KosDynFrame *frame);
 
@@ -2071,13 +2075,14 @@ int kos_dyn_span_handles(const KosDynNode *top);
 
 
 /**
-   Whether node can be part of a continuation's template: what its
-   clone refuses, kos_dyn_unlink_top_keep's caller refuses here, before
-   any node leaves. A wind or a with whose thunk is in flight, or that
-   holds something stored for its completion, cannot; nor can a frame
-   whose resume is of a kind that cannot clone its state.
+   Whether node can be part of a continuation's template: what
+   kos_dyn_capture refuses of it, kos_dyn_unlink_top_keep's caller
+   refuses here, before any node leaves. A wind or a with whose thunk
+   is in flight, or that holds something stored for its completion,
+   cannot; nor can a frame whose resume is of a kind with neither a
+   capture nor a clone.
 
-   :return: 0, or -1 with the clone's exception set
+   :return: 0, or -1 with the refusal set
 */
 int kos_dyn_node_capturable(KosDynNode *node);
 

@@ -3227,7 +3227,7 @@ static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
 
   /* Segment copy is centralized here for copies built through either
      dispatch; a frame's copy takes its own segment so a direct caller
-     (kos_frame_clone) stays faithful too. */
+     of kos_dynframe_clone stays faithful too. */
   if (kos_dyn_clone_copy_segment(cloned, node) < 0) {
     kos_dynnode_free(cloned);
     return NULL;

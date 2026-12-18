@@ -1790,7 +1790,9 @@ for-each step, procedure and demand kinds). A kind whose state owns a
 reference (the next kinds' iterator, a yield-from delegate, a staged
 transform step's hold on its transform) releases
 it in `clear`. A continuation capture refuses, by the kind's name, a frame
-whose resume kind has no `clone` (`kos_dynframe_capturable`).
+whose resume kind has neither a `capture` nor a `clone`
+(`kos_dynframe_capturable`, asked by the frame's capture and by a shift's
+seek).
 
 #### The entries
 
