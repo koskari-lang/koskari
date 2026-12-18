@@ -1,0 +1,21 @@
+;; churn_list_literal -- list literals of each shape the compiler
+;; assembles: a few constants and expressions, a long constant run
+;; ahead of one expression, and a splat among elements.
+
+(var MASK32 0xffffffff)
+
+
+def churn_list_literal [n x: 1]:
+    var acc 0
+    var pair #(3 5)
+    for-each [i (range n)]:
+        var mixed #[x 1 i]
+        var run #[1 2 3 4 5 6 7 8 9 10 11 12 i]
+        var spread #[0 *: pair i 7]
+        set! x (& (+ (* x 1664525) (len mixed) (len run) (len spread))
+                  MASK32)
+        set! acc (^ acc x (item run 12) (item spread 3) (item mixed 2))
+    (& acc MASK32)
+
+
+;; The end.

@@ -204,7 +204,8 @@ class TestCallBytecodeShape(SpecialsTestCase):
 
     async def test_interleaved_positional_and_star_emits_call_star(self):
         """
-        (f a *: bargs c *: dargs) uses CALL_STAR with COMBINE_ARGS 4
+        (f a *: bargs c *: dargs) uses CALL_STAR with COMBINE_ARGS 4,
+        after COMBINE_ARGS 1 settles bargs before c is evaluated
         """
         code = self.compile_to_code(
             "(lambda [] (f a *: bargs c *: dargs))")
@@ -217,13 +218,13 @@ class TestCallBytecodeShape(SpecialsTestCase):
         self.assertIn(OpCode.BUILD_ARGS, [o[1] for o in arg_ops])
         self.assertIn(OpCode.COMBINE_ARGS, [o[1] for o in arg_ops])
         combine_ops = [o for o in arg_ops if o[1] == OpCode.COMBINE_ARGS]
-        self.assertEqual(len(combine_ops), 1)
-        self.assertEqual(combine_ops[0][2], 4)
+        self.assertEqual([o[2] for o in combine_ops], [1, 4])
 
 
     async def test_interleaved_keyword_and_starstar_emits_call_star(self):
         """
-        (f x: 1 **: kw1 y: 2 **: kw2) uses CALL_STAR with COMBINE_KWDS 4
+        (f x: 1 **: kw1 y: 2 **: kw2) uses CALL_STAR with COMBINE_KWDS 4,
+        after COMBINE_KWDS 1 settles kw1 before kw2 is evaluated
         """
         code = self.compile_to_code(
             "(lambda [] (f x: 1 **: kw1 y: 2 **: kw2))")
@@ -236,8 +237,7 @@ class TestCallBytecodeShape(SpecialsTestCase):
         self.assertIn(OpCode.BUILD_KWDS_NAMES, [o[1] for o in arg_ops])
         self.assertIn(OpCode.COMBINE_KWDS, [o[1] for o in arg_ops])
         combine_ops = [o for o in arg_ops if o[1] == OpCode.COMBINE_KWDS]
-        self.assertEqual(len(combine_ops), 1)
-        self.assertEqual(combine_ops[0][2], 4)
+        self.assertEqual([o[2] for o in combine_ops], [1, 4])
 
 
     async def test_pure_positional_uses_call_not_call_star(self):

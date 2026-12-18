@@ -18,10 +18,9 @@ A Koskari generator consumed from Koskari, from Python, and by both in
 turn: for-each and yield-from splice it, __anext__, asend, athrow and
 aclose drive it, and the two may alternate on one generator. A
 generator spliced by a Koskari consumer reads the consumer's
-parameters; one stepped from Python reads the bindings in force at
-its first step from Python, kept for later Python steps. Dropping an
-unstarted generator runs nothing; dropping one suspended after a
-splice runs its finally.
+parameters, and one stepped from Python reads the bindings in force
+at each step. Dropping an unstarted generator runs nothing; dropping
+one suspended after a splice runs its finally.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -168,22 +167,22 @@ class TestAsyncGenContext(unittest.IsolatedAsyncioTestCase):
         g = await mod["make_under"](7)
         self.assertEqual(await collect(g), [0, 0])
 
-    async def test_python_steps_keep_the_first_python_step_binding(self):
+    async def test_each_python_step_reads_its_own_binding(self):
         mod = await self.load()
         g = mod["read_p3"]()
         with parameterize(p=1):
             self.assertEqual(await g.__anext__(), 1)
         with parameterize(p=2):
-            self.assertEqual(await g.__anext__(), 1)
-        self.assertEqual(await g.__anext__(), 1)
+            self.assertEqual(await g.__anext__(), 2)
+        self.assertEqual(await g.__anext__(), 0)
         await g.aclose()
 
-    async def test_python_block_around_a_later_step_is_not_seen(self):
+    async def test_python_block_around_a_later_step_is_seen(self):
         mod = await self.load()
         g = mod["read_p3"]()
         self.assertEqual(await g.__anext__(), 0)
         with parameterize(p=2):
-            self.assertEqual(await g.__anext__(), 0)
+            self.assertEqual(await g.__anext__(), 2)
         self.assertEqual(await g.__anext__(), 0)
         await g.aclose()
 

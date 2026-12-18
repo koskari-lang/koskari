@@ -35,7 +35,10 @@ static PyObject *coro_str_close = NULL;
 /* === Run code as coroutine === */
 
 
-PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+static PyObject *gen_new_from_frame(
+    PyTypeObject *type,
+    PyObject *fn,
+    KosDynFrame *frame) {
 
   KosCode *code = KosDynFrame_CODE(frame);
   PyObject *agen;
@@ -47,13 +50,26 @@ PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
      Python creates the wrapper's at that moment. The frame keeps its
      fn tag, so its release at exhaustion offers it to the function's
      cache. */
-  agen = KosPyAsyncGen_New(NULL, frame, fn);
+  agen = KosPyAsyncGen_New(type, NULL, frame, fn);
   if (! agen)
     return NULL;
 
   Py_XINCREF(KosCode_NAME(code));
   ((KosPyAsyncGen *) agen)->code_name = KosCode_NAME(code);
   return agen;
+}
+
+
+PyObject *KosAsyncGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+
+  return gen_new_from_frame(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType), fn,
+                            frame);
+}
+
+
+PyObject *KosGen_NewFromFrame(PyObject *fn, KosDynFrame *frame) {
+
+  return gen_new_from_frame(KOS_EVALUATED_PYTYPE(KosPyGenType), fn, frame);
 }
 
 
@@ -223,18 +239,18 @@ static PyObject *coroutine_close(PyObject *self);
 
 
 /**
-   Mark every frame on the suspended chain as a demand root, so the
-   close that follows runs on the demand path: cleanup that completes
-   synchronously runs, and cleanup that tries to suspend is refused
-   in-eval with KoskariSyncViolation, which the remaining finally blocks
-   still see. Child frames inherit the bit only at creation, and these
-   frames already exist.
+   Mark every frame on the coroutine's chain as inside demand, so the
+   demand() or the close that follows runs on the demand path: work
+   that completes synchronously runs, and work that tries to suspend is
+   refused in-eval with KoskariSyncViolation, which the remaining
+   finally blocks still see. Child frames inherit the bit only at
+   creation, and these frames already exist.
 */
 static void coroutine_mark_demand(KosCoroutine *coro) {
   for (KosDynNode *node = KosContext_DYN_TOP(coro->ctx);
        node; node = KosDynNode_PARENT(node)) {
     if (KosDynNode_IS_FRAME(node))
-      KosDynFrame_FLAGS(node) |= KOS_FRAME_DEMAND;
+      KosDynFrame_FLAGS(node) |= KOS_FRAME_DEMAND_INHERITED;
   }
 }
 
@@ -403,9 +419,9 @@ static PyObject *coroutine_await(PyObject *self) {
      at a yield, is that awaiter's to advance: a second await is refused
      here, as CPython refuses one, rather than sending into the first
      awaiter's inner awaitable from another task. A running one,
-     forwarding into its awaitable included, is returned as CPython
-     returns its own: the step that follows refuses it as already
-     executing. */
+     forwarding into its awaitable included, is given its iterator as
+     CPython gives its own: the step that follows refuses it as
+     already executing. */
   if (! coro->in_send &&
       (coro->state == KOS_CORO_WAITING_PY ||
        coro->state == KOS_CORO_YIELDED)) {
@@ -414,14 +430,7 @@ static PyObject *coroutine_await(PyObject *self) {
     return NULL;
   }
 
-  Py_INCREF(self);
-  return self;
-}
-
-
-static PyObject *coroutine_iternext(PyObject *self) {
-
-  return coroutine_send(self, Py_None);
+  return KosAwaitIter_New(self);
 }
 
 
@@ -539,7 +548,7 @@ static PyObject *coroutine_raise_at_await(KosCoroutine *coro) {
 
 
 /**
-   One step of the coroutine, shared by the send method, tp_iternext,
+   One step of the coroutine, shared by the send method
    and the send slot: the reuse and re-entry guards, the forward into a
    Python awaitable the coroutine is waiting on, the drive, and the
    settle. Returns coroutine_settle's code with *out as it describes.
@@ -820,66 +829,69 @@ static PyObject *coroutine_close(PyObject *self) {
 
 
 /**
-   The suspension a demand() met: the coroutine it started is closed,
-   as close() closes it, so its cleanup runs and the object is done, as
-   if it had run and failed asynchronously. The refusal is raised; an
-   error the close raised instead (a cleanup that raised, or one that
-   ignored the GeneratorExit) is raised in its place, with the refusal
-   as its context.
+   The wait a started coroutine still makes when demand() resumes it:
+   refused in the awaitable (kos_demand_refuse_await), which may
+   answer. An answer completes the await and the coroutine runs on; an
+   error, the refusal left uncaught included, is raised at the await in
+   its body. The awaitable is held and in_send set across the throws,
+   as in coroutine_step. Returns coroutine_settle's code with *out as
+   it describes.
 */
-static PyObject *coroutine_demand_refuse(KosCoroutine *coro) {
+static int coroutine_demand_refuse(KosCoroutine *coro, PyObject **out) {
 
-  static const char msg[] =
-      "async suspension is not allowed in coroutine.demand()";
-  PyObject *closed = coroutine_close((PyObject *) coro);
-  PyObject *typ, *val, *tb;
-  PyObject *refusal;
+  PyObject *await_iter = Py_NewRef(KosContext_PythonAwaitIter(coro->ctx));
+  PyObject *answer;
+  KosOpResult res;
 
-  if (closed) {
-    Py_DECREF(closed);
-    PyErr_SetString(PyExc_RuntimeError, msg);
-    return NULL;
-  }
+  coro->in_send = 1;
+  kos_domain_push_scope(coro->ctx);
+  answer = kos_demand_refuse_await(await_iter);
+  kos_domain_pop_scope(coro->ctx);
+  Py_DECREF(await_iter);
 
-  PyErr_Fetch(&typ, &val, &tb);
-  PyErr_NormalizeException(&typ, &val, &tb);
-  refusal = PyObject_CallFunction(PyExc_RuntimeError, "s", msg);
-  if (refusal && val)
-    PyException_SetContext(val, refusal);
-  else
-    Py_XDECREF(refusal);
-  PyErr_Restore(typ, val, tb);
-  return NULL;
+  if (! answer)
+    return coroutine_settle(coro, coroutine_drive_await_error(coro), out);
+
+  KosContext_PythonAwaitClearIter(coro->ctx);
+  coro->state = KOS_CORO_RUNNING;
+  res = koskari_eval(coro->ctx, NULL, answer, NULL, NULL);
+  Py_DECREF(answer);
+  coro->in_send = 0;
+
+  return coroutine_settle(coro, res, out);
 }
 
 
-/*
+/**
    demand() -- run the coroutine to completion on the demand path (no
-   asyncio), stepping it directly so the return is taken as a value and
-   never built into a StopIteration. A suspension on a Python awaitable
-   cannot be served here: the coroutine is closed and RuntimeError is
-   raised (coroutine_demand_refuse).
+   asyncio), from its start or from where it is suspended. Its frames
+   are marked before the first step, so a wait it makes from here is
+   refused in-eval. One suspended on a Python awaitable resumes that
+   first, and if it waits still, the wait is refused
+   (coroutine_demand_refuse). A coroutine that is running or done is
+   left unmarked: the step refuses it.
 */
 static PyObject *coroutine_demand(PyObject *self) {
 
   KosCoroutine *const coro = (KosCoroutine *) self;
+  PyObject *out;
+  int settled;
 
-  for (;;) {
-    PyObject *out;
-    int settled = coroutine_step(coro, Py_None, &out);
-
-    if (settled < 0)
+  if (! coro->in_send && coro->state != KOS_CORO_DONE) {
+    if (coro->state == KOS_CORO_NEW && coroutine_materialize(coro) < 0)
       return NULL;
-    if (settled == 0) {
-      if (! out)
-        Py_RETURN_NONE;
-      return out;
-    }
-
-    Py_DECREF(out);
-    if (coro->state == KOS_CORO_WAITING_PY)
-      return coroutine_demand_refuse(coro);
+    coroutine_mark_demand(coro);
   }
+
+  settled = coroutine_step(coro, Py_None, &out);
+  while (settled == 1) {
+    Py_DECREF(out);
+    settled = coro->state == KOS_CORO_WAITING_PY
+        ? coroutine_demand_refuse(coro, &out)
+        : coroutine_step(coro, Py_None, &out);
+  }
+
+  return settled == 0 ? out : NULL;
 }
 
 
@@ -895,8 +907,9 @@ static PyMethodDef coroutine_methods[] = {
 
   { "demand", (PyCFunction) coroutine_demand, METH_NOARGS,
     "Run coroutine to completion from sync context on the demand path "
-    "(no asyncio). A coroutine that waits on a Python awaitable is "
-    "closed, and RuntimeError is raised." },
+    "(no asyncio). A wait on a Python awaitable is refused: "
+    "KoskariSyncViolation is thrown into the awaitable, which may "
+    "answer with a value." },
 
   { NULL, NULL, 0, NULL },
 };
@@ -1038,8 +1051,6 @@ KosEvaluatedTypeObject KosCoroutineType = {
     .tp_doc = "Koskari coroutine wrapper",
     .tp_traverse = coroutine_traverse,
     .tp_clear = coroutine_clear,
-    .tp_iter = PyObject_SelfIter,
-    .tp_iternext = coroutine_iternext,
     .tp_methods = coroutine_methods,
     .tp_getset = coroutine_getsets,
     .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
@@ -1071,6 +1082,178 @@ int KosCoroutine_TakeFresh(PyObject *self, KosDynFrame **frame) {
 }
 
 
+/* === KosAwaitIter: the iterator an __await__ returns === */
+
+
+/**
+   What a Python awaiter steps: the iterator a coroutine's and a
+   defer's __await__ return. It holds its awaitable and carries
+   nothing else: a step is a send into the awaitable, through its send
+   slot where the version has one, and throw and close are the
+   awaitable's methods of those names. The awaitable is the one that
+   knows its state, so every refusal is its own. With the iterator a
+   separate object, the awaitable has no next slot and is no iterator
+   to anything that asks.
+*/
+typedef struct {
+  PyObject_HEAD
+  PyObject *awaitable;
+} KosAwaitIter;
+
+
+static PyTypeObject KosAwaitIterType;
+
+
+PyObject *KosAwaitIter_New(PyObject *awaitable) {
+
+  KosAwaitIter *self = PyObject_GC_New(KosAwaitIter, &KosAwaitIterType);
+
+  if (! self)
+    return NULL;
+  self->awaitable = Py_NewRef(awaitable);
+  PyObject_GC_Track((PyObject *) self);
+  return (PyObject *) self;
+}
+
+
+static void await_iter_dealloc(PyObject *self) {
+
+  PyObject_GC_UnTrack(self);
+  Py_CLEAR(((KosAwaitIter *) self)->awaitable);
+  PyObject_GC_Del(self);
+}
+
+
+static int await_iter_traverse(PyObject *self, visitproc visit, void *arg) {
+  Py_VISIT(((KosAwaitIter *) self)->awaitable);
+  return 0;
+}
+
+
+static int await_iter_clear(PyObject *self) {
+  Py_CLEAR(((KosAwaitIter *) self)->awaitable);
+  return 0;
+}
+
+
+/* One send into the awaitable, reported as an iterator reports it: a
+   yield is the result, a return raises StopIteration carrying it. */
+static PyObject *await_iter_send(PyObject *self, PyObject *value) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+  PyObject *result = NULL;
+
+  if (! awaitable) {
+    PyErr_SetNone(PyExc_StopIteration);
+    return NULL;
+  }
+
+  switch (kos_iter_send(awaitable, value, &result)) {
+    case PYGEN_NEXT:
+      return result;
+    case PYGEN_RETURN:
+      return kos_raise_stop_iteration(result);
+    default:
+      return NULL;
+  }
+}
+
+
+static PyObject *await_iter_iternext(PyObject *self) {
+
+  return await_iter_send(self, Py_None);
+}
+
+
+#if PY_MINOR_VERSION >= 10
+static PySendResult await_iter_am_send(
+    PyObject *self,
+    PyObject *value,
+    PyObject **result) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+
+  if (! awaitable) {
+    *result = Py_NewRef(Py_None);
+    return PYGEN_RETURN;
+  }
+  return kos_iter_send(awaitable, value, result);
+}
+#endif
+
+
+static PyObject *await_iter_throw(PyObject *self, PyObject *args) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+  PyObject *meth, *result;
+
+  if (! awaitable) {
+    PyErr_SetNone(PyExc_StopIteration);
+    return NULL;
+  }
+
+  meth = PyObject_GetAttrString(awaitable, "throw");
+  if (! meth)
+    return NULL;
+  result = PyObject_Call(meth, args, NULL);
+  Py_DECREF(meth);
+  return result;
+}
+
+
+static PyObject *await_iter_close(PyObject *self, PyObject *ignored) {
+
+  PyObject *awaitable = ((KosAwaitIter *) self)->awaitable;
+
+  (void) ignored;
+
+  if (! awaitable)
+    Py_RETURN_NONE;
+  return PyObject_CallMethodNoArgs(awaitable, coro_str_close);
+}
+
+
+static PyMethodDef await_iter_methods[] = {
+  { "send", (PyCFunction) await_iter_send, METH_O,
+    "Send a value into the awaitable" },
+
+  { "throw", (PyCFunction) await_iter_throw, METH_VARARGS,
+    "Throw an exception into the awaitable" },
+
+  { "close", (PyCFunction) await_iter_close, METH_NOARGS,
+    "Close the awaitable" },
+
+  { NULL, NULL, 0, NULL },
+};
+
+
+static PyAsyncMethods await_iter_async_methods = {
+#if PY_MINOR_VERSION >= 10
+  .am_send = await_iter_am_send,
+#else
+  0
+#endif
+};
+
+
+static PyTypeObject KosAwaitIterType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.await_iterator",
+  .tp_basicsize = sizeof(KosAwaitIter),
+  .tp_itemsize = 0,
+  .tp_dealloc = await_iter_dealloc,
+  .tp_as_async = &await_iter_async_methods,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_doc = "The iterator a Koskari awaitable's __await__ returns",
+  .tp_traverse = await_iter_traverse,
+  .tp_clear = await_iter_clear,
+  .tp_iter = PyObject_SelfIter,
+  .tp_iternext = await_iter_iternext,
+  .tp_methods = await_iter_methods,
+};
+
+
 /* === Unit lifecycle === */
 
 
@@ -1082,7 +1265,8 @@ int koskari_coro_init(PyObject *mod) {
 
   STR_CONST(coro_str_close, "close");
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosCoroutineType)))
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosCoroutineType))
+      || PyType_Ready(&KosAwaitIterType))
     return -1;
 
   if (PyDict_SetItemString(dict, "Coroutine",

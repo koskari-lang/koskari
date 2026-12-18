@@ -158,6 +158,46 @@ class TestYieldFromResume(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([0, 1, 2, "after"],
                          await ns['collect'](ns['outer'](ns['echo'](3))))
 
+    async def test_map_delegates(self):
+        # a provider whose step answers at once, and one whose step
+        # waits
+        ns = await self.load()
+        for name in ('doubled', 'slowly-doubled'):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    [0, 2, 4, "after"],
+                    await ns['collect'](ns['outer'](await ns[name](range(3)))))
+
+
+    async def test_one_site_over_delegates_of_each_kind(self):
+        ns = await self.load()
+        for _ in range(2):
+            for delegate, want in (
+                    (ns['echo'](2), [0, 1]),
+                    (await ns['doubled'](range(2)), [0, 2]),
+                    (py_echo(2), [0, 1]),
+                    (iter([5, 6]), [5, 6]),
+                    (await ns['slowly-doubled'](range(2)), [0, 2]),
+                    (ns['echo'](2), [0, 1])):
+                with self.subTest(delegate=type(delegate).__name__):
+                    self.assertEqual(
+                        want + ["after"],
+                        await ns['collect'](ns['outer'](delegate)))
+
+
+    async def test_a_coroutine_is_no_delegate(self):
+        ns = await self.load()
+        # twice, the second through the site's elected body
+        for _ in range(2):
+            coro = ns['waiting']()
+            try:
+                with self.assertRaisesRegex(
+                        TypeError, "coroutine object is not async iterable"):
+                    await ns['collect'](ns['outer'](coro))
+            finally:
+                coro.close()
+
+
     async def test_nested_delegation(self):
         ns = await self.load()
         self.assertEqual([0, 1, "after", "outer-after"],
@@ -215,24 +255,41 @@ class TestYieldFromResume(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("zap", await g.athrow(ValueError("zap")))
         self.assertEqual("after", await g.__anext__())
 
-    async def test_stop_async_iteration_thrown_ends_an_async_iterator_delegation(self):
+    async def thrown_stop_async(self, g, message):
+        """
+        Throw a StopAsyncIteration at g, a delegating generator at its
+        first element, and check it comes back as the RuntimeError
+        with the given message, the thrown exception its cause
+        """
+
+        exc = StopAsyncIteration()
+        with self.assertRaises(RuntimeError) as caught:
+            await g.athrow(exc)
+        self.assertEqual(str(caught.exception), message)
+        self.assertIs(caught.exception.__cause__, exc)
+
+    async def test_stop_async_iteration_is_thrown_into_an_async_iterator_delegation(self):
         ns = await self.load()
         g = ns['outer'](SlowCounter(5))
         self.assertEqual(1, await g.__anext__())
-        self.assertEqual("after", await g.athrow(StopAsyncIteration()))
+        await self.thrown_stop_async(
+            g, "generator raised StopAsyncIteration")
 
-    async def test_stop_async_iteration_thrown_ends_an_async_generator_delegation(self):
+    async def test_stop_async_iteration_is_thrown_into_an_async_generator_delegation(self):
         ns = await self.load()
         log = []
         g = ns['outer'](apy_sleeper(5, log))
         self.assertEqual(0, await g.__anext__())
-        self.assertEqual("after", await g.athrow(StopAsyncIteration()))
+        await self.thrown_stop_async(
+            g, "async generator raised StopAsyncIteration")
+        self.assertEqual(log, ["sleeper finally"])
 
-    async def test_stop_async_iteration_thrown_ends_a_koskari_delegation(self):
+    async def test_stop_async_iteration_is_thrown_into_a_koskari_delegation(self):
         ns = await self.load()
         g = ns['outer'](ns['echo'](5))
         self.assertEqual(0, await g.__anext__())
-        self.assertEqual("after", await g.athrow(StopAsyncIteration()))
+        await self.thrown_stop_async(
+            g, "generator raised StopAsyncIteration")
 
     async def test_sent_values_reach_a_delegate_two_deep(self):
         ns = await self.load()

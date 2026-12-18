@@ -26,6 +26,7 @@ whose uninstall behavior must run
 
 import pytest
 
+from koskari.lib import FormalsSpec, demand
 from tests import make_callable
 from tests.lib.opcode import CevalTest, build_expr
 
@@ -60,6 +61,38 @@ class TestTailCallExtents(CevalTest):
         ], values={"fn": inner})
         result = await make_callable(code, ns)()
         self.assertEqual(result, 42)
+
+
+    async def test_tail_call_in_hand_keeps_the_extent(self):
+        """
+        A callee that completes in hand takes no frame, so the open
+        extent stays for the POP_* row the calling frame goes on to
+        """
+
+        gen_code, gen_ns = build_expr([
+            ["CONST", 42],
+            ["YIELD", 1],
+            ["RETURN", 1],
+        ], name="gen")
+        gen = make_callable(gen_code, gen_ns, FormalsSpec())
+
+        streams = (
+            ("PUSH_LOOP", [["PUSH_LOOP", 0]], ["POP_LOOP", 0]),
+            ("PUSH_FOREACH", [["CONST", (1, 2)], ["PUSH_FOREACH", 0]],
+             ["POP_FOREACH", 0]))
+
+        for fn in (gen, demand(gen)):
+            for name, push, pop in streams:
+                with self.subTest(extent=name, fn=fn):
+                    code, ns = build_expr([
+                        *push,
+                        ["VAR", "fn"],
+                        ["TAIL_CALL", 0],
+                        ["POP", 1],
+                        pop,
+                        ["RETURN", 1],
+                    ], values={"fn": fn})
+                    await make_callable(code, ns)()
 
 
     async def test_tail_call_through_cc_extent_refuses(self):

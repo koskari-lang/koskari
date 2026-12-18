@@ -144,13 +144,39 @@ Typical uses:
 - [`load_module_demand`](../reference/api/koskari-module.md) -- same read/compile loop as
   async load, but each expression is executed on the demand path
 
-On the demand path, suspension that requires waiting on a Python awaitable
-raises `KoskariSyncViolation`. Koskari code meant to run under demand must
-not rely on `await` at points where the host cannot resume. A demand that
-cannot complete synchronously closes the coroutine it started, as if it
-had run and failed: its `finally` blocks and exit handlers run, and it
-cannot be awaited afterwards. A coroutine's own `demand()` method does the
-same, and raises `RuntimeError`.
+On the demand path, a wait on a Python awaitable is refused. Koskari code
+meant to run under demand must not rely on `await` at points where the
+host cannot resume. The refusal is a `KoskariSyncViolation` thrown into
+the awaitable that tried to suspend:
+
+- An awaitable that catches it and returns a value completes the await
+  with that value, and the code carries on.
+- An awaitable that lets it propagate, or raises another error, raises
+  at the `await`. A `try` there may catch it; uncaught, `finally` blocks
+  and exit handlers run and the demand raises it.
+- An awaitable that catches it and waits again is refused again, at
+  every wait, as if each were a `raise`. One that catches and waits
+  without end loops without end.
+
+Demand covers everything the call runs, Python code and the Koskari code
+it calls in turn included. An event loop started within the call begins a
+new sequence: what it runs may suspend, since the loop takes the wait and
+the call still returns without suspending.
+
+A demand call is a [dynamic extent](dynamic-extents.md#the-demand-extent).
+A delimited continuation takes with it the demand calls made inside its
+`reset`, and no others. The rest of its body is in demand when the code
+that calls it is.
+
+A coroutine and an async generator each have a `demand()` method, for
+synchronous Python code:
+
+- A coroutine's `demand()` runs it to completion on the demand path and
+  returns its result, refusing each wait by the rule above. A coroutine
+  that raised or was closed this way cannot be awaited afterwards.
+- An async generator's `demand()` returns a synchronous iterator over
+  it, the one `iter()` gives. Each step from Python runs on the demand
+  path.
 
 ### Why demand exists
 
@@ -172,6 +198,132 @@ Demand establishes a boundary:
 
 - Inside Koskari evaluation (async-hosted), suspension is allowed.
 - At synchronous Python-facing boundaries, suspension is forbidden.
+
+### demand and generators
+
+`demand` does one of two things, decided by what it is applied to
+directly.
+
+Applied to a function that evaluates, it runs that call on the demand
+path: nothing within the call may suspend. A generator made during the
+call is an ordinary generator. It is not marked. Each step takes the
+demand path, or not, from the code that steps it, as it takes a
+`parameterize` binding from there.
+
+Applied to a generator function, `demand` makes a **demand
+generator**. Every step of it runs on the demand path, whoever steps
+it, and Python is given a sync iterator: `for` and `next` take it
+directly, and `async for` refuses it. Calling a generator function runs
+none of its body, so a demand call has nothing there to cover. `demand`
+on one chooses the kind of generator the call makes.
+
+| `demand` is applied to | What `demand` does | The generator |
+|---|---|---|
+| a function that evaluates | no suspension during the call | ordinary: each step follows its stepper |
+| a generator function | makes a demand generator | every step on the demand path |
+
+```koskari
+(import-from asyncio sleep)
+
+def ticks []:                 ; an ordinary generator function
+    yield 1
+    (sleep 0)
+    yield 2
+
+@demand
+def sync-ticks []:            ; demand applied to a generator function
+    yield 1
+    (sleep 0)
+    yield 2
+
+@demand
+def make-ticks []:            ; demand applied to a function that evaluates
+    (ticks)
+
+def collect [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+(collect (ticks))                       ; #[1 2]
+(collect (sync-ticks))                  ; raises KoskariSyncViolation
+(collect (make-ticks))                  ; #[1 2]
+(demand-call collect (make-ticks))      ; raises KoskariSyncViolation
+```
+
+`(make-ticks)` returns the generator `ticks` makes, an ordinary one:
+stepped by `collect` it may await, and stepped under `demand-call` it
+may not. `(sync-ticks)` may not await under either.
+
+`demand-call` and `demand-apply` follow the same rule as `@demand` and
+`(demand FUNC)`: on a generator function each returns a demand
+generator. A partial or a bound method of a generator function is a
+function that evaluates, so `demand` around one runs the call and
+returns the ordinary generator it makes.
+
+### demand-iter
+
+`demand` gives a demand generator for a generator function and nothing
+else. A function that returns a `map`, a generator made by a helper,
+or any other iterator returns it unchanged under `demand`, and that
+iterator still follows its stepper. `demand-iter` covers those.
+
+`(demand-iter ITERABLE)` converts a value. The result is a **demand
+iterator**: a sync iterator whose every step, send, throw and close
+reaches the source on the demand path, whoever steps it.
+
+| The value | `demand-iter` returns |
+|---|---|
+| a generator, a `map` or other lazy iterator, an object with `__anext__` | a demand iterator over it |
+| a demand generator, a demand iterator, a Python sync iterator | the value itself |
+| any other iterable | a demand iterator over its iterator |
+| not iterable | raises `TypeError` |
+
+`@demand-iter`, or `(demand-iter FUNC decorate: True)`, makes a
+callable. It runs `FUNC` on the demand path, as `demand` does, and
+converts the iterator `FUNC` returns by the first two rows. A result
+that is not an iterator passes through unchanged, and a generator
+function gets the demand generator `demand` gives it.
+
+```koskari
+(import-from asyncio sleep)
+
+def slow [x]:
+    (sleep 0)
+    (* x 2)
+
+@demand
+def plain-doubles [xs]:           ; returns an ordinary map
+    (map slow xs)
+
+@demand-iter
+def sync-doubles [xs]:            ; returns a demand iterator
+    (map slow xs)
+
+def collect [src]:
+    var out #[]
+    for-each [x src]:
+        out.append x
+    out
+
+(collect (plain-doubles #[1 2]))    ; #[2 4]
+(collect (sync-doubles #[1 2]))     ; raises KoskariSyncViolation
+```
+
+A class whose `__iter__` returns an iterator from a call, in place of
+yielding, uses it to give Python a sync iterator:
+
+```koskari
+class Doubles []:
+    @demand-iter
+    def __iter__ [self]:
+        (map (lambda [x] (* x 2)) #[1 2 3])
+```
+
+A wait refused inside a demand iterator follows the rule every refusal
+does: `KoskariSyncViolation` is thrown into the awaitable that tried
+to suspend.
 
 ## Async-hosted evaluation
 
@@ -198,12 +350,133 @@ Importer details: [`koskari.importer`](../reference/api/koskari-importer.md),
 - `@demand` above a `def` -- binds the function wrapped with `demand`, so a
   Python caller with no event loop gets its value
   ([`compile/decorate`](../reference/macros/compile-decorate.md))
+- `@demand` above a `def` whose body yields -- makes a demand
+  generator, a different thing from running a call on the demand path
+  ([demand and generators](#demand-and-generators))
 - `on-demand?` -- runtime predicate: tries bare `(await)` and returns true if
   that would violate sync completion (demand path)
   ([`on-demand?`](../reference/runtime/on-demand.md))
 
 Keep modules that must import without a loop on the demand path; use
 async-hosted load when the embedding app already runs asyncio.
+
+### Iterators written as classes
+
+A class decides whether its iterator may suspend by which methods it
+defines.
+
+| Methods | Python sees | A step may suspend |
+|---------|-------------|--------------------|
+| `__iter__`, `__next__` | a sync iterator | No -- each runs on the demand path, for every caller |
+| `__aiter__`, `__anext__`, `asend`, `athrow`, `aclose` | an async iterator | Yes, unless the caller is already on the demand path |
+
+`__aiter__` is the exception in the second row: Python calls it as a
+plain method, so it runs on the demand path too.
+
+`send`, `throw` and `close` are ordinary methods, and Koskari does not
+put them on the demand path. On a class with `__iter__` and
+`__next__`, write `@demand` above each, so Python gets a value from
+them as it does from a generator's:
+
+```koskari
+class Counter []:
+    def __init__ [self]:
+        set! self.total 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        self.total
+
+    @demand
+    def send [self value]:
+        set! self.total (+ self.total value)
+        self.total
+```
+
+Without `@demand` the method may suspend, and a Python caller gets an
+awaitable from it.
+
+[`iter-send`, `iter-throw` and `iter-close`](../reference/specials/object-operators/index.md#iteration-verbs)
+find either spelling on either kind of class: `send` or `asend`,
+`throw` or `athrow`, `close` or `aclose`. They look for the name that
+belongs with the class's dunders first. The names matter only to
+Python code that calls them itself.
+
+The demand path of the first row is given to the methods written in
+the class body. A function assigned to the class afterwards is called
+as it is, under its caller's own path; wrap it with `demand` before
+assigning it to keep the row's behaviour. Either way the method is
+found when the iterator is used, so the one in place at that moment is
+the one called.
+
+```koskari
+(import-from asyncio sleep)
+
+class Ticks []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        (sleep 0)
+        when (>= self.n 3):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+var out #[]
+for-each [x (Ticks)]:
+    out.append x
+out                                ; #[1 2 3]
+```
+
+Written with `__iter__` and `__next__` instead, the same `(sleep 0)`
+raises `KoskariSyncViolation`, from Koskari and from Python alike.
+
+A class may define both sets. Koskari's `iter`, iteration verbs,
+`for-each` and `yield-from` then take the async methods, and take the
+sync methods when the caller is on the demand path. Python's `for` and
+`next` take the sync methods, and `async for` the async ones.
+
+An `__iter__` written as a generator, with `yield` in its body, needs
+no `__next__`: calling it runs none of the body and returns the
+generator. `__iter__` is a demand method, so that generator is a
+[demand generator](#demand-and-generators). An await in its body raises
+`KoskariSyncViolation` for Koskari's `for-each` as for Python's `for`.
+
+An `__aiter__` written as a generator is the form whose body may
+await. Koskari iterates it as it does any class, and Python takes it
+with `async for`.
+
+```koskari
+(import-from asyncio sleep)
+
+class Steps []:
+    def __aiter__ [self]:
+        for-each [n (range 3)]:
+            (sleep 0)
+            (yield n)
+
+var out #[]
+for-each [x (Steps)]:
+    out.append x
+out                                ; #[0 1 2]
+```
+
+The forms that take an iterable whole follow the same rule: unpacking
+with `var` or `define-values`, a `*:` argument, a `*:` segment of a
+list literal, `,@` in a quasiquote, and `apply`. Each takes the
+elements of a generator or of such a class one at a time, so a step
+that awaits suspends the caller as it does under `for-each`.
+
+```koskari
+var [a b c] (Ticks)                ; a = 1, b = 2, c = 3
+(max *: (Ticks))                   ; 3
+```
 
 ## Choosing a construct
 

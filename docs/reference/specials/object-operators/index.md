@@ -129,12 +129,91 @@ operator's runtime binding, which folds the same way.
 | `dir` | `OBJECT_DIR` | The attribute name list | `(in "append" (dir #[]))` -> `True` |
 | [`vars`](../compile-vars.md) | `OBJECT_VARS`, `LOCALS` | The instance `__dict__`; with no operand, the current namespace | `(vars obj)` -> `#{"x": 1}` |
 | `iter` | `OBJECT_ITER` | An iterator over the operand | `(iter #[1 2 3])` |
-| `next` | `OBJECT_NEXT` | The next value from an iterator, with an optional default | `(next it)` -> `1` |
+| `next` | `OBJECT_NEXT` | Another name for [`iter-next`](#iteration-verbs) | `(next it)` -> `1` |
 
 `nil?` is a special, unlike `None?`, which is a
 [macro](../../macros/compile-none-and-compile-nil.md).
 
 **Also:** functions [`nil?`](../../runtime/functions.md#predicates), [`repr`](../../runtime/functions.md#conversion-and-display), [`len`, `iter`, `next`](../../runtime/functions.md#iteration), [`dir`, `vars`](../../runtime/functions.md#attributes-and-items); type [`type`](../../runtime/types-and-predicates.md#objects-and-classes).
+
+## Iteration verbs
+
+| Form | Opcode | Does | Example |
+| ---- | ------ | ---- | ------- |
+| `iter-next` | `OBJECT_NEXT` | The next value from an iterator, with an optional default | `(iter-next it)` -> `1` |
+| `iter-send` | `OBJECT_SEND` | The next value, with a value sent in | `(iter-send it 5)` |
+| `iter-throw` | `OBJECT_THROW` | Raise an exception inside the iterator; the value it yields in answer | `(iter-throw it (ValueError "no"))` |
+| `iter-close` | `OBJECT_CLOSE` | Close the iterator; `None` | `(iter-close it)` |
+
+**Syntax:** `(iter-next ITERATOR [DEFAULT])`,
+`(iter-send ITERATOR VALUE)`, `(iter-throw ITERATOR EXCEPTION)`,
+`(iter-close ITERATOR)`
+
+With [`iter`](#unary-and-inspection-operators), these are the whole
+iteration protocol. Each works on any iterator: a Koskari generator, a
+`map`, `filter` or `zip`, a Python iterator or generator, and a Python
+async iterator or async generator. A step that has to wait is awaited
+where it is made.
+
+An object may answer both protocols: `__iter__` and `__next__` with
+`send`, `throw` and `close`, beside `__aiter__` and `__anext__` with
+`asend`, `athrow` and `aclose`. `iter`, the verbs and
+[`for-each`](../compile-for-each.md) take the async methods of such an
+object. On the [demand path](../../../guide/demand-async-and-defer.md#demand-evaluation),
+where a step cannot wait, they take the sync methods instead. An object
+with only the async methods is stepped through them on either path,
+and on the demand path a step of it that has to wait raises
+`KoskariSyncViolation`. This differs from Python, whose `next` and
+`for` take only the sync methods. An object that has a verb's method
+under only the other protocol's name -- `send` beside `__anext__`, or
+`aclose` beside `__next__` -- has that one called. A class that
+defines these methods
+in Koskari is covered in
+[Iterators written as classes](../../../guide/demand-async-and-defer.md#iterators-written-as-classes).
+
+- `iter-next` returns **`DEFAULT`** at the end when given, as the
+  second argument or as `default:`, and
+  otherwise raises `StopIteration`. `next` is the same form.
+- `iter-send` makes **`VALUE`** the result of the `yield` the generator
+  is waiting at. A **`VALUE`** of `None` is a plain next. At the end it
+  raises `StopIteration`, whose `value` is the generator's return
+  value. A transform -- `map`, `filter`, `zip`, or one from
+  `koskari.itertools` -- takes no value, and like a Python iterator
+  that takes no sent value raises `TypeError` for any other
+  **`VALUE`**.
+- `iter-throw` raises **`EXCEPTION`**, an instance or a class, at that
+  `yield`. An iterator with no `throw` or `athrow` gets it raised at
+  the form. A transform gets it raised at the form too and stays open,
+  except that `GeneratorExit` closes it. A finished iterator raises it
+  too.
+- `iter-close` raises `GeneratorExit` at that `yield` and waits for the
+  cleanup, one that awaits included. A generator that yields in answer
+  raises `RuntimeError`. A closed or unstarted generator runs nothing.
+  An iterator with no `close` or `aclose` is left as it is.
+
+Two of these give no sign that the iterator lacked the method.
+`iter-close` returns `None` whether or not anything was closed, and
+`iter-throw` raises the same exception whether the iterator had no
+`throw` or took it and let it through. Both follow Python's
+`yield from`, and a list or range iterator has neither method. Each
+form raises `TypeError` for an object that is not an iterator.
+
+```koskari
+def counter []:
+    var total 0
+    while True:
+        set! total (+ total (yield total))
+
+var it (counter)
+(iter-next it)                 ; 0
+(iter-send it 5)               ; 5
+(iter-send it 2)               ; 7
+(iter-close it)                ; None
+(iter-next it "closed")        ; "closed"
+```
+
+**Also:** functions
+[`iter-next`, `iter-send`, `iter-throw`, `iter-close`](../../runtime/functions.md#iteration).
 
 ## String conversion and formatting
 
@@ -167,7 +246,7 @@ elements are all constants reduces to a single instruction.
 | ---- | ---- | ------- |
 | `#list` | Build a list; what `#[...]` reads to | `(#list 1 2 3)` -> `#[1 2 3]` |
 | `#tuple` | Build a tuple; what `#(...)` reads to | `(#tuple 1 2 3)` -> `#(1 2 3)` |
-| `#list-append` | Append to a list binding or list expression | `(#list-append lst 3)` |
+| `#list-append` | Append to a list binding or list expression; its value is `None` | `(#list-append lst 3)` |
 
 ```koskari
 >>> var lst #[1 2]

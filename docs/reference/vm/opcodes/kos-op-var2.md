@@ -8,9 +8,8 @@
 - **Compiler form:** Never emitted by specials. Produced only by
   `ByteCodeProcessor.pack_runs` (the trailing pack phase), which combines a
   run of two consecutive bare VAR loads (quads first, then one triple or one
-  pair). `convert_fast` lowers to FAST2 when
-  both names have fast slots (all-or-nothing; a mixed-eligibility row stays
-  VAR2).
+  pair). The pack runs after `convert_fast`, so the run holds names that have
+  no fast slot; a FAST load between two VAR loads ends it.
 
 **Example:** Load "x" then "y". Pool: 0 = "x", 1 = "y".
 

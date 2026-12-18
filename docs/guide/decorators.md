@@ -120,6 +120,7 @@ The head of the decorator says when its effect happens:
 | `@call-with [(cm)]` | per call |
 | `@call-parameterize [[p v]]` | per call |
 | `@entry-point` | at definition: the function becomes the module's entry point |
+| `@demand-iter` | at decoration: expands to `(demand-iter FUNC decorate: True)` |
 
 The default arm covers every ordinary runtime decorator, `@demand`,
 `@(memoize maxsize: None)`, `@abstractmethod`: the expression evaluates
@@ -129,6 +130,10 @@ and its value is called with the subject's value.
 `__entry__`, the function the launcher calls when the module runs as a
 program, and delivers it unchanged, so the `def` binds the same
 function. See [`entry-point`](../reference/macros/compile-entry-point.md).
+
+`@demand-iter` passes `decorate: True`, since `demand-iter` called on a
+value converts an iterator and does not wrap a function. See
+[demand-iter](demand-async-and-defer.md#demand-iter).
 
 The graft arms match a body-less `let`, `with`, or `parameterize` and
 complete it by splicing the subject in as its body:

@@ -32,6 +32,9 @@ KOS_OP_HANDLER(CALL_FAST_ATTR_STAR) {
   if (! obj)
     RESULT_RAISE();
 
+  KOS_STAR_COLLECT(ctx, insn, KosExtra_IMM(row, 2), kos_star_attr_collected,
+                   obj);
+
   KosOpResult res = kos_op_call_star(
       ctx, obj, KosExtra_OBJ(row, 1), KosOp_SLOT(insn),
       KosExtra_IMM(row, 2), tail);

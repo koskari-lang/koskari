@@ -9,6 +9,7 @@
   (contributes nothing), a pair (proper or improper; its elements are
   appended), a Python tuple (its elements are appended), or any iterable.
   count 0 → push nil.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: All segments must be iterable; non-iterable values raise
   TypeError. With tail 0 the result is a proper pair list, or nil if all
   segments are empty. With tail 1 the result ends in the tail, or is the

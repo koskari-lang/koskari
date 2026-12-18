@@ -15,6 +15,11 @@ syntax, the same clause comes from an `else:` peer; see
 [layout/while](../layouts/layout-while.md) (shared `layout_loop` handler for
 `for-each` and `while`).
 
+EXPR may be a sync or an async iterable. One that is both is iterated
+through its async methods, and through its sync methods on the demand
+path; see
+[Iteration verbs](object-operators/index.md#iteration-verbs).
+
 **Behaviour:** Emits CONST None (default loop result), compiles EXPR (the
 iterable), then PUSH_FOREACH whose break target is set to a label after
 POP_FOREACH. The continue target (first instruction after PUSH_FOREACH) is

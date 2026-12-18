@@ -132,6 +132,7 @@ typedef enum KosContextFlags {
   KOS_CTX_FROZEN          = 0x02,
   KOS_CTX_DEAD            = 0x04,
   KOS_CTX_CLEARED         = 0x08,  /* context_clear began: no eval, no recycle */
+  KOS_CTX_DEMAND          = 0x10,  /* entered from a context in demand */
 } KosContextFlags;
 
 
@@ -652,9 +653,9 @@ KosDynFrame *KosResumeFrame_Install(
 /**
    Fetch the next element of iter from inside a code-less frame, with
    no node, for a caller that interprets the KosIterRequestStatus
-   itself (see the enum): iter is bound into a request on the way in
-   (kos_iter_request_bind_next) and fetched by its kind. The caller's own record
-   holds iter and finishes it on delivery.
+   itself (see the enum): iter is set into a request on the way in
+   (kos_iter_request_set_next) and fetched by its kind. The caller's
+   own record holds iter and finishes it on delivery.
 */
 KosIterRequestStatus KosNativeFrame_RequestNext(
     KosContext *ctx,
@@ -663,10 +664,10 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
 
 
 /**
-   Request the next element of the bound iterator req describes,
+   Request the next element of the iterator req holds,
    delivering it (or the failure) to resume instead of making the
    caller interpret KosIterRequestStatus by hand. The fetch is keyed
-   by req->kind, so a site that bound its iterator once never
+   by req->kind, so a site that set its iterator once never
    classifies it again. Like KosContext_Call, the entry reports what
    happened and the calling resume ends in RESULT_ENTRY: a delivered
    element that is settled reports RETURN with it, no resume set (the
@@ -678,24 +679,107 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
    (a yield-from in flight), REPROLOGUE otherwise; an
    awaitable in-flight (EXIT) sets resume and reports EVAL_AWAIT, and
    the AWAITED revive delivers into it. Exhaustion sets resume and
-   raises StopIteration, which reaches resume as a RESUME answer, NULL
-   with StopIteration pending, that RESULT_ENTRY relays; a request
-   that fails before it defers raises at the caller with no resume
-   set, since nothing is in flight for the resume to finish. Caller
-   must have a current frame, and resume is required: every outcome
-   but a settled element in hand and a synchronous failure reaches
-   the caller through it.
+   raises the end of the protocol the step took, which reaches resume
+   as a RESUME answer, NULL with the end pending, that RESULT_ENTRY
+   relays; a request that fails before it defers raises at the caller
+   with no resume set, since nothing is in flight for the resume to
+   finish. Caller must have a current frame, and resume is required:
+   every outcome but a settled element in hand and a synchronous
+   failure reaches the caller through it.
+
+   The protocol a step takes is recorded in the kind it sets: resume
+   for a sync step (StopIteration its end), async_resume for an async
+   one (StopAsyncIteration its end, kos_iter_request_end), so a
+   resume that judges the end takes only its own protocol's. A caller
+   with no such judgment, or one that records the protocol itself,
+   passes NULL and resume takes both.
 */
-KosOpResult KosContext_NextResumeBound(
+KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state);
+
+
+/**
+   The end exception of a step of req made from the current frame:
+   StopIteration for a step that takes the sync protocol, a provider's
+   included, StopAsyncIteration for one that takes the async protocol.
+   A step's own end is the only exception that ends it; the other
+   protocol's propagates as raised. Read at the time of the request:
+   the frame's demand state, which picks the protocol of an iterator
+   that has both, may change while a step is in flight. The result is
+   borrowed.
+*/
+PyObject *kos_iter_request_end(KosContext *ctx, const KosIterRequest *req);
+
+
+/**
+   Is the pending exception the end of a step of req, judged when the
+   step's failure is delivered? A sync iterator ends on StopIteration
+   and an async one on StopAsyncIteration, the other propagating as
+   raised. An iterator of both protocols ends on either: which one its
+   step took was the frame's demand state when the step was made, and
+   a close with no caller marks every frame with a step still in
+   flight, so the delivery cannot ask the frame.
+*/
+int kos_iter_request_ended(const KosIterRequest *req);
+
+
+/**
+   Have a next site remember how iter is stepped, kind being what the
+   classifier made of it (kos_iter_request_set_next). slot is the
+   site's method slot: it takes iter's type, its version, and the
+   method to call when there is one, a class's Koskari __next__ or
+   __anext__ or a python function __next__, with how to call it. The
+   kind is not kept; a caller that needs it again keeps it. Returns 1
+   when the site remembers, 0 when iter is stepped by nothing a site can
+   keep: no iterator, a heap subclass of a provider, a class that lost
+   its method, a type that can change and has no version to guard it.
+   iter is borrowed.
+*/
+int KosContext_NextSiteElect(
+    KosCacheSlot *slot,
+    PyObject *iter,
+    unsigned kind);
+
+
+/**
+   The answer for a python sync iterator's next slot that its caller
+   called itself and that returned NULL: the end, carrying the
+   StopIteration's value when there was one, or the error pending.
+   Both reach resume as they do from KosContext_NextResumeRequest.
+*/
+KosOpResult KosContext_NextResumeSyncEnded(
+    KosContext *ctx,
     const KosResumeKind *resume,
     void *state);
 
 
 /**
-   KosContext_NextResumeBound for an iterator with no record: iter is
-   bound into one on the way in (kos_iter_request_bind_next).
+   KosContext_NextResumeRequest for a next site that remembered how
+   iter is stepped (KosContext_NextSiteElect) and whose guard on
+   iter's type holds (kos_iter_site_guard_ok): the request is made
+   with kind, what iter was classified as when the site remembered it,
+   and no classification: a provider's suite is read off its type, and
+   a remembered method is called with no lookup. The outcomes, and
+   resume and async_resume, are KosContext_NextResumeRequest's. iter
+   is borrowed.
+*/
+KosOpResult KosContext_NextResumeSite(
+    KosContext *ctx,
+    PyObject *iter,
+    KosCacheSlot *slot,
+    unsigned kind,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state);
+
+
+/**
+   KosContext_NextResumeRequest for an iterator with no record: iter is
+   set into one on the way in (kos_iter_request_set_next).
 */
 KosOpResult KosContext_NextResume(
     KosContext *ctx,
@@ -705,18 +789,167 @@ KosOpResult KosContext_NextResume(
 
 
 /**
-   KosContext_NextResumeBound's twin for a throw: the bound provider
-   takes throw_typ and throw_exc through its suite's throw, and what
-   comes back is routed to resume the same way. req must be bound to a
-   provider. The pair is borrowed.
+   KosContext_NextResumeRequest with req->send honoured for every kind:
+   a provider takes the value through its suite, a python sync
+   iterator through send and an async one through asend, whose
+   awaitable is stepped as the __anext__ one is. A send of nothing, or
+   of None, is a next. A python iterator with no method to take a value
+   that is not None raises TypeError at the caller. A python sync
+   generator's end carries its return value in the StopIteration that
+   reaches resume. slot, when given, is the calling instruction's
+   method cache, through which a python iterator's method is resolved
+   once per type; NULL resolves it on every call. async_resume takes
+   the answer of an async step as KosContext_NextResumeRequest's does,
+   a python iterator's asend among them, the demand fallback's
+   included.
 */
-KosOpResult KosContext_ThrowResumeBound(
+KosOpResult KosContext_SendResumeRequest(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state);
+
+
+/**
+   KosContext_NextResumeRequest's twin for a throw: a provider takes
+   throw_typ and throw_exc through its suite's throw, a python sync
+   iterator through throw and an async one through athrow, and what
+   comes back is routed to resume the same way. A python iterator with
+   no such method gets the exception raised at the caller. The pair is
+   borrowed. async_resume takes an athrow's answer, as
+   KosContext_SendResumeRequest's takes an asend's.
+*/
+KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state);
+
+
+/* KosContext_ThrowResumeRequest with the calling instruction's method
+   cache, as KosContext_SendResumeRequest takes it. */
+KosOpResult KosContext_ThrowResumeCached(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    PyObject *throw_typ,
+    PyObject *throw_exc,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state);
+
+
+/**
+   Close the iterator req holds. A provider takes a
+   GeneratorExit through KosContext_ThrowResumeRequest with closing as
+   the resume, which reads an element as a refused close. A python
+   iterator is closed through close or aclose, and what that returns
+   is routed to closed, which reads any value as the close done; one
+   with neither method is left as it is. A provider that refuses the
+   throw before it defers with the GeneratorExit thrown has nothing
+   left to close, and None is answered in hand for closed. *used is
+   the kind the answer belongs to, for the caller's RESULT_ENTRY. slot
+   is the method cache, as KosContext_SendResumeRequest takes it.
+*/
+KosOpResult KosContext_CloseResumeRequest(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    const KosResumeKind *closing,
+    const KosResumeKind *closed,
+    void *state,
+    const KosResumeKind **used);
+
+
+/**
+   Acquire an iterator from iterable for an instruction: a provider is
+   its own iterator, then the async protocol, then the sync one. A caller under demand takes the
+   sync protocol first when the iterable has both. The iterator in
+   hand reports RETURN with it and sets no resume. A class whose
+   __iter__ or __aiter__ is a Koskari callable, found on the type
+   (kos_instance_iter_target), has the method called in the running
+   evaluator, a demand call when it is one the class builder wrapped
+   in Demand: resume is
+   set on the calling frame, the iterator reaches it as its delivery,
+   and the outcome is KosContext_NextResumeRequest's for a deferred
+   step. iterable is borrowed.
+*/
+KosOpResult KosContext_IterResume(
+    KosContext *ctx,
+    PyObject *iterable,
+    const KosResumeKind *resume,
+    void *state);
+
+
+/* The record of a collection in flight: an iterable being taken into
+   a tuple by requests (eval/eval_iter.c). */
+typedef struct KosCollect KosCollect;
+
+
+/**
+   Whether taking obj's elements means running a step that is not
+   plain C, or may: a provider, an async iterator or iterable, a
+   class whose __next__ is a Koskari callable, or a class with an
+   __iter__ of its own, whose iterator is not known until it is asked
+   for. Such an operand is collected by requests; any other iterable,
+   a class that inherits a builtin's __iter__ included, is left to the
+   C sequence calls. obj is borrowed.
+*/
+int kos_collect_wanted(PyObject *obj);
+
+
+/**
+   A record for collecting source, which may be an iterator or an
+   iterable. insn and depth name the instruction and the operand's
+   stack slot, counted from the top with 1 the top, for a collection
+   whose tuple replaces the operand; need is an exact unpack's target
+   count, or -1. finish, when given, takes the record as its state and
+   the tuple (owned) as its value, releases the record
+   (KosCollect_Free) and ends as a resume does; held is kept for it.
+   source and held are borrowed. Returns NULL with the error set.
+*/
+KosCollect *KosCollect_New(
+    PyObject *source,
+    KosOp *insn,
+    Py_ssize_t depth,
+    Py_ssize_t need,
+    KosThreadFn finish,
+    PyObject *held);
+
+
+/* Release a record no resume owns. */
+void KosCollect_Free(KosCollect *rec);
+
+/* The record's instruction. */
+KosOp *KosCollect_Insn(KosCollect *rec);
+
+/* The record's held object, taken from it: a new reference, or NULL. */
+PyObject *KosCollect_TakeHeld(KosCollect *rec);
+
+/* Put seq (consumed) in the record's stack slot, in the operand's
+   place. Returns 0, or -1 with the error set. */
+int KosCollect_Store(KosContext *ctx, KosCollect *rec, PyObject *seq);
+
+
+/**
+   Call callable with the elements of source as its positionals and
+   kwds (a dict, or NULL) as its keywords, for a native callable's
+   install: a code-less frame is installed to collect source, in the
+   caller's place when tail_call is set, and the call is made in that
+   frame's place once the elements are in. Returns RESUME for the
+   install to hand on, or RAISE. Everything is borrowed.
+*/
+KosOpResult KosContext_CollectCall(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *source,
+    PyObject *kwds,
+    int tail_call);
 
 
 /**
@@ -724,12 +957,31 @@ KosOpResult KosContext_ThrowResumeBound(
    asend, athrow or aclose on the await frame (the stepper's await
    kind, iterate.c): the state is the owned provider.
    kos_astep_resume_kind returns the element from the frame and raises
-   StopAsyncIteration with the payload at the end;
-   kos_aclose_resume_kind returns None at the end or on a GeneratorExit
-   and refuses an element.
+   StopAsyncIteration with the payload at the provider's end, its
+   StopIteration; kos_aclose_resume_kind returns None at that end or on
+   a GeneratorExit and refuses an element.
 */
 extern const KosResumeKind kos_astep_resume_kind;
 extern const KosResumeKind kos_aclose_resume_kind;
+
+
+/**
+   The entry kinds of the iteration verbs called as native functions
+   and methods (eval/eval_iter.c): the first resume of the call's
+   native frame, the iterator its owned state. kos_iter_next_entry_kind
+   steps the iterator, its delivery the default to return at the end
+   or NULL for none; kos_iter_send_entry_kind steps it with its
+   delivery as the value sent, and serves __next__ with None;
+   kos_iter_throw_entry_kind throws its delivery, an exception
+   instance, into it; kos_iter_close_entry_kind closes it and returns
+   None. kos_iter_acquire_entry_kind is iter's: its state is the
+   iterable, and it returns the iterator acquired from it.
+*/
+extern const KosResumeKind kos_iter_acquire_entry_kind;
+extern const KosResumeKind kos_iter_next_entry_kind;
+extern const KosResumeKind kos_iter_send_entry_kind;
+extern const KosResumeKind kos_iter_throw_entry_kind;
+extern const KosResumeKind kos_iter_close_entry_kind;
 
 
 /* === KosContext: VM execution context === */
@@ -857,6 +1109,10 @@ struct KosContext {
                                a shared table copies it first
                                (kos_context_param_refs). Lazy; NULL when
                                empty. */
+  PyObject *param_snapshot; /* the table param_refs was last forked from,
+                               for a context kept between runs
+                               (KosContext_TakeSnapshot); NULL on one
+                               made for a single run */
 
   /* --- Python bridge: await/yield suspend and resume --- */
   PyObject *py_resume_inject;  /* value to push on next koskari_eval when resuming */
@@ -1086,6 +1342,38 @@ static inline void KosContext_SetEntryPC(KosContext *ctx, KosCode *code) {
 static inline void KosContext_StageDelivery(KosContext *ctx, PyObject *val) {
   Py_XDECREF(KosContext_PENDING_VALUE(ctx));
   KosContext_PENDING_VALUE(ctx) = val;
+}
+
+
+/**
+   Take a RESUME outcome, the live frame's resume waiting on val, at a
+   site that cannot tail into the resume itself: val is staged and
+   REPROLOGUE answered, so the prologue's pass makes the delivery. val
+   is consumed and may be NULL.
+*/
+static inline KosOpResult KosContext_StageResume(
+    KosContext *ctx,
+    PyObject *val) {
+
+  KosContext_StageDelivery(ctx, val);
+  return EVAL_REPROLOGUE();
+}
+
+
+/**
+   Is ctx in demand where it is running? Either the whole run is, the
+   context having been entered from one in demand (KOS_CTX_DEMAND), or
+   the current frame carries a demand mark, its own or the inherited
+   one each frame takes from the one below it when it is installed, so
+   the current frame answers for the extent. Every async suspension
+   under demand is intercepted in eval_event_await.
+*/
+static inline int kos_eval_in_demand(const KosContext *ctx) {
+
+  const KosDynFrame *frame = KosContext_FRAME(ctx);
+
+  return (KosContext_FLAGS(ctx) & KOS_CTX_DEMAND)
+      || (frame && (KosDynFrame_FLAGS(frame) & KOS_FRAME_DEMAND_ANY));
 }
 
 
@@ -1351,7 +1639,8 @@ KOS_OP_INLINE void kos_dyn_push_ready_frame(
   {
     KosDynFrame *cur = KosContext_FRAME(ctx);
     if (cur) {
-      KosDynFrame_FLAGS(frame) |= (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND);
+      if (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND_ANY)
+        KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
       KosDynFrame_DEPTH(frame) = KosDynFrame_DEPTH(cur) + 1;
       KosContext_FlushLiveRegsToFrame(ctx);
     } else {
@@ -1388,7 +1677,10 @@ void KosContext_PythonResumeSet(KosContext *ctx, PyObject *val);
    Pop TOS and materialize it as a fast sequence for the UNPACK family.
    need is the required length; exact demands len == need, otherwise
    len >= need. Returns a new reference, or NULL with TypeError (subject
-   not iterable) or ValueError (wrong length) set.
+   not iterable) or ValueError (wrong length) set. NULL with no error
+   set means the subject is one the collector takes
+   (kos_collect_wanted): it is left on the stack for the handler to
+   collect.
 */
 PyObject *KosContext_PopUnpackSequence(
     KosContext *ctx,
@@ -1411,6 +1703,7 @@ PyObject *KosContext_PopUnpackSequence(
 KosContext *KosContext_New(KosDynFrame *top, KosTlsState *s);
 PyObject *KosContext_Snapshot(KosTlsState *s);
 KosContext *KosContext_NewFromSnapshot(KosDynFrame *top, PyObject *cells);
+void KosContext_TakeSnapshot(KosContext *ctx, KosTlsState *s);
 KosEvaluatorToken *KosContext_EnsureToken(KosContext *ctx);
 
 
@@ -1485,16 +1778,22 @@ int KosEval_ResultIsValue(PyObject *result);
 
 
 /**
-   Acquire an iterator from an iterable, uniform over both protocols
-   and shared by every acquisition site (PUSH_FOREACH, the *_ITER
-   opcodes, KosMap): a KosIter provider passes through as itself, an
-   object with am_aiter yields its async iterator, otherwise the sync
-   protocol (PyObject_GetIter, including the sequence fallback).
+   Set iterable as the source a held record steps, for a holder with
+   no evaluator of its own to acquire in (a transform's constructor).
+   An iterable whose iterator is had with no Koskari code run is
+   acquired at once, in the order every acquire takes
+   (KosContext_IterResume, with no demand state: the async protocol
+   first), and the record set with the iterator, classified. An
+   iterable of a class whose __iter__ or __aiter__ is a Koskari
+   callable is held as it is, the record's kind
+   KOS_IREQ_KIND_UNACQUIRED: its first KosContext_NextResumeRequest
+   calls the method in the running evaluator, sets the iterator in
+   the iterable's place and makes the request. iterable is borrowed;
+   the record owns what it is set with.
 
-   :param iterable: borrowed
-   :return: new iterator reference, or NULL with PyErr set
+   :return: 0, or -1 with PyErr set and the record untouched
 */
-PyObject *kos_iter_acquire(PyObject *iterable);
+int kos_iter_request_set_source(KosIterRequest *req, PyObject *iterable);
 
 
 /**
@@ -1513,13 +1812,15 @@ void kos_iter_close(PyObject *iter);
 
 
 /**
-   Judge a delivery to a resume that waits on the close of the bound
-   iterator req describes: a yield-from closing its delegate. value is
+   Judge a delivery to a resume that waits on the close of the
+   iterator req holds: a yield-from closing its delegate. value is
    consumed. A provider is finished as exhausted. The close is done
-   when the delivery is a python close's result, or a NULL with
-   GeneratorExit, StopIteration or StopAsyncIteration pending, which
-   is cleared. An element from a provider is a yield under
-   GeneratorExit, a RuntimeError; any other failure stands.
+   when the delivery is a python close's result, or, for a provider,
+   a NULL with GeneratorExit or the provider's StopIteration pending,
+   which is cleared, as CPython's close of a generator is done on its
+   GeneratorExit or its return. An element from a provider is a yield
+   under GeneratorExit, a RuntimeError; any other failure stands, a
+   close method's StopIteration or StopAsyncIteration among it.
 
    :return: 0 with no error set, or -1 with the cleanup's error set
 */
@@ -1531,26 +1832,29 @@ int kos_iter_close_outcome(const KosIterRequest *req, PyObject *value);
    raise into: the awaitable a mid-await chain holds is closed first,
    then the throw runs at the suspension point to an outcome. The
    close cannot suspend, and every frame on the chain is marked
-   KOS_FRAME_DEMAND before the throw, so an await made under it is
+   inside demand before the throw, so an await made under it is
    refused where it is made and the refusal unwinds through the
    cleanup outside it. No error is left set; one the close owes is
    held in the out-params instead, so the caller frees the chain before
    it reports or raises it.
 
    :param ctx: the context holding the suspended chain
+   :param closed: the iterator the close is of, which the error names;
+     borrowed
    :param typ: receives the held error's type, or NULL
    :param val: receives the held error's value, or NULL
    :param tb: receives the held error's traceback, or NULL
    :return: 0 when the chain wound down, with an error held only when
      the cleanup raised something other than GeneratorExit,
      StopIteration or StopAsyncIteration: what it raised, or
-     RuntimeError("async generator ignored GeneratorExit") with the
+     RuntimeError("... ignored GeneratorExit") with the
      refusal as its context when a refused await went uncaught; 1 when
      the chain was left in place, with that RuntimeError held when the
      body yielded, or the error that kept the throw from being made
 */
 int kos_close_drive(
     KosContext *ctx,
+    PyObject *closed,
     PyObject **typ,
     PyObject **val,
     PyObject **tb);
@@ -1617,8 +1921,8 @@ KosOpResult koskari_eval(
    it and then raises GeneratorExit at the yield. Any other frame gets
    exc raised at the yield by KosContext_RaiseThrownAtYield; a
    GeneratorExit at a delegation whose delegate is mid-step is offered
-   by that raise to the frame's resume as a NULL, and the kind closes
-   the delegate without awaiting.
+   by that raise to the frame's resume as a NULL, and the kind releases
+   the delegate without closing it.
 
    Callers: revive_yield, the flattened throw (agen_iter_drive), and
    the winding in of a generator's dyn-wind and dyn-with extents
@@ -1708,6 +2012,20 @@ void kos_tls_leave_drive(KosTlsState *s, KosContext *ctx);
 
 
 /**
+  Enter a Python callable's call under demand on the thread record s:
+  the record is held for the call's length, and a context entered from
+  the call is in demand. The active context stays the one it was.
+*/
+void kos_tls_enter_demand(KosTlsState *s);
+
+
+/**
+  Leave the call kos_tls_enter_demand entered, and release the record.
+*/
+void kos_tls_leave_demand(KosTlsState *s);
+
+
+/**
   Return the KosDomain answering on this thread, as kos_tls_domain over
   the current thread's record, allocated when it has none. Borrowed
   reference, or NULL with an error set when allocating the record or
@@ -1772,15 +2090,19 @@ KosOpResult KosContext_InstallCallFrame(
    a value that still needs settling settles one step, sets resume,
    and reports REPROLOGUE or AWAIT for the trampoline to deliver on a
    later trip; a call whose own result needed awaiting sets resume and
-   reports AWAIT. RAISE / FATAL relay untouched -- the failure reaches
+   reports AWAIT; a native frame whose resume is to run now sets resume
+   and reports RESUME, which RESULT_ENTRY tails into. RAISE / FATAL
+   relay untouched -- the failure reaches
    resume through the raise walk instead. Caller must have a current
    frame. A tail call replaces that frame, so it has no caller to
    resume: tail_call with a resume is a caller error.
 
    With resume NULL the call's outcome relays as the install reports
    it, tail_call included: RETURN with the value in hand, not yet
-   settled; NORMAL, POLL, or REPROLOGUE for an installed callee; AWAIT,
-   RAISE, FATAL. Nothing is pushed on the caller's stack. This is the
+   settled; NORMAL, POLL, or REPROLOGUE for an installed callee; RESUME
+   for a native frame whose resume is to run now; AWAIT, RAISE, FATAL.
+   A caller that does not relay the outcome takes a RESUME through
+   KosContext_StageResume. Nothing is pushed on the caller's stack. This is the
    entry an install slot uses to call through to another callable; the
    CALL* opcodes have their own push entry inside the call core.
 */
@@ -1829,7 +2151,8 @@ KosDynFrame *KosContext_InstallNativeFrame(
    and a settled value reach it the same way. A failure during the
    call reaches resume as a NULL delivery, which it must handle. Later
    failures reach it the same way. Returns REPROLOGUE for the staged
-   value, else the call's outcome. args are borrowed.
+   value and for a callee's RESUME, staged the same way, else the
+   call's outcome. args are borrowed.
 */
 KosOpResult KosContext_CallInto(
     KosContext *ctx,

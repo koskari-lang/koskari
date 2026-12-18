@@ -1,0 +1,99 @@
+;; This library is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation; either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; This library is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;; General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+
+
+;; Forms for tests/reproducers/test_splat_order.py: each takes a log
+;; and builds one collecting form whose operands and whose splats'
+;; steps append to it.
+
+
+def stepping [log tag]:
+    (log.append (+ tag "-step"))
+    (yield 1)
+
+
+def note [log tag value]:
+    (log.append tag)
+    value
+
+
+def take [*: xs **: kw]:
+    None
+
+
+def call-splats [log]:
+    (take *: (note log "A" (stepping log "A"))
+          (note log "b" 2)
+          *: (note log "C" (stepping log "C"))
+          k: (note log "k" 3))
+
+
+def call-splat-then-value [log]:
+    (take *: (note log "A" (stepping log "A")) (note log "b" 2))
+
+
+def call-lone-splat-then-keyword [log]:
+    (take *: (note log "A" (stepping log "A")) k: (note log "k" 3))
+
+
+def call-splat-then-keyword-splat [log mapping]:
+    (take *: (note log "A" (stepping log "A")) **: (note log "M" mapping))
+
+
+def call-keyword-splats [log first second]:
+    (take **: (note log "M" first)
+          k: (note log "k" 3)
+          **: (note log "N" second))
+
+
+def tuple-splats [log]:
+    #(*: (note log "A" (stepping log "A"))
+      (note log "b" 2)
+      *: (note log "C" (stepping log "C")))
+
+
+def list-splats [log]:
+    #[*: (note log "A" (stepping log "A"))
+      (note log "b" 2)
+      *: (note log "C" (stepping log "C"))]
+
+
+def set-splats [log]:
+    (#set *: (note log "A" (stepping log "A"))
+          (note log "b" 2)
+          *: (note log "C" (stepping log "C")))
+
+
+def dict-splats [log first second]:
+    #{"k": (note log "k" 3)
+      **: (note log "M" first)
+      **: (note log "N" second)}
+
+
+def quasi-splices [log]:
+    `(,@(note log "A" (stepping log "A"))
+      ,(note log "b" 2)
+      ,@(note log "C" (stepping log "C")))
+
+
+def quasi-splice-then-tail [log]:
+    `(,@(note log "A" (stepping log "A")) . ,(note log "t" 9))
+
+
+def quasi-splice-of-lists [first second value]:
+    (str `(a ,@first ,value ,@second z))
+
+
+def splat-then-constants [log]:
+    #(*: (note log "A" (stepping log "A")) 7 8)

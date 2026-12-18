@@ -140,17 +140,21 @@ accept a defer directly, and `Task.get_coro()` is the defer itself.
 
 * `__await__`: starts a DELEGATING handle's delegation (DELEGATING ->
   ITERATING; on failure it stays DELEGATING and the error propagates) and
-  returns **self**. DONE and ITERATING also return self. SPENT/MOVED_FROM raise
-  RuntimeError. `tp_iternext` exists (send(None) semantics) so
-  CPython's GET_AWAITABLE iterator check passes; there is deliberately
-  NO `tp_iter`, so `iter(d)` and koskari iteration constructs reject
-  the handle instead of silently driving it. `yield-from` explicitly
-  rejects defers alongside coroutines (YIELD_FROM.c).
+  returns an **await iterator** (`koskari.lib.await_iterator`,
+  `KosAwaitIter` in `coro.c`), the type a Koskari coroutine's
+  `__await__` returns too. DONE and ITERATING return one as well.
+  SPENT/MOVED_FROM raise RuntimeError. The iterator holds the defer and
+  forwards: a step is a send into the defer, through its send slot
+  where the version has one, and `throw` and `close` are the defer's
+  own. The defer itself has no `tp_iter` and no `tp_iternext`, so
+  `iter(d)`, `next(d)` and koskari iteration constructs reject the
+  handle instead of driving it. `yield-from` rejects defers alongside
+  coroutines by name (YIELD_FROM.c).
 * `send(v)`: DONE consumes -- v must be None (else the just-started
   TypeError), raises `StopIteration(value)` built as a real instance,
   transitions SPENT. DELEGATING starts its delegation lazily, then
   forwards like ITERATING: use the delegate's `send` when present; a
-  None send falls back to `tp_iternext`; a non-None send without a send
+  None send falls back to the delegate's `tp_iternext`; a non-None send without a send
   method is a TypeError (state unchanged). Completion (StopIteration) or
   any raise from the delegate consumes the handle (SPENT) and propagates.
 * `throw(typ[, val[, tb]])`: DONE drops the value, goes SPENT, and
@@ -317,7 +321,7 @@ Minimal helpful behaviors:
   * `KosDefer_Check` / `KosDefer_CheckExact`
   * `defer_adopt(self, other)` (in defer.c)
   * `KosDefer_New(fn, args, kwds)` — invoke once, normalize
-  * `defer_await` (`__await__` slot) — arm and return self
+  * `defer_await` (`__await__` slot) — arm and return the await iterator
   * `defer_do_send` / `defer_forward_send` / `defer_forward_throw` —
     the drive core with yield-from delegation rules
 

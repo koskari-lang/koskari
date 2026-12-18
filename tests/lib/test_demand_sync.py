@@ -28,7 +28,7 @@ import weakref
 import pytest
 
 from koskari.lib import (
-    AsyncGenerator, BoundMethod, Coroutine, Domain, FormalsSpec,
+    AsyncGenerator, BoundMethod, Coroutine, Domain, FormalsSpec, Generator,
     KoskariSyncViolation, KosPartial, ParamRef, demand, demand_apply,
     demand_call)
 from koskari.module import load_module_source_async, new_module
@@ -164,12 +164,13 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
         return fn
 
 
-    async def test_returned_awaitable_is_denied_on_every_call_shape(self):
+    async def test_returned_awaitable_answers_on_every_call_shape(self):
         """
-        a Function returning an awaitable that would swallow the
-        violation is denied the same way on its first call, through the
-        demand root frame's resume, and on every later call, as the root
-        frame itself: the awaitable is never thrown into
+        a Function returning an awaitable that catches the violation
+        thrown into it and returns a value is taken the same way on its
+        first call, through the demand root frame's resume, and on every
+        later call, as the root frame itself: the value it returns is
+        the call's
         """
         module = new_module("demand_every_shape")
         vars(module)["__file__"] = "<demand_every_shape>"
@@ -188,8 +189,7 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
                 return _it()
 
         for _ in range(3):
-            with self.assertRaises(KoskariSyncViolation):
-                demand_call(give, Swallows())
+            self.assertEqual(demand_call(give, Swallows()), "from_iter")
 
 
     async def test_function_closure_no_args_via_await(self):
@@ -211,7 +211,7 @@ class TestDemandSyncFunctionClosure(unittest.IsolatedAsyncioTestCase):
 
 class TestDemandYieldingFunction(unittest.TestCase):
     """
-    demand_call on yielding KosFunction returns its AsyncGenerator
+    demand_call on yielding KosFunction returns its sync Generator
     """
 
     def test_yielding_function_returns_generator(self):
@@ -232,10 +232,9 @@ class TestDemandYieldingFunction(unittest.TestCase):
         )
         fn = make_callable(code, base_ns, FormalsSpec())
         result = demand_call(fn)
-        self.assertIsInstance(result, AsyncGenerator)
-        it = iter(result)
-        self.assertIs(iter(it), it)
-        self.assertEqual(next(it), 1)
+        self.assertIsInstance(result, Generator)
+        self.assertIs(iter(result), result)
+        self.assertEqual(next(result), 1)
 
 
     def test_repr_includes_code_name(self):
@@ -447,16 +446,11 @@ class TestDemandSyncTryExceptAwaitInject(unittest.TestCase):
         fn = make_callable(code, base_ns, FormalsSpec())
         self.assertEqual(demand_call(fn), "caught")
 
-    def test_await_denial_does_not_throw_into_iterator(self):
+    def test_await_denial_throws_into_iterator(self):
         """
-        In-eval denial (phase 1) raises KoskariSyncViolation before suspending.
-        The __await__ iterator is never given a .throw() call; the violation
-        propagates as a first-class in-eval exception instead.
-
-        Previously (inject-loop): a second koskari_eval would .throw()
-        KoskariSyncViolation into the suspended iterator so it could swallow it
-        and return a value. Phase 1 removes that path; iterators that expect
-        to catch demand-violation throws must use Koskari TRY instead.
+        An await refused under demand has KoskariSyncViolation thrown
+        into its __await__ iterator. One that catches it and returns a
+        value completes the await with that value.
         """
 
         def _it():
@@ -486,9 +480,7 @@ class TestDemandSyncTryExceptAwaitInject(unittest.TestCase):
             name='demand_await_iter_throw_swallow',
         )
         fn = make_callable(code, base_ns, FormalsSpec())
-        with self.assertRaises(KoskariSyncViolation) as ctx:
-            demand_call(fn)
-        self.assertIn('suspension', str(ctx.exception))
+        self.assertEqual(demand_call(fn), "from_iter")
 
 
     def test_denied_await_releases_the_awaited_iterator(self):
@@ -1416,9 +1408,8 @@ class TestDemandCallFlattening(unittest.TestCase):
 
     def test_fallback_yielding_function_returns_generator(self):
         """
-        demand(yielding_fn) called from koskari bytecode returns the
-        AsyncGenerator itself; demand applies when it is driven, not when
-        it is constructed
+        demand(yielding_fn) called from koskari bytecode returns its
+        generator, none of the body evaluated by the call
         """
 
         fn = self._make_yielding_fn(7)
@@ -1442,7 +1433,6 @@ class TestDemandCallFlattening(unittest.TestCase):
         outer_fn = make_callable(outer_code, outer_ns, FormalsSpec())
 
         result = demand_call(outer_fn)
-        self.assertIsInstance(result, AsyncGenerator)
         self.assertEqual(next(iter(result)), 7)
 
 

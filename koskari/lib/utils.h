@@ -34,20 +34,6 @@
 
 
 /**
-   Apply a function repeatedly.
-
-   Calls data = func(data) count times, returning the final result.
-   If func raises an exception, returns NULL immediately.
-
-   :param func: callable to apply
-   :param data: initial data value
-   :param count: number of times to apply
-   :return: final result after count applications
-*/
-PyObject *KosUtils_Reapply(PyObject *func, PyObject *data, long count);
-
-
-/**
    Apply a function to arguments.
 
    Calls func(*args, **kwargs), handling pair unpacking for args

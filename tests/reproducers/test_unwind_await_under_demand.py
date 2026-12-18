@@ -58,7 +58,7 @@ SRC = """
 """
 
 
-REFUSED = "async suspension is not allowed in demand_sync"
+REFUSED = "async suspension is not allowed in demand"
 
 
 class Suspender:

@@ -122,8 +122,10 @@ api docs for the defer type.
 
 Synchronous, run-to-completion driving of koskari code: the caller
 requires a value now and genuine suspension is an error
-(KoskariSyncViolation). Implemented by the `KOS_FRAME_DEMAND` frame
-flag, inherited by every frame pushed inside the extent; the denial is
+(KoskariSyncViolation). A demand call is a dynamic extent with no
+dynchain node of its own: two frame flags cache it, `KOS_FRAME_DEMAND`
+on the frame that owns the extent and `KOS_FRAME_DEMAND_INHERITED` on
+a frame under an extent introduced elsewhere. The denial is
 centralized where the evaluator would suspend. An awaitable that
 completes without suspending passes. "Demand surface" types (Demand,
 KosPyIter from Python) present this driving to python callers. Contrast:
@@ -265,8 +267,8 @@ exactly one delivery: a call's settled result, a callee's
 return, an iteration element, or an awaited value. Invoked with the
 value, or with NULL and an exception set when the operation failed.
 Set through the CPS entries `KosContext_Call` and
-`KosContext_NextResume` (`KosContext_NextResumeBound` for a source held
-in a bound request); the map and filter steps are built from them.
+`KosContext_NextResume` (`KosContext_NextResumeRequest` for an iterator
+already set in a request); the map and filter steps are built from them.
 Reference: EVALUATOR.md §8.2.
 
 ## special (special form)

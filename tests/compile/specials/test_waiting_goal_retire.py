@@ -24,6 +24,7 @@ many are waiting.
 :license: GNU General Public License v3
 """
 
+import gc
 import time
 import unittest
 
@@ -76,14 +77,26 @@ class TestWaitingGoalRetire(SpecialsTestCase):
     """
 
     async def best_time(self, expr, bound, passes):
+        # the cyclic collector stays off while the clock runs: a full
+        # collection costs more than the short run and lands by the
+        # process's tracked object count, not by the passes
         best = None
-        for _ in range(5):
-            bound[0] = passes
-            start = time.perf_counter()
-            with self.assertRaises(Bound):
-                await expr()
-            elapsed = time.perf_counter() - start
-            best = elapsed if best is None else min(best, elapsed)
+        enabled = gc.isenabled()
+        try:
+            for _ in range(5):
+                bound[0] = passes
+                gc.collect()
+                gc.disable()
+                start = time.perf_counter()
+                with self.assertRaises(Bound):
+                    await expr()
+                elapsed = time.perf_counter() - start
+                best = elapsed if best is None else min(best, elapsed)
+        finally:
+            if enabled:
+                gc.enable()
+            else:
+                gc.disable()
         return best
 
     @unittest.skipIf(

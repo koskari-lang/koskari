@@ -5,8 +5,8 @@
   Both slots resolve before either push, so an unbound slot errors with
   nothing pushed.
 - **Invariants**: Slot indices in range for frame.
-- **Compiler form:** Post-compile only: `convert_fast` lowering of VAR2 when
-  both names have fast slots.
+- **Compiler form:** Produced only by `ByteCodeProcessor.pack_runs`, from a
+  run of two bare FAST loads.
 
 **Example:** Load fast locals 0 and 1.
 

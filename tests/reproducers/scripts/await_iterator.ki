@@ -1,0 +1,69 @@
+;; Reproducer: a coroutine, a defer and a step of an async generator
+;; are awaitables, not iterators.
+;; What steps one from Python is the iterator its __await__ returns.
+
+
+(import-from asyncio sleep)
+
+
+def nap []:
+    ;; a pause that suspends
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+def work [pause]:
+    (pause)
+    7
+
+
+def ticks [pause]:
+    (pause)
+    yield 1
+    yield 2
+
+
+def deferred [pause]:
+    (defer work pause)
+
+
+def next-of [x]:
+    (iter-next x)
+
+
+def iter-of [x]:
+    (iter x)
+
+
+def iter-value-of [x]:
+    var acquire iter
+    (acquire x)
+
+
+def collect [x]:
+    var out #[]
+    for-each [v x]:
+        out.append v
+    out
+
+
+def unpack [x]:
+    #[*: x]
+
+
+def delegating [x]:
+    yield-from x
+
+
+def delegate [x]:
+    var out #[]
+    for-each [v (delegating x)]:
+        out.append v
+    out
+
+
+;; The end.

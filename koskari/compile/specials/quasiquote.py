@@ -48,6 +48,7 @@ from ...lib import OpCode, bracket_nil, bracket_pair, nil, symbol
 from ...matcher import CALLEDBY, MATCH, VALUE
 from ...syntax import special
 from ...types import is_const, is_nil, is_pair, strip_mark
+from ..helpers import const_only_expr
 
 
 _symbol_quasiquote = symbol("quasiquote")
@@ -149,6 +150,25 @@ def _is_splice(expr, level):
         and not is_nil(expr)
         and strip_mark(expr[0]) is _symbol_unquote_splicing
     )
+
+
+def _release_splice(frag, held, settle):
+    """
+    Emit a splice operand held back until what follows it was known.
+    One with code still to run after it is iterated where it is
+    written: PAIR_SPLICE over that one segment settles it into a proper
+    list, which the closing splice walks without running anything. A
+    tuple would not do, since a pair is spliced cell by cell and not by
+    Python's iteration of it.
+
+    :param frag: the ByteCodeFragment to emit into
+    :param held: the splice operand's fragment
+    :param settle: True when code runs after the operand
+    """
+
+    frag.merge(held)
+    if settle:
+        frag.instruction(OpCode.PAIR_SPLICE, (1, 0, 0, 0))
 
 
 def _emit_segment(compiler, frag, segment, as_tuple_for_splice=False,
@@ -256,6 +276,7 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
     segment = []
     splice_count = 0
     has_splice = False
+    held = None
 
     current = lst
 
@@ -291,12 +312,19 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
                     elem)
 
             has_splice = True
+            operand = compiler.full_compile(splice_inner)
+
+            if held is not None:
+                _release_splice(
+                    frag, held,
+                    not all(flag for _, flag in segment)
+                    or not const_only_expr(operand)[0])
 
             if _emit_segment(compiler, frag, segment, as_tuple_for_splice=True):
                 splice_count += 1
             segment = []
 
-            frag.merge(compiler.full_compile(splice_inner))
+            held = operand
             splice_count += 1
 
         else:
@@ -314,6 +342,11 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
                 current)
 
         if has_splice:
+            _release_splice(
+                frag, held,
+                not all(flag for _, flag in segment)
+                or not is_const(current))
+
             # the final segment joins the splice segments; the tail value
             # follows them, and the splice's tail field makes it the last
             # cell's cdr
@@ -360,6 +393,9 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
             op = OpCode.BRACKET_CONS if bracket else OpCode.CONS
             frag.instruction(op, len(segment) + 1)
         return
+
+    if held is not None:
+        _release_splice(frag, held, not all(flag for _, flag in segment))
 
     # Proper list: flush the final segment
     if _emit_segment(compiler, frag, segment, as_tuple_for_splice=has_splice,

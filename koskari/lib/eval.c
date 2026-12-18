@@ -79,6 +79,9 @@
 static PyObject *str_aclose = NULL;
 static PyObject *str_asend = NULL;
 static PyObject *str_athrow = NULL;
+static PyObject *str_close = NULL;
+static PyObject *str_send = NULL;
+static PyObject *str_throw = NULL;
 static PyObject *str_enter = NULL;
 static PyObject *str_exit = NULL;
 static PyObject *str_aenter = NULL;
@@ -1586,15 +1589,19 @@ static KosOpResult kos_op_call_star(
       goto done;
 
   } else if (! PyTuple_CheckExact(pos)) {
-    PyObject *fixed = PySequence_Tuple(pos);
-    if (! fixed) {
-      if (PyErr_ExceptionMatches(PyExc_TypeError)) {
-        PyErr_Format(PyExc_TypeError,
-                     "argument after *: must be an iterable, not %.100s",
-                     Py_TYPE(pos)->tp_name);
-      }
+    PyObject *fixed;
+
+    /* refused here by its type, so that an error raised while
+       iterating reaches the caller as itself */
+    if (! Py_TYPE(pos)->tp_iter && ! PySequence_Check(pos)) {
+      PyErr_Format(PyExc_TypeError,
+                   "argument after *: must be an iterable, not %.100s",
+                   Py_TYPE(pos)->tp_name);
       goto done;
     }
+    fixed = PySequence_Tuple(pos);
+    if (! fixed)
+      goto done;
     Py_SETREF(pos, fixed);
   }
 
@@ -1608,14 +1615,8 @@ static KosOpResult kos_op_call_star(
     PyObject *fixed = PyDict_New();
     if (! fixed)
       goto done;
-    if (PyDict_Update(fixed, kwd) < 0) {
+    if (KosKeywords_Merge(fixed, kwd) < 0) {
       Py_DECREF(fixed);
-      if (PyErr_ExceptionMatches(PyExc_TypeError)
-          || PyErr_ExceptionMatches(PyExc_AttributeError)) {
-        PyErr_Format(PyExc_TypeError,
-                     "argument after **: must be a mapping, not %.100s",
-                     Py_TYPE(kwd)->tp_name);
-      }
       goto done;
     }
     Py_SETREF(kwd, fixed);
@@ -1662,6 +1663,91 @@ static KosOpResult kos_op_call_star(
   Py_XDECREF(callable);
   Py_XDECREF(args);
   return res;
+}
+
+
+/* The stack slot, counted from the top, of a star call's positional
+   operand when it is one the collector takes; 0 when there is none or
+   kos_op_call_star takes it as it is. opa is the call's bitflags. */
+static inline Py_ssize_t kos_star_collects(KosContext *ctx, unsigned opa) {
+
+  Py_ssize_t depth = (opa & 2) ? 2 : 1;
+  PyObject *const *slot;
+
+  if (! (opa & 1))
+    return 0;
+  slot = KosContext_StackTailPtr(ctx, (size_t) depth);
+  if (! slot || PyTuple_CheckExact(*slot) || PyList_CheckExact(*slot)
+      || ! kos_collect_wanted(*slot))
+    return 0;
+  return depth;
+}
+
+
+/* A star call's head, after its KOS_SYNC_PC and once any subject it
+   sources itself is read: when the positional operand is one the
+   collector takes, collect it and end the handler. finish and held
+   are KOS_COLLECT_OPERAND's: NULL for a call whose subject is on the
+   stack, which runs again over the tuple. */
+#define KOS_STAR_COLLECT(ctx, insn, opa, finish, held)                  \
+  do {                                                                  \
+    Py_ssize_t kos_sc_depth_ = kos_star_collects((ctx), (opa));         \
+                                                                        \
+    if (unlikely(kos_sc_depth_))                                        \
+      KOS_COLLECT_OPERAND((ctx), (insn), kos_sc_depth_, -1, (finish),   \
+                          (held));                                      \
+  } while (0)
+
+
+/* The collected tuple of a star call whose subject came from a
+   variable: the tuple takes the operand's slot and the call is made
+   with the subject read before the collection, held by the record.
+   attr and flags are the row fields of the attribute name, or -1 for a
+   plain call, and of the bitflags. A finish's tail. */
+#define KOS_STAR_COLLECTED(ctx, state, seq, attr, flags)                \
+  do {                                                                  \
+    KosCollect *kos_sd_rec_ = (KosCollect *) (state);                   \
+    KosOp *kos_sd_insn_ = KosCollect_Insn(kos_sd_rec_);                 \
+    const KosExtra *kos_sd_row_ = KosOp_ROW(kos_sd_insn_);              \
+    PyObject *kos_sd_subject_ = KosCollect_TakeHeld(kos_sd_rec_);       \
+    int kos_sd_rc_ = KosCollect_Store((ctx), kos_sd_rec_, (seq));       \
+    KosOpResult kos_sd_res_;                                            \
+                                                                        \
+    KosCollect_Free(kos_sd_rec_);                                       \
+    if (unlikely(kos_sd_rc_ < 0)) {                                     \
+      Py_DECREF(kos_sd_subject_);                                       \
+      RESULT_RAISE();                                                   \
+    }                                                                   \
+    kos_sd_res_ = kos_op_call_star(                                     \
+        (ctx), kos_sd_subject_,                                         \
+        (attr) < 0 ? NULL : KosExtra_OBJ(kos_sd_row_, (attr)),          \
+        (attr) < 0 ? NULL : KosOp_SLOT(kos_sd_insn_),                   \
+        KosExtra_IMM(kos_sd_row_, (flags)),                             \
+        KOS_OP_IS_TAIL_CALL(KosOp_OP(kos_sd_insn_)));                   \
+    RESULT_RELAY((ctx), kos_sd_res_);                                   \
+  } while (0)
+
+
+/* The finish of a star call of a variable: CALL_FAST_STAR and
+   CALL_VAR_STAR, whose bitflags are row field 1. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_star_collected(
+    KosContext *ctx,
+    void *state,
+    PyObject *seq) {
+
+  KOS_STAR_COLLECTED(ctx, state, seq, -1, 1);
+}
+
+
+/* The finish of a star call of a variable's attribute:
+   CALL_FAST_ATTR_STAR and CALL_VAR_ATTR_STAR, whose attribute name is
+   row field 1 and bitflags row field 2. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult kos_star_attr_collected(
+    KosContext *ctx,
+    void *state,
+    PyObject *seq) {
+
+  KOS_STAR_COLLECTED(ctx, state, seq, 1, 2);
 }
 
 
@@ -2193,9 +2279,7 @@ KosDynFrame *KosResumeFrame_Install(
 
 
 /* iter classified into a request record on the caller's stack, for a
-   next request without a record of its own: the next classifier, so a
-   python object answering both protocols is taken through its sync
-   one, as Python's next takes it. */
+   next request without a record of its own. */
 KosIterRequestStatus KosNativeFrame_RequestNext(
     KosContext *ctx,
     PyObject *iter,
@@ -2203,8 +2287,8 @@ KosIterRequestStatus KosNativeFrame_RequestNext(
 
   KosIterRequest req;
 
-  kos_iter_request_bind_next(&req, iter);
-  return kos_iter_fetch(ctx, &req, out);
+  kos_iter_request_set_next(&req, iter);
+  return kos_iter_fetch(ctx, &req, 0, out);
 }
 
 
@@ -2216,24 +2300,33 @@ KosOpResult KosContext_NextResume(
 
   KosIterRequest req;
 
-  kos_iter_request_bind_next(&req, iter);
-  return KosContext_NextResumeBound(ctx, &req, resume, state);
+  kos_iter_request_set_next(&req, iter);
+  return KosContext_NextResumeRequest(ctx, &req, resume, NULL, state);
 }
 
 
 /**
    Route one fetch's answer to resume, the shared tail of the next and
-   throw entries: see KosContext_NextResumeBound for what each status
+   throw entries: see KosContext_NextResumeRequest for what each status
    reports. out is the fetch's element or awaitable when the status
-   carries one.
+   carries one. stepped_async says the step that did not deliver took
+   the async protocol: the resume set is async_resume when there is
+   one, the twin of resume that reads StopAsyncIteration as the end,
+   and exhaustion raises StopAsyncIteration; otherwise exhaustion
+   raises StopIteration carrying out, the end's payload.
 */
 static KosOpResult kos_iter_route_status(
     KosContext *ctx,
     KosDynFrame *frame,
     KosIterRequestStatus status,
     PyObject *out,
+    int stepped_async,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
+
+  if (stepped_async && async_resume)
+    resume = async_resume;
 
   switch (status) {
     case KOS_IREQ_DELIVERED:
@@ -2259,10 +2352,18 @@ static KosOpResult kos_iter_route_status(
 
     case KOS_IREQ_EXHAUSTED:
       /* Exhaustion reaches the resume the way any failed delivery
-         does: set on the frame with StopIteration pending, answered
-         as RESUME with NULL, which the caller's RESULT_ENTRY relays to
-         the resume by tail call. */
-      PyErr_SetNone(PyExc_StopIteration);
+         does: set on the frame with the protocol's end pending,
+         answered as RESUME with NULL, which the caller's RESULT_ENTRY
+         relays to the resume by tail call. out is the end's payload
+         when the step kept one, a python generator's return value,
+         and is carried by the StopIteration; an async step's end
+         carries none. */
+      if (! stepped_async) {
+        (void) kos_raise_stop_iteration(out);
+      } else {
+        Py_XDECREF(out);
+        PyErr_SetNone(PyExc_StopAsyncIteration);
+      }
       KosDynFrame_RESUME_KIND(frame) = resume;
       KosDynFrame_RESUME_STATE(frame) = state;
       return EVAL_RESUME(NULL);
@@ -2278,26 +2379,290 @@ static KosOpResult kos_iter_route_status(
 }
 
 
-KosOpResult KosContext_NextResumeBound(
+/* === A source acquired by its first request ===
+
+   A held record set with an iterable whose iterator a Koskari method
+   hands out (kos_iter_request_set_source) is acquired when its first
+   element is asked for, through KosContext_IterResume, so the method
+   runs in the evaluator the request is made in. The request waits in
+   a record as the frame's resume while the method runs; with the
+   iterator in the record's place it is made as it was asked. */
+
+
+/* The request waiting on its source's iterator. */
+typedef struct KosIterPending {
+  /* the held record, its holder's own, which state keeps alive */
+  KosIterRequest *req;
+  const KosResumeKind *resume;
+  const KosResumeKind *async_resume;
+  void *state;
+} KosIterPending;
+
+
+/* The iterator a source's method returned takes the iterable's place
+   in req, classified. value is consumed. Returns 0, or -1 with the
+   error set for what is no iterator. */
+static int iter_pending_set(KosIterRequest *req, PyObject *value) {
+
+  PyObject *held = req->iter;
+
+  if (unlikely(iter_acquired_check(value) < 0)) {
+    Py_DECREF(value);
+    return -1;
+  }
+  kos_iter_request_set_next(req, value);
+  Py_XDECREF(held);
+  return 0;
+}
+
+
+/* The source's iterator, delivered: the request is made as it was
+   asked. A failure is the waiting request's failed delivery. */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_pending_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  KosIterPending *rec = (KosIterPending *) state;
+  KosIterPending pending;
+  KosOpResult r;
+
+  if (unlikely(! rec)) {
+    Py_XDECREF(value);
+    if (! PyErr_Occurred())
+      PyErr_NoMemory();
+    return EVAL_RAISE();
+  }
+  pending = *rec;
+  PyMem_Free(rec);
+
+  if (unlikely(! value && ! PyErr_Occurred()))
+    PyErr_SetString(PyExc_SystemError, "source acquire with no delivery");
+  if (! value || iter_pending_set(pending.req, value) < 0)
+    RESUME_HOP(pending.resume, ctx, pending.state, NULL);
+
+  r = KosContext_NextResumeRequest(ctx, pending.req, pending.resume,
+                                   pending.async_resume, pending.state);
+  RESULT_ENTRY(ctx, r, pending.resume, pending.state);
+}
+
+
+/* The kind's clear: the waiting request is torn down with it, through
+   its own kind. */
+static void iter_pending_clear(void *state) {
+
+  KosIterPending *rec = (KosIterPending *) state;
+
+  if (! rec)
+    return;
+  if (rec->resume->clear)
+    rec->resume->clear(rec->state);
+  PyMem_Free(rec);
+}
+
+
+static int iter_pending_traverse(void *state, visitproc visit, void *arg) {
+
+  KosIterPending *rec = (KosIterPending *) state;
+
+  if (! rec)
+    return 0;
+  return kos_resume_traverse(rec->resume, rec->state, visit, arg);
+}
+
+
+/* No clone: the record is the one request's, so a capture across the
+   frame is refused, as a provider's own step refuses it. */
+KOS_RESUME_KIND_AS_IS_OWNING(iter_pending_kind, "iter",
+                             iter_pending_resume, iter_pending_clear,
+                             NULL, iter_pending_traverse);
+
+
+/* KosContext_NextResumeRequest for a source not yet acquired: out of
+   line, the one request of a record's life that takes it. */
+static KOS_NOINLINE KosOpResult iter_next_acquiring(
+    KosContext *ctx,
+    KosIterRequest *req,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state) {
+
+  KosIterPending *rec = PyMem_Malloc(sizeof(KosIterPending));
+  KosOpResult r;
+
+  if (! rec) {
+    PyErr_NoMemory();
+    return EVAL_RAISE();
+  }
+  rec->req = req;
+  rec->resume = resume;
+  rec->async_resume = async_resume;
+  rec->state = state;
+
+  r = KosContext_IterResume(ctx, req->iter, &iter_pending_kind, rec);
+  if (r.kind == KOS_RES_RETURN) {
+    /* in hand: the class lost the method since the source was set */
+    PyMem_Free(rec);
+    if (iter_pending_set(req, r.val) < 0)
+      return EVAL_RAISE();
+    return KosContext_NextResumeRequest(ctx, req, resume, async_resume,
+                                        state);
+  }
+  /* a call that failed before it deferred set no resume */
+  if (r.kind == KOS_RES_RAISE)
+    PyMem_Free(rec);
+  return r;
+}
+
+
+KosOpResult KosContext_NextResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
   PyObject *out;
-  KosIterRequestStatus status = kos_iter_fetch(ctx, req, &out);
+  KosIterRequestStatus status;
 
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  /* a record of this kind is its holder's own, never a caller's
+     temporary, so it is written through */
+  if (unlikely(req->kind == KOS_IREQ_KIND_UNACQUIRED))
+    return iter_next_acquiring(ctx, (KosIterRequest *) req, resume,
+                               async_resume, state);
+
+  status = kos_iter_fetch(ctx, req, 1, &out);
+
+  return kos_iter_route_status(
+      ctx, frame, status, out,
+      iter_request_stepped_async(ctx, frame, req, status),
+      resume, async_resume, state);
 }
 
 
-KosOpResult KosContext_ThrowResumeBound(
+int KosContext_NextSiteElect(
+    KosCacheSlot *slot,
+    PyObject *iter,
+    unsigned kind) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+  int heap = (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0;
+  uint64_t ver = kos_type_version_assign(tp);
+  PyObject *meth = NULL;
+  int binds;
+
+  switch (kind) {
+    case KOS_IREQ_KIND_PROVIDER:
+      /* the suite is read off the type itself, so the type is ours */
+      if (heap)
+        return 0;
+      break;
+
+    case KOS_IREQ_KIND_PY_SYNC:
+      /* a python function is called as it is, past the slot function
+         that would look it up again */
+      if (heap) {
+        meth = kos_instance_iter_lookup(tp, KOS_INSTANCE_NEXT);
+        if (meth && ! PyFunction_Check(meth))
+          meth = NULL;
+      }
+      break;
+
+    case KOS_IREQ_KIND_PY_ASYNC:
+      break;
+
+    case KOS_IREQ_KIND_INSTANCE_SYNC:
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
+      if (! meth)
+        return 0;
+      break;
+
+    case KOS_IREQ_KIND_INSTANCE_ASYNC:
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_ANEXT, &binds);
+      if (! meth)
+        return 0;
+      break;
+
+    default:
+      return 0;
+  }
+
+  return iter_site_keep(slot, tp, ver, meth);
+}
+
+
+KosOpResult KosContext_NextResumeSite(
+    KosContext *ctx,
+    PyObject *iter,
+    KosCacheSlot *slot,
+    unsigned kind,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *meth = slot->u.method.resolved;
+  KosIterRequest req;
+  KosIterRequestStatus status;
+  PyObject *out = NULL;
+
+  req.iter = iter;
+  req.send = NULL;
+  req.islots = NULL;
+  req.kind = (uint8_t) kind;
+
+  if (req.kind == KOS_IREQ_KIND_PROVIDER) {
+    req.islots = &((KosEvaluatedTypeObject *) Py_TYPE(iter))->kos_iter;
+    status = kos_iter_fetch(ctx, &req, 1, &out);
+  } else if (req.kind == KOS_IREQ_KIND_PY_SYNC && meth) {
+    status = iter_python_sync_result(PyObject_CallOneArg(meth, iter), &out);
+  } else {
+    status = kos_iter_fetch_at(ctx, &req, slot, NULL, 1, &out);
+  }
+
+  return kos_iter_route_status(
+      ctx, frame, status, out,
+      iter_request_stepped_async(ctx, frame, &req, status),
+      resume, async_resume, state);
+}
+
+
+KosOpResult KosContext_NextResumeSyncEnded(
+    KosContext *ctx,
+    const KosResumeKind *resume,
+    void *state) {
+
+  PyObject *out = NULL;
+  KosIterRequestStatus status = iter_next_sync_ended_kept(1, &out);
+
+  return kos_iter_route_status(ctx, KosContext_FRAME(ctx), status, out, 0,
+                               resume, NULL, state);
+}
+
+
+KosOpResult KosContext_ThrowResumeRequest(
     KosContext *ctx,
     const KosIterRequest *req,
     PyObject *throw_typ,
     PyObject *throw_exc,
     const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state) {
+
+  return KosContext_ThrowResumeCached(ctx, req, NULL, throw_typ, throw_exc,
+                                      resume, async_resume, state);
+}
+
+
+KosOpResult KosContext_ThrowResumeCached(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    PyObject *throw_typ,
+    PyObject *throw_exc,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
@@ -2305,8 +2670,12 @@ KosOpResult KosContext_ThrowResumeBound(
   KosIterRequestStatus status;
 
   if (req->kind != KOS_IREQ_KIND_PROVIDER) {
-    PyErr_SetString(PyExc_TypeError, "throw into a non-provider iterator");
-    return EVAL_RAISE();
+    int stepped_async;
+
+    status = iter_throw_python(ctx, req, slot, throw_exc, &out,
+                               &stepped_async);
+    return kos_iter_route_status(ctx, frame, status, out, stepped_async,
+                                 resume, async_resume, state);
   }
 
   switch (kos_iter_throw_provider(ctx, req->iter, req->islots, throw_typ,
@@ -2336,7 +2705,239 @@ KosOpResult KosContext_ThrowResumeBound(
       status = KOS_IREQ_ERROR;
       break;
   }
-  return kos_iter_route_status(ctx, frame, status, out, resume, state);
+  /* a provider steps the sync protocol */
+  return kos_iter_route_status(ctx, frame, status, out, 0, resume,
+                               async_resume, state);
+}
+
+
+KosOpResult KosContext_SendResumeRequest(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    const KosResumeKind *resume,
+    const KosResumeKind *async_resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *out;
+  KosIterRequestStatus status;
+  int stepped_async;
+
+  /* a provider's suite takes the value itself, and a send of nothing
+     is a next for any iterator */
+  if (KOS_IREQ_KIND_HAS_METHODS(req->kind)
+      && req->send && req->send != Py_None) {
+    status = iter_send_python(ctx, req, slot, &out, &stepped_async);
+  } else {
+    status = kos_iter_fetch(ctx, req, 1, &out);
+    stepped_async = iter_request_stepped_async(ctx, frame, req, status);
+  }
+
+  return kos_iter_route_status(ctx, frame, status, out, stepped_async,
+                               resume, async_resume, state);
+}
+
+
+KosOpResult KosContext_CloseResumeRequest(
+    KosContext *ctx,
+    const KosIterRequest *req,
+    KosCacheSlot *slot,
+    const KosResumeKind *closing,
+    const KosResumeKind *closed,
+    void *state,
+    const KosResumeKind **used) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *out;
+  KosIterRequestStatus status;
+
+  if (req->kind == KOS_IREQ_KIND_PROVIDER) {
+    PyObject *exc = PyObject_CallNoArgs(PyExc_GeneratorExit);
+    KosOpResult r;
+
+    if (! exc)
+      return EVAL_RAISE();
+
+    *used = closing;
+    r = KosContext_ThrowResumeRequest(ctx, req, PyExc_GeneratorExit, exc,
+                                      closing, NULL, state);
+    Py_DECREF(exc);
+
+    /* refused before it deferred with the GeneratorExit thrown: the
+       provider has nothing left to close */
+    if (r.kind == KOS_RES_RAISE
+        && PyErr_ExceptionMatches(PyExc_GeneratorExit)) {
+      PyErr_Clear();
+      *used = closed;
+      return EVAL_RETURN(Py_NewRef(Py_None));
+    }
+    return r;
+  }
+
+  /* a close method's answer is no step: it never ends in exhaustion */
+  *used = closed;
+  status = iter_close_python(ctx, req, slot, &out);
+  return kos_iter_route_status(ctx, frame, status, out, 0, closed, NULL,
+                               state);
+}
+
+
+/* What slot, a type's tp_iter or am_aiter, gives for iterable, held
+   to the one rule every acquire has (iter_acquired_check): an
+   iterator of either protocol, whichever method was asked. So an
+   __aiter__ may give a sync iterator and an __iter__ an async one,
+   and a result that is neither is refused here. */
+static inline PyObject *iter_acquire_slot(
+    unaryfunc slot,
+    PyObject *iterable) {
+
+  PyObject *res = slot(iterable);
+
+  if (likely(res) && unlikely(iter_acquired_check(res) < 0))
+    Py_CLEAR(res);
+  return res;
+}
+
+
+/* iter_acquire_now for a class instance, or under demand: out of
+   line, off the path of every other acquire. A class is asked for
+   the method of the protocol the acquire takes, sync first under
+   demand when it has both. */
+static KOS_NOINLINE PyObject *iter_acquire_now_cold(
+    PyObject *iterable,
+    int in_demand,
+    PyObject **meth,
+    int *binds) {
+
+  PyTypeObject *tp = Py_TYPE(iterable);
+  unaryfunc aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
+  int sync = tp->tp_iter && (! aiter || in_demand);
+
+  if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) && (sync || aiter)) {
+    *meth = kos_instance_iter_target(
+        iterable, sync ? KOS_INSTANCE_ITER : KOS_INSTANCE_AITER, binds);
+    if (*meth)
+      return NULL;
+  }
+  if (aiter && ! sync)
+    return iter_acquire_slot(aiter, iterable);
+  if (tp->tp_iter)
+    return iter_acquire_slot(tp->tp_iter, iterable);
+  return PyObject_GetIter(iterable);
+}
+
+
+/**
+   The iterator of iterable, when getting it runs no Koskari code: a
+   provider is its own, then the async protocol, then the sync one,
+   each type slot's result checked (iter_acquire_slot), and last the
+   sequence fallback (PyObject_GetIter). The one
+   statement of that order, for every acquire: the iter instructions,
+   iter, for-each and the collector through KosContext_IterResume,
+   and a held record's source through kos_iter_request_set_source. A
+   class whose __iter__ or __aiter__ is a Koskari callable is not
+   asked here: *meth is that method, borrowed, with *binds as
+   kos_instance_iter_target sets it, for the caller to call in an
+   evaluator. ctx is the running evaluator's, whose demand state
+   picks the sync protocol for an iterable with both, or NULL for a
+   caller with none, which takes the async protocol.
+
+   :return: a new reference; or NULL with *meth set; or NULL with
+     *meth NULL and the error set
+*/
+static inline PyObject *iter_acquire_now(
+    KosContext *ctx,
+    PyObject *iterable,
+    PyObject **meth,
+    int *binds) {
+
+  PyTypeObject *tp = Py_TYPE(iterable);
+  unaryfunc aiter;
+  int in_demand;
+
+  *meth = NULL;
+  if (KosIter_Check(iterable))
+    return Py_NewRef(iterable);
+
+  aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
+  in_demand = aiter && ctx && kos_eval_in_demand(ctx);
+  if (unlikely((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || in_demand))
+    return iter_acquire_now_cold(iterable, in_demand, meth, binds);
+
+  if (aiter)
+    return iter_acquire_slot(aiter, iterable);
+  if (likely(tp->tp_iter))
+    return iter_acquire_slot(tp->tp_iter, iterable);
+  return PyObject_GetIter(iterable);
+}
+
+
+/* The acquire that calls a class's Koskari method in the running
+   evaluator, its answer routed to resume. An answer in hand is held
+   to the rule the resume holds a delivered one to
+   (iter_acquired_check). */
+static KOS_NOINLINE KosOpResult iter_acquire_call(
+    KosContext *ctx,
+    PyObject *iterable,
+    PyObject *meth,
+    int binds,
+    const KosResumeKind *resume,
+    void *state) {
+
+  KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *out;
+  KosIterRequestStatus status = iter_method_call(
+      ctx, meth, binds, iterable, NULL, NULL, &out);
+
+  if (status == KOS_IREQ_DELIVERED
+      && unlikely(iter_acquired_check(out) < 0)) {
+    Py_DECREF(out);
+    return EVAL_RAISE();
+  }
+  return kos_iter_route_status(ctx, frame, status, out, 0, resume, NULL,
+                               state);
+}
+
+
+KosOpResult KosContext_IterResume(
+    KosContext *ctx,
+    PyObject *iterable,
+    const KosResumeKind *resume,
+    void *state) {
+
+  PyObject *meth;
+  int binds;
+  PyObject *res = iter_acquire_now(ctx, iterable, &meth, &binds);
+
+  if (likely(res))
+    return EVAL_RETURN(res);
+  if (meth)
+    return iter_acquire_call(ctx, iterable, meth, binds, resume, state);
+  return EVAL_RAISE();
+}
+
+
+int kos_iter_request_set_source(KosIterRequest *req, PyObject *iterable) {
+
+  PyObject *meth;
+  int binds;
+  PyObject *source = iter_acquire_now(NULL, iterable, &meth, &binds);
+
+  if (source) {
+    kos_iter_request_set_next(req, source);
+    return 0;
+  }
+  if (! meth)
+    return -1;
+
+  /* asking calls a Koskari method, which the first request makes in
+     its evaluator (iter_next_acquiring) */
+  req->iter = Py_NewRef(iterable);
+  req->islots = NULL;
+  req->send = NULL;
+  req->kind = KOS_IREQ_KIND_UNACQUIRED;
+  return 0;
 }
 
 
@@ -2768,11 +3369,68 @@ static KosOpResult eval_event_yield(
 
 
 /**
+   Refuse, under demand, the suspension of the Python awaitable whose
+   await iterator the eager step stored on ctx (kos_demand_refuse_await).
+   A value it answers completes the await where it stood
+   and evaluation goes on: *recovered is set and the answer is
+   REPROLOGUE, or what resuming a return stored on a settled leave
+   answered, which has been through its event. An error it raises, the
+   violation left uncaught included, is set for the raise ingress. Out
+   of line: a refusal is never on a hot path.
+*/
+static KOS_NOINLINE KosOpResult await_refuse_thrown(
+    KosContext *ctx,
+    int *recovered) {
+
+  /* held across the throws, which can run user code */
+  PyObject *await_iter = Py_NewRef(KosContext_PY_AWAIT_ITER(ctx));
+  PyObject *answer = kos_demand_refuse_await(await_iter);
+  KosObligation stored;
+  KosOpResult ra;
+
+  *recovered = 0;
+  stored.kind = KOS_OB_NONE;
+
+  Py_DECREF(await_iter);
+  KosContext_PythonAwaitClearIter(ctx);
+  if (! answer)
+    return EVAL_RAISE();
+
+  KosContext_PythonResumeSet(ctx, answer);
+  ra = revive_await(ctx, NULL, NULL, NULL, &stored);
+  if (ra.kind != KOS_RES_NORMAL)
+    return EVAL_RAISE();
+
+  *recovered = 1;
+  if (stored.kind == KOS_OB_RETURN) {
+    KosOpResult rr = KosEval_ResumeReturn(ctx, &stored);
+
+    switch (rr.kind) {
+    case KOS_RES_RESUME:
+      if (rr.val)
+        KosContext_StageDelivery(ctx, rr.val);
+      return EVAL_REPROLOGUE();
+    case KOS_RES_NORMAL:
+    case KOS_RES_REPROLOGUE:
+    case KOS_RES_DISPATCH:
+    case KOS_RES_POLL:
+      return EVAL_REPROLOGUE();
+    default:
+      return rr;
+    }
+  }
+  return EVAL_REPROLOGUE();
+}
+
+
+/**
    Centralized AWAIT handler.  Demand-checks, marks suspended, and tags the
    suspension event.  val ownership transfers on success, or is released on
-   demand denial.  A denial raises through the unwind, and a leave it runs
-   may suspend in turn: that await is denied the same way, until the
-   unwind answers something other than an await.
+   demand denial.  A denial throws the violation into a Python awaitable
+   in flight, which may answer with a value (await_refuse_thrown); with
+   none in flight, or with no such answer, it raises through the unwind.
+   A leave the unwind runs may suspend in turn: that await is denied the
+   same way, until the unwind answers something other than an await.
 */
 static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
   while (kos_eval_in_demand(ctx)) {
@@ -2780,14 +3438,16 @@ static KosOpResult eval_event_await(KosContext *ctx, PyObject *val) {
     KosContext_FLAGS(ctx) &= ~KOS_CTX_DEAD;
     KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
 
-    /* The eager step stored the __await__ iterator for a resumption
-       that is now refused; nothing will drive it again, so what the
-       step started is closed. */
-    PyObject *await_iter = KosContext_PY_AWAIT_ITER(ctx);
+    if (KosContext_PY_AWAIT_ITER(ctx)) {
+      int recovered;
+      KosOpResult rt = await_refuse_thrown(ctx, &recovered);
 
-    KosContext_PY_AWAIT_ITER(ctx) = NULL;
-    kos_demand_refuse_suspended(
-        await_iter, "async suspension is not allowed in demand_sync");
+      if (recovered)
+        return rt;
+    } else {
+      kos_demand_set_sync_violation(
+          "async suspension is not allowed in demand");
+    }
     KosOpResult rs;
     KOS_TRACE_POST_OP_WRAP(event_raise, rs = process_raise(ctx));
     if (rs.kind != KOS_RES_AWAIT)
@@ -4124,6 +4784,9 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_asend, "asend");
   STR_CONST(str_asyncio_future_blocking, "_asyncio_future_blocking");
   STR_CONST(str_athrow, "athrow");
+  STR_CONST(str_close, "close");
+  STR_CONST(str_send, "send");
+  STR_CONST(str_throw, "throw");
   STR_CONST(str_continuation, "continuation");
   STR_CONST(str_enter, "__enter__");
   STR_CONST(str_exit, "__exit__");
@@ -4199,6 +4862,9 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_asend);
   Py_CLEAR(str_asyncio_future_blocking);
   Py_CLEAR(str_athrow);
+  Py_CLEAR(str_close);
+  Py_CLEAR(str_send);
+  Py_CLEAR(str_throw);
   Py_CLEAR(str_continuation);
   Py_CLEAR(str_enter);
   Py_CLEAR(str_exit);

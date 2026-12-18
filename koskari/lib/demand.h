@@ -27,7 +27,7 @@ extern KosEvaluatedTypeObject KosDemandCallableType;
 
 
 /**
-   The layout of Demand and its subtypes (Procedure, IterFunction).
+   The layout of Demand and its subtype (Procedure).
    vectorcall is the per-type Python vectorcall entry, taken from the
    type's kc_pyvectorcall at construction; the types are method
    descriptors, so CPython calls them unbound with self prepended.
@@ -40,6 +40,10 @@ typedef struct {
                                calls reuse; NULL until the first one
                                returns it, and emptied while a call
                                runs */
+  uint8_t generator;         /* wrapped is a generator function: a call
+                               runs none of its body, and its ready
+                               frame becomes the sync generator
+                               (KosGen_NewFromFrame) */
 } KosDemandObject;
 
 #define KosDemand_VECTORCALL_OFFSET offsetof(KosDemandObject, vectorcall)
@@ -53,11 +57,41 @@ typedef struct {
 
 
 /**
+   Is callable a generator function, whose call makes a generator and
+   evaluates none of its body? A demand call of one, through a Demand,
+   demand-call or demand-apply, makes the sync generator.
+*/
+int KosDemand_WrapsGenerator(PyObject *callable);
+
+
+/**
+   The conversion demand-iter makes. Returned as it is: a demand
+   generator, a demand iterator, a sync iterator that is no provider.
+   Wrapped in a demand iterator (KosDemandIterator_New): any other
+   KosIter provider, and anything with __anext__. What is left is no
+   iterator: with strict the demand iterator acquires it as an
+   iterable, a TypeError when it is not one; without, it is returned
+   as it is. value is consumed.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *KosDemand_ConvertIterator(PyObject *value, int strict);
+
+
+/**
    Return the inner callable held by a Demand instance.
 
    obj must be a Demand. Returns a borrowed reference.
 */
 PyObject *KosDemand_GetWrapped(PyObject *obj);
+
+
+/**
+   The Koskari function obj runs under demand, borrowed, when obj is a
+   demand over one that is not a generator function; NULL for anything
+   else.
+*/
+PyObject *KosDemand_GetFunction(PyObject *obj);
 
 
 /**
@@ -75,12 +109,23 @@ int koskari_demand_clear(PyObject *mod);
 /**
    Run callable on the demand path from the Python boundary and return
    its finished result: a KosCallable runs to completion on a fresh
-   context with suspension denied; a plain Python callable is called
-   and an awaitable result stepped, and denied if it suspends. args
-   (may be NULL) and kwargs (may be NULL) are borrowed. Returns a new
-   reference, or NULL with PyErr set.
+   context, a Python callable on none, and an awaitable either returns
+   is settled, all with suspension denied. args (may be NULL) and
+   kwargs (may be NULL) are borrowed. Returns a new reference, or NULL
+   with PyErr set.
 */
 PyObject *Koskari_DemandSync(PyObject *callable, PyObject *args, PyObject *kwargs);
+
+
+/**
+   Koskari_DemandSync over a vector: nargs positionals in args, then
+   one value per kwnames entry (may be NULL). All borrowed.
+*/
+PyObject *Koskari_DemandSyncVector(
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames);
 
 
 /**
@@ -108,15 +153,21 @@ void kos_demand_set_sync_violation(const char *msg);
 
 
 /**
-   Refuse an await the demand path stepped and found suspended: the
-   await iterator, the awaitable's own __await__ iterator, which is the
-   coroutine itself for a coroutine, is closed through its close(), so
-   what was started is finished as if it had run and failed
-   asynchronously, and KoskariSyncViolation with msg is set. An error
-   the close raises is set in its place, with the violation as its
-   context. await_iter is stolen and may be NULL (nothing to close).
+   A KoskariSyncViolation instance with msg, the exception a refused
+   await has thrown into it. New reference, or NULL with PyErr set.
 */
-void kos_demand_refuse_suspended(PyObject *await_iter, const char *msg);
+PyObject *kos_demand_new_sync_violation(const char *msg);
+
+
+/**
+   Refuse the wait a suspended await made under demand: throw
+   KoskariSyncViolation into its iterator, so the awaitable learns of
+   it and may answer. One that suspends again is refused again, a fresh
+   violation thrown in at each suspension, until it answers or raises.
+   await_iter is borrowed, and the caller holds it across the call.
+   Returns the answer, a new reference, or NULL with PyErr set.
+*/
+PyObject *kos_demand_refuse_await(PyObject *await_iter);
 
 
 /**

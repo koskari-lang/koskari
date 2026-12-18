@@ -32,6 +32,14 @@ KOS_OP_HANDLER(COMBINE_ARGS) {
   }
 
   if (opa == 1) {
+    PyObject *const *top = KosContext_StackTailPtr(ctx, 1);
+    if (! top)
+      RESULT_RAISE();
+
+    if (unlikely(! PyTuple_CheckExact(*top) && ! PyList_CheckExact(*top)
+                 && kos_collect_wanted(*top)))
+      KOS_COLLECT_OPERAND(ctx, insn, 1, -1, NULL, NULL);
+
     PyObject *v = KosContext_StackPopRef(ctx);
     if (! v)
       RESULT_RAISE();
@@ -58,6 +66,23 @@ KOS_OP_HANDLER(COMBINE_ARGS) {
     RESULT_RAISE();
 
   for (unsigned i = 0; i < opa; i++) {
+    if (unlikely(! PyTuple_CheckExact(vals[i]) && ! PyList_CheckExact(vals[i])
+                 && kos_collect_wanted(vals[i]))) {
+      /* the operands before it are settled into the tuple of what
+         they gave, this one is collected into a tuple in its slot,
+         and the instruction is run again over those */
+      /* TODO: the operands read before the collected one are
+         deposited back on the stack as a tuple for the second run;
+         maybe this can be done without depositing a tuple there */
+      int rc = kos_collect_settle_before(ctx, (size_t) opa, (size_t) i,
+                                         built);
+
+      Py_DECREF(built);
+      if (unlikely(rc < 0))
+        RESULT_RAISE();
+      KOS_COLLECT_OPERAND(ctx, insn, (Py_ssize_t) (opa - i), -1, NULL, NULL);
+    }
+
     PyObject *nb = PySequence_InPlaceConcat(built, vals[i]);
     Py_DECREF(built);
     if (! nb) {

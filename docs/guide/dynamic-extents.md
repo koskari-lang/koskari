@@ -1,11 +1,13 @@
 # Dynamic extents
 
 An extent is the time during which a body is running. A form that owns
-an extent has something to do when the body is entered and something to
-do when it is left: release a lock, restore a setting, close a file.
+an extent usually has something to do when the body is entered and
+something to do when it is left: release a lock, restore a setting,
+close a file. A [demand call](#the-demand-extent) owns an extent with
+nothing to do at either end: it sets what the code inside may do.
 
-Koskari has two families of such forms. They differ in which ways of
-leaving and entering the body they respond to.
+The forms that act on entering and leaving come in two families. They
+differ in which ways of leaving and entering the body they respond to.
 
 | Form | Entering | Leaving | Family |
 |------|----------|---------|--------|
@@ -371,6 +373,13 @@ A plain `with` in a generator is Python's behaviour: the manager is held
 while the consumer runs. A `dyn-with` gives the resource back at each
 `yield` and takes it again at each step.
 
+Demand comes from the stepper too. A generator made inside a demand
+call does not keep that call's extent: each step may suspend where the
+code that steps it may. A demand generator, which `demand` makes from a
+generator function, is a different kind of generator: it runs every
+step in demand, whoever steps it. See
+[demand and generators](demand-async-and-defer.md#demand-and-generators).
+
 ### The consumer's extents
 
 A generator's extents and its consumer's are separate. The consumer's
@@ -397,8 +406,7 @@ def nested []:
 A `parameterize` in a generator is in effect for the generator's body
 and not for its consumer: a `yield` takes the bindings out, and the next
 step puts them back. A read in the generator of a parameter it has not
-bound itself sees the binding of the Koskari code making the current
-step. A step made from Python reads other bindings, described below.
+bound itself sees the binding of the code making the current step.
 
 Each entering and leaving action runs in the extent of its own form, as
 on a transfer. A `dyn-wind` segment does not see a `parameterize`
@@ -431,15 +439,32 @@ blocks entered across its own `yield` statements, as Python does, while
 the Koskari generator's dynamic extents are left and entered at each
 step.
 
-Python code stepping a Koskari generator does not lend the generator
-its bindings. The first step made from Python takes the `parameterize`
-bindings in force at that moment, as a task created there would, and
-every later step from Python reads those same bindings, whatever the
-stepping code has bound since. A `with parameterize(...)` block opened
-around a later `next` or `anext` is not seen, and a block around the
-first one stays in effect for the generator after the block exits. A
-step made from Koskari code reads that code's bindings, even after
-Python has stepped the generator.
+A step reads the `parameterize` bindings of the code making it, from
+Python as from Koskari. A `with parameterize(...)` block around one
+`next` is seen by that step alone. The step of an async generator that
+Python awaits takes its bindings when the await starts, and keeps them
+until the step ends, however often it suspends.
+
+```python
+def step_twice(gen):
+    with parameterize(width=1):
+        first = next(gen)
+    with parameterize(width=2):
+        second = next(gen)
+    return [first, second]
+```
+
+```koskari
+(define-parameter width 0)
+
+@demand
+def widths []:
+    while True:
+        (yield width)
+
+(helpers.step_twice (widths))
+;; => #[1 2]
+```
 
 ### Closing, throwing and dropping
 
@@ -494,6 +519,42 @@ A continuation cannot be captured across a generator: a `shift` in a
 generator whose `reset` is outside it, and a `call/cc` capture that
 would cross a generator, raise `KoskariPromptUnreachable`. A `reset`
 and its `shift` between two yields of one generator are unaffected.
+
+## The demand extent
+
+A [demand](demand-async-and-defer.md#demand-evaluation) call owns an
+extent: the time during which the function it calls is running. Code
+inside it, at any depth, may not suspend, apart from what an event loop
+started inside it runs. Entering and leaving it run nothing.
+
+A continuation transfer enters and leaves it as it does any dynamic
+extent. A delimited continuation holds the extents opened inside its
+`reset`. A demand call inside the `reset` is one of them, and goes with
+every copy of the region. A demand call around the `reset` is not, so a
+copy is in demand when the code that calls the continuation is:
+
+```koskari
+def ask []:
+    (shift k k)
+    (on-demand?)
+
+def call-inside []:             ; the demand call is inside the reset
+    (reset (demand-call ask))
+
+def reset-inside []:            ; no demand call inside the reset
+    (reset (ask))
+
+var owned (call-inside)
+var plain (demand-call reset-inside)
+
+(owned None)                    ; True
+(plain None)                    ; False
+(demand-call plain None)        ; True
+```
+
+A `call/cc` continuation goes back to the place it was captured. A
+transfer from inside a demand call to a place outside it leaves the
+extent, and one back to a place inside enters it again.
 
 ## See also
 

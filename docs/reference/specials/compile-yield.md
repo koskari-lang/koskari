@@ -47,6 +47,26 @@ code steps one with `next` or `for-each`, sends a value in with
 `(it.aclose)`; each is awaited in place. The generator has no `send`,
 `throw` or `close` method, and calling one raises `AttributeError`.
 
+A generator let go before it has finished is closed for it, as Python
+closes an abandoned generator: `GeneratorExit` is raised at the `yield`
+it rests at, so its `finally` blocks and `with` exits run. A `for-each`
+left by `break` or `return` lets go of its generator in this way. Where
+the close runs depends on whether an event loop is running:
+
+| Let go                  | Closed                                        | A cleanup that awaits |
+|-------------------------|-----------------------------------------------|-----------------------|
+| under an event loop     | by the loop, as a task of its own, some time after the drop | completes while the loop keeps running |
+| with no event loop      | at the drop                                   | stops at the await; Python reports `RuntimeError: async generator ignored GeneratorExit` as an unraisable exception |
+| while a step is waiting | at the drop, with or without a loop           | as with no event loop |
+
+The `koskari` command and `asyncio.run` each run such a loop. When the
+loop ends it closes the generators it has not yet closed, and cancels a
+close still waiting at an `await`, as it does for a Python generator:
+that cleanup stops there. With no loop, an error the cleanup raises is
+reported as unraisable too, since no caller is left to receive it. A generator that was never stepped has
+no cleanup to run. Cleanup that has to happen at a known point belongs
+to an explicit `(iter-close it)`, not to the drop.
+
 The body of a [`reset`](compile-reset.md) and the handler of a
 [`shift`](compile-shift.md) or an [`abort`](compile-abort.md) each run in
 a frame of their own and are not part of a

@@ -5,8 +5,8 @@
 
 **Use-case:** Splice a list into a quasi-quoted list. Only valid in list
 (element) position inside a `compile/quasiquote` body; the argument must
-evaluate to a pair list or nil at runtime, and its elements are inserted
-into the surrounding list.
+evaluate to a pair list, nil, or any other iterable at runtime, and its
+elements are inserted into the surrounding list.
 
 **Behaviour:** When called as a top-level special form (outside quasiquote),
 raises `SpecialError`. When the enclosing list is being compiled, splice sites

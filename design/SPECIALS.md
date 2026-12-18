@@ -2346,8 +2346,13 @@ are accumulated into *segments*:
   - If any splice is present, constant-only segments are folded into a single
   `CONST (e0, e1, ...)` tuple (which `PAIR_SPLICE` accepts natively); mixed
   segments use `PROPER n`. Each splice site compiles its inner expression
-  directly (must produce an iterable pair or nil). All segments and splices are
-  gathered then combined with `PAIR_SPLICE count`.
+  directly (must produce an iterable pair or nil). A splice with code still
+  to run after it (a non-constant element, another splice, or a non-constant
+  dotted tail) is followed at once by a one-segment `PAIR_SPLICE`, which
+  settles it into a proper list, so the list is evaluated left to right. A
+  tuple would not do: a pair is spliced cell by cell, not by Python's
+  iteration of it. All segments and splices are then combined with
+  `PAIR_SPLICE count`.
 - **Dotted (improper) pairs**: like a proper list but the non-nil tail is emitted
 after all elements and the whole thing is closed with `CONS count+1` (the tail
 is explicit). Splice in dotted-tail position raises `SpecialError`.
@@ -2543,12 +2548,19 @@ fresh then accumulated in place:
 
 - **All-constant body** → single **BUILD_LIST_CONST** (pooled tuple → fresh
   list).
+- **Short mixed body** (at most `SMALL_LIST` = 4 elements, constants and
+  expressions, no `*:`) → each element pushed, then one **BUILD_LIST n**.
+  No list exists until that instruction.
 - **Seed** (first chunk): const run → **BUILD_LIST_CONST**; dynamic run of k →
   **BUILD_LIST k**; `*:` splat → **BUILD_LIST 0** + iterable +
   **BUILD_LIST_EXTEND**.
 - **Tail** chunks: const run length ≥ 2 → **BUILD_LIST_EXTEND_CONST**; const
   run length 1 → **BUILD_LIST_APPEND_CONST**; dynamic run of k →
   **BUILD_LIST_APPEND k**; `*:` splat → iterable + **BUILD_LIST_EXTEND**.
+
+**BUILD_LIST_APPEND** and **BUILD_LIST_EXTEND** copy a list that another
+stack also holds before joining onto it, so a continuation captured inside a
+literal builds a list of its own on each application.
 
 Empty body emits **BUILD_LIST 0**. Each evaluation produces a new list; a list
 is never placed in the constant pool. See
@@ -2587,10 +2599,9 @@ the stack. Used by macros such as `list-each` (`(#list-append col item)`).
 - **Symbol binding:** `request_for_write` on SYM; compile EXPR; emit
   **VAR_LIST_APPEND** (may lower to **FAST_LIST_APPEND**); push **CONST None**
   (form value is `None`).
-- **List expression:** compile LIST_EXPR, then EXPR; emit **BUILD_LIST_APPEND 1**
-  (mutates the list in place; leaves the list on the stack). `BUILD_LIST_APPEND`
-  takes a COUNT arg — the number of stack values to append — and this path
-  appends the single EXPR value.
+- **List expression:** compile LIST_EXPR, then EXPR; emit **OBJECT_APPEND**
+  (mutates the list in place; pops both), then **CONST None** (form value is
+  `None`).
 
 **Examples:**
 
@@ -2600,7 +2611,7 @@ the stack. Used by macros such as `list-each` (`(#list-append col item)`).
   (#list-append col 9)
   col)                 ; → [9]
 
-(#list-append (#list 1) 2)   ; → [1, 2]
+(#list-append xs.items 2)    ; → None; xs.items gains 2
 ```
 
 **Implementation:** `koskari/compile/specials/collections.py`
@@ -2625,7 +2636,9 @@ Otherwise the positional / `*:` elements are grouped by
 `partition_collection_runs` into constant runs, dynamic-expression runs, and
 `*:` splats, and each chunk emits one stack sequence: const run → **CONST**
 (pooled tuple); dynamic run of k → **BUILD_ARGS k**; `*:` splat → the iterable
-itself. A single const or dynamic chunk stands alone; otherwise (multiple
+itself, followed by **COMBINE_ARGS 1** when a dynamic run or another splat
+comes after it, so the splat is iterated where it is written and the elements
+are evaluated left to right. A single const or dynamic chunk stands alone; otherwise (multiple
 chunks, or a lone splat) **COMBINE_ARGS** over the chunk count concatenates them
 into one fresh tuple. So an all-constant body is a single **CONST**, and a lone
 splat still combines (count 1) to copy the iterable into a new tuple rather than
@@ -2822,8 +2835,10 @@ Each requires exactly one argument.
 | `(repr OBJ)`         | `OBJECT_REPR`                            | `repr(OBJ)`                |
 | `(truth OBJ)`        | `OBJECT_TRUTH`                           | `bool(OBJ)`                |
 | `(iter OBJ)`         | `OBJECT_ITER`                            | uniform `iter`/`aiter`     |
-| `(next IT)`          | `OBJECT_NEXT`                            | `next(IT)`, either protocol |
-| `(next IT DEFAULT)`  | `OBJECT_NEXT`                            | `next(IT, DEFAULT)`        |
+| `(iter-next IT)`     | `OBJECT_NEXT`                            | `next(IT)`, either protocol |
+| `(iter-next IT DEFAULT)` | `OBJECT_NEXT`                        | `next(IT, DEFAULT)`        |
+| `(next IT [DEFAULT])` | `OBJECT_NEXT`                           | another name for `iter-next` |
+| `(iter-close IT)`    | `OBJECT_CLOSE`                           | `IT.close()` / `await IT.aclose()`, either protocol |
 | `(~ OBJ)`            | `OBJECT_BIT_INVERT`                      | `~OBJ`                     |
 | `(str OBJ ...)`      | `OBJECT_STR`                             | `str(OBJ)` / f-string join |
 | `(format OBJ)`       | `OBJECT_FORMAT`                          | `format(OBJ)`              |
@@ -2834,6 +2849,31 @@ Each requires exactly one argument.
 | `(vars OBJ)`         | `OBJECT_VARS`                            | `vars(OBJ)`                |
 
 `(vars)` with no operand emits `LOCALS`; see **compile/vars (zero operands)**.
+
+
+### Iteration verbs
+
+`iter`, `iter-next`, `iter-send`, `iter-throw` and `iter-close` are
+the iteration protocol. Each is generic over a Koskari provider (a
+generator, a transform), a Python sync iterator and a Python async
+iterator, with any wait awaited in place.
+
+| Special                   | Opcode         | Python                                        |
+| ------------------------- | -------------- | --------------------------------------------- |
+| `(iter-send IT VALUE)`    | `OBJECT_SEND`  | `IT.send(VALUE)` / `await IT.asend(VALUE)`    |
+| `(iter-throw IT EXC)`     | `OBJECT_THROW` | `IT.throw(EXC)` / `await IT.athrow(EXC)`      |
+
+`compile/iter-next` is bound under both names, `compile/iter-next` and
+`compile/next`; its `Syntax` reports itself as `iter-next`. The default
+may also be given as `default: DEFAULT`.
+`iter-send` and `iter-throw` are strictly binary and `iter-close`
+strictly unary. `iter-send` takes no default: its end raises
+StopIteration carrying the iterator's return value. `iter-throw`
+takes one exception, an instance or a class.
+
+Each name is also bound as a native function (`koskari.lib.iter_next`
+and its siblings), so the verb as a value makes the same request from
+a native frame; `next` as a value is `iter-next`.
 
 
 Note: `compile/str` is variadic (COUNT) at the C level — it uses

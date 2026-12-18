@@ -19,8 +19,8 @@
 
    Functional class builder. kos_build_class demand-wraps the
    synchronous dunders in the class namespace (Demand for
-   value-returning dunders, Procedure for __init__, IterFunction for a
-   generator __iter__, staticmethod(Demand) for __new__,
+   value-returning dunders, Procedure for __init__,
+   staticmethod(Demand) for __new__,
    classmethod(Demand) for the class-construction hooks)
    and delegates construction to the
    winning metaclass -- plain type by default. CPython's own slot
@@ -45,7 +45,7 @@
 static PyObject *str_call_name = NULL;
 static PyObject *str_func_name = NULL;
 static PyObject *str_class_name = NULL;
-static PyObject *str_iter_name = NULL;
+static PyObject *str_aiter_name = NULL;
 static PyObject *str_mro_entries = NULL;
 static PyObject *str_orig_bases = NULL;
 
@@ -63,16 +63,20 @@ static PyObject *str_orig_bases = NULL;
      functions.
    - class dunders: canonicalized to classmethod(Demand); same
      PyFunction-only gate in type_new's auto-classmethod treatment.
-   - __iter__ bound to a generator KosFunction: wrapped in IterFunction,
-     which presents the generator to Python as a KosPyIter. Any other
-     __iter__ is a demand dunder and must return an iterator itself.
    - demand dunders: every other synchronous object dunder, wrapped in
-     Demand.
+     Demand. A generator function under one is a demand generator: its
+     call makes the sync generator (KosPyGenType), so an __iter__ or a
+     __reversed__ written with yield gives Python the iterator it
+     requires and refuses a suspension for every caller.
+   - __aiter__: wrapped in Demand, since Python calls it as a plain
+     method that returns the async iterator itself; left as it is when
+     it is a generator function, whose own call returns its generator,
+     an async iterator already.
 
    Deliberately absent: __call__ (async semantics preserved; the
    evaluator inlines it via the kos_instance_call sentinel) and the
-   async protocol dunders (__await__, __aiter__, __anext__, __aenter__,
-   __aexit__).
+   async protocol dunders that answer with an awaitable (__await__,
+   __anext__, __aenter__, __aexit__).
 */
 
 
@@ -134,12 +138,21 @@ static const char *demand_dunders[] = {
 };
 
 
+/* the iteration methods the evaluator looks for, by
+   KosInstanceIterMethod */
+static const char *iter_methods[] = {
+  "__next__", "__anext__", "__iter__", "__aiter__",
+  NULL,
+};
+
+
 #define COUNT_OF(arr) (sizeof(arr) / sizeof((arr)[0]))
 
 static PyObject *procedure_names[COUNT_OF(procedure_dunders)];
 static PyObject *static_names[COUNT_OF(static_dunders)];
 static PyObject *class_names[COUNT_OF(class_dunders)];
 static PyObject *demand_names[COUNT_OF(demand_dunders)];
+static PyObject *iter_method_names[COUNT_OF(iter_methods)];
 
 
 /* === Procedure === */
@@ -285,125 +298,6 @@ static PyObject *KosProcedure_New(PyObject *wrapped) {
 }
 
 
-/* === IterFunction === */
-
-
-/*
-  IterFunction wraps a generator KosFunction bound as __iter__.
-  slot_tp_iter requires __iter__ to return an iterator, and calling a
-  generator function returns its AsyncGenerator, so a call from Python
-  presents that generator as a KosPyIter. Calling a generator function
-  evaluates nothing, so neither path involves the demand core: demand
-  applies when the KosPyIter is driven. Construction, binding, and
-  attribute forwarding are inherited from Demand.
-*/
-
-
-/**
-   The Python vectorcall entry: the wrapped function's own vectorcall
-   builds the generator, presented as a KosPyIter.
-*/
-static PyObject *iterfunction_vectorcall(
-    PyObject *self,
-    PyObject *const *args,
-    size_t nargsf,
-    PyObject *kwnames) {
-
-  PyObject *wrapped = KosDemand_GetWrapped(self);
-  PyObject *agen;
-  PyObject *iter;
-
-  if (! wrapped) {
-    PyErr_SetString(PyExc_TypeError,
-                    "IterFunction object is not initialized");
-    return NULL;
-  }
-
-  agen = PyObject_Vectorcall(wrapped, args, nargsf, kwnames);
-  if (! agen || ! KosPyAsyncGen_Check(agen))
-    return agen;
-
-  iter = KosIterAdapt_PyIter(agen);
-  Py_DECREF(agen);
-  return iter;
-}
-
-
-static PyObject *iterfunction_repr(PyObject *self) {
-
-  PyObject *wrapped = KosDemand_GetWrapped(self);
-
-  if (! wrapped)
-    return PyUnicode_FromString("<koskari iter function ?>");
-
-  PyObject *name = PyObject_GetAttrString(wrapped, "__name__");
-  if (! name) {
-    PyErr_Clear();
-    return PyUnicode_FromString("<koskari iter function <lambda>>");
-  }
-
-  PyObject *quoted = KosUtils_QuoteName(name);
-
-  Py_DECREF(name);
-  if (! quoted)
-    return NULL;
-
-  PyObject *result = PyUnicode_FromFormat("<koskari iter function %U>", quoted);
-  Py_DECREF(quoted);
-  return result;
-}
-
-
-/**
-   Evaluator install: the wrapped function's own install, which
-   completes in hand with the new AsyncGenerator for the Koskari caller
-   to iterate natively.
-*/
-static KosOpResult iterfunction_kos_vinstall(
-    KosContext *ctx,
-    PyObject *callable,
-    PyObject *const *args,
-    Py_ssize_t nargs,
-    PyObject *kwnames,
-    int tail_call) {
-
-  PyObject *wrapped = KosDemand_GetWrapped(callable);
-
-  if (! wrapped) {
-    PyErr_SetString(PyExc_TypeError,
-                    "IterFunction object is not initialized");
-    return EVAL_RAISE();
-  }
-
-  return KosContext_Call(
-      ctx, wrapped, args, nargs, kwnames, tail_call, NULL, NULL);
-}
-
-
-static KosEvaluatedTypeObject KosIterFunctionType = {
-  .type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-
-    .tp_name = "koskari.lib.IterFunction",
-    .tp_basicsize = 0,  /* inherited from Demand by PyType_Ready */
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL
-        | Py_TPFLAGS_METHOD_DESCRIPTOR,
-    .tp_vectorcall_offset = KosDemand_VECTORCALL_OFFSET,
-    .tp_doc = "A generator function bound as __iter__: called from "
-              "Python, presents its generator as an iterator",
-    .tp_repr = iterfunction_repr,
-    .tp_call = PyVectorcall_Call,
-    .tp_base = KOS_EVALUATED_PYTYPE(KosDemandCallableType),
-  },
-  .kos_call = {
-    .kc_vinstall = iterfunction_kos_vinstall,
-    .kc_pycall = NULL,
-    .kc_pyvectorcall = iterfunction_vectorcall,
-  },
-};
-
-
 /* === Namespace preparation === */
 
 
@@ -547,31 +441,26 @@ static int canonicalize_name_list(
 
 
 /**
-   Wrap __iter__ in IterFunction when it is bound to a generator
-   KosFunction. Anything else under __iter__ is left to the demand pass
-   and must return an iterator itself. A re-run finds the IterFunction,
-   not a KosFunction, and does nothing.
+   Wrap __aiter__ in Demand unless it is a generator function. Demand
+   around one would make the sync generator, and its own call already
+   returns what Python asks __aiter__ for. A re-run finds the
+   Demand and does nothing.
 */
-static int wrap_iter_function(PyObject *ns_dict) {
+static int wrap_aiter(PyObject *ns_dict) {
 
-  PyObject *val = PyDict_GetItem(ns_dict, str_iter_name);
+  PyObject *val = PyDict_GetItem(ns_dict, str_aiter_name);
   PyObject *wrapped;
-  KosCode *code;
-  int r;
+  int r = 0;
 
-  if (! val || ! KosFunction_CheckExact(val))
+  if (! val || ! KosCallable_Check(val) || KosDemand_WrapsGenerator(val))
     return 0;
 
-  code = (KosCode *) KosFunction_CODE(val);
-  if (! code || ! KosCode_YIELDS(code))
-    return 0;
-
-  wrapped = PyObject_CallOneArg(
-      (PyObject *) KOS_EVALUATED_PYTYPE(KosIterFunctionType), val);
+  wrapped = KosDemand_New(val);
   if (! wrapped)
     return -1;
 
-  r = PyDict_SetItem(ns_dict, str_iter_name, wrapped);
+  if (wrapped != val)
+    r = PyDict_SetItem(ns_dict, str_aiter_name, wrapped);
   Py_DECREF(wrapped);
   return r;
 }
@@ -581,18 +470,14 @@ static int wrap_iter_function(PyObject *ns_dict) {
    Apply the wrap passes to the class namespace in place. Only
    KosCallables are touched; plain Python callables are already
    synchronous and pass through untouched. Every pass is idempotent.
-   The __iter__ pass runs ahead of the demand pass, which leaves an
-   IterFunction as it is (KosDemand_New returns a Demand unchanged).
 */
 static int demand_wrap_namespace(PyObject *ns_dict) {
 
   if (wrap_name_list(ns_dict, procedure_names, KosProcedure_New) < 0)
     return -1;
 
-  if (wrap_iter_function(ns_dict) < 0)
-    return -1;
-
-  if (wrap_name_list(ns_dict, demand_names, KosDemand_New) < 0)
+  if (wrap_name_list(ns_dict, demand_names, KosDemand_New) < 0
+      || wrap_aiter(ns_dict) < 0)
     return -1;
 
   if (canonicalize_name_list(ns_dict, static_names,
@@ -846,6 +731,54 @@ static void install_call_sentinel(PyTypeObject *type) {
 }
 
 
+/* === instance iteration methods === */
+
+
+PyObject *kos_instance_iter_target(
+    PyObject *self,
+    KosInstanceIterMethod which,
+    int *binds) {
+
+  PyObject *fn = PyType_Lookup(Py_TYPE(self), iter_method_names[which]);
+
+  *binds = 0;
+  if (! fn || ! KosCallable_Check(fn))
+    return NULL;
+  *binds = Py_TYPE(fn)->tp_descr_get != NULL;
+  return fn;
+}
+
+
+PyObject *kos_instance_iter_lookup(
+    PyTypeObject *tp,
+    KosInstanceIterMethod which) {
+
+  return PyType_Lookup(tp, iter_method_names[which]);
+}
+
+
+int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which) {
+
+  int binds;
+
+  return kos_instance_iter_target(self, which, &binds) != NULL;
+}
+
+
+unsigned kos_iter_request_heap_kind(PyObject *iter) {
+
+  PyTypeObject *tp = Py_TYPE(iter);
+
+  if (tp->tp_as_async && tp->tp_as_async->am_anext)
+    return kos_instance_iter_holds(iter, KOS_INSTANCE_ANEXT)
+        ? KOS_IREQ_KIND_INSTANCE_ASYNC : KOS_IREQ_KIND_PY_ASYNC;
+  if (PyIter_Check(iter))
+    return kos_instance_iter_holds(iter, KOS_INSTANCE_NEXT)
+        ? KOS_IREQ_KIND_INSTANCE_SYNC : KOS_IREQ_KIND_PY_SYNC;
+  return KOS_IREQ_KIND_NONE;
+}
+
+
 /* === kos_build_class === */
 
 
@@ -995,23 +928,23 @@ int koskari_object_init(PyObject *mod) {
   STR_CONST(str_call_name, "__call__");
   STR_CONST(str_func_name, "__func__");
   STR_CONST(str_class_name, "__class__");
-  STR_CONST(str_iter_name, "__iter__");
+  STR_CONST(str_aiter_name, "__aiter__");
   STR_CONST(str_mro_entries, "__mro_entries__");
   STR_CONST(str_orig_bases, "__orig_bases__");
   if (! str_call_name || ! str_func_name || ! str_class_name
-      || ! str_iter_name || ! str_mro_entries || ! str_orig_bases)
+      || ! str_aiter_name || ! str_mro_entries || ! str_orig_bases)
     return -1;
 
   if (intern_name_list(procedure_dunders, procedure_names) < 0
       || intern_name_list(static_dunders, static_names) < 0
       || intern_name_list(class_dunders, class_names) < 0
-      || intern_name_list(demand_dunders, demand_names) < 0)
+      || intern_name_list(demand_dunders, demand_names) < 0
+      || intern_name_list(iter_methods, iter_method_names) < 0)
     return -1;
 
   /* Demand must be ready first: koskari_demand_init runs earlier in the
      unit order (see lib.c). */
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosProcedureCallableType)) < 0
-      || PyType_Ready(KOS_EVALUATED_PYTYPE(KosIterFunctionType)) < 0)
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosProcedureCallableType)) < 0)
     return -1;
 
   return 0;
@@ -1025,11 +958,12 @@ int koskari_object_clear(PyObject *mod) {
   Py_CLEAR(str_orig_bases);
   Py_CLEAR(str_func_name);
   Py_CLEAR(str_class_name);
-  Py_CLEAR(str_iter_name);
+  Py_CLEAR(str_aiter_name);
   clear_name_list(procedure_names);
   clear_name_list(static_names);
   clear_name_list(class_names);
   clear_name_list(demand_names);
+  clear_name_list(iter_method_names);
   (void) mod;
   return 0;
 }

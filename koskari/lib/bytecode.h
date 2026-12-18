@@ -516,6 +516,18 @@ typedef enum KosMethodMode {
 
 
 /**
+   What the method a KOS_CACHE_METHOD slot keeps is known to be, so a
+   hit can call it with no classification. ANY says nothing is known,
+   and the call goes through the call entry.
+*/
+typedef enum KosMethodCall {
+  KOS_METHOD_CALL_ANY = 0,
+  KOS_METHOD_CALL_PYTHON,             /* not a Koskari callable */
+  KOS_METHOD_CALL_DEMAND,             /* a demand over a Koskari function */
+} KosMethodCall;
+
+
+/**
    Access mechanism of the KOS_CACHE_FIELD layout. Like the method modes,
    these are not separate slot kinds -- they share the one field layout and
    select how ``index`` is interpreted for load / store / delete. The same
@@ -609,6 +621,7 @@ struct KosCacheSlot {
       uint64_t type_version;   /* guard: type dict version at populate */
       KosMethodMode mode;      /* which resolution behavior */
       uint8_t misses;          /* consecutive guard misses; drives the bypass */
+      uint8_t call;            /* KosMethodCall */
       PyObject *resolved;      /* cached descriptor/object; owned, may be NULL */
       void *values_keys;       /* shared keys at last name scan; identity only */
       uint32_t values_nentries; /* dk_nentries at last scan; guards absence */

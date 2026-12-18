@@ -4731,3 +4731,226 @@ tags:
   - python-interop
   - surface:sexpr
 notes: "inspect.signature of a partial reports the parameters a call can still supply, as it does for functools.partial: a is bound positionally and drops out."
+---
+id: builtin-iter-send-apply-001
+feature: builtin/iter-send
+source: "(apply iter-send #[(iter #[4 5]) None])"
+verify:
+  read: (apply iter-send (#list (iter (#list 4 5)) None))
+  expand: (apply iter-send (#list (iter (#list 4 5)) None))
+  eval: "4"
+references:
+  - reference/runtime/functions.md
+stability: evolving
+tags:
+  - builtin
+  - iter-send
+  - iterate
+  - surface:sexpr
+---
+id: builtin-demand-generator-function-001
+feature: builtin/demand
+source: (list ((demand (lambda [] (yield 1) (yield 2)))))
+verify:
+  read: (list ((demand (lambda [] (yield 1) (yield 2)))))
+  expand: (list ((demand (lambda [] (yield 1) (yield 2)))))
+  eval: list:[1,2]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand
+  - generator
+  - iterate
+  - surface:sexpr
+notes: "demand on a generator function makes a demand generator: a sync iterator Python's list steps directly, every step on the demand path"
+---
+id: builtin-demand-call-generator-function-001
+feature: builtin/demand-call
+source: (list (demand-call (lambda [x] (yield x) (yield (+ x 1))) 10))
+verify:
+  read: (list (demand-call (lambda [x] (yield x) (yield (+ x 1))) 10))
+  expand: (list (demand-call (lambda [x] (yield x) (yield (+ x 1))) 10))
+  eval: list:[10,11]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-call
+  - generator
+  - iterate
+  - surface:sexpr
+notes: demand-call on a generator function returns a demand generator, as demand does
+---
+id: builtin-demand-returned-iterator-unchanged-001
+feature: builtin/demand
+source: "(instance? ((demand (lambda [] (map str #[1])))) map)"
+verify:
+  read: (instance? ((demand (lambda [] (map str (#list 1))))) map)
+  expand: (instance? ((demand (lambda [] (map str (#list 1))))) map)
+  eval: "true"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand
+  - iterate
+  - pitfall
+  - surface:sexpr
+notes: demand makes a demand generator only for a generator function; a function that returns a map returns the ordinary map, which still follows its stepper. Use demand-iter to convert it
+---
+id: builtin-demand-iter-map-001
+feature: builtin/demand-iter
+source: "(list (demand-iter (map (lambda [x] (* x 2)) #[1 2 3])))"
+verify:
+  read: (list (demand-iter (map (lambda [x] (* x 2)) (#list 1 2 3))))
+  expand: (list (demand-iter (map (lambda [x] (* x 2)) (#list 1 2 3))))
+  eval: list:[2,4,6]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - iterate
+  - higher-order
+  - surface:sexpr
+notes: "demand-iter over a lazy map gives a demand iterator: a sync iterator whose every step runs on the demand path, whoever steps it"
+---
+id: builtin-demand-iter-generator-001
+feature: builtin/demand-iter
+source: (list (demand-iter (call (lambda [] (yield 1) (yield 2)))))
+verify:
+  read: (list (demand-iter (call (lambda [] (yield 1) (yield 2)))))
+  expand: (list (demand-iter (call (lambda [] (yield 1) (yield 2)))))
+  eval: list:[1,2]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - generator
+  - iterate
+  - surface:sexpr
+notes: demand-iter converts a generator already made, where demand needs the generator function
+---
+id: builtin-demand-iter-iterable-001
+feature: builtin/demand-iter
+source: "(list (demand-iter #[1 2]))"
+verify:
+  read: (list (demand-iter (#list 1 2)))
+  expand: (list (demand-iter (#list 1 2)))
+  eval: list:[1,2]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - iterate
+  - surface:sexpr
+notes: an iterable that is no iterator is acquired as iter acquires it
+---
+id: builtin-demand-iter-sync-iterator-as-is-001
+feature: builtin/demand-iter
+source: "(let [[it (iter #[1 2])]] (is (demand-iter it) it))"
+verify:
+  read: (let [[it (iter (#list 1 2))]] (is (demand-iter it) it))
+  expand: (let [[it (iter (#list 1 2))]] (is (demand-iter it) it))
+  eval: "true"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - iterate
+  - surface:sexpr
+notes: "a Python sync iterator is returned as it is: it cannot wait, so there is nothing to convert"
+---
+id: builtin-demand-iter-idempotent-001
+feature: builtin/demand-iter
+source: "(let [[d (demand-iter (map str #[1]))]] (is (demand-iter d) d))"
+verify:
+  read: (let [[d (demand-iter (map str (#list 1)))]] (is (demand-iter d) d))
+  expand: (let [[d (demand-iter (map str (#list 1)))]] (is (demand-iter d) d))
+  eval: "true"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - iterate
+  - surface:sexpr
+notes: a demand iterator is returned as it is
+---
+id: builtin-demand-iter-decorate-keyword-001
+feature: builtin/demand-iter
+source: "(list ((demand-iter (lambda [xs] (map (lambda [x] (* x 2)) xs)) decorate: True) #[1 2 3]))"
+verify:
+  read: "(list ((demand-iter (lambda [xs] (map (lambda [x] (* x 2)) xs)) decorate: True) (#list 1 2 3)))"
+  expand: "(list ((demand-iter (lambda [xs] (map (lambda [x] (* x 2)) xs)) decorate: True) (#list 1 2 3)))"
+  eval: list:[2,4,6]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - higher-order
+  - keyword-argument
+  - iterate
+  - surface:sexpr
+notes: "decorate: True takes a callable and returns one: it runs on the demand path and the iterator it returns is converted. @demand-iter above a def is this call"
+---
+id: builtin-demand-iter-decorate-form-001
+feature: builtin/demand-iter
+source: "(list ((decorate [demand-iter] (lambda [] (map str #[1 2])))))"
+verify:
+  read: (list ((decorate [demand-iter] (lambda [] (map str (#list 1 2))))))
+  expand: (list ((decorate [demand-iter] (lambda [] (map str (#list 1 2))))))
+  eval: list:["1","2"]
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - decorate
+  - higher-order
+  - iterate
+  - surface:sexpr
+notes: "the decorate form passes decorate: True for demand-iter, so the decorator wraps the function and does not try to iterate it"
+---
+id: builtin-demand-iter-decorated-is-demand-001
+feature: builtin/demand-iter
+source: "(demand? (demand-iter (lambda [] 1) decorate: True))"
+verify:
+  read: "(demand? (demand-iter (lambda [] 1) decorate: True))"
+  expand: "(demand? (demand-iter (lambda [] 1) decorate: True))"
+  eval: "true"
+references:
+  - reference/runtime/functions.md
+  - guide/demand-async-and-defer.md
+stability: evolving
+tags:
+  - builtin
+  - demand-iter
+  - demand?
+  - surface:sexpr
+notes: the callable demand-iter makes is a demand callable; a result that is no iterator passes through unchanged

@@ -557,8 +557,12 @@ class TestFallbackPromptInterrupt(unittest.TestCase):
             self.assertIn(b'>>> ', after)
 
             os.write(master, b'(+ 1 2)\r')
-            answer = self._read_until(master, b'3\r\n', 5)
-            self.assertIn(b'3', answer)
+            # the next prompt, not the answer alone: a ctrl-D written
+            # before readline has taken the terminal is consumed by the
+            # line discipline and never reaches the prompt as an EOF
+            answer = self._read_until(master, b'>>> ', 5)
+            self.assertIn(b'3\r\n', answer)
+            self.assertIn(b'>>> ', answer)
 
             os.write(master, b'\x04')
             self._drain(master, 10)

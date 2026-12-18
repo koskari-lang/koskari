@@ -1832,3 +1832,71 @@ tags:
   - higher-order
   - iterate
 notes: "map takes one or more iterables: func receives one element from each per step, in the order they are written, and the shortest iterable ends the map, as python's map does. The iterables are stepped left to right, so a spent one stops the step before the ones after it are asked."
+---
+id: special-iter-send-generator-001
+feature: special/compile/iter-send
+source: (begin (def g [] (var got (yield 0)) (yield got)) (var it (g)) (iter-next it) (iter-send it 5))
+verify:
+  read: (begin (def g [] (var got (yield 0)) (yield got)) (var it (g)) (iter-next it) (iter-send it 5))
+  expand: (begin (def g [] (var got (yield 0)) (yield got)) (var it (g)) (iter-next it) (iter-send it 5))
+  eval: "5"
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - iter-send
+  - generator
+  - iterate
+  - surface:sexpr
+---
+id: special-iter-throw-generator-002
+feature: special/compile/iter-throw
+source: (begin (def g [] (try (yield 1) [[e ValueError] (yield "caught")])) (var it (g)) (iter-next it) (iter-throw it (ValueError "no")))
+verify:
+  read: (begin (def g [] (try (yield 1) [[e ValueError] (yield "caught")])) (var it (g)) (iter-next it) (iter-throw it (ValueError "no")))
+  expand: (begin (def g [] (try (yield 1) [[e ValueError] (yield "caught")])) (var it (g)) (iter-next it) (iter-throw it (ValueError "no")))
+  eval: '"caught"'
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - iter-throw
+  - generator
+  - iterate
+  - surface:sexpr
+---
+id: special-iter-close-generator-003
+feature: special/compile/iter-close
+source: "(begin (def g [] (yield 1) (yield 2)) (var it (g)) (iter-next it) #((iter-close it) (iter-next it \"closed\")))"
+verify:
+  read: (begin (def g [] (yield 1) (yield 2)) (var it (g)) (iter-next it) (#tuple (iter-close it) (iter-next it "closed")))
+  expand: (begin (def g [] (yield 1) (yield 2)) (var it (g)) (iter-next it) (#tuple (iter-close it) (iter-next it "closed")))
+  eval: tuple:(null,"closed")
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - iter-close
+  - generator
+  - iterate
+  - surface:sexpr
+---
+id: special-iter-next-default-004
+feature: special/compile/iter-next
+source: "(begin (var it (iter #[1 2])) #((iter-next it) (iter-next it) (iter-next it 9)))"
+verify:
+  read: (begin (var it (iter (#list 1 2))) (#tuple (iter-next it) (iter-next it) (iter-next it 9)))
+  expand: (begin (var it (iter (#list 1 2))) (#tuple (iter-next it) (iter-next it) (iter-next it 9)))
+  eval: tuple:(1,2,9)
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - iter-next
+  - iterate
+  - default-value
+  - surface:sexpr

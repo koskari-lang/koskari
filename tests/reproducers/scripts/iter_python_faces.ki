@@ -1,0 +1,82 @@
+;; Reproducer: what Python's for, next and async for are given by a
+;; class written in Koskari, for each thing its __iter__ or __aiter__
+;; may return, beside what Koskari's own for-each is given.
+
+
+def gen []:
+    (yield 1)
+    (yield 2)
+
+
+def mapped []:
+    (map (lambda [x] x) #[1 2])
+
+
+class SyncIt []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __iter__ [self]:
+        self
+
+    def __next__ [self]:
+        when (>= self.n 2):
+            raise (StopIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+
+class AsyncIt []:
+    def __init__ [self]:
+        set! self.n 0
+
+    def __aiter__ [self]:
+        self
+
+    def __anext__ [self]:
+        when (>= self.n 2):
+            raise (StopAsyncIteration)
+        set! self.n (+ self.n 1)
+        self.n
+
+
+class IterGenFn []:
+    ;; __iter__ written as a generator
+    def __iter__ [self]:
+        (yield 1)
+        (yield 2)
+
+
+class AiterGenFn []:
+    ;; __aiter__ written as a generator
+    def __aiter__ [self]:
+        (yield 1)
+        (yield 2)
+
+
+class IterGives []:
+    ;; __iter__ returns what make returns
+    def __init__ [self make]:
+        set! self.make make
+
+    def __iter__ [self]:
+        (self.make)
+
+
+class AiterGives []:
+    ;; __aiter__ returns what make returns
+    def __init__ [self make]:
+        set! self.make make
+
+    def __aiter__ [self]:
+        (self.make)
+
+
+def collect [o]:
+    var out #[]
+    for-each [x o]:
+        out.append x
+    out
+
+
+;; The end.

@@ -1,0 +1,18 @@
+;; churn_iter_next_static -- next over iterators of Python's own
+;; built-in types only: a range iterator stepped with the one-argument
+;; form and a list iterator stepped with the two-argument form, one
+;; element of each per step, so the cost of the step itself dominates.
+
+(var MASK32 0xffffffff)
+
+
+def churn_iter_next_static [n]:
+    var it (iter (range n))
+    var items (iter (list (range n)))
+    var acc 0
+    for-each [_ (range n)]:
+        set! acc (& (+ (* acc 31) (next it) (next items 0)) MASK32)
+    acc
+
+
+;; The end.

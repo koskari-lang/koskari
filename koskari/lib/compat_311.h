@@ -251,6 +251,10 @@ static inline int kos_gen_is_iterable_coroutine(PyObject *gen) {
 /* The send protocol: PyIter_Send on this version. */
 #define kos_iter_send PyIter_Send
 
+/* Whether a type takes a sent value through its am_send slot. */
+#define kos_type_has_am_send(tp)                                        \
+  ((tp)->tp_as_async && (tp)->tp_as_async->am_send)
+
 
 /* Py_HashPointer is public from 3.13; before that the private name */
 #define koskari_HashPointer _Py_HashPointer
@@ -260,7 +264,7 @@ static inline int kos_gen_is_iterable_coroutine(PyObject *gen) {
 
 
 /* The type's version for a cache guard: 0 means no valid version, so
-   an entry always carries a nonzero one and a cleared tag never
+   an entry of a mutable type carries a nonzero one and a cleared tag never
    matches it. Through 3.11 the tag is meaningful only while
    Py_TPFLAGS_VALID_VERSION_TAG is set. */
 static inline uint64_t kos_type_version(PyTypeObject *tp) {

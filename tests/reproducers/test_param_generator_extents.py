@@ -19,7 +19,7 @@ generator's parameterize is in effect for the generator alone: its own
 reads see the binding across its suspensions, the code stepping it
 never does, and the binding undoes when the block exits or the
 generator is exhausted. An async generator stepped from Python owns its
-context (bindings taken at its first step from Python), so there the
+context (given the bindings in force at each step), so there the
 whole lifecycle plays out in the generator's private table: the view of
 the code stepping it is never touched, even while the generator is
 suspended mid-extent, and an abandoned generator takes its table with

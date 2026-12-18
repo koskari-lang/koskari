@@ -79,14 +79,10 @@ int kos_transform_init_one(
     PyObject *func,
     PyObject *iterable) {
 
-  PyObject *source = kos_iter_acquire(iterable);
-
-  if (! source)
-    return -1;
-
-  /* the source's kind and suite are bound once with it, so no step
+  /* the source's kind and suite are classified with it, so no step
      classifies it again */
-  kos_iter_request_bind_next(&t->src, source);
+  if (kos_iter_request_set_source(&t->src, iterable) < 0)
+    return -1;
   t->reqs = &t->src;
   t->nsrc = 1;
   t->idx = 0;
@@ -145,18 +141,16 @@ int kos_transform_init_multi(KosTransformMulti *m, PyObject *iterables) {
     }
   }
 
-  /* each source bound as it is acquired; a failure releases the ones
+  /* each source set as it is acquired; a failure releases the ones
      before it, every later slot being still clear */
   for (i = 0; i < n; i++) {
-    PyObject *source = kos_iter_acquire(PyTuple_GET_ITEM(iterables, i));
-
-    if (! source) {
+    if (kos_iter_request_set_source(
+            &srcs[i], PyTuple_GET_ITEM(iterables, i)) < 0) {
       while (i--)
         Py_CLEAR(srcs[i].iter);
       PyMem_Free(srcs);
       return -1;
     }
-    kos_iter_request_bind_next(&srcs[i], source);
   }
 
   m->srcs = srcs;
@@ -166,12 +160,6 @@ int kos_transform_init_multi(KosTransformMulti *m, PyObject *iterables) {
 
 
 /* === the step's shared pieces === */
-
-
-int kos_transform_source_spent(void) {
-
-  return PyErr_Occurred() && PyErr_ExceptionMatches(PyExc_StopIteration);
-}
 
 
 int kos_transform_busy(PyObject *self, const char *method) {
@@ -375,7 +363,7 @@ KosContext *kos_transform_pyctx(PyObject *self) {
   KosTransform *t = (KosTransform *) self;
 
   if (! t->ctx)
-    t->ctx = KosContext_New(NULL, kos_tls_current());
+    t->ctx = KosContext_NewFromSnapshot(NULL, NULL);
   return t->ctx;
 }
 
@@ -489,7 +477,7 @@ static void transform_finalize(PyObject *self) {
   if (! (KosContext_FLAGS(ctx) & KOS_CTX_CLEARED))
     gens = transform_chain_gens(ctx);
 
-  (void) kos_close_drive(ctx, &typ, &val, &tb);
+  (void) kos_close_drive(ctx, self, &typ, &val, &tb);
   if (KosIter_CheckSlots(self, &islots))
     islots->ki_finish(self, 1);
   KosContext_ReleaseChain(ctx);
@@ -655,6 +643,7 @@ PyAsyncMethods kos_transform_async_methods = {
 #include "transform/starmap.c"
 #include "transform/islice.c"
 #include "transform/pairwise.c"
+#include "transform/demand_iter.c"
 
 
 /* === Unit lifecycle === */
@@ -684,6 +673,7 @@ static const struct {
   { &KosStarMapType,     "KosStarMap",     "starmap" },
   { &KosISliceType,      "KosISlice",      "islice" },
   { &KosPairwiseType,    "KosPairwise",    "pairwise" },
+  { &KosDemandIteratorType, "KosDemandIterator", "DemandIterator" },
 };
 
 
@@ -732,14 +722,17 @@ int koskari_transform_init(PyObject *mod) {
   if (transform_bind_function(dict, &koschain_from_iterable_def))
     return -1;
 
-  return 0;
+  /* the demand iterator is its own CPython iterator */
+  return KosIterAdapt_AddOwnMethods(
+      KOS_EVALUATED_PYTYPE(KosDemandIteratorType));
 }
 
 
 int koskari_transform_clear(PyObject *mod) {
 
   (void) mod;
-  return 0;
+  return KosIterAdapt_RemoveOwnMethods(
+      KOS_EVALUATED_PYTYPE(KosDemandIteratorType));
 }
 
 

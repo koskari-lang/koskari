@@ -3,6 +3,8 @@
 ;; generator as an iterator; called from Koskari it returns the
 ;; generator itself. A non-generator __iter__ stays a Demand.
 
+(import-from asyncio sleep)
+
 
 (class Counter []
   (def __iter__ [self]
@@ -15,8 +17,32 @@
     (iter #[1 2])))
 
 
+;; a generator __iter__ whose body awaits between its yields
+(class Waiting []
+  (def __iter__ [self]
+    (sleep 0)
+    (yield 1)
+    (sleep 0)
+    (yield 2)))
+
+
+(def waiting-for-each []
+  (var out #[])
+  (for-each [x (Waiting)]
+    (out.append x))
+  out)
+
+
+(def waiting-splice []
+  #[0 *: (Waiting)])
+
+
 (def koskari-iter-call []
   (.__iter__ (Counter)))
+
+
+(def koskari-iter []
+  (iter (Counter)))
 
 
 (def koskari-for-each []

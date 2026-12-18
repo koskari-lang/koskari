@@ -4,9 +4,7 @@
   slot resolves before any push, so an unbound slot errors with nothing
   pushed.
 - **Invariants**: Slot indices in range for frame.
-- **Compiler form:** Post-compile only: `convert_fast` lowering of VAR3
-  when all three names have fast slots, or `ByteCodeProcessor.pack_runs` on a
-  run of three bare FAST loads.
+- **Compiler form:** As FAST2, from a run of three bare FAST loads.
 
 **Example:** Load fast locals 0-2.
 

@@ -36,6 +36,36 @@ static PyObject *frame_ns_deref(KosContext *ctx, PyObject *name);
 static int frame_ns_store(KosContext *ctx, PyObject *name, PyObject *val);
 
 
+/* === The list a list literal is building === */
+
+
+/**
+   The list in slot, for an instruction of the list builder to join
+   onto: the list itself while this stack alone holds it, else a copy,
+   which takes its place in the slot. A count above one is another
+   stack's reference, a continuation's copy captured while an element
+   of the literal was being evaluated, so each application of that
+   continuation joins onto a list of its own and the captured one
+   stays as it was. slot holds a list.
+
+   :return: the list, borrowed from the slot, or NULL with PyErr set
+*/
+static inline PyObject *kos_build_list_own(PyObject **slot) {
+
+  PyObject *list = *slot;
+  PyObject *copy;
+
+  if (likely(Py_REFCNT(list) == 1))
+    return list;
+
+  copy = PyList_GetSlice(list, 0, PyList_GET_SIZE(list));
+  if (unlikely(! copy))
+    return NULL;
+  Py_SETREF(*slot, copy);
+  return copy;
+}
+
+
 /* === Operand cores; OBJECT_OPERAND / OBJECT_INPLACE dispatch === */
 
 

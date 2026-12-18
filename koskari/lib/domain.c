@@ -53,6 +53,19 @@
    silently. */
 #define KOS_TLS_STACK_INITIAL 32
 
+/* One active context, with the thread's async generator hook as it was
+   when the context became active. An event loop sets the hook when it
+   starts, so a hook that differs now tells of one started since.
+   Compared only, never followed. A Python callable run under demand
+   has an entry too, with demand set: ctx is then the context that was
+   active already, or NULL when there was none. */
+typedef struct {
+  KosContext *ctx;
+  const PyObject *loop_hook;
+  int demand;
+} KosTlsEntry;
+
+
 struct KosTlsState {
   /* the thread state whose dict holds the capsule; NULL once that
      capsule is gone. Compared against the current thread state to
@@ -61,7 +74,7 @@ struct KosTlsState {
   /* one count for the capsule, one for the thread slot that names it,
      and one per drive holding the record across its run */
   Py_ssize_t refs;
-  KosContext **ctx_stack;
+  KosTlsEntry *ctx_stack;
   size_t ctx_depth;
   size_t ctx_cap;
   /* the thread's default domain (a reference of our own), minted on
@@ -78,17 +91,21 @@ struct KosTlsState {
 static _Thread_local KosTlsState *tls_state_slot KOS_TLS_INITIAL_EXEC;
 
 
-/* Grow `stack` (an array of pointer-sized slots) to admit index `depth`.
-   Returns the (possibly moved) array, or aborts on allocation failure. */
-static void *tls_stack_reserve(void *stack, size_t *cap, size_t depth) {
+/* Grow `stack` to admit index `depth`. Returns the (possibly moved)
+   array, or aborts on allocation failure. */
+static KosTlsEntry *tls_stack_reserve(
+    KosTlsEntry *stack,
+    size_t *cap,
+    size_t depth) {
+
   size_t ncap;
-  void *grown;
+  KosTlsEntry *grown;
 
   if (depth < *cap)
     return stack;
 
   ncap = *cap ? *cap * 2 : KOS_TLS_STACK_INITIAL;
-  grown = PyMem_Realloc(stack, ncap * sizeof(void *));
+  grown = (KosTlsEntry *) PyMem_Realloc(stack, ncap * sizeof(KosTlsEntry));
   if (! grown)
     Py_FatalError("koskari: TLS stack allocation failed");
   *cap = ncap;
@@ -278,14 +295,52 @@ KosTlsState *kos_tls_current(void) {
 }
 
 
-/* Push ctx as the active context. */
-static void tls_ctx_push(KosTlsState *s, KosContext *ctx) {
-  size_t depth = s->ctx_depth;
+/* The innermost active context's entry, or NULL when none is active. */
+static inline const KosTlsEntry *tls_active_entry(const KosTlsState *s) {
+  return s->ctx_depth > 0 ? &s->ctx_stack[s->ctx_depth - 1] : NULL;
+}
 
-  s->ctx_stack = (KosContext **) tls_stack_reserve(
-      s->ctx_stack, &s->ctx_cap, depth);
-  s->ctx_stack[depth] = ctx;
+
+/**
+   Set or clear ctx's demand flag for the run about to begin: set when
+   the innermost entry is a Python callable's under demand, or a
+   context in demand where it is running, and no event loop has started
+   on the thread since that entry was made.
+*/
+static inline void kos_tls_take_demand(KosTlsState *s, KosContext *ctx) {
+
+  const KosTlsEntry *outer = tls_active_entry(s);
+
+  if (outer && (outer->demand || kos_eval_in_demand(outer->ctx))
+      && outer->loop_hook == s->owner->async_gen_firstiter)
+    KosContext_FLAGS(ctx) |= KOS_CTX_DEMAND;
+  else
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_DEMAND;
+}
+
+
+static inline void tls_entry_push(
+    KosTlsState *s,
+    KosContext *ctx,
+    int demand) {
+
+  size_t depth = s->ctx_depth;
+  KosTlsEntry *entry;
+
+  s->ctx_stack = tls_stack_reserve(s->ctx_stack, &s->ctx_cap, depth);
+  entry = &s->ctx_stack[depth];
+  entry->ctx = ctx;
+  entry->loop_hook = s->owner->async_gen_firstiter;
+  entry->demand = demand;
   s->ctx_depth = depth + 1;
+}
+
+
+/* Push ctx as the active context, in demand when the entry it is made
+   from is. */
+static void tls_ctx_push(KosTlsState *s, KosContext *ctx) {
+  kos_tls_take_demand(s, ctx);
+  tls_entry_push(s, ctx, 0);
 }
 
 
@@ -321,11 +376,26 @@ void kos_tls_leave_drive(KosTlsState *s, KosContext *ctx) {
 }
 
 
+void kos_tls_enter_demand(KosTlsState *s) {
+  s->refs++;   /* the call's */
+  tls_entry_push(s, kos_tls_active_context(s), 1);
+}
+
+
+void kos_tls_leave_demand(KosTlsState *s) {
+  if (s->ctx_depth > 0)
+    s->ctx_depth--;
+  tls_state_release(s);
+}
+
+
 /* === domain-scoped ambient context API === */
 
 
 KosContext *kos_tls_active_context(const KosTlsState *s) {
-  return s->ctx_depth > 0 ? s->ctx_stack[s->ctx_depth - 1] : NULL;
+  const KosTlsEntry *entry = tls_active_entry(s);
+
+  return entry ? entry->ctx : NULL;
 }
 
 
@@ -494,7 +564,7 @@ static KosDomainScope *domain_scope_new(
 static PyObject *domain_ambient_peek(const KosTlsState *s) {
 
   KosDomainScope *top = domain_scope_top();
-  KosContext *c = s->ctx_depth > 0 ? s->ctx_stack[s->ctx_depth - 1] : NULL;
+  KosContext *c = kos_tls_active_context(s);
   PyObject *domain;
 
   if (top && top->base_ctx == (PyObject *) c)
@@ -783,14 +853,15 @@ typedef struct {
 /* The top span of the running stack, None when no span is open. */
 static PyObject *param_span_var = NULL;
 
-/* Set once the first span is entered in the process and never
-   cleared: before that kos_param_ambient_cells skips the chain, which
-   keeps the boundary entry free of the ContextVar read; after it a
-   chain may be open on any task, so the var is read. */
-int kos_param_spans_used = 0;
+/* The spans alive in the process. At zero no stack's chain has one,
+   and kos_param_ambient_cells skips the chain, which keeps the
+   boundary entry free of the ContextVar read; above it a chain may be
+   open on any task, so the var is read. */
+Py_ssize_t kos_param_spans_held = 0;
 
-/* Set once the first context table is made in the process and never
-   cleared: a snapshot taken before that has nothing to find, so a
+/* Set once the first table, a span's or a context's, is made in the
+   process and never cleared, as a context keeps a span's table past the
+   span: a snapshot taken before that has nothing to find, so a
    coroutine's creation skips resolving the thread for it. */
 int kos_param_tables_used = 0;
 
@@ -821,6 +892,7 @@ static int param_node_clear(PyObject *self) {
 
 static void param_node_dealloc(PyObject *self) {
   PyObject_GC_UnTrack(self);
+  kos_param_spans_held--;
   param_node_clear(self);
   Py_TYPE(self)->tp_free(self);
 }
@@ -843,7 +915,7 @@ static PyTypeObject KosParamNodeType = {
 static KosParamNode *param_node_top(void) {
   PyObject *top = NULL;
 
-  if (! kos_param_spans_used || ! param_span_var)
+  if (! kos_param_spans_held || ! param_span_var)
     return NULL;
   if (PyContextVar_Get(param_span_var, NULL, &top) < 0) {
     PyErr_Clear();
@@ -918,6 +990,8 @@ static KosParamNode *param_node_new(
   node->base = chained ? NULL : Py_XNewRef(base);
   node->prev = Py_XNewRef((PyObject *) prev);
   node->base_ctx = Py_XNewRef(base_ctx);
+  kos_param_spans_held++;
+  kos_param_tables_used = 1;
   PyObject_GC_Track(node);
   return node;
 }
@@ -989,7 +1063,6 @@ static PyObject *param_span_enter(KosParamSpan *self, PyObject *unused) {
   if (! node)
     return NULL;
 
-  kos_param_spans_used = 1;
   token = param_node_set_top((PyObject *) node);
   if (! token) {
     Py_DECREF(node);
@@ -1438,8 +1511,8 @@ static PyObject *domain_get_stack(PyObject *cls, PyObject *unused) {
     return out;
 
   for (size_t i = s->ctx_depth; i--; ) {
-    KosContext *ctx = s->ctx_stack[i];
-    if (! ctx)
+    KosContext *ctx = s->ctx_stack[i].ctx;
+    if (! ctx || s->ctx_stack[i].demand)
       continue;
     if (PyList_Append(out, (PyObject *) ctx) < 0) {
       Py_DECREF(out);
@@ -1465,8 +1538,8 @@ static PyObject *domain_get_contexts(const PyObject *self, PyObject *unused) {
   /* innermost first: the contexts running on this thread under this
      domain, as the Context objects themselves */
   for (size_t i = s->ctx_depth; i--; ) {
-    KosContext *ctx = s->ctx_stack[i];
-    if (! ctx || KosContext_DOMAIN(ctx) != self)
+    KosContext *ctx = s->ctx_stack[i].ctx;
+    if (! ctx || s->ctx_stack[i].demand || KosContext_DOMAIN(ctx) != self)
       continue;
     if (PyList_Append(out, (PyObject *) ctx) < 0) {
       Py_DECREF(out);
@@ -1551,36 +1624,16 @@ static PyMethodDef domain_methods[] = {
 /* === koskari-vars === */
 
 
-/**
-  The koskari_vars callable. It is a KosCallable, so a call from
-  Koskari runs its install with the caller's frame still current, in
-  tail position too, and reads that frame's namespace. A call from
-  Python reads the namespace of the frame running in the thread's
-  active context. With an object, either answers the
-  object's __dict__, as Python's vars does.
-*/
-typedef struct KosVarsCallable {
-  PyObject_HEAD
-  vectorcallfunc vectorcall;
-} KosVarsCallable;
+/* koskari_vars is a native function (callable.h). A call from Koskari
+   runs its install with the caller's frame still current, in tail
+   position too, and reads that frame's namespace. A call from Python
+   reads the namespace of the frame running in the thread's active
+   context, so it has a Python call of its own. With an object, either
+   answers the object's __dict__, as Python's vars does. */
 
 
-static int vars_check_args(Py_ssize_t nargs, PyObject *kwnames) {
-  if (kwnames && PyTuple_GET_SIZE(kwnames)) {
-    PyErr_SetString(PyExc_TypeError,
-                    "koskari-vars() takes no keyword arguments");
-    return -1;
-  }
-
-  if (nargs > 1) {
-    PyErr_Format(PyExc_TypeError,
-                 "koskari-vars() takes at most 1 argument (%zd given)",
-                 nargs);
-    return -1;
-  }
-
-  return 0;
-}
+/* The one parameter, optional, by position or by name. */
+static const char *const vars_names[] = { "obj", NULL };
 
 
 static PyObject *vars_of(PyObject *obj) {
@@ -1613,13 +1666,16 @@ static KosOpResult vars_kos_vinstall(
     PyObject *kwnames,
     int tail_call) {
 
+  PyObject *obj, *result;
+
   (void) callable;
   (void) tail_call;
 
-  if (vars_check_args(nargs, kwnames) < 0)
+  if (KosArgs_Parse(args, nargs, kwnames, "koskari-vars", vars_names, 0,
+                    &obj) < 0)
     return EVAL_RAISE();
 
-  PyObject *result = nargs ? vars_of(args[0]) : vars_of_eval(ctx);
+  result = obj ? vars_of(obj) : vars_of_eval(ctx);
   return result ? EVAL_RETURN(result) : EVAL_RAISE();
 }
 
@@ -1630,45 +1686,25 @@ static PyObject *vars_vectorcall(
     size_t nargsf,
     PyObject *kwnames) {
 
-  Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+  PyObject *obj;
 
   (void) callable;
-  if (vars_check_args(nargs, kwnames) < 0)
+
+  if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames,
+                    "koskari-vars", vars_names, 0, &obj) < 0)
     return NULL;
 
-  if (nargs)
-    return vars_of(args[0]);
-  return vars_of_eval(kos_ctx_current());
+  return obj ? vars_of(obj) : vars_of_eval(kos_ctx_current());
 }
 
 
-static PyObject *vars_repr(PyObject *self) {
-  (void) self;
-  return PyUnicode_FromString("<built-in function koskari-vars>");
-}
-
-
-static KosEvaluatedTypeObject KosVarsCallableType = {
-  .type = {
-  PyVarObject_HEAD_INIT(NULL, 0)
-
-  .tp_name = "koskari.lib.koskari_vars",
-  .tp_basicsize = sizeof(KosVarsCallable),
-  .tp_itemsize = 0,
-  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL,
-  .tp_doc = "koskari_vars(obj=...) => dict or namespace\n"
-  "With an object, its __dict__. With no argument, the namespace of the\n"
-  "calling frame.",
-  .tp_call = PyVectorcall_Call,
-  .tp_vectorcall_offset = offsetof(KosVarsCallable, vectorcall),
-  .tp_repr = vars_repr,
-  .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
-  },
-  .kos_call = {
-  .kc_vinstall = vars_kos_vinstall,
-  .kc_pycall = NULL,
-  .kc_pyvectorcall = vars_vectorcall,
-  },
+static const KosNativeDef domain_native_functions[] = {
+  KOS_NATIVE_INSTALL("koskari-vars", vars_kos_vinstall, 0, 1,
+                     vars_vectorcall,
+                     "koskari_vars(obj=...) => dict or namespace\n"
+                     "With an object, its __dict__. With no argument, the"
+                     " namespace of the\ncalling frame."),
+  { NULL },
 };
 
 
@@ -1772,19 +1808,8 @@ int koskari_domain_init(PyObject *mod) {
   if (! domain_scope_var)
     return -1;
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosVarsCallableType)) < 0)
+  if (KosNative_AddFunctions(mod, domain_native_functions) < 0)
     return -1;
-
-  KosVarsCallable *kvars = PyObject_New(
-      KosVarsCallable, KOS_EVALUATED_PYTYPE(KosVarsCallableType));
-  if (! kvars)
-    return -1;
-
-  kvars->vectorcall = vars_vectorcall;
-  if (PyModule_AddObject(mod, "koskari_vars", (PyObject *) kvars) < 0) {
-    Py_DECREF(kvars);
-    return -1;
-  }
 
   for (PyMethodDef *mdef = domain_mod_methods; mdef->ml_name; mdef++) {
     PyObject *func = PyCFunction_New(mdef, mod);

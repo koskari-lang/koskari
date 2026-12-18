@@ -79,6 +79,8 @@ exception is an ordinary raise, which a Koskari `try` can catch.
   instruction interprets itself, such as `CHECK_COMPARE`'s negate
   flag or a matcher instruction's stack depth, width, count, flag or
   core type ordinal. Finalize leaves it unchanged.
+- **ATTR** (field kind): an EXTRA row field holding the constant-pool
+  index of an attribute name.
 - **ASIDE** (field kind): an EXTRA row field holding an aside: a code
   object, stored in the constant pool as a `CONST` field's value is,
   that the instruction runs over the namespace live at the
@@ -120,8 +122,6 @@ exception is an ordinary raise, which a Koskari `try` can catch.
   emits it, with labels as strings and constants as values, and the
   bytecode after finalize, with labels as pcs and values as pool
   indices. See 1.7.
-- **safety net**: `LABEL` and `POSITION` are stripped by finalize; if one
-  survives it executes as a no-op that advances the pc.
 
 ### 1.4 Disassembly tables
 
@@ -141,9 +141,12 @@ Tables are post-compile unless marked otherwise.
 
 Unless an opcode's section says otherwise:
 
-- **Jump locality**: a jump opcode (`JUMP`, `JUMP_FALSE`, `JUMP_TRUE`,
-  `JUMP_AND`, `JUMP_OR`, `ITER_NEXT`, `CHECK_*`) targets a pc inside the
-  current extent or the extent's `pop_pc`, which leaves the block.
+- **Jump locality**: every label operand, an instruction's own or a field
+  of its extra row, targets a pc whose innermost extent is the one the
+  instruction is in, or that extent's `pop_pc`, which leaves the block. The
+  handler label of `PUSH_TRY` or `PUSH_FINALLY` is inside the extent that
+  instruction opens. A target inside a block the instruction is not in is
+  refused when the code object is built.
 
 The **Invariants** bullets under each opcode, with this list, are the
 contract between compiler and evaluator: the compiler emits code that
@@ -152,9 +155,10 @@ undefined behaviour, asserted in debug builds.
 
 ### 1.6 Implementation status
 
-Every opcode has a runtime handler except `THEEND`, the end-of-code
-sentinel, which raises if executed. `LABEL` and `POSITION` exist only in
-the pre-compile stream and are stripped by finalize. This document is
+Every opcode has a runtime behaviour except `THEEND`, the barrier that
+ends every code object; reaching it raises `SystemError` and ends the
+evaluation. `LABEL` and `POSITION` exist only in the pre-compile stream
+and are stripped by finalize. This document is
 the record of that status; a new opcode is added to `opcodes.incl`,
 given a handler, and given a section here.
 
@@ -163,9 +167,10 @@ given a handler, and given a section here.
 The compiler emits a **pre-compile** stream of instructions, and a
 **finalize** pass produces the **post-compile** bytecode stored in the
 code object: labels become pcs, values become constant-pool indices,
-the extent and position tables are derived, and `VAR` may lower to
-`FAST`. Finalize is distinct from `ByteCodeProcessor`, the earlier
-peephole pass over the instruction list described in 1.8. Many opcodes
+and the extent and position tables are derived. Finalize is distinct from
+`ByteCodeProcessor`, which runs earlier on the instruction list: the
+peephole rules, tail-call promotion, the lowering of `VAR` to `FAST`, and
+the packing of runs. See 1.8. Many opcodes
 mean something different by their argument in each form.
 
 **Pipeline**
@@ -173,12 +178,14 @@ mean something different by their argument in each form.
 1. **Pre-compile stream**: Pairs of (opcode, arg). Labels are str or int names.
    Constants and names may appear as literal values (e.g. `CONST "hello"`, `VAR
    "x"`). LABEL and POSITION may be present.
-2. **Finalize**: Resolve labels to instruction indices (pcs). Build the
+2. **`ByteCodeProcessor`**: Rewrite the stream, still pre-compile, into a
+   shorter one. In a function body, lower VAR to FAST for names that have a
+   fixed slot. See 1.8.
+3. **Finalize**: Resolve labels to instruction indices (pcs). Build the
    constant pool from in-line values and assign indices. Rewrite CONST, VAR,
-   ATTR, and other name/key operands to pool indices. Optionally lower VAR to
-   FAST for names that have a fixed slot. Derive extent and position tables.
-   LABEL/POSITION may be rewritten to NOOP or retained with unused arg.
-3. **Post-compile (bytecode)**: Fixed (op, arg) per instruction; branch args are
+   ATTR, and other name/key operands to pool indices. Derive extent and position
+   tables. Drop LABEL and POSITION.
+4. **Post-compile (bytecode)**: Fixed (op, arg) per instruction; branch args are
    pcs; constant/name args are pool indices or slot indices. This is what the
    evaluator executes and what disassembly tables in this document show.
 
@@ -197,11 +204,9 @@ mean something different by their argument in each form.
 | 0 (no arg; break target derived at runtime from extent table `pop_pc + 1`) | 0 (unused) | PUSH_FOREACH, PUSH_LOOP |
 
 **Compile-time only**: LABEL and POSITION are **omitted** in the post-compile
-bytecode under normal circumstances. Finalize strips them and adjusts any branch
-targets that pointed at a stripped instruction. Position data from POSITION is
-recorded in the code object's position table only. If a LABEL or POSITION is
-retained (e.g. by a different code path), it has a cursory no-op implementation
-as a safety net; at runtime it advances PC only.
+bytecode. Finalize strips them and resolves each label to the pc of the
+instruction after it. Position data from POSITION is recorded in the code
+object's position table only.
 
 Where the pre form differs from the bytecode form, opcode sections below include
 a **Compiler form** line. Disassembly tables are **post-compile** unless marked
@@ -210,24 +215,31 @@ otherwise.
 ### 1.8 Peephole compression: `ByteCodeProcessor`
 
 The compiler runs `ByteCodeProcessor` over a fragment's instruction list
-inside `Compiler.complete`, before the constant-pool merge,
-`convert_fast`, `demote_tail_calls_if_yields`, and construction of the
-code object. The implementation is `ByteCodeProcessor`, with `CHECK_SQUASHES` and
+inside `Compiler.complete`, before the code object is constructed. Its
+passes, in order:
+
+1. `reduce`: shortcut jumps are threaded, the peephole rules below run,
+   and then the fusion pass, `fuse_feeders`.
+2. `settle_tail_calls`: with tail calls enabled, calls in tail position of a
+   function body that does not yield are promoted to their tail forms;
+   otherwise any tail call is demoted to a plain one.
+3. `cpool_scan_merge`: the fragment's constants are merged.
+4. `convert_fast`: in a function body, names with a fixed slot are lowered
+   from VAR to FAST.
+5. `finish`: `pack_runs` packs runs of loads and clears.
+
+The implementation is `ByteCodeProcessor`, with `CHECK_SQUASHES` and
 `SWITCH_SQUASHES` in `koskari/compile/processor.py`; the tests are in
 `tests/compile/test_compress.py`.
 
-**Purpose.** Shorten or simplify the pre-finalize `(opcode, arg)` stream in a
-single forward pass. The pass keeps a short output deque; most rules compare the
-current instruction with the **last** emitted one (`squished[-1]`). The
-implementation seeds the deque with a leading **`KOS_OP_NOOP`** and drops it at
-the end if any real instructions were emitted.
+**Rules.** A peephole rule is keyed by a trigger opcode and the opcodes
+before it, and is tried against the instructions already emitted. POSITION
+instructions between them are stepped over.
 
 **Non-goals.** `ByteCodeProcessor` does **not** resolve labels to PCs, build the constant
-pool, derive extent or position tables, lower VAR to FAST (**`convert_fast`**),
-or demote tail calls when yields are present. Those happen later; see section 1.7.
+pool, or derive extent or position tables. Those happen in finalize; see section 1.7.
 
-**Transformations** (order matches the `for (op, arg) in instr` branch order in
-`ByteCodeProcessor`):
+**Transformations**:
 
 | Category | Rule |
 |----------|------|
@@ -294,7 +306,7 @@ The opcodes by family, each linking to its section.
 - [3. No-op and compile-time](#3-no-op-and-compile-time) -- NOOP, LABEL, POSITION
 - [4. Stack](#4-stack) -- DUP, POP, UNPACK, UNPACK_STAR, UNPACK_VAR, UNPACK_FAST
 - [5. Constants](#5-constants) -- CONST, CONST2, CONST3, CONST4
-- [5.1 Pair construction and access](#51-pair-construction-and-access) -- CAR, CDR, CONS, PROPER, PAIR_SPLICE, BRACKET_SPLICE
+- [5.1 Pair construction and access](#51-pair-construction-and-access) -- CAR, CDR, CONS, PROPER, BRACKET_CONS, BRACKET_PROPER, PAIR_SPLICE, BRACKET_SPLICE
 - [6. Mode control](#6-mode-control) -- AWAIT, BREAK, CONTINUE, RAISE, RETURN, YIELD, RETURN_CONST, YIELD_CONST, YIELD_FROM
 - [7. Iteration](#7-iteration) -- ITER_NEXT, ITER_NEXT_STORE_VAR, ITER_NEXT_STORE_FAST, OBJECT_NEXT, VAR_NEXT, FAST_NEXT
 - [8. Jumps](#8-jumps) -- JUMP, JUMP_FALSE, JUMP_TRUE, JUMP_FALSE_VAR, JUMP_TRUE_VAR, JUMP_FALSE_FAST, JUMP_TRUE_FAST, JUMP_AND, JUMP_OR, JUMP_AND_VAR, JUMP_OR_VAR, JUMP_AND_FAST, JUMP_OR_FAST
@@ -347,7 +359,7 @@ The opcodes by family, each linking to its section.
 | AWAIT | COUNT | Suspend on awaitable; resume with value | [section 6](opcodes/kos-op-await.md) |
 | BREAK | COUNT | Jump to loop break target | [section 6](opcodes/kos-op-break.md) |
 | CONTINUE | COUNT | Jump to loop continue target | [section 6](opcodes/kos-op-continue.md) |
-| RAISE | COUNT | Pop N, raise exception | [section 6](opcodes/kos-op-raise.md) |
+| RAISE | COUNT | 0: re-raise the handled exception; 1: pop and raise TOS | [section 6](opcodes/kos-op-raise.md) |
 | RETURN | COUNT | Pop the return value and deliver it to the frame's parent or the host | [section 6](opcodes/kos-op-return.md) |
 | YIELD | COUNT | Pop the value and suspend the frame, delivering it to the consumer | [section 6](opcodes/kos-op-yield.md) |
 | RETURN_CONST | CONST | Return the pooled constant; the `CONST` + `RETURN 1` fusion | [section 6](opcodes/kos-op-return-const.md) |
@@ -357,6 +369,9 @@ The opcodes by family, each linking to its section.
 | ITER_NEXT_STORE_VAR | EXTRA | Next from region iterator stored under the name; else jump; the `ITER_NEXT` + `VAR_STORE` fusion | [section 7](opcodes/kos-op-iter-next-store-var.md) |
 | ITER_NEXT_STORE_FAST | EXTRA | Next from region iterator stored into the fast slot; else jump | [section 7](opcodes/kos-op-iter-next-store-fast.md) |
 | OBJECT_NEXT | COUNT | Stack-based next (1 or 2 args) | [section 7](opcodes/kos-op-object-next.md) |
+| OBJECT_SEND | NOARG | Pop the value and the iterator, push the next element with the value sent in | [section 7](opcodes/kos-op-object-send.md) |
+| OBJECT_THROW | NOARG | Pop the exception and the iterator, raise it inside and push what the iterator yields | [section 7](opcodes/kos-op-object-throw.md) |
+| OBJECT_CLOSE | NOARG | Pop the iterator and close it | [section 7](opcodes/kos-op-object-close.md) |
 | JUMP | LABEL | Unconditional jump to pc | [section 8](opcodes/kos-op-jump.md) |
 | JUMP_FALSE | LABEL | Jump if TOS false | [section 8](opcodes/kos-op-jump-false.md) |
 | JUMP_TRUE | LABEL | Jump if TOS true | [section 8](opcodes/kos-op-jump-true.md) |
@@ -480,7 +495,7 @@ The opcodes by family, each linking to its section.
 | ATTR_STORE | CONST | Set attribute | [section 14](opcodes/kos-op-attr-store.md) |
 | ATTR_CLEAR | CONST | Delete attribute | [section 14](opcodes/kos-op-attr-clear.md) |
 | ATTR_TAKE | CONST | Get attribute, delete it, push the value | [section 14](opcodes/kos-op-attr-take.md) |
-| ATTR_REF | CONST | Push attribute reference | [section 14](opcodes/kos-op-attr-ref.md) |
+| ATTR_REF | CONST | Pop the object, push a reference to its attribute | [section 14](opcodes/kos-op-attr-ref.md) |
 | ATTR_INPLACE | EXTRA | Reduce obj.attr in place with the count values and store it back; pushes nothing | [section 14](opcodes/kos-op-attr-inplace.md) |
 | ITEM | NOARG | Get item; object on the stack, key on the stack | [section 15](opcodes/kos-op-item.md) |
 | ITEM_CLEAR | NOARG | Delete item; object on the stack, key on the stack | [section 15](opcodes/kos-op-item-clear.md) |
@@ -581,6 +596,7 @@ The opcodes by family, each linking to its section.
 | BUILD_KWDS_NAMES | CONST | Pop N values, pair them with the pooled names tuple, push a dict | [section 16](opcodes/kos-op-build-kwds-names.md) |
 | BUILD_LIST | COUNT | Pop N elements into a new list and push it | [section 16](opcodes/kos-op-build-list.md) |
 | BUILD_LIST_CONST | CONST | Push a fresh list built from the pooled sequence | [section 16](opcodes/kos-op-build-list-const.md) |
+| OBJECT_APPEND | NOARG | Append TOS to the list beneath it, in place; pop both | [section 16](opcodes/kos-op-object-append.md) |
 | VAR_LIST_APPEND | VAR | Append TOS to the list bound to the named variable, in place | [section 16](opcodes/kos-op-var-list-append.md) |
 | FAST_LIST_APPEND | FASTVAR | Fast-slot form of VAR_LIST_APPEND | [section 16](opcodes/kos-op-fast-list-append.md) |
 | BUILD_LIST_APPEND | COUNT | Append the top N values to the list beneath them, in place; leave the list | [section 16](opcodes/kos-op-build-list-append.md) |
@@ -650,10 +666,13 @@ The opcodes by family, each linking to its section.
 | OBJECT_COMPARE_VAR | EXTRA | The ternary bounds idiom with the middle operand resolved by name | [section 19](opcodes/kos-op-object-compare-var.md) |
 | OBJECT_COMPARE_FAST | EXTRA | The ternary bounds idiom with the middle operand from a fast slot | [section 19](opcodes/kos-op-object-compare-fast.md) |
 | OBJECT_OPERAND | OPCOUNT | Reduce the N operands left to right under the operator | [section 19](opcodes/kos-op-object-operand.md) |
-| OBJECT_OPERAND_VAR | EXTRA | The stack top under the operator with a named right operand | [section 19](opcodes/kos-op-object-operand.md) |
-| OBJECT_OPERAND_FAST | EXTRA | The stack top under the operator with a fast-slot right operand | [section 19](opcodes/kos-op-object-operand.md) |
-| VAR_OPERAND_VAR | EXTRA | Two named operands under the operator, the result pushed | [section 19](opcodes/kos-op-object-operand.md) |
-| FAST_OPERAND_FAST | EXTRA | Two fast-slot operands under the operator, the result pushed | [section 19](opcodes/kos-op-object-operand.md) |
+| OBJECT_OPERAND_VAR | EXTRA | The stack top under the operator with a named right operand | [section 19](opcodes/kos-op-object-operand-var.md) |
+| OBJECT_OPERAND_FAST | EXTRA | The stack top under the operator with a fast-slot right operand | [section 19](opcodes/kos-op-object-operand-fast.md) |
+| VAR_OPERAND_VAR | EXTRA | Two named operands under the operator, the result pushed | [section 19](opcodes/kos-op-var-operand-var.md) |
+| FAST_OPERAND_FAST | EXTRA | Two fast-slot operands under the operator, the result pushed | [section 19](opcodes/kos-op-fast-operand-fast.md) |
+| OBJECT_OPERAND_CONST | EXTRA | The stack top under the operator with a constant right operand | [section 19](opcodes/kos-op-object-operand-const.md) |
+| VAR_OPERAND_CONST | EXTRA | A named operand and a constant under the operator, the result pushed | [section 19](opcodes/kos-op-var-operand-const.md) |
+| FAST_OPERAND_CONST | EXTRA | A fast-slot operand and a constant under the operator, the result pushed | [section 19](opcodes/kos-op-fast-operand-const.md) |
 | OBJECT_INPLACE | OPCOUNT | In-place reduce the N operands left to right, through the `PyNumber_InPlace*` family | [section 19](opcodes/kos-op-object-inplace.md) |
 | OBJECT_BIT_INVERT | NOARG | Pop TOS, push its bitwise inverse | [section 19](opcodes/kos-op-object-bit-invert.md) |
 | OBJECT_DIR | NOARG | Pop TOS, push `dir(TOS)` | [section 19](opcodes/kos-op-object-dir.md) |
@@ -673,14 +692,14 @@ The opcodes by family, each linking to its section.
 | SHIFT | EXTRA | Capture the continuation, then as ABORT with it on the handler's stack | [section 20](opcodes/kos-op-shift.md) |
 | PUSH_CC | NOARG | Push an undelimited continuation block onto the dynamic chain | [section 21](opcodes/kos-op-push-cc.md) |
 | CAPTURE_CC | COUNT | Capture the CC extent's continuation and push it; 1 sets the callee on TOS aside for the capture | [section 21](opcodes/kos-op-capture-cc.md) |
-| POP_CC | NOARG | Pop the CC block; also the arrival point when a captured continuation is invoked | [section 21](opcodes/kos-op-pop-cc.md) |
+| POP_CC | NOARG | Pop the CC block on the body's normal exit; a captured continuation resumes after it | [section 21](opcodes/kos-op-pop-cc.md) |
 | PUSH_WIND | EXTRA | Push the wind extent carrying its before and after asides, run before | [section 22](opcodes/kos-op-push-wind.md) |
 | POP_WIND | NOARG | Pop the body result and the wind node, run the after aside, deliver the result | [section 22](opcodes/kos-op-pop-wind.md) |
 | PUSH_PARAM | CONST | Pop N values, bind them to the pooled names, enter the parameterize extent | [section 23](opcodes/kos-op-push-param.md) |
 | POP_PARAM | NOARG | Pop the param extent and restore the cells it displaced | [section 23](opcodes/kos-op-pop-param.md) |
 | PARAM | EXTRA | Read a parameter by name; count 1 supplies a stacked default, count 0 raises NameError on a miss | [section 23](opcodes/kos-op-param.md) |
 | PARAM_CONST | EXTRA | Read a parameter by name with a pooled default; never raises for an unbound name | [section 23](opcodes/kos-op-param-const.md) |
-| THEEND | NOARG | Unreachable; no runtime | [section 24](opcodes/kos-op-theend.md) |
+| THEEND | NOARG | Ends every code object; reaching it is fatal | [section 24](opcodes/kos-op-theend.md) |
 
 **Completeness:** Every member of the `KosOpCode` enum in `koskari/lib/opcodes.incl` has a dedicated `### KOS_OP_*` heading in this document (some sections group related opcodes under one narrative first, then list each name). Search for `### KOS_OP_` to enumerate. Opcodes not listed in `opcodes.incl` are
 not documented here until they are added to the enum.
@@ -708,9 +727,9 @@ not documented here until they are added to the enum.
 
 - **Style**: COMPILE. Compile-time only.
 - **Stack**: No change.
-- **Invariants**: Not present in final bytecode after normal finalize; or executed as no-op if retained.
-- **Behavior**: Jump target placeholder. Finalize resolves branch targets to the LABEL's pc, then **strips** the LABEL instruction (branch args are adjusted to point at the next instruction). If a LABEL is retained, it advances PC only (safety net).
-- **Compiler form:** Pre-compile arg = string (label name). Branches refer to this name; finalize resolves names to pcs and strips LABEL. Post-compile: **normally omitted**; if retained, arg is 0 or unused.
+- **Invariants**: Never present in bytecode.
+- **Behavior**: Jump target placeholder. Finalize **strips** the LABEL and resolves each branch to it to the pc of the instruction after it.
+- **Compiler form:** Pre-compile arg = label name, a str or int. Branches refer to this name; finalize resolves names to pcs and strips LABEL. Post-compile: **omitted**.
 
 **Pre-compile example:** List of (opcode, arg) pairs. The label name `"done"` is used by JUMP; finalize resolves it and then strips the LABEL.
 
@@ -721,22 +740,13 @@ not documented here until they are added to the enum.
 ["RETURN", 1],
 ```
 
-**Post-compile (normal):** LABEL is stripped. JUMP's target was the LABEL at index 2; after stripping, that target becomes index 1 (the next instruction). Constant 99 is in the pool at index 0.
+**Post-compile:** LABEL is stripped, and JUMP's target is the instruction after it, the RETURN, now at index 2. Constant 99 is in the pool at index 0.
 
 | index | opcode | arg | arg view | comment |
 |------:|--------|-----|----------|---------|
-| 0     | JUMP   | 1   | 1 (-> 1) | branch to "done" (was LABEL at 2; after strip, target is 1) |
+| 0     | JUMP   | 2   | 2 (-> 2) | branch to "done" |
 | 1     | CONST  | 0   | 0 (99)   | dead code; pool 0 = 99 |
 | 2     | RETURN | 1   | 1        | (was index 3 before strip) |
-
-**Post-compile (if LABEL retained):** Safety-net case only. If the LABEL were not stripped, it would appear as below and execute as a no-op.
-
-| index | opcode | arg | arg view | comment |
-|------:|--------|-----|----------|---------|
-| 0     | JUMP   | 2   | 2 (-> 2) | branch to label |
-| 1     | CONST  | 0   | 0 (99)   | dead code |
-| 2     | LABEL  | 0   | --        | target "done"; no-op if executed |
-| 3     | RETURN | 1   | 1        | |
 
 ---
 
@@ -744,17 +754,16 @@ not documented here until they are added to the enum.
 
 - **Style**: COMPILE. Compile-time only.
 - **Stack**: No change.
-- **Invariants**: Position is recorded in the code object's position table during finalize. The POSITION instruction itself is normally omitted from the bytecode.
-- **Behavior**: Source position marker. Finalize records the position (line, col) in the position table and **strips** the POSITION instruction. If a POSITION is retained, it advances PC only (safety net).
-- **Compiler form:** Pre-compile arg may be (line, col) or a position token; finalize records position in the position table and strips POSITION. Post-compile: **normally omitted**; if retained, arg typically 0 or unused.
+- **Invariants**: Position is recorded in the code object's position table during finalize. The POSITION instruction itself is never in the bytecode.
+- **Behavior**: Source position marker. Finalize records the position (line, col) in the position table and **strips** the POSITION instruction.
+- **Compiler form:** Pre-compile arg may be (line, col) or a position token; finalize records position in the position table and strips POSITION. Post-compile: **omitted**.
 
-**Example:** Normally POSITION is stripped; position is stored in the position table only, so the bytecode would be: 0 CONST, 1 RETURN. If POSITION were retained (safety net), it would look like:
+**Example:** A POSITION, a CONST and a RETURN assemble to two instructions; line 1, col 0 is recorded in the position table for index 0.
 
 | index | opcode  | arg | arg view | comment |
 |------:|---------|-----|----------|---------|
-| 0     | POSITION| 0   | --        | line 1, col 0 (in position table); no-op if executed |
-| 1     | CONST   | 0   | 0 (1)    | stack: [..., 1] |
-| 2     | RETURN  | 1   | 1        | |
+| 0     | CONST   | 0   | 0 (1)    | stack: [..., 1] |
+| 1     | RETURN  | 1   | 1        | |
 
 ## 4. Stack
 
@@ -797,6 +806,7 @@ not documented here until they are added to the enum.
   first). A tuple or list is read in place; any other iterable is pulled for
   `n` items plus one, so an over-long iterable is refused at its extra item
   and never drained.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: `n >= 0`. For `n == 0`, TOS must be an empty iterable.
 - **Errors**: `ValueError` if the count is not `n`; `TypeError` when TOS is
   not iterable.
@@ -817,34 +827,33 @@ bottom to top matches push order).
 - **Style**: EXTRA (`COUNT`, `COUNT`, `NOARG`, `NOARG`). Instruction arg =
   index into the code object's **extra** table; that row has `a0 = left`,
   `a1 = right` (both non-negative counts).
-- **Semantics**: Pop TOS, `PySequence_List(raw)`. Require `left + right > 0`
-  and `len(seq) >= left + right`. Let `L = len(seq)`. The **middle** slice is
+- **Semantics**: Pop TOS and read it in full. Require
+  `len(seq) >= left + right`; both may be 0. Let `L = len(seq)`. The **middle** slice is
   `seq[left : L - right]` (inclusive start, exclusive end), materialized as a
-  **tuple** (new reference). Pushes are ordered so that after all pushes,
+  new **list**. Pushes are ordered so that after all pushes,
   **TOS is the first prefix element** `seq[0]` (when `left > 0`):
-  1. **Suffix** scalars: indices `L-1, L-2, ..., L-right` (each via
-     `KosStack_PushRef`).
-  2. **Middle**: one value -- the tuple -- via `KosStack_PUSH` (**stolen**
-     reference from `PySequence_Tuple`).
-  3. **Prefix** scalars: indices `left-1, ..., 0` (each via `PushRef`).
+  1. **Suffix** scalars: indices `L-1, L-2, ..., L-right`.
+  2. **Middle**: one value -- the list.
+  3. **Prefix** scalars: indices `left-1, ..., 0`.
 - **Stack (TOS right)**: `[..., raw] -> [..., seq[L-1], ..., seq[L-right],
   middle, seq[left-1], ..., seq[0]]` when all parts are non-empty; adjust when
   `left` or `right` is zero (no prefix or suffix pushes for that side).
 - **Invariants**: Extra row matches schema; `left + right` fits in uint16;
-  realized value must be a valid sequence for `PySequence_List` / slicing.
-- **Errors**: `ValueError` if `left + right == 0` or `len(seq) < left + right`.
+  TOS must be iterable.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
+- **Errors**: `ValueError` if `len(seq) < left + right`.
 - **Compiler form:** Pre-compile extra operand is a 4-tuple
   `(left, right, 0, 0)`; `NOARG` slots are ignored by the assembler. Same
   pattern as other `EXTRA` opcodes (see section 1.7).
 
-**Example:** `left=2`, `right=1`, seq `(1,2,3,4)`: suffix `[4]`, middle
-`(3,)`, prefix `2, 1` with TOS `1`.
+**Example:** `left=2`, `right=1`, seq `(1,2,3,4)`: suffix `4`, middle
+`[3]`, prefix `2, 1` with TOS `1`.
 
 | index | opcode       | arg | arg view   | comment |
 |------:|--------------|-----|------------|---------|
 | 0     | CONST        | 0   | 0 ((1,2,3,4)) | |
 | 1     | UNPACK_STAR  | 0   | 0 (2, 1, ...) | extra row: left=2, right=1 |
-| 2     | RETURN       | 4   | 4          | stack bottom..top: 4, (3,), 2, 1 |
+| 2     | RETURN       | 4   | 4          | stack bottom..top: 4, [3], 2, 1 |
 
 ---
 
@@ -855,6 +864,7 @@ bottom to top matches push order).
   (same as `VAR_STORE` / `KosNamespace_Store` through `frame_ns_store`): `seq[0]`
   into the first name, `seq[1]` into the second. Pop TOS, `PySequence_List`,
   require `len == 2`, then store; release the temporary list.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Both names must already be bound in the frame namespace (see
   section 1.9 STORE vs BIND).
 - **Errors**: `ValueError` if length != 2.
@@ -870,6 +880,7 @@ bottom to top matches push order).
   then `KosNamespace_FastStore` for slot `a0` with `seq[0]` and slot `a1` with
   `seq[1]` (same ownership rules as `FAST_STORE`: namespace increments ref as
   needed).
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Frame namespace supports fast locals; both indices in range
   (same as `FAST_STORE`).
 - **Errors**: `ValueError` if length != 2; `RuntimeError` / `NameError` if fast
@@ -1042,6 +1053,7 @@ bottom to top matches push order).
   cell's cdr is the tail. Each segment may be: nil (contributes nothing), a pair
   (proper or improper; its elements are appended), a Python tuple (its elements
   are appended), or any iterable. count 0 -> push nil.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: All segments must be iterable; non-iterable values raise
   TypeError. With tail 0 the result is a proper pair list, or nil if all
   segments are empty. With tail 1 the result ends in the tail, or is the tail
@@ -1086,7 +1098,7 @@ bottom to top matches push order).
 ### KOS_OP_AWAIT
 
 - **Style**: COUNT (stack element count).
-- **Arg**: `1` -- pop TOS (awaitable), dispatch; may return `EVAL_AWAIT(val)` or push the resolved value; on resume from a Python awaitable, result is pushed onto the operand stack. `0` -- bare cooperative suspend: no stack pop or push; returns `EVAL_AWAIT(Py_None)` (no `py_await_iter`); `revive_await` does not push the resume value onto the operand stack (e.g. next instruction may be `CONST None` for `(await)`).
+- **Arg**: `1` -- pop TOS (awaitable) and await it; the resolved value is pushed onto the operand stack, immediately or on resume. `0` -- bare cooperative suspend: pops nothing and suspends with `None` as the yielded value; on resume it pushes `None`, discarding any value sent in. `(await)` compiles to this form alone.
 
 **Example:** Await a coroutine; TOS is the awaitable. On resume, result is pushed.
 
@@ -1131,9 +1143,9 @@ bottom to top matches push order).
 
 ### KOS_OP_RAISE
 
-- **Style**: COUNT. Arg = number of values to pop (e.g. 1 for exception instance).
-- **Stack**: Pops `arg` values; raises with the popped exception.
-- **Invariants**: Popped value(s) form the exception to raise.
+- **Style**: COUNT. Arg = 0 or 1.
+- **Stack**: 0 pops nothing and re-raises the exception being handled; `RuntimeError` when there is none. 1 pops TOS and raises it: an exception instance, or an exception class, which is called with no arguments to make one.
+- **Errors**: `TypeError` when TOS is neither; `RuntimeError` for any other arg.
 
 **Example:** Raise exception from TOS (arg = 1). Pool: 0 = ValueError("bad").
 
@@ -1197,7 +1209,7 @@ bottom to top matches push order).
 - **Style**: NOARG.
 - **Stack**: Pops TOS, the value to delegate to. Pushes nothing. Each value the delegate produces is yielded out of the enclosing generator as that generator's own yield. When the delegate is exhausted, execution continues at the next instruction; the delegate's return value is discarded. `compile/yield-from` emits `CONST None` after the opcode so the form has a value.
 - **Execution model**: One instruction covers the whole delegation. The generator suspends and resumes inside it as many times as the delegate yields; the PC stays past the instruction throughout. A value sent into the suspended generator is sent to the delegate, an exception thrown into it is thrown into the delegate, and closing the generator closes the delegate: the close is awaited where the delegate has one that awaits, and an error from the delegate's cleanup is raised at the instruction in place of the `GeneratorExit`. Awaits inside an async delegate are awaited in place.
-- **Delegate kinds** (decided when TOS is consumed): a Koskari iterator or generator, a Python generator, a Python async iterator or async generator, or any sync iterator. A callable is called once with no arguments and its result is classified the same way. Anything else goes through `iter(obj)`.
+- **Delegate kinds**: any iterator is the delegate as it is: a Koskari iterator or generator, a Python generator, a Python sync or async iterator, or an instance of a class written in Koskari, whose methods run in the evaluator that runs the generator. A callable that is not an iterator is called once with no arguments, and anything else is asked for an iterator through `__aiter__` when it has that and `__iter__` when it does not; the result must be an iterator. A delegate with both protocols is stepped through the async one, and through the sync one on the demand path.
 - **Rejected**: Coroutines, Koskari or Python, directly or returned by the callable: `TypeError: coroutine object is not async iterable`. A non-iterable TOS is a `TypeError`. Yielded values are never re-awaited.
 - **Implementation**: `koskari/lib/opcode/YIELD_FROM.c`. The delegate is the frame's resume state for the whole delegation; the generator's frame carries no chain node for it.
 - **See also**: [compile/yield-from](../specials/compile-yield-from.md)
@@ -1612,7 +1624,7 @@ done:
 
 ## 9. Check jumps
 
-Check jumps: jump to the target label when the predicate does not hold. Jump locality applies to every target. The comparison check is the selector-keyed **CHECK_COMPARE**, **EXTRA** with a `(CMP, COUNT, LABEL, RAW)` row: `a0` is a KosCompare selector, `a1` the operand count (>= 2), `a2` the target pc, `a3` the negate flag. It is variadic -- the top `COUNT` operands are chain-compared left-to-right under the selector (e.g. `a < b < c`), negated when `a3` is set, and the jump is taken when the chain fails. IS, IS_NOT, IN and NOT_IN are strictly binary at this opcode; IS_INSTANCE and IS_SUBCLASS test the first operand against every operand after it. The remaining checks (exception, nil) take a single **LABEL** arg.
+Check jumps: jump to the target label when the predicate does not hold. Jump locality applies to every target. The comparison check is the selector-keyed **CHECK_COMPARE**, **EXTRA** with a `(CMP, COUNT, LABEL, RAW)` row: `a0` is a KosCompare selector, `a1` the operand count (>= 2), `a2` the target pc, `a3` the negate flag. It is variadic -- the top `COUNT` operands are chain-compared left-to-right under the selector (e.g. `a < b < c`), negated when `a3` is set, and the jump is taken when the chain fails. IS, IS_NOT, IN and NOT_IN are strictly binary at this opcode; IS_INSTANCE and IS_SUBCLASS test the first operand against the operands after it and hold when any one matches. The remaining checks (exception, nil) take a single **LABEL** arg.
 
 ### KOS_OP_CHECK_COMPARE
 - **Style**: EXTRA (CMP, COUNT, LABEL, RAW). Row = KosCompare selector,
@@ -1651,7 +1663,7 @@ Check jumps: jump to the target label when the predicate does not hold. Jump loc
   under the selector, jump to LABEL when the comparison, negated under a set negate bit, fails.
 - **Invariants**: Selector is a valid KosCompare ordinal; both-CONST rows
   are never emitted (that is a folding case).
-- **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` (a late `ByteCodeProcessor` pass) absorbing two bare VAR/CONST feeder rows into an arity-2 [CHECK_COMPARE](#kos_op_check_compare). Runs before `pack_var_runs` so this fusion gets first claim on the feeders. Lowers to CHECK_COMPARE_FAST via the CMPSRC-aware `convert_fast` case (all-or-nothing on the name slots).
+- **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` (a late `ByteCodeProcessor` pass) absorbing two bare VAR/CONST feeder rows into an arity-2 [CHECK_COMPARE](#kos_op_check_compare). Runs before `pack_runs` so this fusion gets first claim on the feeders. Lowers to CHECK_COMPARE_FAST via the CMPSRC-aware `convert_fast` case (all-or-nothing on the name slots).
 - **Implementation**: `koskari/lib/opcode/CHECK_COMPARE_VAR.c` (cold handler)
 - **Covered by**: `tests/compile/test_fuse_feeders.py`,
   `tests/lib/opcode/test_compare.py`
@@ -1791,7 +1803,7 @@ disc and returns 0. Covered by `tests/lib/opcode/test_switch.py`.
 
 ### KOS_OP_SWITCH_EQ_VAR_ATTR
 
-- **Style**: EXTRA. Schema `(LABEL, VAR, CONST, NOARG)`.
+- **Style**: EXTRA. Schema `(LABEL, VAR, ATTR, NOARG)`.
 - **Stack**: `[..., s]`. Read `obj` from the frame namespace by the name in `a1`, then
   `rhs = getattr(obj, attr_name)` with the name in `a2`, then match when `s` is `rhs` or `s == rhs`.
   - **Match**: pop `s`; `pc = a0`.
@@ -1800,7 +1812,7 @@ disc and returns 0. Covered by `tests/lib/opcode/test_switch.py`.
 
 ### KOS_OP_SWITCH_EQ_FAST_ATTR
 
-- **Style**: EXTRA. Schema `(LABEL, FASTVAR, CONST, NOARG)`.
+- **Style**: EXTRA. Schema `(LABEL, FASTVAR, ATTR, NOARG)`.
 - **Stack**: `[..., s]`. Resolve `obj = KosNamespace_FastDeref(ns, a1)`,
   `rhs = getattr(obj, attr_name)` from `a2`, then match when `s` is `rhs` or `s == rhs`.
   - **Match**: pop `s`; `pc = a0`.
@@ -2096,8 +2108,9 @@ row: `("os.path", 0, 0, 0)`.
 - **Style**: NOARG.
 - **Stack**: Pop TOS (exception type or tuple of types). Push True if current exception matches that value, else False.
 - **Invariants**: Used in handler. Compiler typically emits BUILD_ARGS before this to pack multiple types into one tuple.
+- **Compiler form:** `ByteCodeProcessor` fuses EXCEPTION_MATCH followed by JUMP_FALSE into one CHECK_EXCEPTION.
 
-**Example:** Match current exception against one type; push True/False.
+**Example:** Match current exception against one type; push True/False. Shown as emitted, before that fusion.
 
 | index | opcode          | arg | arg view | comment |
 |------:|-----------------|-----|----------|---------|
@@ -2134,8 +2147,8 @@ row: `("os.path", 0, 0, 0)`.
 - **Compiler form:** Never emitted by specials. Produced only by
   **`ByteCodeProcessor.pack_runs`** (the trailing pack phase), which combines
   a run of two consecutive bare **VAR** loads (quads first, then one triple
-  or one pair). **`convert_fast`** lowers to **FAST2** when both names have
-  fast slots (all-or-nothing; a mixed-eligibility row stays VAR2).
+  or one pair). The pack runs after **`convert_fast`**, so the run holds names
+  that have no fast slot; a FAST load between two VAR loads ends it.
 - **Implementation**: `koskari/lib/opcode/VAR2.c` (cold handler)
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2157,8 +2170,7 @@ row: `("os.path", 0, 0, 0)`.
 - **Invariants**: Names in constant pool.
 - **Compiler form:** As VAR2: produced only by **`ByteCodeProcessor.pack_runs`**
   from a run of three consecutive bare VAR loads (quads first, then one triple
-  or one pair). **`convert_fast`** lowers to FAST3 when all three names have fast
-  slots (all-or-nothing; a mixed-eligibility row stays VAR3).
+  or one pair).
 - **Implementation**: `koskari/lib/opcode/VAR3.c` (cold handler)
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2180,7 +2192,6 @@ row: `("os.path", 0, 0, 0)`.
 - **Invariants**: Names in constant pool.
 - **Compiler form:** As **VAR2**: produced only by **`pack_runs`** from a run
   of four (or more, greedily) consecutive bare **VAR** loads.
-  **`convert_fast`** lowers to **FAST4** when all four names have fast slots.
 - **Implementation**: `koskari/lib/opcode/VAR4.c` (cold handler)
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2306,7 +2317,7 @@ row: `("os.path", 0, 0, 0)`.
 - **Style**: EXTRA (VAR, CONST, NOARG, NOARG). Arg = extra-table index (post-compile).
 - **Stack**: `[...] -> [...]` (no stack effect). **STORE**: store the constant value into the given name via `frame_ns_store`. Same semantics as **VAR_STORE**, but the value is taken from the constant pool (extra row field `a1`), not from TOS.
 - **Peephole**: **`ByteCodeProcessor`** fuses **`KOS_OP_CONST`** `value` immediately followed by **`KOS_OP_VAR_STORE`** `name` into this opcode with pre-compile arg **`(name, value, None, None)`**; the **`CONST`** is removed from the stream. See section 1.8.
-- **Lowering**: **`Compiler.convert_fast`** (when the name has a fixed fast slot in FUNCTION mode) may replace **`VAR_STORE_CONST`** with **`FAST_STORE_CONST`**, rewriting the VAR field to a slot index and preserving the constant operand.
+- **Lowering**: **`ByteCodeProcessor.convert_fast`** (when the name has a fixed fast slot in FUNCTION mode) may replace **`VAR_STORE_CONST`** with **`FAST_STORE_CONST`**, rewriting the VAR field to a slot index and preserving the constant operand.
 - **Invariants**: Name must already be bound. Name and value are internalized into the extra row at finalize.
 - **Compiler form:** Pre-compile arg = 4-tuple `(name, value, None, None)`; post-compile arg = extra index.
 - **Implementation**: `koskari/lib/opcode/VAR_STORE_CONST.c`
@@ -2343,27 +2354,27 @@ row: `("os.path", 0, 0, 0)`.
 
 ### 12.1 Attribute access on variables (VAR_ATTR_*)
 
-These opcodes perform attribute get, set, clear, take, or reference on an object fetched from the frame namespace by name. The object is not on the stack; it is read from the frame namespace by name. Each uses EXTRA schema: VAR (obj name), CONST (attr name).
+These opcodes perform attribute get, set, clear, take, or reference on an object fetched from the frame namespace by name. The object is not on the stack; it is read from the frame namespace by name. Each uses EXTRA schema: VAR (obj name), ATTR (attr name).
 
 - **Compiler form:** Emitted by attr/del-attr/take-attr/set-attr specials when the object expression is a symbol (variable reference). May be lowered to FAST_ATTR_* when the name has a fixed slot.
 
 ### KOS_OP_VAR_ATTR
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., value]`. Get attribute on object held in namespace by name. Equivalent to ATTR but the object is loaded from the frame namespace, not from TOS.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR.c`
 
 ### KOS_OP_VAR_ATTR_STORE
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: `[..., value] -> [...]`. Set attribute. Equivalent to ATTR_STORE with object from namespace.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR_STORE.c`
 
 ### KOS_OP_VAR_ATTR_CLEAR
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: No stack effect. Delete attribute on object from namespace. Equivalent to ATTR_CLEAR with object from namespace.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR_CLEAR.c`
 
 ### KOS_OP_VAR_ATTR_TAKE
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., value]`. Get attribute on object from namespace,
   delete it, push value. Errors if attribute missing (same as **VAR_ATTR** +
   **VAR_ATTR_CLEAR** sequence).
@@ -2371,13 +2382,13 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
   when OBJ is a symbol. May lower to **FAST_ATTR_TAKE**.
 
 ### KOS_OP_VAR_ATTR_REF
-- **Style**: EXTRA (VAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (VAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., attr_ref]`. Push attribute reference. Equivalent to ATTR_REF with object from namespace.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR_REF.c`
 
 ### KOS_OP_VAR_ATTR_INPLACE
 
-- **Style**: EXTRA (OPCOUNT, VAR, CONST, NOARG). Row a0 = operator selector and count, a1 = the object name, a2 = the attribute name.
+- **Style**: EXTRA (OPCOUNT, VAR, ATTR, NOARG). Row a0 = operator selector and count, a1 = the object name, a2 = the attribute name.
 - **Stack**: `[..., v0 .. v_{n-1}] -> [...]`. Resolve the object by name, reduce obj.attr in place with the count values left to right, store it back; pushes nothing (the special appends CONST None). Cold: the operator switch lives in the shared `kos_inplace_reduce`.
 - **Compiler form:** Emitted by **`compile/inplace-attr`** when OBJ is a symbol. May lower to **FAST_ATTR_INPLACE**.
 - **Implementation**: `koskari/lib/opcode/VAR_ATTR_INPLACE.c`
@@ -2676,9 +2687,8 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
   Both slots resolve before either push, so an unbound slot errors with
   nothing pushed.
 - **Invariants**: Slot indices in range for frame.
-- **Compiler form:** Post-compile only: **`convert_fast`** lowering of
-  **VAR2** when both names have fast slots. See section 13 **FAST** for the slot
-  model.
+- **Compiler form:** Produced only by **`ByteCodeProcessor.pack_runs`**, from a
+  run of two bare **FAST** loads. See section 13 **FAST** for the slot model.
 - **Implementation**: `koskari/lib/opcode/FAST2.c`
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2697,9 +2707,7 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
   slot resolves before any push, so an unbound slot errors with nothing
   pushed.
 - **Invariants**: Slot indices in range for frame.
-- **Compiler form:** Post-compile only: **`convert_fast`** lowering of VAR3
-  when all three names have fast slots, or **`ByteCodeProcessor.pack_runs`** on a
-  run of three bare FAST loads.
+- **Compiler form:** As FAST2, from a run of three bare FAST loads.
 - **Implementation**: `koskari/lib/opcode/FAST3.c`
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2719,8 +2727,7 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
   order. All slots resolve before any push, so an unbound slot errors with
   nothing pushed.
 - **Invariants**: Slot indices in range for frame.
-- **Compiler form:** Post-compile only: **`convert_fast`** lowering of
-  **VAR4** when all four names have fast slots.
+- **Compiler form:** As **FAST2**, from a run of four bare **FAST** loads.
 - **Implementation**: `koskari/lib/opcode/FAST4.c`
 - **Covered by**: `tests/compile/test_pack_var_runs.py`,
   `tests/reproducers/test_var_pack.py`
@@ -2878,38 +2885,38 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
 
 ### 13.1 Attribute access on fast locals (FAST_ATTR_*)
 
-These opcodes perform attribute get, set, clear, take, or reference on an object fetched from the fast local slot. The object is not on the stack; it is resolved via the fast slot. Each uses EXTRA schema: FASTVAR (slot), CONST (attr name).
+These opcodes perform attribute get, set, clear, take, or reference on an object fetched from the fast local slot. The object is not on the stack; it is resolved via the fast slot. Each uses EXTRA schema: FASTVAR (slot), ATTR (attr name).
 
 - **Compiler form:** Emitted when VAR_ATTR_* is lowered (name has fixed slot).
 
 ### KOS_OP_FAST_ATTR
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., value]`. Get attribute on object in fast slot. Equivalent to ATTR but object from slot.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR.c`
 
 ### KOS_OP_FAST_ATTR_STORE
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: `[..., value] -> [...]`. Set attribute on object in fast slot.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR_STORE.c`
 
 ### KOS_OP_FAST_ATTR_CLEAR
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: No stack effect. Delete attribute on object in fast slot.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR_CLEAR.c`
 
 ### KOS_OP_FAST_ATTR_TAKE
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., value]`. Get attribute on object in fast slot,
   delete it, push value.
 
 ### KOS_OP_FAST_ATTR_REF
-- **Style**: EXTRA (FASTVAR, CONST, NOARG, NOARG).
+- **Style**: EXTRA (FASTVAR, ATTR, NOARG, NOARG).
 - **Stack**: `[...] -> [..., attr_ref]`. Push attribute reference for object in fast slot.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR_REF.c`
 
 ### KOS_OP_FAST_ATTR_INPLACE
 
-- **Style**: EXTRA (OPCOUNT, FASTVAR, CONST, NOARG). Row a0 = operator selector and count, a1 = the object's fast slot, a2 = the attribute name.
+- **Style**: EXTRA (OPCOUNT, FASTVAR, ATTR, NOARG). Row a0 = operator selector and count, a1 = the object's fast slot, a2 = the attribute name.
 - **Stack**: `[..., v0 .. v_{n-1}] -> [...]`. Read the object from its slot, reduce obj.attr in place with the count values left to right, store it back; pushes nothing. Hot: prologue only, tail-calling the body the elector slot holds, which guards through the field slot and reads, computes, and stores through its location; an empty elector slot or an ungated site takes the electing function, and the generic path runs `kos_attr_inplace_cached` through the field slot.
 - **Compiler form:** The lowered form of **VAR_ATTR_INPLACE**.
 - **Implementation**: `koskari/lib/opcode/FAST_ATTR_INPLACE.c`
@@ -3238,7 +3245,7 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
 ### KOS_OP_ATTR_REF
 
 - **Style**: CONST. Arg = constant pool index of attribute name.
-- **Stack**: `[..., obj] -> [..., obj, attr_ref]`. Push attribute reference.
+- **Stack**: `[..., obj] -> [..., attr_ref]`. Pop the object; push a reference to its attribute.
 - **Invariants**: TOS is the object.
 
 **Example:** Push reference for obj.prop. Pool: 0 = "prop".
@@ -3246,11 +3253,11 @@ These opcodes perform attribute get, set, clear, take, or reference on an object
 | index | opcode   | arg | arg view  | comment |
 |------:|----------|-----|-----------|---------|
 | 0     | VAR      | 0   | 0 ('obj') | stack: [..., obj] |
-| 1     | ATTR_REF | 1   | 1 ('prop')| stack: [..., obj, attr_ref] |
+| 1     | ATTR_REF | 1   | 1 ('prop')| stack: [..., attr_ref] |
 
 ### KOS_OP_ATTR_INPLACE
 
-- **Style**: EXTRA (OPCOUNT, CONST, NOARG, NOARG). Row a0 = operator selector and count, a1 = the attribute name.
+- **Style**: EXTRA (OPCOUNT, ATTR, NOARG, NOARG). Row a0 = operator selector and count, a1 = the attribute name.
 - **Stack**: `[..., obj, v0 .. v_{n-1}] -> [...]`. Reduce obj.attr in place with the count values left to right, store it back, drop the object and the values; pushes nothing (the special appends CONST None). Cold: the operator switch lives in the shared `kos_inplace_reduce`.
 - **Compiler form:** Emitted by **`compile/inplace-attr`** when OBJ is an expression.
 - **Implementation**: `koskari/lib/opcode/ATTR_INPLACE.c`
@@ -3284,9 +3291,10 @@ exact list or tuple under an exact int key or an exact dict under any
 key, for a store or an in-place reduce an exact list under an exact
 int key or an exact dict, since a tuple takes no store. The body
 guards the kind on every execution and reads or writes the container
-directly; an index outside the sequence or a key the dict lacks runs
-the object protocol for that execution, so IndexError and KeyError
-keep their messages, and eight guard misses demote the site to the
+directly. An index outside the sequence runs the object protocol for
+that execution, so IndexError keeps its message. A key the dict lacks
+raises KeyError from a load's body, and runs the protocol in an
+in-place reduce. Eight guard misses demote the site to the
 protocol until the protocol's own count wraps and the site re-elects.
 A dict body that hashed the key and cannot finish keeps its hold on
 the object and key and hands it to the protocol path, since the hash
@@ -3423,7 +3431,7 @@ feeder key names what it can.
 ### KOS_OP_DEREF
 
 - **Style**: NOARG.
-- **Stack**: `[..., ref] -> [..., value]`. Pop one value (a Ref with a deref method). Call `ref.deref()`, push result. Raises TypeError if TOS has no deref method.
+- **Stack**: `[..., ref] -> [..., value]`. Pop one value (a Ref with a deref method). Call `ref.deref()`, push result. Raises AttributeError if TOS has no deref method.
 - **Use-case**: Fast path for dereferencing a mutable reference. Used by the `(deref EXPR)` special form.
 
 **Example:** Dereference a ref. For `(deref r)` where r holds a Ref: VAR (or FAST) loads r, DEREF calls ref.deref().
@@ -3483,13 +3491,19 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: COUNT. Arg = number of elements.
 - **Stack**: `[..., v_0, ..., v_{n-1}] -> [..., list]`. Pop n elements into a new list and push it. Empty (arg 0) pushes `[]`.
-- **Compiler form:** `compile/#list` for a leading/all dynamic run (`collections.py`).
+- **Compiler form:** `compile/#list` for a leading/all dynamic run, and for a whole literal of at most four elements that mixes constants and expressions with no `*:` (`collections.py`).
 
 ### KOS_OP_BUILD_LIST_CONST
 
 - **Style**: CONST. Arg = constant pool index of a sequence (typically a pooled constant tuple).
 - **Stack**: `[...] -> [..., list]`. Build a **fresh** list from the pooled sequence (`PySequence_List`) and push it; each eval mints a new list, never aliasing the immutable pool value.
 - **Compiler form:** `compile/#list` all-constant body, or the seed of a list whose first run is constant.
+
+### KOS_OP_OBJECT_APPEND
+
+- **Style**: NOARG.
+- **Stack**: `[..., list, value] -> [...]`. Append value to the list beneath it, in place; pop both. Nothing is pushed. The list is never copied. TypeError when the list slot is not a list.
+- **Compiler form:** `compile/#list-append` on a list expression; a symbol binding emits VAR_LIST_APPEND.
 
 ### KOS_OP_VAR_LIST_APPEND
 
@@ -3504,8 +3518,8 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_BUILD_LIST_APPEND
 
 - **Style**: COUNT. Arg = number of values to append.
-- **Stack**: `[..., list, v_0, ..., v_{n-1}] -> [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. (Widened from the former NOARG append-one; `compile/#list-append` on a list expression emits count 1.)
-- **Compiler form:** `compile/#list` dynamic tail run of k; `compile/#list-append` list-expression path (count 1).
+- **Stack**: `[..., list, v_0, ..., v_{n-1}] -> [..., list]`. Append the top n values to the list at depth n, in place; pop the values; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own.
+- **Compiler form:** `compile/#list` dynamic tail run of k. Nothing else emits it.
 
 ### KOS_OP_BUILD_LIST_APPEND_CONST
 
@@ -3516,7 +3530,8 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_BUILD_LIST_EXTEND
 
 - **Style**: NOARG.
-- **Stack**: `[..., list, iterable] -> [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list.
+- **Stack**: `[..., list, iterable] -> [..., list]`. Extend the list in place from the TOS iterable (`PySequence_InPlaceConcat`, so any iterable the list API accepts); pop the iterable; leave the list. TypeError when the list slot is not a list. A list that another stack also holds -- a continuation captured while an element of the literal was being evaluated -- is copied first and the copy takes its slot, so each application of that continuation builds a list of its own.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Compiler form:** `compile/#list` `*:` splat segment.
 
 ### KOS_OP_BUILD_LIST_EXTEND_CONST
@@ -3529,6 +3544,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: COUNT. Arg = count of sequences to combine.
 - **Stack**: `[..., t_0, ..., t_{m-1}] -> [..., tuple]`. Concatenate the m sequences (each via iteration) into a single tuple. Non-tuple values are converted with PySequence_Tuple when m == 1.
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 
 ### KOS_OP_COMBINE_KWDS
 
@@ -3541,7 +3557,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 - **Style**: COUNT. Arg = number of positional arguments.
 - **Stack**: `[..., callable, arg_1, ..., arg_n] -> [..., result]`. KosExpression/KosFunction: new frame pushed, in-loop execution. Python callable: may suspend on awaitable.
-- **Execution model**: Only the **call result** is ever auto-awaited: when a Python call returns a coroutine/awaitable, the VM awaits it (flattened) and pushes the final value. All other opcodes (CONST, loads, getattr, subscript, binary ops, yield-from results, etc.) push their value with no automatic await; use the AWAIT opcode to await explicitly.
+- **Execution model**: The **call result** is auto-awaited: when a Python call returns a coroutine/awaitable, the VM awaits it (flattened) and pushes the final value. The step, send, throw and close of an async iterator are awaited too (section 7), and so is what a `with`'s enter or exit returns. Loads and computed values (CONST, getattr, subscript, binary ops, yield-from results, etc.) are pushed with no automatic await; use the AWAIT opcode to await explicitly.
 - **Invariants**: Stack has at least 1 + arg elements. See execution-invariants for in-loop flattening.
 
 **Example:** Call with 1 argument. Pool: 0 = fn, 1 = 42.
@@ -3576,6 +3592,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ### KOS_OP_CALL_STAR
 - **Style**: STAR. Arg = bitflags (1 = has *args, 2 = has **kwargs).
 - **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. Ensure pos is tuple (PySequence_Tuple if needed). Call via kos_callable_call(ctx, out_ev, callable, pos, kwd).
+- **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Stack height per opa; pos converted to tuple when *args present.
 
 **Example:** Call with *args and **kwargs. Pool: 0 = fn, 1 = (1,2), 2 = {"x": 3}.
@@ -3633,7 +3650,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_CALL_ATTR
-- **Style**: EXTRA. Schema: CONST (attr name), COUNT (npos), NOARG, NOARG.
+- **Style**: EXTRA. Schema: ATTR (attr name), COUNT (npos), NOARG, NOARG.
 - **Stack**: `[..., obj, arg_0, ..., arg_{N-1}] -> [..., result]`. Attr name from constant pool (EXTRA row). `obj.name` is resolved as an attribute read would resolve it, then invoked. An unbound plain function found on the class is called as `fn(obj, *args)`; a bound method, an instance-dict callable or a descriptor's result is called as `callable(*args)`.
 - **Invariants**: Stack has at least 1 + N elements (obj, N args). Resolved attribute must be callable or TypeError.
 
@@ -3659,21 +3676,21 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_CALL_ATTR_NAMES
-- **Style**: EXTRA. Schema: CONST (attr name), CONST (kwarg names tuple), COUNT (npos), NOARG.
+- **Style**: EXTRA. Schema: ATTR (attr name), CONST (kwarg names tuple), COUNT (npos), NOARG.
 - **Stack**: `[..., obj, pos_0, ..., pos_{N-1}, kwd_val_0, ..., kwd_val_{M-1}] -> [..., result]`. `obj.name` resolves as CALL_ATTR describes; the call then proceeds like CALL_NAMES. The kwarg names tuple and attr name are in the constant pool (EXTRA row), not on the stack.
 - **Compiler form:** Emitted by `compile/call-attr` when the call has keyword arguments and no `*:` or `**:`.
 
 ---
 
 ### KOS_OP_CALL_FAST_ATTR
-- **Style**: EXTRA. Schema: FASTVAR (slot index for `obj`), CONST (attr name), COUNT (npos), NOARG.
+- **Style**: EXTRA. Schema: FASTVAR (slot index for `obj`), ATTR (attr name), COUNT (npos), NOARG.
 - **Stack**: `[..., arg_0, ..., arg_{N-1}] -> [..., result]`. Same resolution and invocation rules as [`KOS_OP_CALL_ATTR`](#kos_op_call_attr), but `obj` is **not** on the stack: it is read from the current frame's fast slot `a0`, so the frame must have fast locals. An unbound function found on the class receives `obj` as its first argument; any other callable receives the `N` arguments alone.
 - **Compiler form:** Not emitted by the compiler; available for manual bytecode construction.
 
 ---
 
 ### KOS_OP_CALL_VAR_ATTR
-- **Style**: EXTRA. Schema: VAR (name cpool index for `obj`), CONST (attr name), COUNT (npos), NOARG.
+- **Style**: EXTRA. Schema: VAR (name cpool index for `obj`), ATTR (attr name), COUNT (npos), NOARG.
 - **Stack**: Same as `KOS_OP_CALL_FAST_ATTR`. `obj` is read from the frame namespace by name.
 - **Behaviour**: otherwise as `KOS_OP_CALL_FAST_ATTR` and `KOS_OP_CALL_ATTR`: the same resolution, the same receiver rule, a Koskari callable run in the evaluator and any other called with its result pushed.
 - **Compiler form:** Not emitted by the compiler; available for manual bytecode construction.
@@ -3681,28 +3698,28 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_CALL_FAST_ATTR_NAMES
-- **Style**: EXTRA. Schema: FASTVAR (slot index for obj), CONST (attr name), CONST (kwarg names tuple), COUNT (npos).
+- **Style**: EXTRA. Schema: FASTVAR (slot index for obj), ATTR (attr name), CONST (kwarg names tuple), COUNT (npos).
 - **Stack**: `[..., pos_0, ..., pos_{N-1}, kwd_val_0, ..., kwd_val_{M-1}] -> [..., result]`. `obj` is read from fast slot `a0` and is not on the stack, one fewer element than CALL_ATTR_NAMES. Resolution and the call proceed as CALL_ATTR_NAMES describes: an unbound function found on the class receives `obj` first, any other callable the arguments alone.
 - **Compiler form:** Not emitted by the compiler; available for manual bytecode construction.
 
 ---
 
 ### KOS_OP_CALL_VAR_ATTR_NAMES
-- **Style**: EXTRA. Schema: VAR (name/cpool for obj), CONST (attr name), CONST (kwarg names tuple), COUNT (npos).
+- **Style**: EXTRA. Schema: VAR (name/cpool for obj), ATTR (attr name), CONST (kwarg names tuple), COUNT (npos).
 - **Stack**: Same as CALL_FAST_ATTR_NAMES. `obj` is read from the frame namespace by name instead of a fast slot.
 - **Compiler form:** Not emitted by the compiler; available for manual bytecode construction.
 
 ---
 
 ### KOS_OP_CALL_ATTR_STAR
-- **Style**: EXTRA. Schema: CONST (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG, NOARG.
+- **Style**: EXTRA. Schema: ATTR (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG, NOARG.
 - **Stack**: `obj.name(*args, **kwargs)`. Stack layout per opa flags (bottom ... TOS): opa=0 -> `[obj]`; opa=1 -> `[obj, pos]` (pos = *args); opa=2 -> `[obj, kwd]` (kwd = **kwargs); opa=3 -> `[obj, pos, kwd]`. Pop in reverse order (kwd then pos then obj when both star forms are present). `pos` is made a tuple when it is another sequence. `obj.name` resolves as CALL_ATTR describes; `obj` is prepended to the positional tuple when the attribute is an unbound function, and the callee is called with the tuple and the keywords.
 - **Invariants**: attr name in constant pool. opa bits: 1 = has *args, 2 = has **kwargs.
 
 ---
 
 ### KOS_OP_CALL_VAR_ATTR_STAR
-- **Style**: EXTRA. Schema: VAR (name cpool index for `obj`), CONST (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG.
+- **Style**: EXTRA. Schema: VAR (name cpool index for `obj`), ATTR (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG.
 - **Stack**: Same semantics as [`KOS_OP_CALL_ATTR_STAR`](#kos_op_call_attr_star), but `obj` is **not** on the stack; it is read from the frame namespace by name. Stack layout per opa (bottom ... TOS): opa=0 -> `[]`; opa=1 -> `[pos]`; opa=2 -> `[kwd]`; opa=3 -> `[pos, kwd]` with `kwd` at TOS (same relative order as CALL_ATTR_STAR without the receiver). Pop order and `opa` handling match [`KOS_OP_CALL_VAR_STAR`](#kos_op_call_var_star) combined with CALL_ATTR_STAR; `obj.name` resolves as CALL_ATTR describes, `obj` is prepended to the positional tuple when the attribute is an unbound function, and the callee is called with the tuple and the keywords.
 - **Invariants**: `var_name` and attr name in constant pool; same opa bit meanings as CALL_ATTR_STAR.
 - **See also**: [`KOS_OP_CALL_VAR_ATTR`](#kos_op_call_var_attr) for the receiver read by name.
@@ -3711,7 +3728,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_CALL_FAST_ATTR_STAR
-- **Style**: EXTRA. Schema: FASTVAR (slot index for `obj`), CONST (attr name), COUNT (opa bitflags), NOARG.
+- **Style**: EXTRA. Schema: FASTVAR (slot index for `obj`), ATTR (attr name), COUNT (opa bitflags), NOARG.
 - **Stack**: Same stack layout and `opa` behavior as [`KOS_OP_CALL_VAR_ATTR_STAR`](#kos_op_call_var_attr_star). `obj` is read from fast slot `a0`, so the frame must have fast locals. Pop, resolution and the call match CALL_ATTR_STAR.
 - **Invariants**: Same opa and tuple/`pos` rules as CALL_ATTR_STAR; fast slot must be in range and bound.
 - **Compiler form:** Not emitted by the compiler; available for manual bytecode construction.
@@ -3748,21 +3765,21 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_TAIL_CALL_ATTR
-- **Style**: EXTRA. Schema: CONST (attr name), COUNT (npos), NOARG, NOARG. One cache slot (attr resolution).
+- **Style**: EXTRA. Schema: ATTR (attr name), COUNT (npos), NOARG, NOARG. One cache slot (attr resolution).
 - **Stack**: Same layout as CALL_ATTR: `[..., obj, arg_0, ..., arg_{N-1}]`. `obj.name` resolves as CALL_ATTR describes, then the call is made in tail position: a Koskari function takes over the caller's frame rather than a new frame being pushed, and any other callable is called as TAIL_CALL describes.
 - **Compiler form:** Produced by the processor's `promote_tail_calls` pass relabeling a tail-position CALL_ATTR in function-body code; never emitted by a special.
 
 ---
 
 ### KOS_OP_TAIL_CALL_ATTR_NAMES
-- **Style**: EXTRA. Schema: CONST (attr name), CONST (kwarg names tuple), COUNT (npos), NOARG. One cache slot.
+- **Style**: EXTRA. Schema: ATTR (attr name), CONST (kwarg names tuple), COUNT (npos), NOARG. One cache slot.
 - **Stack**: Same layout as CALL_ATTR_NAMES. Tail semantics as KOS_OP_TAIL_CALL_ATTR: the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Promotion relabel of a tail-position CALL_ATTR_NAMES; never emitted by a special.
 
 ---
 
 ### KOS_OP_TAIL_CALL_ATTR_STAR
-- **Style**: EXTRA. Schema: CONST (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG, NOARG. One cache slot.
+- **Style**: EXTRA. Schema: ATTR (attr name), COUNT (opa bitflags: 1 = has *args, 2 = has **kwargs), NOARG, NOARG. Two cache slots: the attr resolution, then how the `*args` iterator is stepped.
 - **Stack**: Same layout and pop order as CALL_ATTR_STAR; the call is a tail call, so the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Promotion relabel of a tail-position CALL_ATTR_STAR; never emitted by a special.
 
@@ -3790,21 +3807,21 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_TAIL_CALL_VAR_ATTR
-- **Style**: EXTRA. Schema: VAR (name for obj), CONST (attr name), COUNT (npos), NOARG. One cache slot.
+- **Style**: EXTRA. Schema: VAR (name for obj), ATTR (attr name), COUNT (npos), NOARG. One cache slot.
 - **Stack**: Same layout as CALL_VAR_ATTR: args only; obj is loaded from the frame namespace by name (owned deref, released on every path). Tail semantics as KOS_OP_TAIL_CALL_ATTR: the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Promotion relabel of a tail-position CALL_VAR_ATTR; lowers to TAIL_CALL_FAST_ATTR.
 
 ---
 
 ### KOS_OP_TAIL_CALL_VAR_ATTR_NAMES
-- **Style**: EXTRA. Schema: VAR (name for obj), CONST (attr name), CONST (kwarg names tuple), COUNT (npos). One cache slot.
+- **Style**: EXTRA. Schema: VAR (name for obj), ATTR (attr name), CONST (kwarg names tuple), COUNT (npos). One cache slot.
 - **Stack**: Same layout as CALL_VAR_ATTR_NAMES. Tail semantics as KOS_OP_TAIL_CALL_ATTR: the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Promotion relabel of a tail-position CALL_VAR_ATTR_NAMES; lowers to TAIL_CALL_FAST_ATTR_NAMES.
 
 ---
 
 ### KOS_OP_TAIL_CALL_VAR_ATTR_STAR
-- **Style**: EXTRA. Schema: VAR (name for obj), CONST (attr name), COUNT (opa bitflags), NOARG. One cache slot.
+- **Style**: EXTRA. Schema: VAR (name for obj), ATTR (attr name), COUNT (opa bitflags), NOARG. Two cache slots: the attr resolution, then how the `*args` iterator is stepped.
 - **Stack**: Same layout and pop order as CALL_VAR_ATTR_STAR; the call is a tail call, so the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Promotion relabel of a tail-position CALL_VAR_ATTR_STAR; lowers to TAIL_CALL_FAST_ATTR_STAR.
 
@@ -3832,21 +3849,21 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 ---
 
 ### KOS_OP_TAIL_CALL_FAST_ATTR
-- **Style**: EXTRA. Schema: FASTVAR (slot for obj), CONST (attr name), COUNT (npos), NOARG. One cache slot.
+- **Style**: EXTRA. Schema: FASTVAR (slot for obj), ATTR (attr name), COUNT (npos), NOARG. One cache slot.
 - **Stack**: Same layout as CALL_FAST_ATTR: args only; obj is loaded from the fast local slot (owned deref, released on every path). Tail semantics as KOS_OP_TAIL_CALL_ATTR: the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Fast tier of TAIL_CALL_VAR_ATTR; see [`KOS_OP_TAIL_CALL_FAST`](#kos_op_tail_call_fast).
 
 ---
 
 ### KOS_OP_TAIL_CALL_FAST_ATTR_NAMES
-- **Style**: EXTRA. Schema: FASTVAR (slot for obj), CONST (attr name), CONST (kwarg names tuple), COUNT (npos). One cache slot.
+- **Style**: EXTRA. Schema: FASTVAR (slot for obj), ATTR (attr name), CONST (kwarg names tuple), COUNT (npos). One cache slot.
 - **Stack**: Same layout as CALL_FAST_ATTR_NAMES. Tail semantics as KOS_OP_TAIL_CALL_ATTR: the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Fast tier of TAIL_CALL_VAR_ATTR_NAMES; see [`KOS_OP_TAIL_CALL_FAST`](#kos_op_tail_call_fast).
 
 ---
 
 ### KOS_OP_TAIL_CALL_FAST_ATTR_STAR
-- **Style**: EXTRA. Schema: FASTVAR (slot for obj), CONST (attr name), COUNT (opa bitflags), NOARG. One cache slot.
+- **Style**: EXTRA. Schema: FASTVAR (slot for obj), ATTR (attr name), COUNT (opa bitflags), NOARG. Two cache slots: the attr resolution, then how the `*args` iterator is stepped.
 - **Stack**: Same layout and pop order as CALL_FAST_ATTR_STAR; the call is a tail call, so the caller's frame is reused rather than a new frame pushed.
 - **Compiler form:** Fast tier of TAIL_CALL_VAR_ATTR_STAR; see [`KOS_OP_TAIL_CALL_FAST`](#kos_op_tail_call_fast).
 
@@ -3889,7 +3906,7 @@ Context managers (`with` / `dyn-with`) at the language level: [with](../specials
 
 ### KOS_OP_POP_WITH
 - **Style**: NOARG (argument unused in current `opcodes.incl`).
-- **Behaviour:** Store the body value on the node; call exit (no-exception form); auto-await if needed; pop the owned segment; pop dyn node; push the stored body value. When exit returns an awaitable: step via `kos_with_exit_start_await`; on sync completion (r==0) call `kos_complete_pending_with_exit` to consume the exit result and push the body value; on suspend returns **`EVAL_AWAIT(awaitable)`**; on resume, revive calls `kos_complete_pending_with_exit` so the with-expression value is the body's (exit return is never left on stack). On exception unwind (via no-region path or dyn_pop_top_with): call exit(exc_info); if swallow then clear exception, pop block, pop node, push `None`, set frame PC to `KosDynWith_RESUME_PC(node)` (the instruction after POP_WITH), resume; else pop block, pop node, re-raise.
+- **Behaviour:** Store the body value on the node; call exit with no exception; await what it returns if that is awaitable; pop the owned segment and the node; push the stored body value. What exit returned is never left on the stack. When an exception leaves the body, exit is called with it: a truthy result swallows the exception, `None` is pushed, and execution goes on at the instruction after POP_WITH; otherwise the exception is raised again.
 - **Invariants:** Top of chain must be KOS_DYN_WITH. With-expression value is the body's value, or `None` when exit swallowed an exception; exit return is used only for swallow logic and is never the value seen by RETURN.
 ### KOS_OP_PUSH_DYN_WITH
 - **Style**: CONST. Arg = constant pool index of binding name or sentinel for no binding (same as PUSH_WITH).
@@ -3991,21 +4008,21 @@ Context managers (`with` / `dyn-with`) at the language level: [with](../specials
 
 ### KOS_OP_PUSH_TRY
 
-- **Style**: LABEL. Handler targets in extent table.
+- **Style**: LABEL. Arg = the except handler's pc, kept on the TRY node.
 - **Stack**: Pushes TRY node and a KosSegment (like PUSH_LOOP). Exception dispatch clears the segment before jumping to the handler. POP_TRY promotes the protected result (exactly one value) to the revealed segment and drops the region's segment. Node unwind (e.g. BREAK through TRY) also drops the segment.
-- **Pushes:** KOS_DYN_TRY (static extent KOS_EXT_TRY; handler targets in extent descriptor) and KosSegment.
-- **Invariants**: Extent kind KOS_EXT_TRY. Handler targets (except_pc, finally_pc, exit_pc) from extent descriptor.
+- **Pushes:** KOS_DYN_TRY (static extent KOS_EXT_TRY; the node holds the handler pc) and KosSegment.
+- **Invariants**: Extent kind KOS_EXT_TRY. The extent table holds no handler pc, only the kind, the push and pop pcs, and the parent.
 
-**Example:** try/except. Extent table holds except_pc, finally_pc, exit_pc.
+**Example:** try/except. The handler is inside the block, and both paths reach POP_TRY with one value.
 
-| index | opcode  | arg | arg view | comment |
-|------:|--------|-----|----------|---------|
-| 0     | PUSH_TRY | 0  | 0        | push TRY region; extent table: except_pc, etc. |
-| 1     | ...      | ...   | ...        | try body |
-| 2     | POP_TRY | 0   | 0        | normal exit: pop TRY |
-| 3     | JUMP   | 5   | 5 (-> 5)  | skip handler |
-| 4     | LABEL  | --   | --        | except handler (except_pc) |
-| 5     | LABEL  | --   | --        | exit |
+| index | opcode    | arg | arg view | comment |
+|------:|-----------|-----|----------|---------|
+| 0     | PUSH_TRY  | 4   | 4 (-> 4) | push TRY region; handler at 4 |
+| 1     | ...       | ... | ...      | try body; leaves one value |
+| 2     | CLEAR_TRY | 0   | 0        | body done; the handler no longer applies |
+| 3     | JUMP      | 5   | 5 (-> 5) | skip the handler |
+| 4     | ...       | ... | ...      | except handler; leaves one value |
+| 5     | POP_TRY   | 0   | 0        | promote the value; pop TRY |
 
 ---
 
@@ -4107,11 +4124,11 @@ Context managers (`with` / `dyn-with`) at the language level: [with](../specials
 Object protocol opcodes: single Python operation on TOS (and optionally below); pop operands, push result. All **Implemented** unless noted.
 
 - **Comparisons and predicates**: OBJECT_COMPARE (CMPCOUNT) -- stack `[..., a1, a2, ... aN] -> [..., result]`, `N >= 2`, selector-keyed (KosCompare packs with the count); the fused OBJECT_COMPARE_VAR / OBJECT_COMPARE_FAST carry the ternary bounds idiom with no stack inputs.
-- **Numeric**: OBJECT_ADD, OBJECT_SUBTRACT, OBJECT_MULTIPLY, OBJECT_POWER, OBJECT_FLOOR_DIVIDE, OBJECT_TRUE_DIVIDE, OBJECT_MODULO, OBJECT_* (bit ops, matrix multiply).
-- **Numeric, in-place**: OBJECT_INPLACE_* (COUNT) -- stack `[..., a1, a2, ... aN] -> [..., result]`, `N >= 2`, reducing left-to-right via the `PyNumber_InPlace*` API (POWER is strictly binary); used by the inplace-item and inplace-attr special forms.
+- **Numeric**: OBJECT_OPERAND (OPCOUNT) -- one opcode for every arithmetic and bitwise operator; the arg packs the operator with the operand count. At a count of two a VAR or CONST load ahead of it fuses into OBJECT_OPERAND_VAR, OBJECT_OPERAND_CONST, VAR_OPERAND_VAR or VAR_OPERAND_CONST; the named ones lower to OBJECT_OPERAND_FAST, FAST_OPERAND_FAST and FAST_OPERAND_CONST.
+- **Numeric, in-place**: OBJECT_INPLACE (OPCOUNT) -- stack `[..., a1, a2, ... aN] -> [..., result]`, `N >= 2`, reducing left-to-right via the `PyNumber_InPlace*` API (POWER is strictly binary); used by the inplace-item and inplace-attr special forms.
 - **General**: OBJECT_ITER, OBJECT_LEN, OBJECT_NOT, OBJECT_REPR, OBJECT_STR, OBJECT_FORMAT, OBJECT_FORMAT_CONST, OBJECT_TYPE, OBJECT_DIR, OBJECT_VARS, OBJECT_TRUTH, OBJECT_DIVMOD, OBJECT_BIT_INVERT.
 
-Each `OBJECT_*` opcode in `opcodes.incl` has its own subsection below.
+Each has its own subsection below. OBJECT_NEXT is in section 7 and OBJECT_APPEND in section 16; [OBJECT_SEND](opcodes/kos-op-object-send.md), [OBJECT_THROW](opcodes/kos-op-object-throw.md) and [OBJECT_CLOSE](opcodes/kos-op-object-close.md) have pages of their own.
 
 ### KOS_OP_OBJECT_COMPARE
 - **Style**: CMPCOUNT. Arg packs a KosCompare selector (high byte) with
@@ -4191,6 +4208,138 @@ Each `OBJECT_*` opcode in `opcodes.incl` has its own subsection below.
 - **Compiler form:** Emitted by the operator specials in
   `compile/specials/object.py`; the selector is a KosOperand name.
 - **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND.c`
+
+### KOS_OP_OBJECT_OPERAND_VAR
+
+- **Style**: EXTRA (OPERAND, VAR, NOARG, NOARG). Row a0 = the operator selector, a1 = the right
+  operand's name.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the value the
+  name resolves to, and replace TOS with the result.
+- **Errors**: `NameError` when the name is unbound; otherwise what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from `VAR y, OBJECT_OPERAND` at
+  an operand count of two. Lowers to [OBJECT_OPERAND_FAST](#kos_op_object_operand_fast) when the name has a
+  fast slot.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_VAR.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) y)` where `y` has no fast slot, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_VAR | 0 | (SUBTRACT, v#1 ('y'), 0, 0) | stack: [..., f() - y] |
+
+### KOS_OP_OBJECT_OPERAND_FAST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, NOARG, NOARG). Row a0 = the operator selector, a1 = the
+  right operand's fast slot.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the slot's
+  value, and replace TOS with the result. The slot is unchanged.
+- **Errors**: `NameError` when the slot is empty; otherwise what the operator raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [OBJECT_OPERAND_VAR](#kos_op_object_operand_var) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_FAST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) y)` with `y` in fast slot 1, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_FAST | 0 | (SUBTRACT, fast 1 ("y"), 0, 0) | stack: [..., f() - y] |
+
+### KOS_OP_OBJECT_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, CONST, NOARG, NOARG). Row a0 = the operator selector, a1 = the right
+  operand, a pool constant.
+- **Stack**: `[..., left] -> [..., result]`. Apply the operator to TOS and the constant,
+  and replace TOS with the result.
+- **Errors**: what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from `CONST k, OBJECT_OPERAND`
+  at an operand count of two.
+- **Implementation**: `koskari/lib/opcode/OBJECT_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- (f) 3)`, after the call.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | OBJECT_OPERAND_CONST | 0 | (SUBTRACT, c#0 (3), 0, 0) | stack: [..., f() - 3] |
+
+### KOS_OP_VAR_OPERAND_VAR
+
+- **Style**: EXTRA (OPERAND, VAR, VAR, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's name, a2 = the right operand's name.
+- **Stack**: `[...] -> [..., result]`. Resolve both names, left first, apply the operator,
+  and push the result.
+- **Errors**: `NameError` when either name is unbound; otherwise what the operator
+  raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from
+  `VAR x, VAR y, OBJECT_OPERAND` at an operand count of two. Lowers to
+  [FAST_OPERAND_FAST](#kos_op_fast_operand_fast) when both names have fast slots. Three or more names stay
+  [OBJECT_OPERAND](#kos_op_object_operand).
+- **Implementation**: `koskari/lib/opcode/VAR_OPERAND_VAR.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- x y)` by name.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | VAR_OPERAND_VAR | 0 | (SUBTRACT, v#0 ('x'), v#1 ('y'), 0) | stack: [..., x - y] |
+
+### KOS_OP_FAST_OPERAND_FAST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, FASTVAR, NOARG). Row a0 = the operator selector, a1 = the
+  left operand's fast slot, a2 = the right operand's.
+- **Stack**: `[...] -> [..., result]`. Apply the operator to the two slots' values and push
+  the result. Both slots are unchanged.
+- **Errors**: `NameError` when either slot is empty; otherwise what the operator
+  raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [VAR_OPERAND_VAR](#kos_op_var_operand_var) when both names have fast slots.
+- **Implementation**: `koskari/lib/opcode/FAST_OPERAND_FAST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(- x y)` on fast slots 0 and 1.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | FAST_OPERAND_FAST | 0 | (SUBTRACT, fast 0 ("x"), fast 1 ("y"), 0) | stack: [..., x - y] |
+
+### KOS_OP_VAR_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, VAR, CONST, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's name, a2 = the right operand, a pool constant.
+- **Stack**: `[...] -> [..., result]`. Resolve the name, apply the operator to its value and
+  the constant, and push the result.
+- **Errors**: `NameError` when the name is unbound; otherwise what the operator raises.
+- **Compiler form:** Fused by `ByteCodeProcessor` from
+  `VAR x, CONST k, OBJECT_OPERAND` at an operand count of two. Lowers to
+  [FAST_OPERAND_CONST](#kos_op_fast_operand_const) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/VAR_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(+ x 1)` by name.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | VAR_OPERAND_CONST | 0 | (ADD, v#0 ('x'), c#1 (1), 0) | stack: [..., x + 1] |
+
+### KOS_OP_FAST_OPERAND_CONST
+
+- **Style**: EXTRA (OPERAND, FASTVAR, CONST, NOARG). Row a0 = the operator selector, a1 = the left
+  operand's fast slot, a2 = the right operand, a pool constant.
+- **Stack**: `[...] -> [..., result]`. Apply the operator to the slot's value and the
+  constant, and push the result. The slot is unchanged.
+- **Errors**: `NameError` when the slot is empty; otherwise what the operator raises.
+- **Compiler form:** Post-compile only: the `convert_fast` lowering of
+  [VAR_OPERAND_CONST](#kos_op_var_operand_const) when the name has a fast slot.
+- **Implementation**: `koskari/lib/opcode/FAST_OPERAND_CONST.c`
+- **Covered by**: `tests/compile/test_fuse_feeders.py`
+
+**Example:** `(+ x 1)` with `x` in fast slot 0.
+
+| index | opcode | arg | arg view | comment |
+|------:|--------|-----|----------|---------|
+| 1     | FAST_OPERAND_CONST | 0 | (ADD, fast 0 ("x"), c#0 (1), 0) | stack: [..., x + 1] |
 
 ### KOS_OP_OBJECT_INPLACE
 
@@ -4491,11 +4640,11 @@ The handler, the body's aside at `c#1`. Its spec has `k` as its fast variable 0.
 
 ## 21. Undelimited continuations (call/cc)
 
-CAPTURE_CC captures the continuation of the CC dynamic extent (from the current
-pc until the extent is exited). Invoking that continuation is a **non-local
-jump to the POP_CC opcode**, with a value pushed onto the stack; POP_CC then
-runs (pops the CC block) and execution continues at the next instruction (the
-PUSH_CC resume target).
+CAPTURE_CC captures the continuation of the CC form: everything from the code
+around the form outwards, without the CC block itself. Invoking that
+continuation resumes at the instruction after POP_CC (the PUSH_CC resume
+target) with the value pushed onto the stack. POP_CC does not run on that path;
+it runs when the body exits normally.
 
 ### KOS_OP_PUSH_CC
 
@@ -4506,51 +4655,50 @@ PUSH_CC resume target).
   and the resume PC is `pop_pc + 1` (the instruction immediately after POP_CC).
 - **Stack**: Pushes CC block onto dynamic chain. Normal exit: body runs, then
   POP_CC runs, then execution continues at the next instruction (resume). On
-  invoke: jump to POP_CC with value on stack; POP_CC runs; continue at next
-  instruction (same resume PC from block table).
+  invoke: execution continues at the same resume PC with the value on the
+  stack; POP_CC does not run.
 - **Pushes:** KOS_DYN_CC (static extent KOS_EXT_CC).
 - **Example:** (call/cc (lambda (k) (k 42))) -> 42. Body captures k, pushes 42,
-  CALL 1 invokes k(42); that jumps to POP_CC (index 4) with stack [..., 42];
-  POP_CC runs; execution continues at 5 (resume), RETURN 1 yields 42.
+  CALL 1 invokes k(42); that resumes at 5 (after POP_CC) with stack [..., 42],
+  and RETURN 1 returns 42.
 
 | index | opcode     | arg | arg view   | comment |
 |------:|------------|-----|------------|---------|
 | 0     | PUSH_CC    | 0   | 0          | push CC block; resume at 5 (= pop_pc+1 from block table) |
 | 1     | CAPTURE_CC | 0   | 0          | stack before: [...]; after: [..., continuation] |
 | 2     | CONST      | 0   | 0 (42)     | stack: [..., continuation, 42] |
-| 3     | CALL       | 1   | 1          | invoke continuation with one arg -> jump to POP_CC (4) with [..., 42] |
-| 4     | POP_CC     | 0   | 0          | invoke arrives here with value on stack; pop CC; next pc = 5 (resume) |
-| 5     | RETURN     | 1   | 1          | yield TOS (42) |
+| 3     | CALL       | 1   | 1          | invoke continuation with one arg -> resume at 5 with [..., 42] |
+| 4     | POP_CC     | 0   | 0          | normal exit of the body only; pop CC; next pc = 5 |
+| 5     | RETURN     | 1   | 1          | return TOS (42) |
 
 ---
 
 ### KOS_OP_POP_CC
 
 - **Style**: NOARG.
-- **Stack**: Pops CC block from dynamic chain. When the captured continuation
-  is invoked, the VM jumps *to* this opcode with the invoked value (or values)
-  on the stack; this opcode then runs (pops the CC block) and execution
-  continues at the next instruction (the PUSH_CC resume target).
-- **Example:** In the PUSH_CC table above, POP_CC at index 4 is the jump target
-  when the continuation is invoked; stack holds the value(s) passed to the
-  continuation; after POP_CC, execution continues at index 5 (resume).
+- **Stack**: Pops CC block from dynamic chain, on the body's normal exit.
+  Invoking the captured continuation resumes after this instruction and does
+  not run it.
+- **Example:** In the PUSH_CC table, a body that returned without calling the
+  continuation would reach POP_CC at index 4 and go on at index 5; invoking the
+  continuation goes to index 5 directly.
 
 ---
 
 ### KOS_OP_CAPTURE_CC
 
 - **Style**: COUNT, 0 or 1.
-- **Stack**: Captures the continuation of the CC dynamic extent (from current pc
-  until the extent is exited at POP_CC); pushes it (KosPyContinuation) onto
+- **Stack**: Captures the continuation of the CC form, from the instruction
+  after POP_CC onwards; pushes it (KosPyContinuation) onto
   stack. With arg 0 (`let/cc`) the stack effect is `[...] -> [..., continuation]`.
   With arg 1 (`call/cc`) the callee on TOS is set aside for the capture and put
   back beneath the continuation, `[..., fn] -> [..., fn, continuation]`, so the
   captured stack holds the form's enclosing operands and not the callee; the
   CALL 1 that follows applies fn to the continuation. Invoking the continuation
-  is a non-local jump to the POP_CC opcode with a value pushed onto the stack.
+  resumes at the instruction after POP_CC with the value pushed onto the stack.
 - **Example:** See the PUSH_CC disassembly table: at index 1, CAPTURE_CC pushes
-  the continuation. Invoking it (e.g. CALL 1 with 42) jumps to POP_CC (index 4)
-  with stack [..., 42]; POP_CC runs; execution continues at index 5 (resume).
+  the continuation. Invoking it (e.g. CALL 1 with 42) resumes at index 5 with
+  stack [..., 42].
 
 ## 22. Dynamic wind
 
@@ -4635,14 +4783,14 @@ included. See [compile/dyn-wind](../specials/compile-dyn-wind.md).
 
 - **Style**: NOARG.
 - **Stack**: Unreachable for normal execution.
-- **Invariants**: If execution reaches THEEND, the VM raises RuntimeError. THEEND must always be last in opcodes.incl.
+- **Invariants**: Every code object ends with one. Reaching it raises `SystemError` and ends the evaluation; no handler in Koskari code sees it. THEEND must always be last in opcodes.incl.
 
 **Example:** Sentinel at end of code; no legitimate execution path reaches it.
 
 | index | opcode | arg | arg view | comment |
 |------:|--------|-----|----------|---------|
 | 0     | RETURN | 1   | 1        | normal exit |
-| 1     | THEEND | 0   | 0        | unreachable; VM raises if pc reaches here |
+| 1     | THEEND | 0   | 0        | unreachable; fatal if the pc reaches here |
 
 ## Per-opcode pages
 

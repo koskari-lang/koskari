@@ -15,7 +15,7 @@
 
 
 /**
-  Included by dynchain.c. The FOREACH node's step request: binding,
+  Included by dynchain.c. The FOREACH node's step request: setting,
   finishing and the exception that ends its step.
 
   :author: Christopher O'Brien <obriencj@gmail.com>
@@ -25,26 +25,24 @@
 /* === The FOREACH region's request === */
 
 
-/* The for-each bind: as kos_iter_request_bind_next, with async tried
-   before sync, as the for-each over a python object answering both
-   protocols has always taken its async one. */
-void kos_dyn_iter_request_bind_iter(KosIterRequest *req, PyObject *iter) {
+/* The for-each set: the one classifier (kos_iter_request_set_next),
+   out of line for the region. */
+void kos_dyn_iter_request_set_iter(KosIterRequest *req, PyObject *iter) {
 
-  req->iter = iter;
-  req->send = NULL;
-  if (KosIter_CheckSlots(iter, &req->islots)) {
-    req->kind = KOS_IREQ_KIND_PROVIDER;
-    return;
+  uint64_t ver = 0;
+
+  /* the version is taken ahead of the classification it guards. A
+     type that can change and has none is given one no type holds, so
+     every step classifies it again. */
+  if (iter) {
+    PyTypeObject *tp = Py_TYPE(iter);
+
+    ver = kos_type_version_assign(tp);
+    if (! ver && ! kos_type_is_immutable(tp))
+      ver = UINT32_MAX;
   }
-  req->islots = NULL;
-  if (! iter)
-    req->kind = KOS_IREQ_KIND_NONE;
-  else if (Py_TYPE(iter)->tp_as_async && Py_TYPE(iter)->tp_as_async->am_anext)
-    req->kind = KOS_IREQ_KIND_PY_ASYNC;
-  else if (PyIter_Check(iter))
-    req->kind = KOS_IREQ_KIND_PY_SYNC;
-  else
-    req->kind = KOS_IREQ_KIND_NONE;
+  kos_iter_request_set_next(req, iter);
+  req->type_version = (uint32_t) ver;
 }
 
 

@@ -53,6 +53,21 @@ void KosCallShape_Init(KosCallShape *shape, PyObject *callable) {
 /* === KosArgSpread === */
 
 
+PyObject *KosKeywords_Plain(PyObject *src, PyObject **owned) {
+
+  *owned = NULL;
+  if (likely(PyDict_CheckExact(src)))
+    return src;
+
+  *owned = PyDict_New();
+  if (! *owned || PyDict_Update(*owned, src) < 0) {
+    Py_CLEAR(*owned);
+    return NULL;
+  }
+  return *owned;
+}
+
+
 int KosArgSpread_Init(
     KosArgSpread *spread,
     PyObject *args_tuple,
@@ -61,8 +76,9 @@ int KosArgSpread_Init(
     Py_ssize_t bufcap) {
 
   Py_ssize_t nargs = args_tuple ? PyTuple_GET_SIZE(args_tuple) : 0;
-  Py_ssize_t nkw = kwds_dict ? PyDict_Size(kwds_dict) : 0;
+  Py_ssize_t nkw;
   PyObject **argv = buf;
+  PyObject *plain = NULL;
 
   spread->nargs = nargs;
   spread->kwnames = NULL;
@@ -70,8 +86,16 @@ int KosArgSpread_Init(
   spread->nheld = 0;
   spread->held_tuple = NULL;
 
+  if (kwds_dict) {
+    kwds_dict = KosKeywords_Plain(kwds_dict, &plain);
+    if (! kwds_dict)
+      return -1;
+  }
+  nkw = kwds_dict ? PyDict_Size(kwds_dict) : 0;
+
   /* No keywords: the tuple's item array IS the vector. */
   if (! nkw) {
+    Py_XDECREF(plain);
     spread->argv = nargs ? &PyTuple_GET_ITEM(args_tuple, 0) : NULL;
     return 0;
   }
@@ -81,6 +105,7 @@ int KosArgSpread_Init(
   if (nargs + nkw > bufcap) {
     argv = PyMem_Malloc((size_t) (nargs + nkw) * sizeof(PyObject *));
     if (! argv) {
+      Py_XDECREF(plain);
       PyErr_NoMemory();
       return -1;
     }
@@ -89,6 +114,7 @@ int KosArgSpread_Init(
 
   spread->kwnames = PyTuple_New(nkw);
   if (! spread->kwnames) {
+    Py_XDECREF(plain);
     PyMem_Free(spread->heap);
     spread->heap = NULL;
     return -1;
@@ -109,6 +135,8 @@ int KosArgSpread_Init(
     spread->nheld = i;
   }
 
+  /* the names and the values are held; a copy has done its part */
+  Py_XDECREF(plain);
   spread->argv = argv;
   return 0;
 }
@@ -279,26 +307,37 @@ void KosArgSpread_Clear(KosArgSpread *spread) {
 }
 
 
+int KosKeywords_Merge(PyObject *dst, PyObject *src) {
+
+  if (! PyDict_Check(src)) {
+    PyObject *keys = PyObject_GetAttrString(src, "keys");
+
+    if (! keys) {
+      if (PyErr_ExceptionMatches(PyExc_AttributeError))
+        PyErr_Format(PyExc_TypeError,
+                     "argument after **: must be a mapping, not %.100s",
+                     Py_TYPE(src)->tp_name);
+      return -1;
+    }
+    Py_DECREF(keys);
+  }
+
+  return PyDict_Merge(dst, src, 1);
+}
+
+
 int KosKeywords_Update(PyObject *dst, PyObject *src) {
 
   PyObject *k, *v;
   Py_ssize_t pos = 0;
-  PyObject *plain_src = NULL;
+  PyObject *plain_src;
 
   if (! src)
     return 0;
 
-  /* PyDict_Next reads the dict storage raw; a dict subclass that
-     relays its reads, such as a module namespace, is copied into a
-     plain dict first */
-  if (! PyDict_CheckExact(src)) {
-    plain_src = PyDict_New();
-    if (! plain_src || PyDict_Update(plain_src, src) < 0) {
-      Py_XDECREF(plain_src);
-      return -1;
-    }
-    src = plain_src;
-  }
+  src = KosKeywords_Plain(src, &plain_src);
+  if (! src)
+    return -1;
 
   int rc = 0;
   while (PyDict_Next(src, &pos, &k, &v)) {
@@ -411,12 +450,513 @@ KosCallSlots kos_call_override_suites[2] = {
 };
 
 
+/* === KosNativeFunction === */
+
+
+typedef struct {
+  PyObject_HEAD
+  vectorcallfunc vectorcall;
+  const KosNativeDef *def;       /* static: outlives the object */
+  PyObject *name;                /* interned str */
+  PyTypeObject *owner;           /* borrowed: a static type; NULL for
+                                    a function */
+} KosNativeFunction;
+
+
+static KosEvaluatedTypeObject KosNativeFunctionType;
+static KosEvaluatedTypeObject KosNativeMethodType;
+
+
+int KosNativeMethod_Check(PyObject *obj) {
+  return obj && Py_TYPE(obj) == KOS_EVALUATED_PYTYPE(KosNativeMethodType);
+}
+
+
+const KosNativeDef *KosNative_DEF(PyObject *callable) {
+  return ((KosNativeFunction *) callable)->def;
+}
+
+
+PyObject *KosNative_Name(PyObject *callable) {
+  return ((KosNativeFunction *) callable)->name;
+}
+
+
+PyTypeObject *KosNative_Owner(PyObject *callable) {
+  return ((KosNativeFunction *) callable)->owner;
+}
+
+
+/* The name a refusal gives the callable: a method's with its type. */
+static PyObject *native_display(KosNativeFunction *nf) {
+
+  if (! nf->owner)
+    return Py_NewRef(nf->name);
+  return PyUnicode_FromFormat("%s.%U", nf->owner->tp_name, nf->name);
+}
+
+
+/* The count a native takes after its first argument, in words. */
+static PyObject *native_takes(Py_ssize_t lo, Py_ssize_t hi) {
+
+  if (! hi)
+    return PyUnicode_FromString("no arguments");
+  if (lo == hi)
+    return PyUnicode_FromFormat("exactly %zd argument%s", hi,
+                                hi == 1 ? "" : "s");
+  if (! lo)
+    return PyUnicode_FromFormat("at most %zd argument%s", hi,
+                                hi == 1 ? "" : "s");
+  return PyUnicode_FromFormat("from %zd to %zd arguments", lo, hi);
+}
+
+
+int KosNative_CheckArgs(
+    PyObject *callable,
+    Py_ssize_t nargs,
+    PyObject *kwnames) {
+
+  KosNativeFunction *nf = (KosNativeFunction *) callable;
+  const KosNativeDef *def = nf->def;
+  PyObject *display, *takes;
+
+  if (kwnames && PyTuple_GET_SIZE(kwnames)) {
+    PyErr_Format(PyExc_TypeError, "%U() takes no keyword arguments",
+                 nf->name);
+    return -1;
+  }
+  if (nargs >= def->min_args && nargs <= def->max_args)
+    return 0;
+
+  /* a method's receiver, and the first argument of a function that
+     takes one, are not counted in what the refusal says */
+  if (! def->min_args) {
+    takes = native_takes(0, def->max_args);
+    if (takes) {
+      PyErr_Format(PyExc_TypeError, "%U() takes %U (%zd given)", nf->name,
+                   takes, nargs);
+      Py_DECREF(takes);
+    }
+    return -1;
+  }
+  if (! nargs) {
+    PyErr_Format(PyExc_TypeError, "%U() needs an argument", nf->name);
+    return -1;
+  }
+
+  display = native_display(nf);
+  takes = native_takes(def->min_args - 1, def->max_args - 1);
+  if (display && takes)
+    PyErr_Format(PyExc_TypeError, "%U() takes %U%s (%zd given)", display,
+                 takes, nf->owner ? "" : " after its first", nargs - 1);
+  Py_XDECREF(display);
+  Py_XDECREF(takes);
+  return -1;
+}
+
+
+KosOpResult KosNative_StartResume(
+    KosContext *ctx,
+    const KosResumeKind *resume,
+    PyObject *state,
+    PyObject *value,
+    int tail_call) {
+
+  /* the reference is taken before the install: a tail call resets the
+     frame the state was borrowed from */
+  Py_INCREF(state);
+  if (! KosContext_InstallNativeFrame(ctx, resume, state, 0, NULL,
+                                      tail_call)) {
+    Py_DECREF(state);
+    Py_XDECREF(value);
+    return EVAL_RAISE();
+  }
+  return EVAL_RESUME(value);
+}
+
+
+KosOpResult KosNative_InstallResume(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  if (KosNative_CheckArgs(callable, nargs, kwnames) < 0)
+    return EVAL_RAISE();
+
+  return KosNative_StartResume(ctx, KosNative_DEF(callable)->resume, args[0],
+                               (nargs > 1) ? Py_NewRef(args[1]) : NULL,
+                               tail_call);
+}
+
+
+/* The call suite's install of a native function: its definition's. */
+static KosOpResult kos_vinstall_native_function(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  return ((KosNativeFunction *) callable)->def->install(
+      ctx, callable, args, nargs, kwnames, tail_call);
+}
+
+
+/* A native method's: the receiver is checked against the owner
+   first, as CPython's method descriptor checks it. */
+static KosOpResult kos_vinstall_native_method(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  KosNativeFunction *nf = (KosNativeFunction *) callable;
+
+  if (nargs > 0 && ! PyObject_TypeCheck(args[0], nf->owner)) {
+    PyErr_Format(PyExc_TypeError,
+                 "descriptor \"%U\" for \"%s\" objects does not apply to"
+                 " a \"%s\" object",
+                 nf->name, nf->owner->tp_name, Py_TYPE(args[0])->tp_name);
+    return EVAL_RAISE();
+  }
+  return nf->def->install(ctx, callable, args, nargs, kwnames, tail_call);
+}
+
+
+/* The call from Python a definition without one of its own takes: the
+   install evaluated on a new context under demand. */
+static PyObject *native_vectorcall(
+    PyObject *self,
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  if (kwnames && ! PyTuple_GET_SIZE(kwnames))
+    kwnames = NULL;
+  return Koskari_DemandSyncVector(self, args, PyVectorcall_NARGS(nargsf),
+                                  kwnames);
+}
+
+
+static void native_dealloc(PyObject *self) {
+
+  Py_CLEAR(((KosNativeFunction *) self)->name);
+  Py_TYPE(self)->tp_free(self);
+}
+
+
+static PyObject *native_function_repr(PyObject *self) {
+
+  return PyUnicode_FromFormat("<koskari native function \"%U\">",
+                              ((KosNativeFunction *) self)->name);
+}
+
+
+static PyObject *native_method_repr(PyObject *self) {
+
+  KosNativeFunction *nf = (KosNativeFunction *) self;
+
+  return PyUnicode_FromFormat("<method \"%U\" of \"%s\" objects>",
+                              nf->name, nf->owner->tp_name);
+}
+
+
+static PyObject *native_method_descr_get(
+    PyObject *self,
+    PyObject *obj,
+    PyObject *owner) {
+
+  (void) owner;
+
+  if (! obj)
+    return Py_NewRef(self);
+  return KosBoundMethod_New(self, obj);
+}
+
+
+static PyObject *native_method_get_qualname(PyObject *self, void *closure) {
+
+  KosNativeFunction *nf = (KosNativeFunction *) self;
+  const char *owner = strrchr(nf->owner->tp_name, '.');
+
+  (void) closure;
+  return PyUnicode_FromFormat("%s.%U",
+                              owner ? owner + 1 : nf->owner->tp_name,
+                              nf->name);
+}
+
+
+static PyObject *native_get_doc(PyObject *self, void *closure) {
+
+  const char *doc = ((KosNativeFunction *) self)->def->doc;
+
+  (void) closure;
+  if (! doc)
+    Py_RETURN_NONE;
+  return PyUnicode_FromString(doc);
+}
+
+
+/* The name a function has as an attribute of koskari.lib: its own
+   with each dash an underscore, as KosNative_AddFunctions stores it. */
+static PyObject *native_attr_name(PyObject *self) {
+
+  PyObject *under = PyUnicode_FromString("_");
+  PyObject *dash = PyUnicode_FromString("-");
+  PyObject *attr = NULL;
+
+  if (under && dash)
+    attr = PyUnicode_Replace(KosNative_Name(self), dash, under, -1);
+  Py_XDECREF(under);
+  Py_XDECREF(dash);
+  return attr;
+}
+
+
+/* A function is a global of koskari.lib: a copy is the function
+   itself and a pickle names it, as for a builtin. */
+static PyObject *native_function_reduce(PyObject *self, PyObject *ignored) {
+
+  (void) ignored;
+  return native_attr_name(self);
+}
+
+
+static PyObject *native_get_module(PyObject *self, void *closure) {
+
+  (void) self;
+  (void) closure;
+  return PyUnicode_FromString("koskari.lib");
+}
+
+
+/* A copy is the method itself. A pickle names it by its qualified name
+   in koskari.lib, and is refused when its type is not a global there. */
+static PyObject *native_method_reduce(PyObject *self, PyObject *ignored) {
+
+  (void) ignored;
+  return native_method_get_qualname(self, NULL);
+}
+
+
+static PyMethodDef native_function_methods[] = {
+  { "__reduce__", native_function_reduce, METH_NOARGS, NULL },
+  { NULL, NULL, 0, NULL },
+};
+
+
+static PyMethodDef native_method_methods[] = {
+  { "__reduce__", native_method_reduce, METH_NOARGS, NULL },
+  { NULL, NULL, 0, NULL },
+};
+
+
+static PyMemberDef native_function_members[] = {
+  { "__name__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { "__qualname__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { NULL, 0, 0, 0, NULL },
+};
+
+
+static PyMemberDef native_method_members[] = {
+  { "__name__", T_OBJECT, offsetof(KosNativeFunction, name), READONLY,
+    NULL },
+  { "__objclass__", T_OBJECT, offsetof(KosNativeFunction, owner), READONLY,
+    NULL },
+  { NULL, 0, 0, 0, NULL },
+};
+
+
+static PyGetSetDef native_function_getsets[] = {
+  { "__module__", native_get_module, NULL, NULL, NULL },
+  { "__doc__", native_get_doc, NULL, NULL, NULL },
+  { NULL, NULL, NULL, NULL, NULL },
+};
+
+
+static PyGetSetDef native_method_getsets[] = {
+  { "__module__", native_get_module, NULL, NULL, NULL },
+  { "__qualname__", native_method_get_qualname, NULL, NULL, NULL },
+  { "__doc__", native_get_doc, NULL, NULL, NULL },
+  { NULL, NULL, NULL, NULL, NULL },
+};
+
+
+static KosEvaluatedTypeObject KosNativeFunctionType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "koskari.lib.NativeFunction",
+    .tp_basicsize = sizeof(KosNativeFunction),
+    .tp_dealloc = native_dealloc,
+    .tp_vectorcall_offset = offsetof(KosNativeFunction, vectorcall),
+    .tp_repr = native_function_repr,
+    .tp_call = PyVectorcall_Call,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL,
+    .tp_doc = "A function of the runtime, run on the calling evaluator"
+              " when called from Koskari",
+    .tp_methods = native_function_methods,
+    .tp_members = native_function_members,
+    .tp_getset = native_function_getsets,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
+  },
+  .kos_call = {
+    .kc_vinstall = kos_vinstall_native_function,
+    .kc_pycall = NULL,
+    .kc_pyvectorcall = native_vectorcall,
+  },
+};
+
+
+/* A native method: the function's layout over the same definition,
+   as a method descriptor. It takes its receiver first, checked
+   against the owner, and binds one when read through an instance. */
+static KosEvaluatedTypeObject KosNativeMethodType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "koskari.lib.NativeMethod",
+    .tp_basicsize = sizeof(KosNativeFunction),
+    .tp_dealloc = native_dealloc,
+    .tp_vectorcall_offset = offsetof(KosNativeFunction, vectorcall),
+    .tp_repr = native_method_repr,
+    .tp_call = PyVectorcall_Call,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL
+        | Py_TPFLAGS_METHOD_DESCRIPTOR,
+    .tp_doc = "A method of a runtime type, run on the calling evaluator"
+              " when called from Koskari",
+    .tp_methods = native_method_methods,
+    .tp_members = native_method_members,
+    .tp_getset = native_method_getsets,
+    .tp_descr_get = native_method_descr_get,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
+  },
+  .kos_call = {
+    .kc_vinstall = kos_vinstall_native_method,
+    .kc_pycall = NULL,
+    .kc_pyvectorcall = native_vectorcall,
+  },
+};
+
+
+/* Make the object of one definition: a method of owner, or a function
+   when owner is NULL. */
+static PyObject *native_new(const KosNativeDef *def, PyTypeObject *owner) {
+
+  PyTypeObject *type = owner
+      ? KOS_EVALUATED_PYTYPE(KosNativeMethodType)
+      : KOS_EVALUATED_PYTYPE(KosNativeFunctionType);
+  KosNativeFunction *nf = PyObject_New(KosNativeFunction, type);
+
+  if (! nf)
+    return NULL;
+
+  nf->vectorcall = def->pycall ? def->pycall : native_vectorcall;
+  nf->def = def;
+  nf->owner = owner;
+  nf->name = PyUnicode_InternFromString(def->name);
+  if (! nf->name) {
+    Py_DECREF(nf);
+    return NULL;
+  }
+  return (PyObject *) nf;
+}
+
+
+int KosNative_AddFunctions(PyObject *mod, const KosNativeDef *defs) {
+
+  for (; defs->name; defs++) {
+    PyObject *fn = native_new(defs, NULL);
+    PyObject *attr = fn ? native_attr_name(fn) : NULL;
+    int failed = -1;
+
+    if (attr)
+      failed = PyObject_SetAttr(mod, attr, fn);
+
+    Py_XDECREF(attr);
+    Py_XDECREF(fn);
+    if (failed)
+      return -1;
+  }
+  return 0;
+}
+
+
+PyObject *KosNative_Reserved(PyObject *self, PyObject *args, PyObject *kwds) {
+
+  (void) self;
+  (void) args;
+  (void) kwds;
+  PyErr_SetString(PyExc_RuntimeError,
+                  "a method reserved for the koskari runtime, which has"
+                  " not provided it");
+  return NULL;
+}
+
+
+int KosNative_AddMethods(PyTypeObject *owner, const KosNativeDef *defs) {
+
+  for (; defs->name; defs++) {
+    PyObject *fn = native_new(defs, owner);
+    int failed;
+
+    if (! fn)
+      return -1;
+
+    /* a store over a key the dict already holds: its storage stands */
+    if (! PyDict_GetItemWithError(owner->tp_dict, KosNative_Name(fn))) {
+      if (! PyErr_Occurred())
+        PyErr_Format(PyExc_SystemError,
+                     "%s reserves no method \"%s\" to add over",
+                     owner->tp_name, defs->name);
+      Py_DECREF(fn);
+      return -1;
+    }
+    failed = PyDict_SetItem(owner->tp_dict, KosNative_Name(fn), fn);
+    Py_DECREF(fn);
+    if (failed)
+      return -1;
+  }
+
+  PyType_Modified(owner);
+  return 0;
+}
+
+
+int KosNative_RemoveMethods(PyTypeObject *owner, const KosNativeDef *defs) {
+
+  if (! owner->tp_dict)
+    return 0;
+
+  for (; defs->name; defs++) {
+    PyObject *found = PyDict_GetItemString(owner->tp_dict, defs->name);
+
+    if (! found || ! KosNativeMethod_Check(found)
+        || KosNative_DEF(found) != defs)
+      continue;
+    if (PyDict_SetItemString(owner->tp_dict, defs->name, Py_None) < 0)
+      return -1;
+  }
+
+  PyType_Modified(owner);
+  return 0;
+}
+
+
 /* === Unit lifecycle === */
 
 
 int koskari_callable_init(PyObject *mod) {
   (void) mod;
-  return 0;
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosNativeFunctionType)) < 0)
+    return -1;
+  return PyType_Ready(KOS_EVALUATED_PYTYPE(KosNativeMethodType));
 }
 
 

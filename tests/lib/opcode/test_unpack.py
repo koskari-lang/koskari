@@ -81,7 +81,7 @@ class TestUnpackOpcodes(CevalTest):
 
     async def test_unpack_star_2_1(self):
         """
-        UNPACK_STAR (2,1) on four elements: suffix, middle tuple, prefix order
+        UNPACK_STAR (2,1) on four elements: suffix, middle list, prefix order
         """
 
         code, ns = build_expr([
@@ -90,7 +90,7 @@ class TestUnpackOpcodes(CevalTest):
             ["RETURN", 4],
         ])
         result = await make_callable(code, ns)()
-        self.assertEqual(result, (4, (3,), 2, 1))
+        self.assertEqual(result, (4, [3], 2, 1))
 
 
     async def test_unpack_star_left_only(self):
@@ -104,7 +104,7 @@ class TestUnpackOpcodes(CevalTest):
             ["RETURN", 4],
         ])
         result = await make_callable(code, ns)()
-        self.assertEqual(result, ((4,), 3, 2, 1))
+        self.assertEqual(result, ([4], 3, 2, 1))
 
 
     async def test_unpack_star_right_only(self):
@@ -118,12 +118,12 @@ class TestUnpackOpcodes(CevalTest):
             ["RETURN", 3],
         ])
         result = await make_callable(code, ns)()
-        self.assertEqual(result, (4, 3, (1, 2)))
+        self.assertEqual(result, (4, 3, [1, 2]))
 
 
-    async def test_unpack_star_both_zero_raises(self):
+    async def test_unpack_star_both_zero(self):
         """
-        UNPACK_STAR (0, 0) raises ValueError
+        UNPACK_STAR (0, 0): the middle is every item
         """
 
         code, ns = build_expr([
@@ -131,8 +131,8 @@ class TestUnpackOpcodes(CevalTest):
             ["UNPACK_STAR", (0, 0, 0, 0)],
             ["RETURN", 1],
         ])
-        with self.assertRaises(ValueError):
-            await make_callable(code, ns)()
+        result = await make_callable(code, ns)()
+        self.assertEqual(result, [1, 2])
 
 
     async def test_unpack_star_too_short_raises(self):

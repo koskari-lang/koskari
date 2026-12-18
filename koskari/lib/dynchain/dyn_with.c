@@ -364,6 +364,8 @@ KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
   /* An installed callee has not run, and an awaitable has not settled:
      the completion runs at the settle. */
   KosDynWith_PHASE(node) = KOS_EXTENT_ENTERING;
+  if (kr.kind == KOS_RES_RESUME)
+    return KosContext_StageResume(ctx, kr.val);
   return (kr.kind == KOS_RES_NORMAL) ? EVAL_REPROLOGUE() : kr;
 }
 
@@ -427,6 +429,8 @@ static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
 
   /* __exit__ has not returned: suspended, or its frame is installed and
      current. The node keeps the triple and stays on the chain. */
+  if (kr.kind == KOS_RES_RESUME)
+    return KosContext_StageResume(ctx, kr.val);
   return (kr.kind == KOS_RES_NORMAL) ? EVAL_REPROLOGUE() : kr;
 }
 

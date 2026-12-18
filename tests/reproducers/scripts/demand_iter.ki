@@ -1,0 +1,119 @@
+;; This library is free software; you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published by
+;; the Free Software Foundation; either version 3 of the License, or
+;; (at your option) any later version.
+;;
+;; This library is distributed in the hope that it will be useful,
+;; but WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;; General Public License for more details.
+;;
+;; You should have received a copy of the GNU General Public License
+;; along with this library; if not, see <http://www.gnu.org/licenses/>.
+
+
+;; Sources and consumers for tests/reproducers/test_demand_iter.py:
+;; demand-iter as a conversion and as a decorator.
+
+
+(import-from asyncio sleep)
+(import-from builtins [list as: py-list])
+(import-from koskari.lib KoskariSyncViolation)
+
+
+def gen []:
+    (yield 1)
+    (yield 2)
+
+
+def echo []:
+    var got (yield 0)
+    while True:
+        set! got (yield got)
+
+
+def slow [x]:
+    (sleep 0)
+    (* x 2)
+
+
+def slow-gen []:
+    (yield 1)
+    (sleep 0)
+    (yield 2)
+
+
+def fast-map []:
+    (map (lambda [x] (* x 2)) #[1 2 3])
+
+
+def slow-map []:
+    (map slow #[1 2 3])
+
+
+@demand-iter
+def deco-map []:
+    (map (lambda [x] (* x 2)) #[1 2 3])
+
+
+@demand-iter
+def deco-slow-map []:
+    (map slow #[1 2 3])
+
+
+@demand-iter
+def deco-gen []:
+    (yield 1)
+    (yield 2)
+
+
+@demand-iter
+def deco-helper []:
+    (gen)
+
+
+@demand-iter
+def deco-plain []:
+    42
+
+
+def sexpr-deco []:
+    (decorate [demand-iter]
+      (lambda [] (map (lambda [x] (+ x 1)) #[1 2])))
+
+
+class Doubles []:
+    @demand-iter
+    def __iter__ [self]:
+        (map (lambda [x] (* x 2)) #[1 2 3])
+
+
+def collect [it]:
+    var out #[]
+    for-each [x it]:
+        (out.append x)
+    out
+
+
+def collect-guarded [it]:
+    (try (collect it)
+      ((KoskariSyncViolation as: e) "refused"))
+
+
+;; the conversion made inside Koskari, of what maker returns there
+def converted [maker consume]:
+    (consume (demand-iter (maker)))
+
+
+def python-list [maker]:
+    (py-list (demand-iter (maker)))
+
+
+def send-two [it]:
+    #[(iter-next it) (iter-send it 5) (iter-send it 6)]
+
+
+def close-then-collect [it]:
+    (iter-next it)
+    (iter-close it)
+    (collect it)

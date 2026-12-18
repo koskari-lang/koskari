@@ -1341,13 +1341,13 @@ tags:
   - var
   - destructure
   - local-binding
-notes: "nested pattern binds a, b, c; the *: rest collector takes the remaining values as a tuple"
+notes: "nested pattern binds a, b, c; the *: rest collector takes the remaining values as a list"
 ---
 id: variable-var-pattern-rest-002
 feature: special/compile/var
 source: "(begin (var [a [b c] *: d] (values 1 (values 2 3) 4 5)) d)"
 verify:
-  eval: tuple:(4,5)
+  eval: list:[4,5]
 references:
   - reference/specials/compile-var.md
 stability: evolving
@@ -1356,7 +1356,7 @@ tags:
   - special
   - var
   - destructure
-notes: "the *: rest collector of a var pattern is a tuple"
+notes: "the *: rest collector of a var pattern is a list"
 ---
 id: variable-var-pattern-declare-003
 feature: special/compile/var

@@ -1,5 +1,5 @@
 # KOS_OP_CALL_ATTR
-- **Style**: EXTRA. Schema: CONST (attr name), COUNT (npos), NOARG, NOARG.
+- **Style**: EXTRA. Schema: ATTR (attr name), COUNT (npos), NOARG, NOARG.
 - **Stack**: `[..., obj, arg_0, ..., arg_{N-1}] → [..., result]`. Attr name from constant pool (EXTRA row). `obj.name` is resolved as an attribute read would resolve it, then invoked. An unbound plain function found on the class is called as `fn(obj, *args)`; a bound method, an instance-dict callable or a descriptor's result is called as `callable(*args)`.
 - **Invariants**: Stack has at least 1 + N elements (obj, N args). Resolved attribute must be callable or TypeError.
 - **Receiver**: the resolution decides whether `obj` is passed: an unbound plain function from the class gets it as the first argument; anything else is called with the arguments alone. A Koskari callable runs in the evaluator; any other callable is called and its result pushed, awaited when awaitable.

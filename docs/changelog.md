@@ -4,9 +4,43 @@ User-visible changes: language behavior, the command line, tooling, and
 documentation. Each release entry says what changed for a reader first
 and links to the page that covers it.
 
-## 0.3.0
+## 0.4.0
 
-In development. Published as weekly `0.3.0.devYYYYMMDD` snapshots.
+In development. Published as weekly `0.4.0.devYYYYMMDD` snapshots.
+
+Iteration from Koskari may suspend where it is written, and the demand
+path is where it may not.
+
+- `iter-next`, `iter-send`, `iter-throw` and `iter-close` join `iter`,
+  each working on any iterator, sync or async. `next` is another name
+  for `iter-next`. See
+  [Iteration verbs](reference/specials/object-operators/index.md#iteration-verbs).
+- `for-each`, `yield-from`, unpacking, a `*:` argument, `,@` and
+  `apply` step a generator, a class written in Koskari or an async
+  iterator in place. A step that awaits suspends the caller, where it
+  raised `KoskariSyncViolation` before; a class's `__next__` runs on
+  the demand path, and a wait in it still raises. An object with both
+  protocols is stepped through its async methods, and through its sync
+  ones on the demand path. See
+  [Iterators written as classes](guide/demand-async-and-defer.md#iterators-written-as-classes).
+- A `*:` or `**:` operand of a call, a tuple or set literal, or a
+  quasiquote's `,@`, is iterated where it is written, before the
+  operand after it is evaluated; all were iterated at the end before.
+  See [call](reference/specials/compile-call.md).
+- A coroutine, a `defer` and a step of an async generator are
+  awaitables and not iterators: `next`, `iter`, `for-each` and
+  unpacking raise `TypeError` for one. See
+  [await](reference/specials/compile-await.md).
+- `demand` on a generator function makes a demand generator, a sync
+  iterator whose steps never suspend, where it returned an async
+  generator before. `demand-iter` converts any other iterator. See
+  [demand and generators](guide/demand-async-and-defer.md#demand-and-generators).
+- A wait refused on the demand path throws `KoskariSyncViolation` into
+  the awaitable, which may answer with a value. A coroutine's
+  `demand()` raises it where it raised `RuntimeError`. See
+  [Demand evaluation](guide/demand-async-and-defer.md#demand-evaluation).
+
+## 0.3.0
 
 Two changes to control flow alter what existing programs do: `shift`
 aborts to its prompt before its handler runs, and a `yield` leaves the

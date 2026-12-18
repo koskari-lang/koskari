@@ -27,11 +27,10 @@
 /**
    Build a class from a captured namespace. Demand-wraps the synchronous
    dunders (Procedure for __init__, staticmethod(Demand) for __new__,
-   classmethod(Demand) for __init_subclass__ and friends), resolves the
-   winning metaclass
-   (plain type by default), and delegates construction to it. Installs
-   the kos_instance_call sentinel when __call__ resolves to a
-   KosCallable.
+   classmethod(Demand) for __init_subclass__ and friends); send, throw
+   and close are left as written. Resolves the winning metaclass (plain
+   type by default), and delegates construction to it. Installs the
+   kos_instance_call sentinel when __call__ resolves to a KosCallable.
 
    :param name: class name (str)
    :param bases: base classes tuple

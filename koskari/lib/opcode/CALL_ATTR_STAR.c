@@ -26,6 +26,8 @@ KOS_OP_HANDLER(CALL_ATTR_STAR) {
   int tail = KOS_OP_IS_TAIL_CALL(KosOp_OP(insn));
   const KosExtra *row = KosOp_ROW(insn);
 
+  KOS_STAR_COLLECT(ctx, insn, KosExtra_IMM(row, 1), NULL, NULL);
+
   KosOpResult res = kos_op_call_star(
       ctx, NULL, KosExtra_OBJ(row, 0), KosOp_SLOT(insn),
       KosExtra_IMM(row, 1), tail);

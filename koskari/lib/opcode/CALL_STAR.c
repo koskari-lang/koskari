@@ -23,6 +23,9 @@
 KOS_OP_HANDLER(CALL_STAR) {
   KOS_SYNC_PC(ctx, insn);
   int tail = KOS_OP_IS_TAIL_CALL(KosOp_OP(insn));
+
+  KOS_STAR_COLLECT(ctx, insn, KosOp_ARG(insn), NULL, NULL);
+
   KosOpResult res = kos_op_call_star(
       ctx, NULL, NULL, NULL, KosOp_ARG(insn), tail);
   RESULT_RELAY(ctx, res);

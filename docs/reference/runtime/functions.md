@@ -284,18 +284,68 @@ replaces what it reports.
 **Syntax:** `(demand FUNC)`, `(demand-call FUNC ARG ...)`,
 `(demand-apply FUNC ARGS [KWARGS])`
 
-Run **`FUNC`** on the demand path, where it returns a value or raises
-and never suspends; a suspension raises `KoskariSyncViolation`.
 `demand` wraps **`FUNC`** and is usable as a decorator, `@demand`.
 `demand-call` calls it with the arguments; `demand-apply` with the
-arguments in a tuple and an optional dict. See
-[Demand, async, and defer](../../guide/demand-async-and-defer.md).
+arguments in a tuple and an optional dict. What the three do depends
+on **`FUNC`** itself:
+
+- **`FUNC`** is a function that evaluates: the call runs on the demand
+  path, where it returns a value or raises and never suspends; a
+  suspension raises `KoskariSyncViolation`. A generator made during
+  the call is an ordinary one.
+- **`FUNC`** is a generator function: the call returns a demand
+  generator in place of the async generator a bare call makes. Every
+  step runs on the demand path, whoever steps it, and Python is given
+  a sync iterator.
+
+Only a generator function gets this. Any other **`FUNC`** that returns
+an iterator returns it unchanged; `demand-iter` converts it.
+
+See [demand and generators](../../guide/demand-async-and-defer.md#demand-and-generators).
 
 ```koskari
 ((demand (lambda [x] (* x 3))) 2)                          ; 6
 (demand-call (lambda [a] (* a 2)) 4)                       ; 8
 (demand-apply (lambda [a b: 0] (- a b)) #(5) #{"b": 1})    ; 4
 ```
+
+**Syntax:** `(demand-iter ITERABLE)`, `(demand-iter FUNC decorate: True)`,
+`@demand-iter`
+
+`(demand-iter ITERABLE)` returns a **demand iterator** over
+**`ITERABLE`**: a sync iterator whose every step, send, throw and close
+reaches its source on the demand path, whoever steps it.
+
+- A generator, a `map` or other lazy iterator, or an object with
+  `__anext__` is wrapped.
+- A demand generator, a demand iterator, or a Python sync iterator is
+  returned as it is.
+- Any other iterable is acquired as `iter` acquires it, and wrapped.
+- A value that is not iterable raises `TypeError`.
+
+With **`decorate: True`** the first argument is a callable instead, and
+the result is a callable: it runs **`FUNC`** on the demand path, as
+`demand` does, and converts the iterator **`FUNC`** returns by the
+first two rules above. A result that is not an iterator passes through
+unchanged. A generator function gets what `demand` gives it. A
+**`FUNC`** that is not callable raises `TypeError`.
+
+`@demand-iter` over a definition is `(demand-iter FUNC decorate: True)`.
+
+```koskari
+def doubled [xs]:
+    (map (lambda [x] (* x 2)) xs)
+
+(list (demand-iter (doubled #[1 2 3])))    ; #[2 4 6]
+
+@demand-iter
+def tripled [xs]:
+    (map (lambda [x] (* x 3)) xs)
+
+(list (tripled #[1 2 3]))                  ; #[3 6 9]
+```
+
+See [demand-iter](../../guide/demand-async-and-defer.md#demand-iter).
 
 **Syntax:** `(values VALUE ...)`
 
@@ -395,6 +445,12 @@ An iterator over **`ITERABLE`**, and its next item. An exhausted
 iterator returns **`DEFAULT`** when given, and otherwise raises
 `StopIteration`.
 
+`iter` as a value acquires as the special form does: a generator is its
+own iterator, an async iterable gives its `__aiter__`, and any other
+iterable its `__iter__`. An iterable with both gives `__aiter__`, and
+`__iter__` on the demand path. Python's two-argument
+`iter(callable, sentinel)` is `builtins.iter`.
+
 **Also:** special forms
 [`iter`, `next`](../specials/object-operators/index.md#unary-and-inspection-operators).
 
@@ -403,6 +459,23 @@ var it (iter #[1])
 (next it)                      ; 1
 (next it 9)                    ; 9
 (next it default: 9)           ; 9
+```
+
+**Syntax:** `(iter-next ITERATOR [DEFAULT])`,
+`(iter-send ITERATOR VALUE)`, `(iter-throw ITERATOR EXCEPTION)`,
+`(iter-close ITERATOR)`
+
+The iteration verbs as functions, for use as values. `next` is
+`iter-next`, and takes **`DEFAULT`** as its second argument or as
+`default:`. Each steps any iterator, Koskari or Python, sync or
+async, and behaves as its
+[special form](../specials/object-operators/index.md#iteration-verbs)
+does. An iterator with both the sync and the async methods is stepped
+through the async ones, and through the sync ones on the demand path.
+
+```koskari
+var its #[(iter #[1 2]) (iter #[3 4])]
+(list (map iter-next its))     ; #[1 3]
 ```
 
 **Syntax:** `(sorted ITERABLE key: KEY reverse: REVERSE)`

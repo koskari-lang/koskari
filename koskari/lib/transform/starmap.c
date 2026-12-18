@@ -42,6 +42,14 @@ static PyObject *starmap_unpack(PyObject *element) {
 }
 
 
+/* Whether taking element's items runs steps that are not plain C
+   (kos_collect_wanted), so the collector takes them, as it does the
+   operand of a star call. A tuple, the usual element, answers first. */
+static inline int starmap_collects(PyObject *element) {
+  return ! PyTuple_CheckExact(element) && kos_collect_wanted(element);
+}
+
+
 /* === the step's CPS resumes ===
 
    No frame-carrying capture: replaying a captured step would
@@ -89,7 +97,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_after_result(
    INVOKE: unpack the element and apply func to its items. Every
    calling shape goes through the one entry, so a function that wants
    no frame still runs in this evaluator rather than through the
-   Python boundary. element is consumed.
+   Python boundary. An element whose items take steps of their own is
+   collected on a frame above this one, and func called from there
+   (KosContext_CollectCall). element is consumed.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_invoke(
     KosContext *ctx, void *state, PyObject *element) {
@@ -98,10 +108,22 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_invoke(
   PyObject *args;
   KosOpResult r;
 
-  kos_transform_fetched(&t->src, element);
+  kos_transform_fetched(ctx, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);
+
+  if (unlikely(starmap_collects(element))) {
+    KosDynFrame *frame = KosContext_FRAME(ctx);
+
+    r = KosContext_CollectCall(ctx, t->fn.cs_callable, element, NULL, 0);
+    Py_DECREF(element);
+    if (r.kind == KOS_RES_RAISE)
+      return r;
+    KosDynFrame_RESUME_KIND(frame) = &starmap_resume_after_result_kind;
+    KosDynFrame_RESUME_STATE(frame) = t;
+    RESULT_ENTRY(ctx, r, &starmap_resume_after_result_kind, t);
+  }
 
   args = starmap_unpack(element);
   if (! args)
@@ -132,8 +154,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult starmap_resume_start_fetch(
   if (PyErr_Occurred())
     return kos_transform_decline(ctx, t);
 
-  r = KosContext_NextResumeBound(
-      ctx, &t->src, &starmap_resume_invoke_kind, t);
+  r = KosContext_NextResumeRequest(
+      ctx, &t->src, &starmap_resume_invoke_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &starmap_resume_invoke_kind, t);
 }
 
@@ -160,8 +182,10 @@ static KosIterStepResult starmap_step_body(
     /* A FRAME-shaped function's call must run inside koskari_eval's
        own dispatch, so the element is staged raw and unpacked by
        starmap_resume_invoke. The direct-return shape below is the one
-       exception: its install needs no helper frame. */
-    if (t->fn.cs_kind != KOS_CALL_SHAPE_PLAIN && ! t->fn.cs_direct)
+       exception: its install needs no helper frame. An element the
+       collector takes is staged for any function. */
+    if ((t->fn.cs_kind != KOS_CALL_SHAPE_PLAIN && ! t->fn.cs_direct)
+        || unlikely(starmap_collects(element)))
       return kos_transform_stage(ctx, t, element,
                                  &starmap_resume_invoke_kind, pre_top);
 

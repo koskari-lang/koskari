@@ -34,7 +34,7 @@
 
    A provider embeds KosTransform first, sets a larger tp_basicsize,
    and chains its traverse and clear to the base's. Every source is a
-   bound request, its kind and provider suite classified once at
+   held request, its kind and provider suite classified once at
    acquisition so no step classifies it again; sources beyond the first
    live in storage the provider owns and publishes through the reqs
    view, which the base reads only to release what it holds.
@@ -68,11 +68,11 @@ typedef struct KosTransform {
                             for filter's None predicate (the element's
                             truthiness decides) */
   KosIterRequest src;    /* arity-1 storage: the acquired iterator
-                            (sync or async), owned, bound with its kind
+                            (sync or async), owned, set with its kind
                             and provider suite once at acquisition
-                            (kos_iter_request_bind_next); reqs points
+                            (kos_iter_request_set_next); reqs points
                             here */
-  KosIterRequest *reqs;  /* borrowed view of nsrc bound requests, never
+  KosIterRequest *reqs;  /* borrowed view of nsrc held requests, never
                             owned: &src at arity 1, else a provider's
                             own storage. A provider retracts the view
                             before releasing that storage, since
@@ -153,7 +153,7 @@ int kos_transform_init_one(
    the transform steps or closes.
 
    :param t: freshly allocated, zeroed
-   :param reqs: the view, nsrc bound requests the provider keeps alive
+   :param reqs: the view, nsrc held requests the provider keeps alive
                 until it retracts the view
    :param nsrc: entries in the view
 */
@@ -165,7 +165,7 @@ void kos_transform_init_view(
 
 /**
    The shape of a provider over several sources acquired together
-   (map, zip, zip-longest, compress): the base and the array of bound
+   (map, zip, zip-longest, compress): the base and the array of held
    requests that owns the acquired iterators and that the base's view
    points into. A provider with fields of its own embeds this first and
    chains its traverse, clear and dealloc to the multi ones, as a
@@ -175,7 +175,7 @@ void kos_transform_init_view(
 */
 typedef struct KosTransformMulti {
   KosTransform base;
-  /* the nsrc bound requests, owning their iterators, the storage the
+  /* the nsrc held requests, owning their iterators, the storage the
      base's reqs view points into; traversed and cleared here. NULL
      when the one source lives in the base's slot */
   KosIterRequest *srcs;
@@ -213,7 +213,7 @@ static inline void kos_transform_row_retrack(PyObject *row) {
 
 /**
    Fill a freshly allocated multi-source transform: acquire every
-   iterable of the tuple into the srcs array of bound requests and
+   iterable of the tuple into the srcs array of held requests and
    publish the view over it.
 
    :param m: freshly allocated, zeroed
@@ -328,35 +328,41 @@ KOS_OP_INLINE KosIterStepResult kos_transform_step(
 
 
 /**
-   Is the pending exception a source running out? A provider that
-   carries on past one source's end (chain, cycle, batched,
-   zip-longest) asks this of a NULL delivery before handling it; any
-   other exception, or none, propagates.
-*/
-int kos_transform_source_spent(void);
-
-
-/**
    A fetch resume's first act: the source's step, deferred or not, is
-   over. An async source that suspended before its end delivers that
-   end as StopAsyncIteration; the transform is a provider on the sync
-   protocol, whose end is StopIteration, so the source's end is
-   restated as the transform's own here, before the finish, the spent
-   test and the consumer judge it. A provider is finished (ki_finish),
-   exhausted when the delivery is its end; a plain iterator needs
-   nothing. The transform owns its source, so the finish is its own.
+   over. Only the end of the protocol the source steps ends the fetch
+   (kos_iter_request_ended): StopIteration from a sync source,
+   StopAsyncIteration from an async one, either from a source of both
+   protocols; any other source's other end propagates as any failure
+   does. The transform is a provider on the
+   sync protocol, whose end is StopIteration, so an async source's end
+   is restated as the transform's own here, before the finish and the
+   consumer judge it. A provider is finished (ki_finish), exhausted
+   when the delivery is its end; a plain iterator needs nothing. The
+   transform owns its source, so the finish is its own.
+
+   :return: 1 when the delivery is the source's end, StopIteration
+     pending, which a provider that carries on past one source's end
+     (chain, cycle, batched, zip-longest) clears; else 0
 */
-static inline void kos_transform_fetched(
+static inline int kos_transform_fetched(
+    KosContext *ctx,
     const KosIterRequest *req,
     PyObject *element) {
 
-  if (! element && PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
-    PyErr_Clear();
-    PyErr_SetNone(PyExc_StopIteration);
+  int spent = 0;
+
+  (void) ctx;
+
+  if (! element && PyErr_Occurred()) {
+    spent = kos_iter_request_ended(req);
+    if (spent && PyErr_ExceptionMatches(PyExc_StopAsyncIteration)) {
+      PyErr_Clear();
+      PyErr_SetNone(PyExc_StopIteration);
+    }
   }
   if (req->islots)
-    kos_iter_finish(req->iter, req->islots,
-                    ! element && kos_transform_source_spent());
+    kos_iter_finish(req->iter, req->islots, spent);
+  return spent;
 }
 
 
@@ -456,13 +462,13 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
 #define KOS_TRANSFORM_STEP_KIND_AS_IS(ident, label, fnp)                \
   static const KosResumeKind ident = {                                  \
     (label), (fnp), kos_transform_step_clear, NULL, NULL, 0,            \
-    kos_transform_step_traverse }
+    kos_transform_step_traverse, NULL, 0 }
 
 /* A provider step kind taking a call's result, settled first. */
 #define KOS_TRANSFORM_STEP_KIND(ident, label, fnp)                      \
   static const KosResumeKind ident = {                                  \
     (label), (fnp), kos_transform_step_clear, NULL, NULL, 1,            \
-    kos_transform_step_traverse }
+    kos_transform_step_traverse, NULL, 0 }
 
 
 /**
@@ -471,7 +477,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
    step goes on; on EXHAUSTED the provider closes and reports it; on
    CONTINUES the fetch was deferred to resume on an installed frame
    and the step reports its work installed; on ERROR the step aborts
-   to pre_top. req is the source's bound request, whose kind decides
+   to pre_top. req is the source's held request, whose kind decides
    the fetch.
 */
 #define KOS_TRANSFORM_FETCH(ctx, t, req, resume, pre_top, out, element)  \
@@ -552,6 +558,7 @@ extern KosEvaluatedTypeObject KosTakeWhileType;
 extern KosEvaluatedTypeObject KosStarMapType;
 extern KosEvaluatedTypeObject KosISliceType;
 extern KosEvaluatedTypeObject KosPairwiseType;
+extern KosEvaluatedTypeObject KosDemandIteratorType;
 
 
 #define KosMap_CheckExact(obj) \
@@ -595,6 +602,22 @@ extern KosEvaluatedTypeObject KosPairwiseType;
 
 #define KosPairwise_CheckExact(obj) \
   ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosPairwiseType)))
+
+
+#define KosDemandIterator_CheckExact(obj) \
+  ((obj) && ((obj)->ob_type == KOS_EVALUATED_PYTYPE(KosDemandIteratorType)))
+
+
+/**
+   A demand iterator over iterable: a sync iterator whose every step,
+   send, throw and close reaches its source on the demand path,
+   whoever steps it. The source is acquired as a transform's is
+   (kos_iter_request_set_source). iterable is borrowed.
+
+   :return: a new reference, or NULL with PyErr set (a TypeError for
+     what is not iterable)
+*/
+PyObject *KosDemandIterator_New(PyObject *iterable);
 
 
 /**

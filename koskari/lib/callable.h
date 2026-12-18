@@ -141,8 +141,9 @@ typedef struct {
    or empty). Without keywords argv borrows the tuple's item array and
    nothing is used or allocated. With keywords the vector goes in buf
    when nargs plus the keyword count fits bufcap, else on the heap; buf
-   may be NULL with bufcap 0, and the keyword values are held. Returns
-   0, or -1 with PyErr set and nothing left to clear.
+   may be NULL with bufcap 0, and the keyword values are held. A dict
+   subclass is read as its type reads it, through a plain copy.
+   Returns 0, or -1 with PyErr set and nothing left to clear.
 */
 int KosArgSpread_Init(
     KosArgSpread *spread,
@@ -183,6 +184,26 @@ void KosArgSpread_Clear(KosArgSpread *spread);
 
 
 /**
+   The keyword dict src as PyDict_Next and PyObject_Call may read it.
+   Both read the dict storage raw, so a dict subclass that relays its
+   reads, such as a module namespace, is copied into a plain dict
+   first. src is borrowed. Returns src, borrowed, with *owned NULL; or
+   the copy, which *owned holds for the caller to release; or NULL with
+   PyErr set.
+*/
+PyObject *KosKeywords_Plain(PyObject *src, PyObject **owned);
+
+
+/**
+   Merge the **: operand src into dst, a later key replacing an earlier
+   one. An operand with no keys method is refused by its type, as no
+   mapping, so that an error raised while reading it reaches the caller
+   as itself. Keys of any type pass. Returns 0, or -1 with PyErr set.
+*/
+int KosKeywords_Merge(PyObject *dst, PyObject *src);
+
+
+/**
    Copy src's items into dst under exact str keys: a str subclass key
    is stored as a plain str, and any other key raises TypeError. The
    bound keywords of partial and values go through it, so the merge
@@ -211,6 +232,173 @@ PyObject *Koskari_AsyncCall(
 */
 PyObject *KosCallAdapt_CallAsync(
     PyObject *self, PyObject *args, PyObject *kwds);
+
+
+/* === KosNativeFunction: a KosCallable over a static definition === */
+
+
+struct KosResumeKind;
+
+
+/**
+   The static definition of a native function, written the way a
+   PyMethodDef is: a table of them is made into objects at a unit's
+   init (KosNative_AddFunctions, KosNative_AddMethods).
+
+   install is the call suite's install (evaluated.h) and the whole of
+   the callable: it puts the call's work on the running evaluator and
+   answers what it did. It is handed the native function object as its
+   callable, and reads its definition through KosNative_DEF.
+
+   A native whose body is a chain of resumes names its first resume in
+   resume and takes KosNative_InstallResume as its install
+   (KOS_NATIVE_RESUME). A native that does its own work to reach
+   another callable, or completes in hand, supplies an install of its
+   own (KOS_NATIVE_INSTALL). One that prepares what its resume is
+   delivered names both (KOS_NATIVE_DEF) and starts the resume itself
+   (KosNative_StartResume).
+
+   min_args and max_args are the positional bounds, receiver included,
+   that KosNative_CheckArgs applies, and it refuses every keyword.
+   They are for an install or a Python call that serves several
+   definitions, as KosNative_InstallResume does, and so has no shape
+   of its own to state. An install written for one native states its
+   shape where it reads its arguments (KosArgs_Parse, args.h), names
+   included, and makes no use of the check.
+
+   pycall is the call made from Python. NULL takes the one every
+   KosCallable can share: the install is run on a new context under
+   demand and its result returned. A definition names its own when
+   its Python call is not its install evaluated, as one that hands
+   back what its target returns unevaluated or reads the calling
+   context, or when it has a shorter way to the same answer.
+*/
+typedef struct KosNativeDef {
+  const char *name;
+  const char *doc;
+  KosVectorInstallFunc install;
+  const struct KosResumeKind *resume;
+  uint8_t min_args;
+  uint8_t max_args;
+  vectorcallfunc pycall;
+} KosNativeDef;
+
+
+#define KOS_NATIVE_DEF(name, install, resume, min_args, max_args, pycall, \
+                       doc)                                             \
+  { (name), (doc), (install), (resume), (min_args), (max_args), (pycall) }
+
+#define KOS_NATIVE_INSTALL(name, install, min_args, max_args, pycall, doc) \
+  KOS_NATIVE_DEF(name, install, NULL, min_args, max_args, pycall, doc)
+
+#define KOS_NATIVE_RESUME(name, resume, min_args, max_args, doc)        \
+  KOS_NATIVE_DEF(name, KosNative_InstallResume, resume, min_args,       \
+                 max_args, NULL, doc)
+
+
+/** The definition a native function was made from. */
+const KosNativeDef *KosNative_DEF(PyObject *callable);
+
+
+/** The native's name, borrowed. */
+PyObject *KosNative_Name(PyObject *callable);
+
+
+/** The type a native method was added to, NULL for a function. */
+PyTypeObject *KosNative_Owner(PyObject *callable);
+
+
+/**
+   Is obj a native method: a native function that takes its receiver
+   first and binds one when read through an instance?
+*/
+int KosNativeMethod_Check(PyObject *obj);
+
+
+/**
+   Check a native's call against its definition: no keywords, and a
+   positional count within min_args and max_args. For an install or a
+   Python call shared between definitions; one that parses its own
+   arguments does not call it. Returns 0, or -1 with TypeError set.
+*/
+int KosNative_CheckArgs(
+    PyObject *callable,
+    Py_ssize_t nargs,
+    PyObject *kwnames);
+
+
+/**
+   Put a native frame on the evaluator with resume as its resume and
+   state as the resume's owned state, and answer RESUME with value:
+   the caller's relay tail-calls resume with it, and the frame's
+   return is the call's result. A tail call's frame is the caller's
+   own, reset. state is borrowed and a reference taken; value is
+   consumed, and may be NULL to deliver nothing.
+*/
+KosOpResult KosNative_StartResume(
+    KosContext *ctx,
+    const struct KosResumeKind *resume,
+    PyObject *state,
+    PyObject *value,
+    int tail_call);
+
+
+/**
+   The install of a native whose body is a chain of resumes: the
+   arguments are checked, the first becomes the state of the
+   definition's resume, and the second, when the call carries one, is
+   delivered to it (KosNative_StartResume).
+*/
+KosOpResult KosNative_InstallResume(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call);
+
+
+/**
+   Make a native function of each definition up to the row with no
+   name and set it on mod, under its name with each "-" as "_".
+   Returns 0, or -1 with the error set.
+*/
+int KosNative_AddFunctions(PyObject *mod, const KosNativeDef *defs);
+
+
+/**
+   A tp_methods entry that reserves name in a static type's dict for
+   KosNative_AddMethods. PyType_Ready sizes the dict's storage for the
+   names in the table, so the store that replaces the entry allocates
+   nothing that would outlive the module. The function behind the
+   entry is never the method: it refuses the call.
+*/
+#define KOS_NATIVE_RESERVE(name)                                        \
+  { (name), (PyCFunction) (void (*)(void)) KosNative_Reserved,          \
+    METH_VARARGS | METH_KEYWORDS, NULL }
+
+PyObject *KosNative_Reserved(PyObject *self, PyObject *args, PyObject *kwds);
+
+
+/**
+   Make a native method of each definition up to the row with no name
+   and store it in owner's dict under its name, which the type's methods
+   table reserved (KOS_NATIVE_RESERVE) or a slot of the type defined.
+   owner is a ready static type; a call's first argument is the
+   receiver and is checked against it before the install runs. Returns
+   0, or -1 with the error set.
+*/
+int KosNative_AddMethods(PyTypeObject *owner, const KosNativeDef *defs);
+
+
+/**
+   Release what KosNative_AddMethods stored in owner's dict, leaving
+   None under each name. A static type's dict outlives the module, so
+   the unit that added the methods removes them at its clear. Returns
+   0, or -1 with the error set.
+*/
+int KosNative_RemoveMethods(PyTypeObject *owner, const KosNativeDef *defs);
+
 
 int koskari_callable_init(PyObject *mod);
 int koskari_callable_clear(PyObject *mod);

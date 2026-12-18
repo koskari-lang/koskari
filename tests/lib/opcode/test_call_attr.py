@@ -19,10 +19,12 @@ schema; resolves obj.attr and invokes with (obj, *args) for unbound fn, else
 (*args).
 """
 
+import asyncio
 import pytest
 import sys
 
-from koskari.lib import FormalsSpec, NamespaceSpec
+from koskari.lib import (
+    FormalsSpec, KoskariSyncViolation, NamespaceSpec, demand)
 from tests import make_callable
 from tests.lib.opcode import CevalTest, build_code, build_expr
 
@@ -763,6 +765,161 @@ class TestCallVarAttr(CevalTest):
         self.assertEqual(await fn(d), "inst")
         self.assertEqual(await fn(d), "prop")
         self.assertEqual(d.m(), "prop")
+
+
+def method_site(form, nargs):
+    """
+    A function of obj and nargs arguments that calls obj.m with them
+    through the instruction form
+    """
+
+    names = ("obj",) + tuple(f"a{i}" for i in range(nargs))
+    args = [["FAST", i + 1] for i in range(nargs)]
+    calls = {
+        'CALL_ATTR': [
+            ["FAST", 0], *args, ["CALL_ATTR", ("m", nargs, 0, 0)]],
+        'CALL_VAR_ATTR': [*args, ["CALL_VAR_ATTR", ("obj", "m", nargs, 0)]],
+        'CALL_FAST_ATTR': [*args, ["CALL_FAST_ATTR", (0, "m", nargs, 0)]],
+    }
+    code = build_code([*calls[form], ["RETURN", 1]], local_syms=names)
+    ns = NamespaceSpec(None, names, ()).get_namespace(None)
+    return make_callable(code, ns, FormalsSpec(names))
+
+
+def koskari_method(rows, names):
+    """
+    A Koskari function of names over rows
+    """
+
+    code = build_code(rows, local_syms=names, name="m")
+    ns = NamespaceSpec(None, names, ()).get_namespace(None)
+    return make_callable(code, ns, FormalsSpec(names))
+
+
+def host(method):
+    """
+    An instance of a new class whose m is method
+    """
+
+    return type("Host", (), {"m": method})()
+
+
+class TestCallAttrRememberedMethod(CevalTest):
+    """
+    One call instruction run again with the method it remembers, for
+    each kind of method it can call
+    """
+
+    FORMS = ('CALL_ATTR', 'CALL_VAR_ATTR', 'CALL_FAST_ATTR')
+
+
+    async def check(self, obj, args, result):
+        for form in self.FORMS:
+            site = method_site(form, len(args))
+            for run in range(3):
+                with self.subTest(form=form, run=run):
+                    self.assertEqual(await site(obj, *args), result)
+
+
+    async def test_python_function(self):
+        await self.check(host(lambda self, a, b: (a, b)), (1, 2), (1, 2))
+
+
+    async def test_native_method(self):
+        class Text(str):
+            m = str.replace
+
+        await self.check(Text("hello"), ("l", "L"), "heLLo")
+
+
+    async def test_many_arguments(self):
+        args = tuple(range(40))
+        await self.check(host(lambda self, *rest: rest), args, args)
+
+
+    async def test_python_coroutine_function(self):
+        async def later(self, a):
+            await asyncio.sleep(0)
+            return a
+
+        await self.check(host(later), (5, ), 5)
+
+
+    async def test_koskari_function(self):
+        method = koskari_method(
+            [["FAST", 1], ["RETURN", 1]], ("self", "a"))
+        await self.check(host(method), (5, ), 5)
+
+
+    async def test_demand(self):
+        method = koskari_method(
+            [["FAST", 1], ["RETURN", 1]], ("self", "a"))
+        await self.check(host(demand(method)), (5, ), 5)
+
+
+    async def test_demand_over_python_function(self):
+        await self.check(host(demand(lambda self, a: a)), (5, ), 5)
+
+
+    async def test_demand_refuses_to_suspend(self):
+        # the frame of a remembered demand is under demand as the first
+        # one is
+        async def later():
+            await asyncio.sleep(0)
+
+        method = koskari_method(
+            [["FAST", 1], ["CALL", 0], ["RETURN", 1]], ("self", "a"))
+        obj = host(demand(method))
+        for form in self.FORMS:
+            site = method_site(form, 1)
+            for run in range(3):
+                with self.subTest(form=form, run=run):
+                    with self.assertRaises(KoskariSyncViolation):
+                        await site(obj, later)
+
+
+    async def test_wrong_argument_count(self):
+        # the failed call leaves the site good for the next class
+        method = koskari_method(
+            [["FAST", 0], ["RETURN", 1]], ("self", ))
+        for form in self.FORMS:
+            site = method_site(form, 1)
+            for kind in (demand(method), method, lambda self: self):
+                obj = host(kind)
+                for run in range(3):
+                    with self.subTest(form=form, kind=kind, run=run):
+                        with self.assertRaises(TypeError):
+                            await site(obj, 1)
+            self.assertEqual(await site(host(lambda self, a: a), 5), 5)
+
+
+    async def test_demand_initialized_again(self):
+        # the demand stays on its class, so the class's version does not
+        # move when it wraps another callable
+        one = koskari_method([["CONST", 1], ["RETURN", 1]], ("self", ))
+        two = koskari_method([["CONST", 2], ["RETURN", 1]], ("self", ))
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                method = demand(one)
+                obj = host(method)
+                site = method_site(form, 0)
+                self.assertEqual([await site(obj) for _ in range(3)], [1] * 3)
+                method.__init__(two)
+                self.assertEqual([await site(obj) for _ in range(3)], [2] * 3)
+                method.__init__(lambda self: 3)
+                self.assertEqual([await site(obj) for _ in range(3)], [3] * 3)
+
+
+    async def test_kinds_alternate(self):
+        # each receiver replaces what the site remembered of the last
+        one = koskari_method([["CONST", 1], ["RETURN", 1]], ("self", ))
+        objs = (host(lambda self: 0), host(one), host(demand(one)))
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                site = method_site(form, 0)
+                self.assertEqual(
+                    [await site(obj) for _ in range(6) for obj in objs],
+                    [0, 1, 1] * 6)
 
 
 # The end.

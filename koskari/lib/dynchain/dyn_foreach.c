@@ -46,6 +46,7 @@ KosDynForeach *kos_dynforeach_new(
   KosDynForeach_REQ(node)->islots = NULL;
   KosDynForeach_REQ(node)->send = NULL;
   KosDynForeach_REQ(node)->kind = KOS_IREQ_KIND_NONE;
+  KosDynForeach_REQ(node)->type_version = 0;
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
@@ -140,6 +141,21 @@ int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
 }
 
 
+void kos_dyn_foreach_end_step(KosDynForeach *node, KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
+
+  /* a step kind with no abandon is a step instruction's, whose
+     iterator the region holds */
+  if (! kind || ! kind->steps || kind->abandon)
+    return;
+
+  if (kos_dynframe_take_step(frame))
+    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
+  KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
+}
+
+
 /**
    The region leaves the chain by an unlink (a transfer, or the raise
    walk once the step resume has declined). A step still in flight is
@@ -154,7 +170,7 @@ void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
 
   if (frame && KosDynFrame_RESUME_KIND(frame)) {
-    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
+    kos_dyn_foreach_end_step(node, frame);
     kos_dynframe_clear_resume(frame);
   }
 }
@@ -170,8 +186,8 @@ void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node) {
 static void kos_dyn_foreach_keep(KosContext *ctx, KosDynForeach *node) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
 
-  if (frame && KosDynFrame_RESUME_KIND(frame))
-    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
+  if (frame)
+    kos_dyn_foreach_end_step(node, frame);
 }
 
 

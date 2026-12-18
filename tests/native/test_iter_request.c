@@ -67,24 +67,29 @@ static PyObject *make_list123(void) {
 }
 
 
-/* === kos_iter_acquire / kos_iter_close === */
+/* === kos_iter_request_set_source / kos_iter_close === */
 
 
 static int test_iter_acquire_sync(void) {
   PyObject *lst = make_list123();
   TEST_ASSERT_NOT_NULL(lst, "create list");
 
-  PyObject *it = kos_iter_acquire(lst);
-  TEST_ASSERT_NOT_NULL(it, "acquire list iterator");
-  TEST_ASSERT(PyIter_Check(it), "acquired object is a sync iterator");
+  KosIterRequest req;
+  TEST_ASSERT(kos_iter_request_set_source(&req, lst) == 0,
+              "set a list as a source");
+  TEST_ASSERT(PyIter_Check(req.iter), "the record holds a sync iterator");
+  TEST_ASSERT(req.kind == KOS_IREQ_KIND_PY_SYNC,
+              "classified as a python sync iterator");
 
-  /* acquiring an iterator passes it through as itself */
-  PyObject *again = kos_iter_acquire(it);
-  TEST_ASSERT_NOT_NULL(again, "acquire of an iterator");
-  TEST_ASSERT_SAME(again, it, "iterator passes through as itself");
+  /* an iterator set as a source passes through as itself */
+  KosIterRequest again;
+  TEST_ASSERT(kos_iter_request_set_source(&again, req.iter) == 0,
+              "set an iterator as a source");
+  TEST_ASSERT_SAME(again.iter, req.iter,
+                   "iterator passes through as itself");
 
-  Py_DECREF(again);
-  Py_DECREF(it);
+  Py_DECREF(again.iter);
+  Py_DECREF(req.iter);
   Py_DECREF(lst);
   return 0;
 }
@@ -93,7 +98,7 @@ static int test_iter_acquire_sync(void) {
 static int test_iter_close_quiet(void) {
   PyObject *lst = make_list123();
   TEST_ASSERT_NOT_NULL(lst, "create list");
-  PyObject *it = kos_iter_acquire(lst);
+  PyObject *it = PyObject_GetIter(lst);
   TEST_ASSERT_NOT_NULL(it, "acquire iterator");
 
   /* NULL is a no-op */
@@ -289,7 +294,7 @@ static int test_request_next_sync_lifecycle(void) {
 
   PyObject *lst = make_list123();
   TEST_ASSERT_NOT_NULL(lst, "create list");
-  PyObject *it = kos_iter_acquire(lst);
+  PyObject *it = PyObject_GetIter(lst);
   TEST_ASSERT_NOT_NULL(it, "acquire iterator");
 
   for (long expect = 1; expect <= 3; expect++) {

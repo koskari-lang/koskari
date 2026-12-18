@@ -1,0 +1,258 @@
+;; Reproducer: iter-next, iter-send, iter-throw and iter-close over a
+;; Koskari generator, a transform, and Python's sync and async
+;; iterators. Each steps its iterator on the caller's evaluator.
+
+
+(import-from asyncio sleep)
+
+
+def echo []:
+    var got (yield 0)
+    while True:
+        set! got (yield got)
+
+
+def sleepy []:
+    var got (yield 0)
+    (sleep 0)
+    (yield got)
+
+
+def returner []:
+    (yield 1)
+    return 9
+
+
+def catcher []:
+    try:
+        (yield 1)
+    except [e ValueError]:
+        (sleep 0)
+        (yield "caught")
+
+
+def cleanup [log]:
+    try:
+        (yield 1)
+    finally:
+        (sleep 0)
+        log.append "cleaned"
+
+
+def stubborn []:
+    try:
+        (yield 1)
+    except [e GeneratorExit]:
+        (yield 2)
+
+
+def tracked [log]:
+    log.append "started"
+    (yield 1)
+
+
+def slow-double [x]:
+    (sleep 0)
+    (* x 2)
+
+
+def mapped [xs]:
+    (map slow-double xs)
+
+
+def transforms []:
+    #[(map slow-double #[1 2]) (filter slow-double #[1 2]) (zip #[1 2] #[3 4])]
+
+
+def aclose-of [it]:
+    ;; the transform's own aclose, awaited where it is called
+    try:
+        (it.aclose)
+    except [e BaseException]:
+        return #["raised" (getattr (type e) "__name__")]
+
+
+def step-all [it values]:
+    ;; one next, then a send of each value
+    var out #[]
+    out.append (iter-next it)
+    for-each [v values]:
+        out.append (iter-send it v)
+    out
+
+
+def next-twice [it]:
+    #[(iter-next it) (iter-next it)]
+
+
+def next-or [it default]:
+    (iter-next it default)
+
+
+def apply-next-or [it default]:
+    (apply iter-next #[it default])
+
+
+def old-next [it]:
+    (next it)
+
+
+def send-one [it value]:
+    (iter-send it value)
+
+
+def send-to-end [it value]:
+    try:
+        (iter-send it value)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def next-to-end [it]:
+    try:
+        (next it)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def value-next-to-end [it]:
+    var step iter-next
+    try:
+        (step it)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def value-send-to-end [it value]:
+    var step iter-send
+    try:
+        (step it value)
+    except [e StopIteration]:
+        return #["stop" e.value]
+    None
+
+
+def delegating [it]:
+    (yield-from it)
+
+
+def delegated-send [it value]:
+    ;; a value sent through a yield-from into its delegate
+    var outer (delegating it)
+    (iter-next outer)
+    (iter-send outer value)
+
+
+def throw-one [it exc]:
+    (iter-throw it exc)
+
+
+def close-one [it]:
+    (iter-close it)
+
+
+def close-cleanup []:
+    var log #[]
+    var it (cleanup log)
+    (iter-next it)
+    log.append (iter-close it)
+    log.append (iter-close it)
+    log
+
+
+def close-unstarted []:
+    var log #[]
+    var it (tracked log)
+    log.append (iter-close it)
+    log.append (iter-next it "closed")
+    log
+
+
+def throw-unstarted []:
+    var log #[]
+    var it (tracked log)
+    try:
+        (iter-throw it (ValueError "early"))
+    except [e ValueError]:
+        log.append (str e)
+    log.append (iter-next it "closed")
+    log
+
+
+def as-values []:
+    ;; the verbs as values, called through apply
+    var it (echo)
+    var out #[]
+    out.append (apply iter-next #[it])
+    out.append (apply iter-send #[it 4])
+    out.append (apply iter-close #[it])
+    out.append (apply iter-next #[it "closed"])
+    out
+
+
+def map-next [its]:
+    (list (map iter-next its))
+
+
+def send-each [its value]:
+    ;; one site, an iterator after another
+    var out #[]
+    for-each [it its]:
+        out.append (iter-send it value)
+    out
+
+
+def send-each-to-end [its value]:
+    ;; the same, with an end recorded as its return value
+    var out #[]
+    for-each [it its]:
+        try:
+            out.append (iter-send it value)
+        except [e StopIteration]:
+            out.append #("stop" e.value)
+    out
+
+
+def throw-each [its exc]:
+    var out #[]
+    for-each [it its]:
+        out.append (iter-throw it exc)
+    out
+
+
+def close-each [its]:
+    var out #[]
+    for-each [it its]:
+        out.append (iter-close it)
+    out
+
+
+;; each verb with its arguments spread from a list
+def spread-iter [args]:
+    (iter *: args)
+
+
+def spread-next [args]:
+    (iter-next *: args)
+
+
+def spread-next-after [it args]:
+    (iter-next it *: args)
+
+
+def spread-send [args]:
+    (iter-send *: args)
+
+
+def spread-throw [args]:
+    (iter-throw *: args)
+
+
+def spread-close [args]:
+    (iter-close *: args)
+
+
+;; The end.

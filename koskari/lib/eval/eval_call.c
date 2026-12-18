@@ -197,7 +197,9 @@ KOS_NOINLINE KosOpResult KosContext_CallMethod(
    install's NORMAL is promoted to REPROLOGUE when a goal is set or the
    installed frame cannot be threaded into (it carries a resume rather
    than bytecode), so the trampoline's prologue picks it up. An
-   install's POLL is answered as REPROLOGUE as well. The prologue polls
+   install's POLL is answered as REPROLOGUE as well, and so is a
+   RESUME with a goal set, its value staged; any other RESUME is
+   reported as it is, for the caller to tail into. The prologue polls
    when the breaker is up before it delivers, and the native callers
    of the CPS entries take REPROLOGUE as the installed outcome. A plain
    callable's result, and an instance's KosCallable __call__ run with
@@ -224,6 +226,8 @@ static KosOpResult kos_call_dispatch(
       return EVAL_REPROLOGUE();
     if (r.kind == KOS_RES_POLL)
       return EVAL_REPROLOGUE();
+    if (unlikely(r.kind == KOS_RES_RESUME && KosContext_GOAL(ctx)))
+      return KosContext_StageResume(ctx, r.val);
     return r;
   }
 
@@ -327,7 +331,8 @@ static KosOpResult kos_entry_value(
 /**
    The resume arm shared by the CPS entries: hand a dispatch outcome to
    resume. A value in hand goes to kos_entry_value; an installed
-   callee, a resume set on a code-less frame the install pushed, or
+   callee, a resume set on a code-less frame the install pushed and
+   perhaps to run now, or
    an await from such a frame leaves caller's own frame unchanged and
    still reachable, so resume is set on it for the eventual
    delivery; RAISE and FATAL relay untouched. With resume NULL the
@@ -351,6 +356,7 @@ static KosOpResult kos_call_result_deliver(
     case KOS_RES_POLL:
     case KOS_RES_REPROLOGUE:
     case KOS_RES_AWAIT:
+    case KOS_RES_RESUME:
       KosDynFrame_RESUME_KIND(caller) = resume;
       KosDynFrame_RESUME_STATE(caller) = state;
       return r;
@@ -460,6 +466,8 @@ KosOpResult KosContext_CallInto(
      frame's resume. */
   r = KosContext_Call(
       ctx, callable, args, nargs, kwnames, 0, resume, state);
+  if (r.kind == KOS_RES_RESUME)
+    return KosContext_StageResume(ctx, r.val);
   if (r.kind != KOS_RES_RETURN)
     return r;
 
@@ -1237,13 +1245,105 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_from_handler(
 }
 
 
+/* The call of a method resolved unbound that is no Koskari function,
+   out of tail position. The acting instruction's method slot says how
+   it is called (KosMethodCall) when it keeps that method, and the call
+   core classifies it otherwise. The window holds the arguments alone,
+   the receiver among them when self_arg is NULL; callable is owned. */
+static KOS_NOINLINE KosOpResult kos_call_method_known(
+    KosContext *ctx,
+    PyObject *callable,
+    PyObject *self_arg,
+    PyObject *const *argv,
+    Py_ssize_t nargs) {
+
+  KosCacheSlot *slot = KosOp_SLOT(ctx->acting_pc);
+  uint8_t call = KOS_METHOD_CALL_ANY;
+
+  if (likely(slot && slot->kind == KOS_CACHE_METHOD
+             && slot->u.method.resolved == callable))
+    call = slot->u.method.call;
+
+  if (call == KOS_METHOD_CALL_DEMAND) {
+    /* read again: a demand can be initialized over another callable */
+    PyObject *fn = KosDemand_GetFunction(callable);
+    KosOpResult r;
+    int taken = 0;
+
+    if (fn) {
+      Py_INCREF(fn);
+      taken = kos_call_simple_install(ctx, fn, self_arg, 0, nargs, &r);
+      if (likely(taken > 0)) {
+        KosDynFrame_FLAGS(KosContext_FRAME(ctx)) |= KOS_FRAME_DEMAND;
+        Py_DECREF(callable);
+        return r;
+      }
+      Py_DECREF(fn);
+    }
+    if (unlikely(taken < 0)) {
+      if (nargs)
+        kos_stack_drop_noerr_fast(KosContext_BLOCK(ctx), (size_t) nargs);
+      Py_DECREF(callable);
+      return EVAL_RAISE();
+    }
+  } else if (likely(call == KOS_METHOD_CALL_PYTHON
+                    && nargs < KOS_CALL_SPILL_FAST)) {
+    size_t window = (size_t) nargs;
+    PyObject *small[KOS_CALL_SPILL_FAST];
+    PyObject *result;
+
+    if (self_arg) {
+      small[0] = self_arg;
+      for (size_t i = 0; i < window; i++)
+        small[i + 1] = argv[i];
+      argv = small;
+      nargs++;
+    }
+    result = PyObject_Vectorcall(callable, argv, (size_t) nargs, NULL);
+    if (window)
+      kos_stack_drop_noerr_fast(KosContext_BLOCK(ctx), window);
+    Py_DECREF(callable);
+    return kos_op_result_PUSH_OR_AWAIT(ctx, result);
+  }
+
+  return kos_call_invoke(ctx, callable, self_arg, argv, nargs, NULL,
+                         KOS_CALL_ARGV_WINDOW | KOS_CALL_CALLABLE_OWNED);
+}
+
+
+/**
+   kos_call_invoke_from_handler for an attribute call with no keywords,
+   its window the arguments alone. unbound says the callable is a
+   method whose receiver the call passes; the slot it was resolved
+   through can say how to call it.
+*/
+KOS_OP_INLINE KosOpResult kos_call_invoke_method(
+    KosContext *ctx,
+    unsigned tail,
+    int unbound,
+    PyObject *callable,
+    PyObject *self_arg,
+    PyObject *const *argv,
+    Py_ssize_t nargs) {
+
+  if (unbound && ! tail
+      && Py_TYPE(callable) != KOS_EVALUATED_PYTYPE(KosFunctionType))
+    return kos_call_method_known(ctx, callable, self_arg, argv, nargs);
+
+  return kos_call_invoke_from_handler(
+      ctx, tail, callable, self_arg, argv, nargs, NULL,
+      KOS_CALL_ARGV_WINDOW | KOS_CALL_CALLABLE_OWNED);
+}
+
+
 /**
    The one place a tuple and a dict meet a call: a plain Python
-   callable takes them as they are through PyObject_Call and its result
-   is reported in hand; a KosCallable, or an instance whose __call__ is
-   one, is spread once to the vector shape and dispatched. Keywords
-   take the heap, as PyObject_Call's own dict unpacking does. The
-   outcome is the install contract's.
+   callable takes them through PyObject_Call, the keywords as a plain
+   dict (KosKeywords_Plain), and its result is reported in hand; a
+   KosCallable, or an instance whose __call__ is one, is spread once to
+   the vector shape and dispatched. Keywords take the heap, as
+   PyObject_Call's own dict unpacking does. The outcome is the install
+   contract's.
 */
 static KosOpResult kos_call_dispatch_args(
     KosContext *ctx,
@@ -1258,16 +1358,25 @@ static KosOpResult kos_call_dispatch_args(
 
   if (! slots && ! KosInstanceCall_Check(callable)) {
     PyObject *empty = NULL;
+    PyObject *plain = NULL;
     PyObject *result;
 
+    if (kwds_dict) {
+      kwds_dict = KosKeywords_Plain(kwds_dict, &plain);
+      if (! kwds_dict)
+        return EVAL_RAISE();
+    }
     if (! args_tuple) {
       empty = PyTuple_New(0);
-      if (! empty)
+      if (! empty) {
+        Py_XDECREF(plain);
         return EVAL_RAISE();
+      }
       args_tuple = empty;
     }
     result = PyObject_Call(callable, args_tuple, kwds_dict);
     Py_XDECREF(empty);
+    Py_XDECREF(plain);
     return result ? EVAL_RETURN(result) : EVAL_RAISE();
   }
 

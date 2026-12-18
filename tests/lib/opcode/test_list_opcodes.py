@@ -66,6 +66,40 @@ class TestBuildList(CevalTest):
             await fn()
 
 
+class TestObjectAppend(CevalTest):
+
+    async def test_object_append(self):
+        target = [1]
+        code, ns = build_expr(
+            [
+                ["CONST", 5],
+                ["VAR", "col"],
+                ["CONST", 42],
+                ["OBJECT_APPEND", 0],
+                ["RETURN", 1],
+            ],
+            local_syms=("col",))
+        ns["col"] = target
+        fn = make_callable(code, ns)
+        # nothing is pushed: the value under the operands is returned
+        self.assertEqual(await fn(), 5)
+        self.assertEqual(target, [1, 42])
+
+
+    async def test_object_append_type_error(self):
+        code, ns = build_expr(
+            [
+                ["CONST", 99],
+                ["CONST", 1],
+                ["OBJECT_APPEND", 0],
+                ["RETURN", 0],
+            ])
+        fn = make_callable(code, ns)
+        with self.assertRaisesRegex(
+                TypeError, "#list-append requires a list, not int"):
+            await fn()
+
+
 class TestVarListAppend(CevalTest):
 
     async def test_var_list_append(self):

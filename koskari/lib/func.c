@@ -212,11 +212,12 @@ static KosOpResult kos_vinstall_expression(
    function never evaluates: its frame goes under a new GEN and the
    call completes in hand with the AsyncGenerator. In tail position the
    ready frame takes the live frame's place on the chain
-   (kos_dyn_swap_frame_for_tail); otherwise it is pushed. With
-   self_owned the caller's reference to callable is consumed on every
-   path: it moves into the frame's tag, which the frame's free releases
-   on the failures past the bind, and is released here on the failures
-   before it.
+   (kos_dyn_swap_frame_for_tail), and the extents open above the live
+   frame are torn down there, with the frame they belong to; otherwise
+   it is pushed. With self_owned the caller's reference to callable is
+   consumed on every path: it moves into the frame's tag, which the
+   frame's free releases on the failures past the bind, and is released
+   here on the failures before it.
 */
 KosOpResult KosFunction_InstallCall(
     KosContext *ctx,
@@ -229,13 +230,6 @@ KosOpResult KosFunction_InstallCall(
 
   KosCode *code = (KosCode *) KosFunction_CODE(callable);
   KosDynFrame *frame;
-
-  if (tail_call
-      && kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0) {
-    if (self_owned)
-      Py_DECREF(callable);
-    return EVAL_RAISE();
-  }
 
   frame = KosFunction_ReadyFrameVector(callable, self_owned, args, nargs,
                                        kwnames);
@@ -251,6 +245,10 @@ KosOpResult KosFunction_InstallCall(
   }
 
   if (tail_call) {
+    if (kos_dyn_teardown_to_frame(ctx, KosContext_FRAME(ctx)) < 0) {
+      kos_dynframe_free(frame);  /* tagged: the free offers it back */
+      return EVAL_RAISE();
+    }
     kos_dyn_swap_frame_for_tail(ctx, frame);
     return kos_call_installed(ctx);
   }
@@ -579,11 +577,8 @@ boundmethod_get_annotations(PyObject *self, void *closure) {
 
   (void) closure;
 
-  if (! resolved) {
-    if (KosDemand_Check(func))
-      return PyObject_GetAttrString(func, "__annotations__");
-    return NULL;
-  }
+  if (! resolved)
+    return PyObject_GetAttrString(func, "__annotations__");
 
   result = function_get_annotations(resolved, NULL);
   Py_DECREF(resolved);
@@ -813,11 +808,8 @@ boundmethod_get_signature(PyObject *self, void *closure) {
 
   (void) closure;
 
-  if (! resolved) {
-    if (KosDemand_Check(func))
-      return PyObject_GetAttrString(func, "__signature__");
-    return NULL;
-  }
+  if (! resolved)
+    return PyObject_GetAttrString(func, "__signature__");
 
   full = function_get_signature(resolved, NULL);
   Py_DECREF(resolved);
@@ -839,7 +831,8 @@ boundmethod_get_signature(PyObject *self, void *closure) {
   Identity metadata delegates to the callable this method binds, matching
   CPython bound-method behavior: reads forward to __func__, writes are
   refused (the getset has no setter). Plain attribute access covers
-  Function and Demand alike, since both expose these names.
+  Function, Demand and NativeMethod alike, since all expose these
+  names.
 */
 static PyObject *
 boundmethod_get_func_attr(PyObject *self, void *closure) {
@@ -953,6 +946,8 @@ static PyObject *boundmethod_repr(PyObject *self) {
     name = KosFunction_NAME((KosFunction *) resolved);
     if (! name)
       name = KosCode_NAME(KosFunction_CODE(resolved));
+  } else if (KosNativeMethod_Check(func)) {
+    name = KosNative_Name(func);
   }
 
   quoted = KosUtils_QuoteName(name);
@@ -1101,9 +1096,11 @@ KosEvaluatedTypeObject KosBoundMethodType = {
 
 PyObject *KosBoundMethod_New(PyObject *func, PyObject *self) {
 
-  if (! KosFunction_CheckExact(func) && ! KosDemand_Check(func)) {
+  if (! KosFunction_CheckExact(func) && ! KosDemand_Check(func)
+      && ! KosNativeMethod_Check(func)) {
     PyErr_Format(PyExc_TypeError,
-                 "KosBoundMethod requires Function or Demand, got %R",
+                 "KosBoundMethod requires Function, Demand or"
+                 " NativeMethod, got %R",
                  func);
     return NULL;
   }

@@ -124,10 +124,12 @@ static int kos_dynframe_capturable(KosDynFrame *frame) {
    segment below it. Its namespace is revealed, since the continuation
    can be stored back into scope, and the function's frame cache takes
    no frame with a revealed namespace, so the frame gives up its
-   function reference too, as a clone does. Callers:
-   kos_dyn_keep_node.
+   function reference too, as a clone does. A step it was waiting on is
+   abandoned. Callers: kos_dyn_keep_node.
 */
 static void kos_dynframe_keep(KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
 
   KosNamespace_TrackChain(KosDynFrame_NS(frame));
 
@@ -140,6 +142,14 @@ static void kos_dynframe_keep(KosDynFrame *frame) {
   KosDynFrame_BACK_FRAME(frame) = NULL;
   if (KosDynNode_STACK((KosDynNode *) frame))
     KosSegment_BACK(KosDynNode_STACK((KosDynNode *) frame)) = NULL;
+
+  /* the step the frame waited on ends with its leaving, as a kept
+     FOREACH's has; the state stays, for the copies to resume */
+  if (kind && kind->steps) {
+    if (kos_dynframe_take_step(frame) && kind->abandon)
+      kind->abandon(KosDynFrame_RESUME_STATE(frame));
+    KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
+  }
 }
 
 
@@ -176,7 +186,7 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
   KosDynFrame_NS(clone) = KosNamespace_Reveal(KosDynFrame_NS(frame));
 
   KosDynFrame_FLAGS(clone) = KosDynFrame_FLAGS(frame)
-      & ~KOS_FRAME_RETURN_TO_CACHE;
+      & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED);
   /* A snapshot stands where its source stood; kos_dyn_clone_segment
      renumbers a copy cloned for an attach. */
   KosDynFrame_DEPTH(clone) = KosDynFrame_DEPTH(frame);
@@ -194,6 +204,8 @@ KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
     KosDynFrame_RESUME_KIND(clone) = KosDynFrame_RESUME_KIND(frame);
     KosDynFrame_RESUME_STATE(clone) =
         KosDynFrame_RESUME_KIND(frame)->clone(KosDynFrame_RESUME_STATE(frame));
+    if (KosDynFrame_RESUME_KIND(frame)->steps)
+      KosDynFrame_FLAGS(clone) |= KOS_FRAME_STEP_COPIED;
   }
 
   return clone;
@@ -225,7 +237,11 @@ void kos_dynframe_clear_resume(KosDynFrame *frame) {
      no longer names the state it is releasing. */
   KosDynFrame_RESUME_KIND(frame) = NULL;
   KosDynFrame_RESUME_STATE(frame) = NULL;
-  if (kind && kind->clear)
+  if (! kind)
+    return;
+  if (kos_dynframe_take_step(frame) && kind->abandon)
+    kind->abandon(state);
+  if (kind->clear)
     kind->clear(state);
 }
 
@@ -352,7 +368,8 @@ KosDynFrame *kos_dyn_push_frame_unchecked(
      child frame on the demand path carries the flag directly, enabling O(1)
      checks in kos_eval_in_demand without walking the dynchain. */
   if (cur) {
-    KosDynFrame_FLAGS(frame) |= (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND);
+    if (KosDynFrame_FLAGS(cur) & KOS_FRAME_DEMAND_ANY)
+      KosDynFrame_FLAGS(frame) |= KOS_FRAME_DEMAND_INHERITED;
     KosDynFrame_DEPTH(frame) = KosDynFrame_DEPTH(cur) + 1;
   }
 
@@ -418,7 +435,8 @@ KosDynFrame *kos_dynframe_new_aside(
   kos_dynnode_use_inline_segment((KosDynNode *) frame);
   KosDynFrame_NS(frame) = ns;  /* owned fill, the caller's reference */
   KosDynFrame_FLAGS(frame) =
-      base ? KosDynFrame_FLAGS(base) & KOS_FRAME_DEMAND : 0;
+      base && (KosDynFrame_FLAGS(base) & KOS_FRAME_DEMAND_ANY)
+          ? KOS_FRAME_DEMAND_INHERITED : 0;
   kos_dynframe_note_parent(frame);
   KosDynFrame_DEPTH(frame) = base ? KosDynFrame_DEPTH(base) + 1 : 1;
   KosDynFrame_CACHE_SLOT(frame) = NULL;
@@ -602,9 +620,9 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
   KosDynFrame_CODE(frame) = NULL;
   KosDynFrame_PC(frame) = NULL;
   KosDynFrame_ACTING_PC(frame) = NULL;
-  KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND;  /* preserve demand bit */
-  KosDynFrame_CACHE_SLOT(frame) = NULL;
   kos_dynframe_clear_resume(frame);
+  KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND_ANY;  /* it stays where it is */
+  KosDynFrame_CACHE_SLOT(frame) = NULL;
   /* the frame is being repurposed for a different function */
   Py_CLEAR(KosDynFrame_FN(frame));
 }
@@ -621,14 +639,14 @@ void kos_dyn_swap_frame_for_tail(KosContext *ctx, KosDynFrame *ready) {
   KosDynNode_PARENT(ready_node) = KosDynNode_PARENT(live_node);
   KosDynNode_SKIP(ready_node) = KosDynNode_SKIP(live_node);
   KosDynNode_NODE_ID(ready_node) = 0;
-  /* the demand bit and the parent-kind record are the live frame's,
+  /* the demand marks and the parent-kind record are the live frame's,
      the same parent; assigned, not merged, so a ready frame that
      arrived with either bit set does not keep it */
   KosDynFrame_FLAGS(ready) =
       (KosDynFrame_FLAGS(ready)
-       & ~(KOS_FRAME_DEMAND | KOS_FRAME_PARENT_IS_FRAME))
+       & ~(KOS_FRAME_DEMAND_ANY | KOS_FRAME_PARENT_IS_FRAME))
       | (KosDynFrame_FLAGS(live)
-         & (KOS_FRAME_DEMAND | KOS_FRAME_PARENT_IS_FRAME));
+         & (KOS_FRAME_DEMAND_ANY | KOS_FRAME_PARENT_IS_FRAME));
   KosDynFrame_DEPTH(ready) = KosDynFrame_DEPTH(live);
   KosDynFrame_BACK_FRAME(ready) = KosDynFrame_BACK_FRAME(live);
   KosSegment_BACK(KosDynNode_STACK(ready_node)) =

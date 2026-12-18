@@ -39,6 +39,21 @@ user page exists. Nothing in `docs/` may depend on it.
 `design/TODO.md` entries are 3-6 line stubs with a Ref link. The detail lives
 in the design doc.
 
+## `design/archive/` -- old notes, not a source of truth
+
+Where older design notes are kept: some completed, many superseded,
+often out of date. Nothing in it states how Koskari behaves today.
+
+- Never cite an archive note as current behaviour, as a settled ruling,
+  or as work still to do. A "phase 2" or "not yet" in one may have been
+  done long since.
+- For current behaviour read the code and its tests, then the rollups
+  at the top of `design/` and the user docs.
+- An archive note that disagrees with the code is not a finding. Do not
+  report it and do not correct it.
+- Read an archive note only for the history of a decision, and say so
+  when quoting it.
+
 ## Direction of travel
 
 Settled material may move from `design/` into `docs/`, replacing rollups or

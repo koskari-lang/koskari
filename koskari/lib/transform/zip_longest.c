@@ -119,8 +119,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_longest_resume_fetch(
     /* the element, or the source's exhaustion, goes to
        zip_longest_resume_deliver, which files it and hops back here */
     {
-      KosOpResult r = KosContext_NextResumeBound(
-          ctx, &t->reqs[t->idx], &zip_longest_resume_deliver_kind, z);
+      KosOpResult r = KosContext_NextResumeRequest(
+          ctx, &t->reqs[t->idx], &zip_longest_resume_deliver_kind, NULL, z);
       RESULT_ENTRY(ctx, r, &zip_longest_resume_deliver_kind, z);
     }
   }
@@ -147,10 +147,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_longest_resume_deliver(
   KosZipLongest *z = (KosZipLongest *) state;
   KosTransform *t = &z->multi.base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element) {
-    if (! kos_transform_source_spent())
+    if (! spent)
       return kos_transform_decline(ctx, t);
 
     /* the StopIteration already pending ends it */

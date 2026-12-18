@@ -36,8 +36,9 @@ from ..lib import (
     AttributeRef, ConstantRef, Datum, DynamicRef, ItemRef, KosFilter, KosMap,
     KosPartial, KosProperty, KosZip, MemoizedRef, Module, ModuleNamespace,
     ParamRef, Ref, bracket_nil, constantly, defer, demand, function,
-    getattr_star, getitem_star, hasattr_star, hasitem_star, keyword, nil,
-    pair, symbol, values)
+    getattr_star, getitem_star, hasattr_star, hasitem_star,
+    iter as iter_acquire, iter_close, iter_next, iter_send, iter_throw,
+    keyword, nil, pair, symbol, values)
 from ..types import (
     TypePredicate, bracket_splice, build_proper, is_nil, is_None, is_proper,
     is_recursive, unpack)
@@ -225,6 +226,7 @@ def make_bootstrap():
     _bindattr('bracket-cons', kl)
     _bindattr('demand-apply', kl)
     _bindattr('demand-call', kl)
+    _bindattr('demand-iter', kl)
     _bindattr('deref', kl)
     _bindattr('gensym', kl)
     _bindattr('identity', kl)
@@ -306,12 +308,16 @@ def make_bootstrap():
     _bind('hex', hex)
     _bind('id', id)
     _bind('input', input)
-    _bind('iter', iter)
+    _bind('iter', iter_acquire)
+    _bind('iter-close', iter_close)
+    _bind('iter-next', iter_next)
+    _bind('iter-send', iter_send)
+    _bind('iter-throw', iter_throw)
     _bind('len', len)
     _ty('py-map', map)
     _bind('max', max)
     _bind('min', min)
-    _bind('next', next)
+    _bind('next', iter_next)
     _bind('NotImplemented', NotImplemented)
     _bind('oct', oct)
     _bind('open', open)

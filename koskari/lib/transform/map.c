@@ -25,7 +25,7 @@
    call entry with no helper frame. Anything else -- a driven source,
    a FRAME-shaped or awaitable-returning function without that
    guarantee -- runs under one CPS resume-carrying frame: FETCH
-   requests the next source element via KosContext_NextResumeBound,
+   requests the next source element via KosContext_NextResumeRequest,
    INVOKE applies the function via KosContext_Call, and completion
    delivers the element to the consumer's step resume. The
    several-source walk is carried by base.idx, one loop over the
@@ -135,7 +135,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_after_fetch(
   KosTransform *m = (KosTransform *) state;
   KosOpResult r;
 
-  kos_transform_fetched(&m->src, element);
+  kos_transform_fetched(ctx, &m->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, m);
@@ -171,8 +171,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_start_fetch(
   if (PyErr_Occurred())
     return kos_transform_decline(ctx, t);
 
-  r = KosContext_NextResumeBound(
-      ctx, &t->src, &map_resume_after_fetch_kind, t);
+  r = KosContext_NextResumeRequest(
+      ctx, &t->src, &map_resume_after_fetch_kind, NULL, t);
   RESULT_ENTRY(ctx, r, &map_resume_after_fetch_kind, t);
 }
 
@@ -201,8 +201,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_fetch_row(
   if (t->idx < t->nsrc) {
     /* a spent source's StopIteration reaches the consumer's step
        resume from the deliver and ends the map */
-    r = KosContext_NextResumeBound(
-        ctx, &t->reqs[t->idx], &map_resume_deliver_row_kind, z);
+    r = KosContext_NextResumeRequest(
+        ctx, &t->reqs[t->idx], &map_resume_deliver_row_kind, NULL, z);
     RESULT_ENTRY(ctx, r, &map_resume_deliver_row_kind, z);
   }
 
@@ -227,7 +227,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  kos_transform_fetched(&t->reqs[t->idx], element);
+  kos_transform_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

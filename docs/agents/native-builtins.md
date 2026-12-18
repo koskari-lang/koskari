@@ -20,6 +20,8 @@ produces un-awaited coroutines.
 | `filter` | native `koskari.lib.filter` | `py-filter` | `filter?` / `py-filter?` |
 | `partial` | native `koskari.lib.partial` | `(import-from functools partial)` | `partial?` |
 | `demand` | native wrapper type | -- | `demand?` |
+| `next` | native function | `(import-from builtins next)` | -- |
+| `iter` | native function | `(import-from builtins iter)` | -- |
 
 The rule of thumb:
 
@@ -64,6 +66,30 @@ synchronous consumption raises `KoskariSyncViolation`.
 
 `partial` composes with all of it: `(map (partial + 10) seq)` fixes
 arguments on the native side with no convention crossing.
+
+## next and iter
+
+`next` and `iter` are native functions, and each handles both of
+python's iteration protocols:
+
+```koskari
+(iter gen)        ; a koskari generator or a map is its own iterator
+(iter source)     ; an object with only __aiter__ is accepted
+(next it)         ; an async iterator is stepped and its item waited for
+(next it None)    ; the default, when the iterator has ended
+```
+
+Python's `iter` raises `TypeError` for an object with only
+`__aiter__`, and python's `next` raises it for an async iterator.
+
+The two-argument `iter(callable, sentinel)` is python's alone:
+
+```koskari
+(import-from builtins [iter as: py-iter])
+(py-iter stream.readline "")
+```
+
+Reference: [Iteration](../reference/runtime/functions.md#iteration).
 
 ## When you actually want the python one
 
@@ -151,7 +177,7 @@ chain and counts its elements.
 | `(map not xs)`, `(apply % ...)` | `NameError`: `%`, `~`, `not`, `truth`, `divmod`, `is`, and `is-not` are special forms with no runtime binding | a lambda, such as `(lambda [x] (not x))`; `is?` and `is-not?` for identity |
 | `(max xs key: (lambda ...))`, and `min` | `TypeError` comparing coroutines: `max` and `min` do not wrap the key | `key: (demand f)`; `sorted` wraps its key itself |
 | `(#dict "a" 1)` | `ValueError`: items are pairs | `(#dict #("a" 1))` or `(#dict a: 1)` |
-| `(it.close)`, `(it.throw exc)`, `(it.send v)` on a Koskari generator | `AttributeError`: a function with a `yield` makes an async generator, which has none of the three | `(it.aclose)`, `(it.athrow exc)`, `(it.asend v)`, each awaited in place |
+| `(it.close)`, `(it.throw exc)`, `(it.send v)` on a Koskari generator | `AttributeError`: a function with a `yield` makes an async generator, which has none of the three | `(iter-close it)`, `(iter-throw it exc)`, `(iter-send it v)` |
 
 ## Head position versus value
 

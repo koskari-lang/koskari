@@ -26,6 +26,16 @@
 KOS_OP_HANDLER(BUILD_LIST_EXTEND) {
   KOS_SYNC_PC(ctx, insn);
 
+  PyObject *const *top = KosContext_StackTailPtr(ctx, 1);
+  if (unlikely(! top))
+    RESULT_RAISE();
+
+  /* an iterable whose steps are not plain C is collected into a tuple
+     in its slot first, and the instruction run again over that */
+  if (unlikely(! PyTuple_CheckExact(*top) && ! PyList_CheckExact(*top)
+               && kos_collect_wanted(*top)))
+    KOS_COLLECT_OPERAND(ctx, insn, 1, -1, NULL, NULL);
+
   PyObject *iterable = KosContext_StackPopRef(ctx);
   if (unlikely(! iterable))
     RESULT_RAISE();
@@ -41,6 +51,11 @@ KOS_OP_HANDLER(BUILD_LIST_EXTEND) {
     Py_DECREF(iterable);
     PyErr_Format(PyExc_TypeError,
                  "BUILD_LIST_EXTEND requires list, not %R", list);
+    RESULT_RAISE();
+  }
+  list = kos_build_list_own((PyObject **) ptr);
+  if (unlikely(! list)) {
+    Py_DECREF(iterable);
     RESULT_RAISE();
   }
 

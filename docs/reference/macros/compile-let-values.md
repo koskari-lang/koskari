@@ -18,10 +18,10 @@ than one unpacking, nest `let-values` forms.
 
 ```koskari
 >>> (let-values [[a b *: more] #[1 2 3 4 5]] more)
-#(3 4 5)
+#[3 4 5]
 ```
 
-The rest segment collects a tuple.
+The rest segment collects a list.
 
 ```koskari
 let-values [[name *: rest] sys.argv]:

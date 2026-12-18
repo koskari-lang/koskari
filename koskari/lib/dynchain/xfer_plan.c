@@ -103,6 +103,21 @@ static int kos_invoke_prepare(
   if (target)
     KosDynNode_PARENT(out_shape->bottom) = NULL;
 
+  /* no frame stays below an undelimited copy of the whole chain: its
+     root takes the place of the live root, in demand as that one is
+     when the run is (ATTACHING settles the frames above it) */
+  if (! is_delimited && ! seam && out_shape->open_frame) {
+    KosDynNode *root = (KosDynNode *) KosContext_FRAME(ctx);
+
+    for (KosDynNode *node = root; node; node = KosDynNode_PARENT(node))
+      if (KosDynNode_IS_FRAME(node))
+        root = node;
+    KosDynFrame_FLAGS(out_shape->open_frame) =
+        (KosDynFrame_FLAGS(out_shape->open_frame)
+         & ~KOS_FRAME_DEMAND_INHERITED)
+        | (root ? KosDynFrame_FLAGS(root) & KOS_FRAME_DEMAND_INHERITED : 0u);
+  }
+
   /* A delimited copy is whole frames ending in its prompt, attached on
      the caller's dyn_top: the body frame's copy returns to the caller
      as any callee does, so there is nothing to leave. */

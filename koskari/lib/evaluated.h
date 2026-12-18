@@ -76,6 +76,9 @@
      arrives by that frame's return.
    - REPROLOGUE / AWAIT: the install pushed a code-less frame and set
      a resume on it (KosContext_CallInto); the resume delivers.
+   - RESUME(val): the install pushed a code-less frame whose resume is
+     the call's body and is to run now with val (owned, or NULL for
+     nothing): the caller tail-calls it (KosNative_StartResume).
    - RAISE: error, PyErr set.
 
    tail_call: 1 if this is a tail call; 0 otherwise. An install that
@@ -394,6 +397,134 @@ static inline int kos_iter_check(PyObject *obj) {
 
 
 /**
+   The step of iter that the live frame waited on was delivered: tell
+   the provider, exhausted when ended, unless the wait is a copied one
+   (KOS_FRAME_STEP_COPIED), whose frame had no step open.
+*/
+KOS_OP_INLINE void kos_frame_step_over(
+    KosContext *ctx,
+    PyObject *iter,
+    int ended) {
+
+  KosIterSlots *islots;
+
+  if (kos_dynframe_take_step(KosContext_FRAME(ctx))
+      && KosIter_CheckSlots(iter, &islots))
+    kos_iter_finish(iter, islots, ended);
+}
+
+
+/**
+   A step taken from a native frame is over: tell the provider and
+   release the state's reference to it. end is the end exception of
+   the protocol the step took, as the caller's resume kind records it.
+   Returns 1 when the step was the iterator's end, end pending; 0 for
+   an element or any other failure, the other protocol's end among
+   them; -1 for a delivery with neither a value nor an error, raised
+   as a SystemError naming what.
+*/
+KOS_OP_INLINE int iter_frame_step_end(
+    KosContext *ctx,
+    PyObject *iter,
+    PyObject *value,
+    PyObject *end,
+    const char *what) {
+
+  int ended = 0;
+
+  if (! value) {
+    if (unlikely(! PyErr_Occurred())) {
+      (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
+      Py_DECREF(iter);
+      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
+      return -1;
+    }
+    ended = PyErr_ExceptionMatches(end);
+  }
+
+  kos_frame_step_over(ctx, iter, ended);
+  Py_DECREF(iter);
+  return ended;
+}
+
+
+/**
+   A provider's close taken from a native frame is over: the provider
+   is finished as exhausted and the state's reference to it released.
+   Returns 1 when the close succeeded, as CPython's close of a
+   generator does: the GeneratorExit come back, or the provider
+   returned while closing, its StopIteration pending; the error is
+   cleared. 0 with the error to raise otherwise. An element means the
+   body yielded under GeneratorExit, which the protocol refuses with
+   ignored as the message.
+*/
+static inline int iter_frame_close_end(
+    KosContext *ctx,
+    PyObject *iter,
+    PyObject *value,
+    const char *what,
+    const char *ignored) {
+
+  int ended = 0;
+
+  if (! value) {
+    if (unlikely(! PyErr_Occurred())) {
+      (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
+      Py_DECREF(iter);
+      PyErr_Format(PyExc_SystemError, "%s with no delivery", what);
+      return 0;
+    }
+    ended = PyErr_ExceptionMatches(PyExc_StopIteration)
+        || PyErr_ExceptionMatches(PyExc_GeneratorExit);
+  }
+
+  kos_frame_step_over(ctx, iter, 1);
+  Py_DECREF(iter);
+
+  if (value) {
+    Py_DECREF(value);
+    PyErr_SetString(PyExc_RuntimeError, ignored);
+    return 0;
+  }
+  if (! ended)
+    return 0;
+
+  PyErr_Clear();
+  return 1;
+}
+
+
+/**
+   Raise the end of an async generator's step from the provider's end
+   in hand, StopIteration pending: it becomes StopAsyncIteration
+   carrying its payload.
+*/
+static inline void iter_frame_raise_async_end(void) {
+
+  PyObject *payload = NULL;
+
+  if (PyGen_FetchStopIterationValue(&payload) < 0)
+    return;
+
+  if (payload && payload != Py_None) {
+    PyObject *exc = koskari_StopAsyncIteration_FromValue(payload);
+
+    Py_DECREF(payload);
+    if (exc) {
+      PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
+      Py_DECREF(exc);
+      return;
+    }
+    if (PyErr_Occurred())
+      return;
+  } else {
+    Py_XDECREF(payload);
+  }
+  PyErr_SetNone(PyExc_StopAsyncIteration);
+}
+
+
+/**
    Check-and-resolve in one: when obj is an awaitable with an await
    suite (a KosEvaluated whose suite carries ka_install),
    store the resolved suite into *out_slots and return 1; otherwise
@@ -415,21 +546,95 @@ static inline int KosAwait_CheckSlots(
 }
 
 
+/** An iteration method a class may define as a Koskari callable. */
+typedef enum KosInstanceIterMethod {
+  KOS_INSTANCE_NEXT = 0,
+  KOS_INSTANCE_ANEXT,
+  KOS_INSTANCE_ITER,
+  KOS_INSTANCE_AITER,
+} KosInstanceIterMethod;
+
+
 /**
-   Bind iter into req for a next request, classified for the fetch
-   (kos_iter_fetch): KOS_IREQ_KIND_PROVIDER with islots its suite,
-   else islots NULL and PY_SYNC for a type with tp_iternext, PY_ASYNC
-   for one with am_anext, NONE for an object that is no iterator. Sync
-   is tried first: a python object answering both protocols is a sync
-   iterator here, as Python's next takes it, where the for-each bind
-   (kos_dyn_iter_request_bind_iter) prefers its async protocol. For a
-   request on the stack of one next entry, and for a record that holds
-   its source for many elements and so classifies it once. iter is
-   borrowed; the record's holder owns the reference.
+   The method which names, found on self's type, when it is a Koskari
+   callable the evaluator calls itself (object.c): a borrowed
+   reference, or NULL for any other method and for none. A generator
+   function's __iter__, a Demand as every __iter__ is, answers in hand
+   with its sync generator. *binds says whether
+   the caller injects self as the first positional, as
+   kos_instance_call_target says it. The lookup is the type's own
+   (PyType_Lookup), so a method set on the class or a base at any time
+   is the one found, on a class built by anything.
 */
-static inline void kos_iter_request_bind_next(
+PyObject *kos_instance_iter_target(
+    PyObject *self,
+    KosInstanceIterMethod which,
+    int *binds);
+
+
+/**
+   What tp holds under the name of which, whatever it is: the type's
+   own lookup, a borrowed reference or NULL.
+*/
+PyObject *kos_instance_iter_lookup(
+    PyTypeObject *tp,
+    KosInstanceIterMethod which);
+
+
+/**
+   Does self's type hold the method which names as a Koskari callable
+   the evaluator calls: kos_instance_iter_target as a yes or no.
+*/
+int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which);
+
+
+/**
+   Does obj step, or hand out its iterator, through a Koskari method
+   the evaluator calls? A static type never does and answers on its
+   flags alone, so the builtin iterators pay one test; a heap type is
+   asked through kos_instance_iter_holds.
+*/
+KOS_OP_INLINE int kos_instance_iter_is_koskari(
+    PyObject *obj,
+    KosInstanceIterMethod which) {
+
+  if (likely(! (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_HEAPTYPE)))
+    return 0;
+  return kos_instance_iter_holds(obj, which);
+}
+
+
+/**
+   The request kind of iter, an instance of a heap type that is no
+   provider: the instance kind of its protocol when the type holds
+   the method as a Koskari callable (kos_instance_iter_target), else
+   the python kind, else NONE; async before sync, as the classifier
+   orders them. Out of line (object.c), so the classifier stays the
+   size its callers inline.
+*/
+unsigned kos_iter_request_heap_kind(PyObject *iter);
+
+
+/**
+   Set iter into req for a next request, classified for the fetch
+   (kos_iter_fetch): KOS_IREQ_KIND_PROVIDER with islots its suite,
+   else islots NULL and an async kind for a type with am_anext, a sync
+   kind for one with tp_iternext, NONE for an object that is no
+   iterator. Async is tried first: an object answering both protocols
+   is an async iterator to every request, and the fetch takes its sync
+   method only for a step made under demand. An instance of a heap
+   type is asked whether its method is a Koskari callable, which
+   classifies as the instance kind of its protocol
+   (kos_iter_request_heap_kind); a static type never holds one. The
+   one classifier, for a request on the stack of one entry and for a
+   record that holds its source for many elements and so classifies it
+   once. iter is borrowed; the record's holder owns the reference.
+*/
+static inline void kos_iter_request_set_next(
     KosIterRequest *req,
     PyObject *iter) {
+
+  PyTypeObject *tp;
 
   req->iter = iter;
   req->send = NULL;
@@ -438,16 +643,21 @@ static inline void kos_iter_request_bind_next(
     return;
   }
   req->islots = NULL;
-  if (! iter)
+  if (! iter) {
     req->kind = KOS_IREQ_KIND_NONE;
+    return;
+  }
+
+  tp = Py_TYPE(iter);
+  if (unlikely(tp->tp_flags & Py_TPFLAGS_HEAPTYPE))
+    req->kind = kos_iter_request_heap_kind(iter);
+  else if (tp->tp_as_async && tp->tp_as_async->am_anext)
+    req->kind = KOS_IREQ_KIND_PY_ASYNC;
   else if (PyIter_Check(iter))
     req->kind = KOS_IREQ_KIND_PY_SYNC;
-  else if (Py_TYPE(iter)->tp_as_async && Py_TYPE(iter)->tp_as_async->am_anext)
-    req->kind = KOS_IREQ_KIND_PY_ASYNC;
   else
     req->kind = KOS_IREQ_KIND_NONE;
 }
-
 
 #define KosIter_Check(obj) kos_iter_check(obj)
 
@@ -455,10 +665,11 @@ static inline void kos_iter_request_bind_next(
 /**
    One step of a provider through its suite, with no request record:
    ki_step, with a StopIteration ending the step read as the
-   provider's exhaustion, the provider finished and the exception's
-   value in *out as the end's payload. The step entries with a record
-   and the ones without share it. send_val borrowed; *out a new ref on
-   VALUE and EXHAUSTED.
+   provider's exhaustion and the exception's value in *out as the
+   end's payload. The provider is not finished here: the consumer that
+   takes the end finishes it. The step entries with a record and the
+   ones without share it. send_val borrowed; *out a new ref on VALUE
+   and EXHAUSTED.
 */
 KosIterStepResult kos_iter_step_provider(
     struct KosContext *ctx,
@@ -496,7 +707,7 @@ KosIterRequestStatus kos_iter_next_sync_ended(int had_next);
    FOR_ITER makes it: DELIVERED with *out the element, else the cold
    end's answer, EXHAUSTED or ERROR with the error set. The caller has
    classified iter as KOS_IREQ_KIND_PY_SYNC. The one sync step every
-   fetch makes, from a bound request or a provider's own.
+   fetch makes, from a held request or a provider's own.
 */
 KOS_OP_INLINE KosIterRequestStatus kos_iter_next_sync(
     PyObject *iter,
@@ -512,17 +723,17 @@ KOS_OP_INLINE KosIterRequestStatus kos_iter_next_sync(
 
 
 /**
-   Request the next element of the bound iterator req describes from a
+   Request the next element of the iterator req holds from a
    provider's step, which runs outside the drive and so cannot defer
    in place. A plain python iterator answers now: DELIVERED with *out
    the element (new ref), EXHAUSTED, or ERROR with PyErr set. Any
    other kind is deferred: a code-less frame carrying resume and state
    is installed (through cache, as KosResumeFrame_Install takes it) and
    CONTINUES is returned, so the step reports its work installed and
-   resume makes the request through KosContext_NextResumeBound once
+   resume makes the request through KosContext_NextResumeRequest once
    the drive reaches the frame. ERROR with nothing installed when the
    frame cannot be. The one place a provider asks for an element from
-   its step; the kind was decided when the source was bound, never by
+   its step; the kind was decided when the source was set, never by
    the provider.
 */
 KOS_OP_INLINE KosIterRequestStatus KosContext_NextOrDefer(

@@ -228,7 +228,7 @@ static PyTypeObject KosConstantlyType = {
 };
 
 
-/* === KosApply install slots === */
+/* === apply === */
 
 
 static int kos_apply_build_args_tuple(
@@ -246,11 +246,11 @@ static int kos_apply_build_args_tuple(
     *out_args = PySequence_Tuple(iter);
     Py_DECREF(iter);
 
-  } else if (PyTuple_Check(arglist)) {
+  } else if (PyTuple_CheckExact(arglist)) {
     *out_args = arglist;
     Py_INCREF(*out_args);
 
-  } else if (PyList_Check(arglist)) {
+  } else if (PyList_CheckExact(arglist)) {
     *out_args = PyList_AsTuple(arglist);
 
   } else {
@@ -276,11 +276,24 @@ static KosOpResult kos_apply_install_core(
   PyObject *seq_args = NULL;
   KosOpResult r;
 
-  if (kos_apply_build_args_tuple(arglist, &seq_args) < 0)
-    return EVAL_RAISE();
-
   if (kwds == Py_None)
     kwds = NULL;
+
+  /* an argument list whose steps are not plain C is collected by
+     requests on a frame of its own, and the call made from there */
+  if (arglist && arglist != Py_None && ! KosPair_Check(arglist)
+      && ! PyTuple_CheckExact(arglist) && ! PyList_CheckExact(arglist)
+      && kos_collect_wanted(arglist)) {
+    if (kwds && ! PyDict_Check(kwds)) {
+      PyErr_SetString(PyExc_TypeError,
+                      "apply kwargs must be a dict or None");
+      return EVAL_RAISE();
+    }
+    return KosContext_CollectCall(ctx, fn, arglist, kwds, tail_call);
+  }
+
+  if (kos_apply_build_args_tuple(arglist, &seq_args) < 0)
+    return EVAL_RAISE();
 
   if (kwds && ! PyDict_Check(kwds)) {
     PyErr_SetString(PyExc_TypeError, "apply kwargs must be a dict or None");
@@ -288,11 +301,17 @@ static KosOpResult kos_apply_install_core(
     return EVAL_RAISE();
   }
 
+  /* the install is made, the argument tuple released, and the outcome
+     handed on: the caller tails into whatever fn put up */
   r = KosContext_CallArgs(
       ctx, fn, seq_args, kwds, tail_call, NULL, NULL);
   Py_DECREF(seq_args);
   return r;
 }
+
+
+/* apply's parameters, each by position or by name. */
+static const char *const apply_names[] = { "func", "args", "kwargs", NULL };
 
 
 static KosOpResult kos_vinstall_apply(
@@ -303,99 +322,60 @@ static KosOpResult kos_vinstall_apply(
     PyObject *kwnames,
     int tail_call) {
 
-  (void) callable;
-  (void) kwnames;  /* mirrored from the tuple install, which ignores kwds */
-  if (nargs < 1 || nargs > 3) {
-    PyErr_SetString(PyExc_TypeError, "apply expects 1, 2, or 3 arguments");
-    return EVAL_RAISE();
-  }
+  PyObject *given[3];
 
-  return kos_apply_install_core(
-      ctx,
-      args[0],
-      (nargs >= 2) ? args[1] : NULL,
-      (nargs >= 3) ? args[2] : NULL,
-      tail_call);
+  (void) callable;
+
+  if (KosArgs_Parse(args, nargs, kwnames, "apply", apply_names, 1,
+                    given) < 0)
+    return EVAL_RAISE();
+
+  return kos_apply_install_core(ctx, given[0], given[1], given[2],
+                                tail_call);
 }
 
 
-static PyObject *apply_call(
+/**
+   apply called from Python: func is called with the arguments as
+   Python calls it and its result returned as it is, so a Koskari
+   function's coroutine comes back unstarted. The three arguments may
+   be named.
+*/
+static PyObject *apply_vectorcall(
     PyObject *self,
-    PyObject *args,
-    PyObject *kwargs) {
+    PyObject *const *args,
+    size_t nargsf,
+    PyObject *kwnames) {
+
+  PyObject *given[3];
 
   (void) self;
 
-  PyObject *func = NULL;
-  PyObject *call_args = NULL;
-  PyObject *call_kwargs = NULL;
-
-  static char *keywords[] = { "func", "args", "kwargs", NULL };
-
-  if (! PyArg_ParseTupleAndKeywords(args, kwargs, "O|OO", keywords,
-                                    &func, &call_args, &call_kwargs))
+  if (KosArgs_Parse(args, PyVectorcall_NARGS(nargsf), kwnames, "apply",
+                    apply_names, 1, given) < 0)
     return NULL;
 
-  return KosUtils_Apply(func, call_args, call_kwargs);
+  return KosUtils_Apply(given[0], given[1], given[2]);
 }
 
 
-static PyObject *apply_repr(PyObject *self) {
-
-  (void) self;
-  return PyUnicode_FromString("<koskari apply>");
-}
-
-
-static KosEvaluatedTypeObject KosApplyType = {
-  .type = {
-    PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "koskari.lib.apply",
-    .tp_basicsize = sizeof(PyObject),
-    .tp_dealloc = (destructor) PyObject_Del,
-    .tp_repr = apply_repr,
-    .tp_call = KosCallAdapt_CallAsync,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = "Callable helper implementing apply(func, args=(), kwargs=None)",
-    .tp_new = PyType_GenericNew,
-    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
-  },
-  .kos_call = {
-    .kc_vinstall = kos_vinstall_apply,
-    .kc_pycall = apply_call,
-    .kc_pyvectorcall = NULL,
-  },
+static const KosNativeDef utils_native_functions[] = {
+  KOS_NATIVE_INSTALL("apply", kos_vinstall_apply, 1, 3,
+                     apply_vectorcall,
+                     "apply(func, args=(), kwargs=None)\n\n"
+                     "Call func with the positionals of args and the"
+                     " keywords of kwargs"),
+  { NULL },
 };
-
-
-static PyObject *KosApplyObject = NULL;
 
 
 /* === utility function implementations === */
 
 
-PyObject *KosUtils_Reapply(PyObject *func, PyObject *data, long count) {
-
-  PyObject *result = data;
-  Py_INCREF(result);
-
-  while (count-- > 0) {
-    PyObject *next = PyObject_CallFunctionObjArgs(func, result, NULL);
-    Py_DECREF(result);
-
-    if (! next)
-      return NULL;
-
-    result = next;
-  }
-
-  return result;
-}
-
-
 PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
 
   PyObject *seq_args = NULL;
+  PyObject *plain = NULL;
   PyObject *result = NULL;
 
   if (! func) {
@@ -415,11 +395,11 @@ PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
     seq_args = PySequence_Tuple(iter);
     Py_DECREF(iter);
 
-  } else if (PyTuple_Check(args)) {
+  } else if (PyTuple_CheckExact(args)) {
     seq_args = args;
     Py_INCREF(seq_args);
 
-  } else if (PyList_Check(args)) {
+  } else if (PyList_CheckExact(args)) {
     seq_args = PyList_AsTuple(args);
 
   } else {
@@ -441,7 +421,16 @@ PyObject *KosUtils_Apply(PyObject *func, PyObject *args, PyObject *kwargs) {
   if (kwargs == Py_None)
     kwargs = NULL;
 
+  if (kwargs) {
+    kwargs = KosKeywords_Plain(kwargs, &plain);
+    if (! kwargs) {
+      Py_DECREF(seq_args);
+      return NULL;
+    }
+  }
+
   result = PyObject_Call(func, seq_args, kwargs);
+  Py_XDECREF(plain);
   Py_DECREF(seq_args);
 
   return result;
@@ -1290,23 +1279,6 @@ PyObject *KosUtils_BuildClass(
 /* === module method wrappers === */
 
 
-static PyObject *m_reapply(PyObject *mod,
-                           PyObject *args, PyObject *kwds) {
-
-  PyObject *func = NULL;
-  PyObject *data = NULL;
-  long count = 0;
-
-  static char *keywords[] = { "func", "data", "count", NULL };
-
-  if (! PyArg_ParseTupleAndKeywords(args, kwds, "OOl", keywords,
-                                    &func, &data, &count))
-    return NULL;
-
-  return KosUtils_Reapply(func, data, count);
-}
-
-
 
 static PyObject *m_identity(PyObject *mod, PyObject *value) {
 
@@ -1513,10 +1485,6 @@ static PyObject *m_build_class(PyObject *mod,
 
 
 static PyMethodDef utils_methods[] = {
-  { "reapply", (PyCFunction) m_reapply, METH_VARARGS | METH_KEYWORDS,
-    "reapply(func, data, count) -> result\n"
-    "Calls data = func(data) count times, returns final result." },
-
   { "identity", (PyCFunction) m_identity, METH_O,
     "identity(value) -> value\n"
     "Returns its argument unchanged." },
@@ -1634,8 +1602,7 @@ int koskari_utils_init(PyObject *mod) {
       return -1;
   }
 
-  if (PyType_Ready(&KosConstantlyType) < 0 ||
-      PyType_Ready(KOS_EVALUATED_PYTYPE(KosApplyType)) < 0)
+  if (PyType_Ready(&KosConstantlyType) < 0)
     return -1;
 
   if (PyObject_SetAttrString(mod, "constantly",
@@ -1666,12 +1633,7 @@ int koskari_utils_init(PyObject *mod) {
   ALIAS_FN(mod, "getitem*", "getitem_star");
   ALIAS_FN(mod, "hasitem*", "hasitem_star");
 
-  Py_CLEAR(KosApplyObject);
-  KosApplyObject = PyObject_CallNoArgs((PyObject *) KOS_EVALUATED_PYTYPE(KosApplyType));
-  if (! KosApplyObject)
-    return -1;
-
-  if (PyObject_SetAttrString(mod, "apply", KosApplyObject) < 0)
+  if (KosNative_AddFunctions(mod, utils_native_functions) < 0)
     return -1;
 
   {
@@ -1754,7 +1716,6 @@ int koskari_utils_init(PyObject *mod) {
 int koskari_utils_clear(PyObject *mod) {
 
   (void) mod;
-  Py_CLEAR(KosApplyObject);
   Py_CLEAR(kos_utils_repr_registry);
   Py_CLEAR(_str_colon_space);
   Py_CLEAR(_str_empty);

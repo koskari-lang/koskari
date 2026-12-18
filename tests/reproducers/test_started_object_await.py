@@ -464,14 +464,14 @@ class TestFailedDemandCloses(unittest.TestCase):
             refusal(bounded(lambda: py_catch_await(c))), expect)
 
 
-    def test_coroutine_demand_closes_what_it_started(self):
+    def test_coroutine_demand_refuses_what_it_started(self):
         log = []
         c = self.mod.guarded_waiter(log)
-        with self.assertRaises(RuntimeError) as caught:
+        with self.assertRaises(KoskariSyncViolation) as caught:
             c.demand()
         self.assertEqual(
             str(caught.exception),
-            "async suspension is not allowed in coroutine.demand()")
+            "async suspension is not allowed in demand")
         self.assertEqual(log, ["finally"])
         self.assert_spent(c)
 

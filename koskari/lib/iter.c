@@ -100,7 +100,9 @@ static void asyncgen_teardown_chain_on_ctx(KosPyAsyncGen *agen, KosContext *ctx)
 
   /* Install the span onto ctx so the chain is restored before eval; in
      the flatten path the chain rests in the state and agen->ctx was
-     never the running ctx. */
+     never the running ctx. The close is a boundary as a step is, and
+     takes the snapshot in force here. */
+  KosContext_TakeSnapshot(ctx, kos_tls_current());
   KosContext_EvalEnter(ctx, NULL);
   if (kos_dyn_gen_install(ctx, (PyObject *) agen, &agen->state) < 0) {
     KosContext_EvalExit(ctx);
@@ -110,7 +112,7 @@ static void asyncgen_teardown_chain_on_ctx(KosPyAsyncGen *agen, KosContext *ctx)
   /* the close drive begins and ends a drive of its own */
   KosContext_EvalExit(ctx);
 
-  if (kos_close_drive(ctx, &typ, &val, &tb))
+  if (kos_close_drive(ctx, (PyObject *) agen, &typ, &val, &tb))
     goto fallback;
 
   KosContext_EvalEnter(ctx, NULL);
@@ -192,7 +194,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     PyObject *typ, *val, *tb;
 
     PyErr_Fetch(&fence_typ, &fence_val, &fence_tb);
-    (void) kos_close_drive(agen->ctx, &typ, &val, &tb);
+    (void) kos_close_drive(agen->ctx, (PyObject *) agen, &typ, &val, &tb);
     asyncgen_free_chain_on(agen->ctx);
     asyncgen_free_span(agen);
     kos_close_report((PyObject *) agen, typ, val, tb);
@@ -211,7 +213,7 @@ void KosPyAsyncGen_Teardown(KosPyAsyncGen *agen) {
     if (! ctx) {
       PyObject *fence_typ, *fence_val, *fence_tb;
       PyErr_Fetch(&fence_typ, &fence_val, &fence_tb);
-      ctx = KosContext_New(NULL, kos_tls_current());
+      ctx = KosContext_NewFromSnapshot(NULL, NULL);
       if (! ctx)
         PyErr_Clear();
       PyErr_Restore(fence_typ, fence_val, fence_tb);
@@ -477,11 +479,13 @@ static PyObject *asyncgen_aiter(PyObject *self) {
 static PyObject *asyncgen_repr(PyObject *self) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
+  const char *kind = KosPyGen_CheckExact(self)
+      ? "generator" : "async_generator";
 
   if (agen->code_name && PyUnicode_Check(agen->code_name))
     return PyUnicode_FromFormat(
-        "<async_generator object %U at %p>", agen->code_name, (void *) self);
-  return PyUnicode_FromFormat("<async_generator object at %p>", (void *) self);
+        "<%s object %U at %p>", kind, agen->code_name, (void *) self);
+  return PyUnicode_FromFormat("<%s object at %p>", kind, (void *) self);
 }
 
 
@@ -541,6 +545,13 @@ static PyObject *asyncgen_aclose(PyObject *self, PyObject *ignored) {
 }
 
 
+/* demand() -- the sync wrapper iter() gives, under the name a
+   coroutine's own demand() has */
+static PyObject *asyncgen_demand(PyObject *self, PyObject *ignored) {
+  return KosIterAdapt_PyIter(self);
+}
+
+
 static PyMethodDef asyncgen_methods[] = {
   { "asend", (PyCFunction) asyncgen_asend, METH_O,
     "Send a value into the async generator; returns an awaitable" },
@@ -550,6 +561,10 @@ static PyMethodDef asyncgen_methods[] = {
 
   { "aclose", (PyCFunction) asyncgen_aclose, METH_NOARGS,
     "Close the async generator; returns an awaitable" },
+
+  { "demand", (PyCFunction) asyncgen_demand, METH_NOARGS,
+    "The synchronous iterator over this generator, as iter() gives: "
+    "each step from Python runs on the demand path (no asyncio)." },
 
   { NULL, NULL, 0, NULL },
 };
@@ -578,7 +593,10 @@ static int agen_iter_busy(PyObject *self, const char *method) {
   if (! agen->state.busy)
     return 0;
 
-  if (method)
+  /* the sync generator's wording is a python generator's */
+  if (KosPyGen_CheckExact(self))
+    PyErr_SetString(PyExc_ValueError, "generator already executing");
+  else if (method)
     PyErr_Format(PyExc_RuntimeError,
                  "%s(): asynchronous generator is already running",
                  method);
@@ -651,9 +669,9 @@ static KosIterStepResult agen_iter_drive(
   started = state->started;
 
   if (send_val && send_val != Py_None && ! started) {
-    PyErr_SetString(PyExc_TypeError,
-                    "can't send non-None value to a just-started "
-                    "async generator");
+    PyErr_Format(PyExc_TypeError,
+                 "can't send non-None value to a just-started %s",
+                 kos_gen_kind_name((PyObject *) agen));
     return KOS_ITER_ERROR;
   }
 
@@ -875,20 +893,20 @@ static void agen_iter_finish(PyObject *self, int exhausted) {
 
 /**
    The wrapper's context, for a step from Python: created on the first
-   such step with the parameterize cells in force then, and kept for
-   the generator's life. A generator only ever spliced from
-   Koskari never has one. NULL with the error set on a creation
-   failure, and the step fails: the generator's span runs only on
-   this context or on a Koskari consumer's chain. The Python adapter
-   that borrows this context holds the wrapper, and releases the
-   context first.
+   such step and kept for the generator's life; each step hands it the
+   snapshot in force then (KosContext_TakeSnapshot). A
+   generator only ever spliced from Koskari never has one. NULL with
+   the error set on a creation failure, and the step fails: the
+   generator's span runs only on this context or on a Koskari
+   consumer's chain. The Python adapter that borrows this context
+   holds the wrapper, and releases the context first.
 */
 static KosContext *agen_iter_pyctx(PyObject *self) {
 
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
 
   if (! agen->ctx)
-    agen->ctx = KosContext_New(NULL, kos_tls_current());
+    agen->ctx = KosContext_NewFromSnapshot(NULL, NULL);
   return agen->ctx;
 }
 
@@ -925,14 +943,67 @@ KosEvaluatedTypeObject KosPyAsyncGenType = {
 };
 
 
+static PyObject *gen_iter(PyObject *self) {
+
+  Py_INCREF(self);
+  return self;
+}
+
+
+/* send, throw, close and __next__ are native methods the iteration
+   unit adds (iterate.c); __next__ is there from the slot. */
+static PyMethodDef gen_methods[] = {
+  KOS_NATIVE_RESERVE("send"),
+  KOS_NATIVE_RESERVE("throw"),
+  KOS_NATIVE_RESERVE("close"),
+  { NULL, NULL, 0, NULL },
+};
+
+
+KosEvaluatedTypeObject KosPyGenType = {
+  .type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+
+    .tp_name = "koskari.lib.Generator",
+    .tp_basicsize = sizeof(KosPyAsyncGen),
+    .tp_itemsize = 0,
+    .tp_dealloc = asyncgen_dealloc,
+    .tp_finalize = asyncgen_finalize,
+    .tp_weaklistoffset = offsetof(KosPyAsyncGen, weakreflist),
+    .tp_repr = asyncgen_repr,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+    .tp_doc = "Koskari sync generator",
+    .tp_traverse = asyncgen_traverse,
+    .tp_clear = asyncgen_clear,
+    .tp_iter = gen_iter,
+    .tp_iternext = KosIterAdapt_Next,
+    .tp_methods = gen_methods,
+    .tp_getset = asyncgen_getsets,
+    .tp_base = KOS_EVALUATED_PYTYPE(KosEvaluatedType),
+  },
+  .kos_iter = {
+    .ki_step = agen_iter_step,
+    .ki_throw = agen_iter_throw,
+    .ki_close = agen_iter_close,
+    .ki_finish = agen_iter_finish,
+    .ki_pyctx = agen_iter_pyctx,
+    .ki_busy = agen_iter_busy,
+  },
+};
+
+
 PyObject *KosPyAsyncGen_New(
+    PyTypeObject *type,
     KosContext *ctx,
     KosDynFrame *frame,
     PyObject *fn) {
 
   KosPyAsyncGen *agen;
 
-  if (fn && KosFunction_DEAD_RECORD(fn)) {
+  /* the stored record is of the type the function's last finished
+     generator had, and is revived only as that type */
+  if (fn && KosFunction_DEAD_RECORD(fn)
+      && Py_TYPE(KosFunction_DEAD_RECORD(fn)) == type) {
     agen = (KosPyAsyncGen *) KosFunction_DEAD_RECORD(fn);
     KosFunction_DEAD_RECORD(fn) = NULL;
     KOS_TRACE_FL_ALLOC("asyncgen", 1);
@@ -940,8 +1011,7 @@ PyObject *KosPyAsyncGen_New(
     kos_gc_clear_finalized((PyObject *) agen);
   } else {
     KOS_TRACE_FL_ALLOC("asyncgen", 0);
-    agen = PyObject_GC_New(KosPyAsyncGen,
-                           KOS_EVALUATED_PYTYPE(KosPyAsyncGenType));
+    agen = PyObject_GC_New(KosPyAsyncGen, type);
     if (! agen) {
       Py_XDECREF(ctx);
       kos_dynframe_free(frame);
@@ -957,6 +1027,12 @@ PyObject *KosPyAsyncGen_New(
   agen->weakreflist = NULL;
   agen->closed = 0;
   agen->hooks_inited = 0;
+  if (type == KOS_EVALUATED_PYTYPE(KosPyGenType)) {
+    agen->state.demand = 1;
+    /* no async generator of an event loop's: nothing to register, and
+       no finalizer to hand a dropped one to */
+    agen->hooks_inited = 1;
+  }
 
   PyObject_GC_Track((PyObject *) agen);
   return (PyObject *) agen;
@@ -972,7 +1048,12 @@ int koskari_iter_init(PyObject *mod) {
   if (! dict)
     return -1;
 
-  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType)))
+  if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyAsyncGenType)) ||
+      PyType_Ready(KOS_EVALUATED_PYTYPE(KosPyGenType)))
+    return -1;
+
+  if (PyDict_SetItemString(dict, "Generator",
+                           (PyObject *) KOS_EVALUATED_PYTYPE(KosPyGenType)))
     return -1;
 
   if (PyDict_SetItemString(dict, "AsyncGenerator",

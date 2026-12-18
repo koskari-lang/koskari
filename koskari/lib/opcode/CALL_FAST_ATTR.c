@@ -88,9 +88,8 @@ KOS_OP_HANDLER(CALL_FAST_ATTR) {
     }
   }
 
-  KosOpResult r = kos_call_invoke_from_handler(
-      ctx, tail, resolved, self_arg, argv, (Py_ssize_t) n, NULL,
-      KOS_CALL_ARGV_WINDOW | KOS_CALL_CALLABLE_OWNED);
+  KosOpResult r = kos_call_invoke_method(
+      ctx, tail, send_self == 0, resolved, self_arg, argv, (Py_ssize_t) n);
   Py_DECREF(obj);
   RESULT_RELAY(ctx, r);
 }

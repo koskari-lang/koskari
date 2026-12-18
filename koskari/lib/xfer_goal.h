@@ -109,6 +109,7 @@ typedef struct KosXferRestore {
                                   none) */
   KosOp *pc;                   /* frame only */
   KosOp *acting_pc;
+  uint32_t demand;             /* frame only: its KOS_FRAME_DEMAND */
   const KosResumeKind *resume_kind;
   void *resume_state;          /* the kind's clone of the template's
                                   state, owned until applied */

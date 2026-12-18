@@ -16,6 +16,8 @@ Tests for koskari.compile setq and delq special forms.
 """
 
 
+import asyncio
+
 import pytest
 
 from . import SpecialsTestCase
@@ -82,7 +84,7 @@ class TestSetqValuesSpecial(SpecialsTestCase):
             seq=(1, 2, 3, 4, 5, 6),
             triple=lambda x, y, z: (x, y, z))
         result = await expr()
-        self.assertEqual((1, (2, 3, 4, 5), 6), result)
+        self.assertEqual((1, [2, 3, 4, 5], 6), result)
 
 
 class TestDefineValuesSpecial(SpecialsTestCase):
@@ -178,7 +180,7 @@ class TestDefineValuesSpecial(SpecialsTestCase):
             seq=(1, 2, 3, 4, 5, 6),
             triple=lambda x, y, z: (x, y, z))
         result = await expr()
-        self.assertEqual((1, (2, 3, 4, 5), 6), result)
+        self.assertEqual((1, [2, 3, 4, 5], 6), result)
 
 
     async def test_define_values_star_nested_front(self):
@@ -192,7 +194,7 @@ class TestDefineValuesSpecial(SpecialsTestCase):
             seq=((1, 2), 3, 4, 5, 6),
             triple=lambda x, y, z: (x, y, z))
         result = await expr()
-        self.assertEqual((1, 2, (3, 4, 5, 6)), result)
+        self.assertEqual((1, 2, [3, 4, 5, 6]), result)
 
 
     async def test_define_values_star_nested_back(self):
@@ -206,7 +208,34 @@ class TestDefineValuesSpecial(SpecialsTestCase):
             seq=(1, 2, 3, 4, (5, 6)),
             triple=lambda x, y, z: (x, y, z))
         result = await expr()
-        self.assertEqual(((1, 2, 3, 4), 5, 6), result)
+        self.assertEqual(([1, 2, 3, 4], 5, 6), result)
+
+
+    async def test_define_values_star_alone(self):
+        """
+        A rest collector on its own collects every item, as it does
+        beside other names, waiting for an async iterator's
+        """
+
+        async def agen():
+            for item in (1, 2):
+                await asyncio.sleep(0)
+                yield item
+
+        for seq in ([1, 2], iter([1, 2]), agen()):
+            with self.subTest(seq=type(seq).__name__):
+                expr, mod = self.compile_expr(
+                    "(begin (define-values [*: a] seq) a)", seq=seq)
+                self.assertEqual([1, 2], await expr())
+
+        expr, mod = self.compile_expr(
+            "(begin (define-values [x [*: a]] seq) a)", seq=(0, [1, 2]))
+        self.assertEqual([1, 2], await expr())
+
+        expr, mod = self.compile_expr(
+            "(begin (define-values [*: a] seq) a)", seq=5)
+        with self.assertRaisesRegex(TypeError, "cannot unpack non-iterable"):
+            await expr()
 
 
 class TestDelqSpecial(SpecialsTestCase):
