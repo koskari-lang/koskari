@@ -57,6 +57,48 @@ def pycall(fn, *args):
     return demand_call(fn, *args)
 
 
+async def step_then_aclose(g):
+    """
+    Step g once from Python and close it, answering what each gave
+    """
+
+    out = []
+    try:
+        out.append(await g.__anext__())
+        await g.aclose()
+        out.append("closed")
+    except BaseException as e:
+        out.append([type(e).__name__, str(e)])
+    return out
+
+
+def step_suspend_close(g):
+    """
+    Step g from Python to its first await and close the step there,
+    answering what each gave. A step that yields instead is followed by
+    a close of g.
+    """
+
+    out = []
+    try:
+        aw = g.__anext__()
+        aw.send(None)
+        out.append("suspended")
+        aw.close()
+        out.append("closed")
+    except StopIteration as e:
+        out.append(e.value)
+        try:
+            g.aclose().send(None)
+        except StopIteration:
+            out.append("closed")
+        except BaseException as e:
+            out.append([type(e).__name__, str(e)])
+    except BaseException as e:
+        out.append([type(e).__name__, str(e)])
+    return out
+
+
 class CaptureAcrossSteps(unittest.IsolatedAsyncioTestCase):
 
     async def load(self):
@@ -64,6 +106,8 @@ class CaptureAcrossSteps(unittest.IsolatedAsyncioTestCase):
         await run_file_async(mod, _SCRIPT)
         ns = vars(mod)
         ns['pycall'] = pycall
+        ns['step_then_aclose'] = step_then_aclose
+        ns['step_suspend_close'] = step_suspend_close
         return ns
 
 
@@ -186,6 +230,29 @@ class TestPythonSteppedGenerator(CaptureAcrossSteps):
         self.assertEqual(
             await ns['python-stepped-finished'](),
             [[["a", 0], ["b", 0]], _DEAD])
+
+
+    async def test_dead_after_a_close_it_ignored(self):
+        # the close yields; the first continuation reopens the
+        # generator, and its next step from Python applies the one
+        # captured in the close
+        ns = await self.load()
+        self.assertEqual(
+            await ns['python-close-ignored'](),
+            [["a", 0], ["finally", 0, 0],
+             [["b", 0],
+              ["RuntimeError", "async generator ignored GeneratorExit"]],
+             ["a", 1], _DEAD, ["finally", 1, 0], [["b", 1], "closed"]])
+
+
+    async def test_dead_after_a_close_of_its_awaiting_step(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['python-abandon-ignored'](),
+            [["a", 0], ["finally", 0, 0],
+             ["suspended",
+              ["RuntimeError", "async generator ignored GeneratorExit"]],
+             ["a", 1], _DEAD, ["finally", 1, 0], [["b", 1], "closed"]])
 
 
 class TestYieldFromCapture(CaptureAcrossSteps):

@@ -1,9 +1,11 @@
 ;; Reproducer: a call/cc capture across a step in flight -- inside a
 ;; generator, a yield-from delegate, or the function of a transform --
 ;; and the application of that continuation from each place it can be
-;; applied. pycall and resume_holder are injected by the test.
+;; applied. pycall, resume_holder, step_then_aclose and
+;; step_suspend_close are injected by the test.
 
 
+(import asyncio)
 (import sys)
 (import-from koskari.itertools batched chain)
 
@@ -114,6 +116,39 @@ def gen-second [box]:
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     yield #["y" n]
     yield "z"
+
+
+def gen-ignores-close [box log]:
+    ;; captures in its first step and in a close it ignores; the step
+    ;; the first continuation reopens applies the second
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    when (== n 1):
+        (log.append (attempt (lambda [] ((box.__getitem__ 1) 99))))
+    try:
+        yield #["b" n]
+    finally:
+        var m (call/cc (lambda [k] (begin (when (== n 0) (box.append k)) 0)))
+        (log.append #["finally" n m])
+        when (== n 0):
+            yield "ignored"
+
+
+def gen-ignores-abandon [box log]:
+    ;; as gen-ignores-close, closed while its step awaits
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    when (== n 1):
+        (log.append (attempt (lambda [] ((box.__getitem__ 1) 99))))
+    try:
+        when (== n 0):
+            (await (asyncio.sleep 0))
+        yield #["b" n]
+    finally:
+        var m (call/cc (lambda [k] (begin (when (== n 0) (box.append k)) 0)))
+        (log.append #["finally" n m])
+        when (== n 0):
+            yield "ignored"
 
 
 ;; === a generator: where the continuation is applied ===
@@ -241,6 +276,32 @@ def python-stepped-finished []:
     var log #[]
     var xs (list (gen-rest box log))
     #[xs (attempt (lambda [] ((box.__getitem__ 0) 7)))]
+
+
+def python-close-ignored []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-ignores-close box log)
+    (log.append (next g))
+    (log.append (step_then_aclose g))
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 1)
+    log
+
+
+def python-abandon-ignored []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-ignores-abandon box log)
+    (log.append (next g))
+    (log.append (step_suspend_close g))
+    when (not done):
+        (done.append 1)
+        ((box.__getitem__ 0) 1)
+    log
 
 
 ;; === yield-from ===

@@ -76,8 +76,9 @@ its own (`kos_prompt_seek`, `dynchain.c`).
 
 A `call/cc` continuation is dead when its context's token has no
 evaluation on the C stack (`cont.c:195`). A token is cleared by
-`KosContext_Recycle`, by the context's teardown, and as a generator's
-own context hands a step's value to Python (Contexts). A context
+`KosContext_Recycle`, by the context's teardown, and as a step Python
+made of a generator goes back to Python with no recycle (Contexts). A
+context
 recycled after each step, as a transform's is under a Python caller,
 makes a new token at each.
 
@@ -438,12 +439,25 @@ frame held, and each call of the continuation opens one.
 ## Contexts
 
 **A Python-stepped generator's step is one evaluation.** Its own
-context drops the token when a step hands a value to Python: the
-`KOS_RES_YIELD` case of `pyiter_step_run` and of `stepper_drive`
-(`iterate.c`). A step that ends the generator already clears it, through
-`agen_iter_finish` and `KosContext_Recycle`. A continuation captured in
-a step is then dead once the step has returned, as one captured in a
-step Python made of a transform is. An await inside an async
+context drops the token as a step goes back to Python (`iterate.c`):
+
+- at a yield, in the `KOS_RES_YIELD` case of `pyiter_step_run` and of
+  `stepper_drive`. The latter clears before it tests for a close, so
+  a yield under `GeneratorExit`, which Python sees as `RuntimeError`,
+  drops the token as a yield of a value does;
+- in `stepper_spend`, which ends a step closed while it awaits. A
+  cleanup that yields there leaves the context as a yield does.
+
+A step that ends with its chain still on the context clears the token
+through `agen_iter_finish` and `KosContext_Recycle`. A yield freezes the
+span off the context, so that recycle does not run, and a token left
+there would count the next step's evaluation as its own: a generator
+closed at such a yield is opened again by a GEN copy (`ki_open`), and
+its next step from Python enters the same context.
+
+A continuation captured in a step is dead once the step has returned,
+as one captured in a step Python made of a transform is. An await
+inside an async
 generator's step leaves the C stack and comes back in the same step:
 `stepper_drive` returns at `KOS_RES_AWAIT` without finishing the step,
 and the token is kept across it. A step on a Koskari consumer's chain

@@ -266,8 +266,14 @@ static void stepper_spend(KosIterStepper *st) {
     islots->ki_finish(st->provider, 1);
   st->awaiting = 0;
 
-  /* the finish recycles a durable context; an owned one, or one whose
-     recycle was refused, still holds what the step left */
+  /* the step is over: a continuation captured in it is dead, as at a
+     yield to Python. The finish recycles a generator's context only
+     while the chain is on it, and a close whose cleanup yielded froze
+     the span off. */
+  Py_CLEAR(KosContext_TOKEN(st->ctx));
+
+  /* a context the finish did not recycle still holds what the step
+     left */
   KosContext_ReleaseChain(st->ctx);
 }
 
@@ -757,6 +763,10 @@ static PyObject *stepper_drive(
 
       case KOS_RES_YIELD:
         st->drive_mode = 0;
+        /* the step is one evaluation: a continuation captured in it
+           is dead once the step is back in Python, with its value or
+           with a close it ignored */
+        Py_CLEAR(KosContext_TOKEN(st->ctx));
         if (st->closing) {
           islots->ki_finish(st->provider, 1);
           Py_XDECREF(res.val);
@@ -765,9 +775,6 @@ static PyObject *stepper_drive(
           return NULL;
         }
         islots->ki_finish(st->provider, 0);
-        /* the step is one evaluation: a continuation captured in it
-           is dead once Python has the value */
-        Py_CLEAR(KosContext_TOKEN(st->ctx));
         return stepper_finish_yield(st, res.val);
 
       case KOS_RES_RAISE:
