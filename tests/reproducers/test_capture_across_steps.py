@@ -283,4 +283,39 @@ class TestTransformCapture(CaptureAcrossSteps):
              "cannot resume a chain step: its sources have changed"])
 
 
+class TestIterMethodCapture(CaptureAcrossSteps):
+    """
+    A continuation captured inside a __iter__ that a transform's
+    first request of its source runs
+    """
+
+    async def test_filter_takes_the_iterator_handed_out_again(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['iter-method-under-filter'](),
+            [[1, 2, 1, 2, 3], ["iter", "iter"]])
+
+
+    async def test_a_filter_that_ended_stays_ended(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['iter-method-after-the-filter-ended'](),
+            [[1, 2, 3, 1], ["iter", "iter"]])
+
+
+    async def test_zip_keeps_the_row_it_was_filling(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['iter-method-under-zip'](),
+            [[["a", 1], ["b", 2], ["a", 1], ["c", 2]],
+             ["iter", "iter"]])
+
+
+    async def test_chain_takes_the_iterator_in_place_of_its_source(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['iter-method-under-chain'](),
+            [["a", 1, 2, 3, "z", 1, 2, 3], ["iter", "iter"]])
+
+
 # The end.

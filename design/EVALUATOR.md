@@ -1747,8 +1747,10 @@ to the delegate on the yield-from kinds), or holds what the kind's
 state is the transform, and what the step holds between its resumes --
 the value in flight, the position, a row being filled -- is on the
 transform, so the capture records it with the transform's sources and
-`apply` puts it back and opens the step), or refuses by the kind's
-name (`iter_pending_kind`); a frame
+`apply` puts it back and opens the step; `iter_pending_kind`, whose
+record wraps a waiting request's kind and state, captures and applies
+through the kind it wraps), or refuses by the kind's name when the
+kind has neither; a frame
 freed, cached or reset with its resume still set runs the kind's
 `abandon`, when the frame has a step open, and then its
 `clear` (`kos_transform_step_clear` on the provider kinds, releasing

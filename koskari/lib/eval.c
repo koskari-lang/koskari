@@ -2471,11 +2471,143 @@ static int iter_pending_traverse(void *state, visitproc visit, void *arg) {
 }
 
 
-/* No clone: the record is the one request's, so a capture across the
-   frame is refused by name. */
-KOS_RESUME_KIND_AS_IS_OWNING(iter_pending_kind, "iter",
-                             iter_pending_resume, iter_pending_clear,
-                             NULL, iter_pending_traverse);
+/* What a continuation holds of a request waiting on its source's
+   iterator: the record's request and kinds, and the capture the
+   waiting request's kind made of its state. */
+typedef struct KosIterPendingCapture {
+  PyObject_HEAD
+  /* the held record, its holder's own, which capture keeps alive */
+  KosIterRequest *req;
+  const KosResumeKind *resume;
+  const KosResumeKind *async_resume;
+  PyObject *capture;
+} KosIterPendingCapture;
+
+
+static int iter_pending_capture_traverse(
+    PyObject *self,
+    visitproc visit,
+    void *arg) {
+
+  Py_VISIT(((KosIterPendingCapture *) self)->capture);
+  return 0;
+}
+
+
+static int iter_pending_capture_clear(PyObject *self) {
+
+  Py_CLEAR(((KosIterPendingCapture *) self)->capture);
+  return 0;
+}
+
+
+static void iter_pending_capture_dealloc(PyObject *self) {
+
+  PyObject_GC_UnTrack(self);
+  (void) iter_pending_capture_clear(self);
+  Py_TYPE(self)->tp_free(self);
+}
+
+
+/* Readied in koskari_eval_init and bound to no name: a continuation's
+   template is the one holder of an instance. */
+static PyTypeObject KosIterPendingCaptureType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.IterPendingCapture",
+  .tp_basicsize = sizeof(KosIterPendingCapture),
+  .tp_itemsize = 0,
+  .tp_dealloc = iter_pending_capture_dealloc,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_doc = "what a continuation holds of a request waiting on its"
+            " source's iterator",
+  .tp_traverse = iter_pending_capture_traverse,
+  .tp_clear = iter_pending_capture_clear,
+};
+
+
+/* The kind's capture: the waiting request's state is captured through
+   its own kind. A waiting kind with no capture refuses by its name. */
+static PyObject *iter_pending_capture(void *state) {
+
+  KosIterPending *rec = (KosIterPending *) state;
+  KosIterPendingCapture *c;
+  PyObject *capture;
+
+  if (unlikely(! rec->resume->capture)) {
+    PyErr_Format(PyExc_RuntimeError,
+                 "cannot capture a continuation across native"
+                 " frame '%s'",
+                 rec->resume->name);
+    return NULL;
+  }
+
+  capture = rec->resume->capture(rec->state);
+  if (! capture)
+    return NULL;
+
+  c = PyObject_GC_New(KosIterPendingCapture, &KosIterPendingCaptureType);
+  if (! c) {
+    Py_DECREF(capture);
+    return NULL;
+  }
+
+  c->req = rec->req;
+  c->resume = rec->resume;
+  c->async_resume = rec->async_resume;
+  c->capture = capture;
+  PyObject_GC_Track((PyObject *) c);
+  return (PyObject *) c;
+}
+
+
+/* The kind's apply: the waiting request's capture is applied through
+   its own kind, which opens its step, and the request waits in a
+   record again. A record the frame holds hands the waiting kind the
+   state it holds; when that state takes the capture, the record does
+   too. */
+static void *iter_pending_apply(
+    KosContext *ctx,
+    PyObject *capture,
+    void *live) {
+
+  KosIterPendingCapture *c = (KosIterPendingCapture *) capture;
+  KosIterPending *held = (KosIterPending *) live;
+  KosIterPending *rec = PyMem_Malloc(sizeof(KosIterPending));
+  void *held_state = NULL;
+  void *state;
+
+  if (! rec) {
+    PyErr_NoMemory();
+    return NULL;
+  }
+  if (held && held->resume->apply == c->resume->apply)
+    held_state = held->state;
+
+  state = c->resume->apply(ctx, c->capture, held_state);
+  if (! state) {
+    PyMem_Free(rec);
+    return NULL;
+  }
+  if (held_state && state == held_state) {
+    PyMem_Free(rec);
+    rec = held;
+  }
+
+  rec->req = c->req;
+  rec->resume = c->resume;
+  rec->async_resume = c->async_resume;
+  rec->state = state;
+  return rec;
+}
+
+
+/* No clone: the record is the one request's. A continuation holds it
+   through capture and apply, as it holds the waiting request's. */
+static const KosResumeKind iter_pending_kind = {
+  "iter", iter_pending_resume, iter_pending_clear, NULL, NULL, 0,
+  iter_pending_traverse, NULL, 0, iter_pending_capture,
+  iter_pending_apply };
 
 
 /* KosContext_NextResumeRequest for a source not yet acquired: out of
@@ -4803,6 +4935,9 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_rec_frame, "frame");
   STR_CONST(str_koskari_trace, "__koskari_trace__");
   STR_CONST(str_koskari_native, "koskari.native");
+
+  if (PyType_Ready(&KosIterPendingCaptureType) < 0)
+    return -1;
 
   if (PyType_Ready(&KosContextType) < 0)
     return -1;

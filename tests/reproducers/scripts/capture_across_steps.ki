@@ -406,3 +406,77 @@ def chain-moved-on []:
     except [e ValueError]:
         (out.append (str e))
     out
+
+
+;; === a source whose iterator a Koskari method hands out ===
+
+
+class Handing []:
+    ;; captures inside its __iter__, which a transform's first request
+    ;; of the source runs
+
+    def __init__ [self box calls]:
+        set! self.box box
+        set! self.calls calls
+
+    def __iter__ [self]:
+        (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.calls.append "iter")
+        (iter #[1 2 3])
+
+
+def keep-all [x]:
+    True
+
+
+def iter-method-under-filter []:
+    ;; applied from the consumer between two steps: __iter__ returns
+    ;; again and the filter goes on from the iterator it hands out
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (filter keep-all (Handing box calls))]:
+        (out.append x)
+        when (and (== x 2) (< (len calls) 2)):
+            ((box.__getitem__ 0) 0)
+    #[out calls]
+
+
+def iter-method-after-the-filter-ended []:
+    ;; the filter has ended by the time the continuation is applied,
+    ;; and stays ended once the step has delivered its element
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (filter keep-all (Handing box calls))]:
+        (out.append x)
+    when (< (len calls) 2):
+        ((box.__getitem__ 0) 0)
+    #[out calls]
+
+
+def iter-method-under-zip []:
+    ;; the row holds the first source's element when the second
+    ;; source's __iter__ captures
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [row (zip #["a" "b" "c"] (Handing box calls))]:
+        (out.append (list row))
+        when (and (== (len out) 2) (< (len calls) 2)):
+            ((box.__getitem__ 0) 0)
+    #[out calls]
+
+
+def iter-method-under-chain []:
+    ;; the chain is on its third source when the continuation captured
+    ;; in the __iter__ of its second is applied: the iterator handed
+    ;; out takes the place of the source the chain was on
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (chain #["a"] (Handing box calls) #["z"])]:
+        (out.append x)
+        when (and (== x "z") (< (len calls) 2)):
+            ((box.__getitem__ 0) 0)
+    #[out calls]

@@ -401,6 +401,13 @@ static PyTypeObject KosTransformCaptureType = {
 };
 
 
+/* What a capture records of a source position that holds no iterator:
+   one released or never set, and one whose iterable has not been asked
+   for its iterator. Neither is ever a source's iterator. */
+#define TRANSFORM_SOURCE_NONE Py_None
+#define TRANSFORM_SOURCE_UNACQUIRED Py_Ellipsis
+
+
 PyObject *kos_transform_capture_new(
     KosTransform *t,
     PyObject *pending,
@@ -416,9 +423,12 @@ PyObject *kos_transform_capture_new(
     return NULL;
   }
   for (i = 0; i < nsrc; i++) {
-    PyObject *iter = t->reqs[i].iter;
+    const KosIterRequest *req = &t->reqs[i];
+    PyObject *source = req->iter ? req->iter : TRANSFORM_SOURCE_NONE;
 
-    PyTuple_SET_ITEM(sources, i, Py_NewRef(iter ? iter : Py_None));
+    if (req->iter && req->kind == KOS_IREQ_KIND_UNACQUIRED)
+      source = TRANSFORM_SOURCE_UNACQUIRED;
+    PyTuple_SET_ITEM(sources, i, Py_NewRef(source));
   }
 
   c = PyObject_GC_New(KosTransformCapture, &KosTransformCaptureType);
@@ -439,7 +449,9 @@ PyObject *kos_transform_capture_new(
 
 
 /* Whether t's sources are the ones a capture of its step recorded,
-   position by position. */
+   position by position. A source not acquired at the capture had no
+   fetch made of it, so the step can finish nothing of it: whatever t
+   holds in that position by now is the one. */
 static int transform_sources_are(KosTransform *t, PyObject *sources) {
 
   Py_ssize_t nsrc = t->reqs ? (Py_ssize_t) t->nsrc : 0;
@@ -450,9 +462,14 @@ static int transform_sources_are(KosTransform *t, PyObject *sources) {
 
   for (i = 0; i < nsrc; i++) {
     PyObject *iter = t->reqs[i].iter;
+    PyObject *source = PyTuple_GET_ITEM(sources, i);
 
-    if (PyTuple_GET_ITEM(sources, i) != (iter ? iter : Py_None))
+    if (source == TRANSFORM_SOURCE_UNACQUIRED) {
+      if (! iter)
+        return 0;
+    } else if (source != (iter ? iter : TRANSFORM_SOURCE_NONE)) {
       return 0;
+    }
   }
   return 1;
 }

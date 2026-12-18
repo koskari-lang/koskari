@@ -560,6 +560,9 @@ iterators it crosses:
   element again, and takes the rest of the row from where its sources
   are now. An iterator that has since ended stays ended once the step
   the continuation resumed is complete.
+- A continuation captured inside the `__iter__` of a lazy iterator's
+  source makes `__iter__` return again. The lazy iterator takes the
+  iterator it hands out in place of the one it had.
 - Variables and the objects they name keep their present values, as
   with any continuation.
 

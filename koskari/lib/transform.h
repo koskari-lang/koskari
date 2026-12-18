@@ -472,7 +472,10 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
    a step's resumes finish a source through the transform's request
    for it, so a capture is applied only to a transform that holds the
    sources it held, and one that has moved on, retired one or let go
-   of them refuses. */
+   of them refuses. A source whose iterable had not been asked for its
+   iterator at the capture is recorded as not acquired: no fetch was
+   made of it, and it is whichever source the transform holds in that
+   position at the apply. */
 
 
 /**
@@ -484,7 +487,8 @@ typedef struct KosTransformCapture {
   PyObject *transform;  /* the transform whose step it is, owned */
   PyObject *sources;    /* a tuple of the transform's source iterators
                            as the step held them, None for a slot
-                           that held none, owned */
+                           that held none and Ellipsis for one not
+                           yet acquired, owned */
   PyObject *pending;    /* base.pending as the step held it, owned, or
                            NULL. For a provider whose step fills a
                            row, a tuple of the elements filed so far,

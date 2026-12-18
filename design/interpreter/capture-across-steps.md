@@ -1,11 +1,9 @@
-| the generator busy on another chain | -- | refused as the GEN copy is applied |# Continuation capture across a step in flight
+# Continuation capture across a step in flight
 
-A `call/cc` capture that would cross a generator is refused with
-`KoskariPromptUnreachable`, and a capture that would cross a transform's
-step frame or a `yield-from` is refused by name with `RuntimeError`.
-Other steps in flight are captured already. This note gives one
-contract for a step in flight under capture and application, and lifts
-the three refusals as cases of it. The work is for a 0.4.0 branch.
+A `call/cc` capture crosses a generator, a `yield-from`, a transform's
+step frame and a request waiting on its source's iterator. Each is a
+case of the one contract this note gives for a step in flight under
+capture and application. For 0.4.0.
 
 **See also:** [EVALUATOR.md](../EVALUATOR.md) §2.4.1 (provider
 stepping), §5.7 (generator node), §6.4 (capture and application), §6.6
@@ -13,9 +11,7 @@ stepping), §5.7 (generator node), §6.4 (capture and application), §6.6
 [FLATTENING.md](../FLATTENING.md);
 [generator-return-value.md](generator-return-value.md).
 
-## What exists today
-
-Read and probed 2026-12-17 at e72c44d8.
+## A step in flight
 
 A step in flight keeps state in three places:
 
@@ -27,8 +23,10 @@ A step in flight keeps state in three places:
   there (`KosTransform.pending`, `KosTransform.idx`, `map`'s row, a
   generator's `KosGenState`).
 
-A capture copies the first two through `kos_dyn_clone` and says nothing
-to the provider.
+A capture copies the first two through `kos_dyn_capture` and says
+nothing to the provider. What a step keeps on the provider object is
+held by the resume kind's `capture`; a generator's state record is not
+copied, and takes the copy's span when the GEN copy is applied.
 
 | In flight | Answer | Where |
 | --- | --- | --- |
@@ -36,15 +34,14 @@ to the provider.
 | `next`, `send`, `throw`, `close`, as instructions and as called values | the state is the iterator, cloned by a new reference | `kos_resume_clone_object` |
 | splat, `apply`, unpack | the record is copied with a slice of its partial list | `collect_state_clone` |
 | `demand`, `demand-iter`, a procedure, `apply`'s call | the state is handed on as it is | `kos_resume_clone_shared` |
-| a transform's step frame (`filter`, `zip`, the `koskari.itertools` set, `demand-iter-step`, `map` over a source that installs) | no clone: refused, "cannot capture a continuation across native frame '...'" | `KOS_TRANSFORM_STEP_KIND`, `transform.h:460` |
-| `yield-from`, every kind | no clone; never reached, the GEN refuses first | `YF_KIND`, `opcode/YIELD_FROM.c:146` |
-| `iter_pending_kind` | no clone: refused by name | `eval.c:2476` |
-| GEN | refused, `KoskariPromptUnreachable`, boundary `generator` | `kos_dyn_node_capturable` and `kos_dyn_clone_dispatch`, `dynchain.c` |
+| a transform's step frame (`filter`, `zip`, the `koskari.itertools` set, `demand-iter-step`, `map` over a source that installs) | the kind's `capture` holds what the step keeps on the transform, and its `apply` opens the step again | `KOS_TRANSFORM_STEP_KIND_OF`, `transform.h` |
+| `yield-from`, every kind | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
+| a request waiting on its source's iterator | `capture` and `apply` through the waiting request's kind | `iter_pending_kind`, `eval.c` |
+| GEN | copied with its span; the copy's apply opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_apply`, `dynchain/dyn_gen.c` |
 
-A `map` over a sync source captures because its step installs only the
-called function's frame and keeps nothing on the object between the
-call and its return. A `filter` over the same source installs its step
-frame and refuses.
+A `map` over a sync source installs only the called function's frame
+for its step and keeps nothing on the object between the call and its
+return. A `filter` over the same source installs its step frame.
 
 No capture meets an await kind. The `ka_install` kinds are entries that
 put the awaited frame in the await frame's place (`coro.c:1028`), and
@@ -75,14 +72,14 @@ in a `map`'s function and applied inside a later step finds its seam at
 the consumer frame and puts that frame back at the capture point.
 
 The prompt seek of a `shift` or an `abort` denies at a GEN by a test of
-its own (`dynchain.c:3311`), separate from the two refusals above.
+its own (`kos_prompt_seek`, `dynchain.c`).
 
 A `call/cc` continuation is dead when its context's token has no
-evaluation on the C stack (`cont.c:195`). A token is cleared only by
-`KosContext_Recycle` and the context's teardown, so a generator's own
-context would keep one token across its yields. A context recycled
-after each step, as a transform's is under a Python caller, makes a new
-token at each.
+evaluation on the C stack (`cont.c:195`). A token is cleared by
+`KosContext_Recycle`, by the context's teardown, and as a generator's
+own context hands a step's value to Python (Contexts). A context
+recycled after each step, as a transform's is under a Python caller,
+makes a new token at each.
 
 ## Rules
 
@@ -141,8 +138,14 @@ does for a copied one.
   the suite is a step kind: `clear` drops references and nothing else,
   and what the provider is told when the step is given up is in
   `abandon`. The `yield-from` kinds are step kinds.
-- A kind with neither a `capture` nor a `clone` refuses by its name:
-  `iter_pending_kind`, whose record is one request's.
+- A kind with neither a `capture` nor a `clone` refuses by its name.
+- **A request waiting on its source's iterator.** `iter_pending_kind`
+  holds a request while a Koskari `__iter__` runs for it, in a record
+  that wraps the waiting request's kind and state. Its `capture` holds
+  the record's request and kinds with the capture the waiting kind
+  makes of its state; its `apply` applies that capture through the
+  waiting kind, which opens the step, and makes the record again. A
+  record the frame holds hands the waiting kind the state it holds.
 
 `apply` is called in two places. `kos_dynframe_apply` calls it with
 `live` NULL for a copy of the frame just linked: the step is opened,
@@ -311,7 +314,7 @@ generator. A generator that has a span installed is not closed.
 | from the consumer, the generator resting | below the GEN | the copy is attached and the resting span freed |
 | from the consumer, the generator finished or closed | below the GEN | the copy is attached and `closed` cleared |
 | from another context | -- | `KoskariContinuationApply` reaches the capturing context, each context it crosses is left to its root, and the capturing context applies it as above |
-| the generator busy on another chain | -- | refused at the attach |
+| the generator busy on another chain | -- | refused as the GEN copy is applied |
 
 **Leaving and yielding do not change.** A transfer that unlinks a GEN
 finishes its owner (`kos_dyn_uninstall_handler`). A copy's yield finds
@@ -380,6 +383,14 @@ or let go of them (a close) refuses with `ValueError`, "cannot resume
 a ... step: its sources have changed". `kos_transform_fetched` and the
 fetch path are unchanged.
 
+A source whose iterable had not been asked for its iterator at the
+capture is recorded as not acquired. No fetch was made of it, so the
+step can finish nothing of it, and it matches whichever source the
+transform holds in that position; a position that has been released
+refuses. A capture inside the `__iter__` of a source is the case:
+applied, `__iter__` returns again, and the iterator it hands out takes
+the place of the one the request held.
+
 **What is not restored.** How far each source has run, `closed`, and a
 provider's running fields: `accumulate`'s total, `pairwise`'s held
 element, `cycle`'s buffer, `islice`'s counters, `dropwhile`'s passed
@@ -411,7 +422,7 @@ context drops the token when a step hands a value to Python: the
 (`iterate.c`). A step that ends the generator already clears it, through
 `agen_iter_finish` and `KosContext_Recycle`. A continuation captured in
 a step is then dead once the step has returned, as one captured in a
-step Python made of a transform is today. An await inside an async
+step Python made of a transform is. An await inside an async
 generator's step leaves the C stack and comes back in the same step:
 `stepper_drive` returns at `KOS_RES_AWAIT` without finishing the step,
 and the token is kept across it. A step on a Koskari consumer's chain
@@ -431,7 +442,8 @@ captured in that context are dead.
   succeeds. `KoskariPromptUnreachable` with boundary `generator`
   remains for `shift` and `abort`.
 - A capture across a transform's step frame or a `yield-from`
-  succeeds.
+  succeeds, and so does one inside the `__iter__` a transform's first
+  request of a source runs.
 - A continuation captured in a step that Python made of a generator is
   dead once that step has returned.
 - Applying a continuation that would attach a generator's span or a
@@ -481,6 +493,8 @@ no bytecode changes.
 - The restore's runs beneath each GEN, and a restore record that holds
   a capture.
 - `KosTransformCapture` and the transforms' capture and apply.
+- The capture and apply of `iter_pending_kind`, and its capture
+  object.
 - `KOS_DYNF_OWNER_HELD` and `KosContinuation_GENS`.
 
 ### Tests
