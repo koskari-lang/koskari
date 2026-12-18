@@ -47,9 +47,9 @@ KosDynFinally *kos_dynfinally_new(KosDynNode *parent, KosOp *handler_pc) {
 
 
 /**
-   Copy the finally state and the exception slot as they stand: a
-   template's node for an attach, and the base of a live node's
-   capture (kos_dynfinally_capture).
+   Copy the finally state and the exception slot as they stand: the
+   copy apply makes of a template's region (kos_dyn_apply_copy), and
+   the base of the region's capture (kos_dynfinally_capture).
 */
 KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
   KosDynFinally *clone = kos_dynnode_clone_base(node);
@@ -67,7 +67,7 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
 
 
 /**
-   The template's copy of a live FINALLY: its clone, and a region
+   The copy of a live FINALLY for a template: its clone, and a region
    handling an exception holds it at rest in the copy
    (kos_exc_slot_capture), handled giving the exception and taking
    what the region displaced. Callers: kos_dyn_capture.

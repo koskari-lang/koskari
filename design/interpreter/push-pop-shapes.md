@@ -106,7 +106,8 @@ these facts:
   (`if (KosDynNode_STACK(cloned) || ! seg) return 0;`). Every `_clone`
   constructor therefore leaves `stack` NULL. This is how continuation
   capture works today and is not affected by changing `_new`, which the
-  clone dispatch (`kos_dyn_clone_dispatch`) never calls.
+  copy dispatches (`kos_dyn_capture_dispatch`,
+  `kos_dyn_apply_copy_dispatch`) never call.
 - The comment on `kos_dyncollect_new` says the deferred attach is so "a
   clone built through this constructor" arrives stackless. The dispatch
   uses `kos_dyncollect_clone`, so the stated reason no longer holds;

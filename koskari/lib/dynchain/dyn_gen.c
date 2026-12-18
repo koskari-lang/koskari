@@ -902,7 +902,7 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
    steps the generator, so off the chain it holds its owner
    (KOS_DYNF_OWNER_HELD) until kos_dyngen_apply or its free. A live
    GEN going into a template and a template's GEN copied for an attach
-   are copied alike. Callers: kos_dyn_capture, kos_dyn_clone.
+   are copied alike. Callers: kos_dyn_capture, kos_dyn_apply_copy.
 */
 static KosDynGen *kos_dyngen_clone(KosDynGen *gen) {
 

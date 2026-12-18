@@ -1920,7 +1920,9 @@ static void kos_clone_fill_ns(
 /**
    Deep-clone a chain suffix from top down to (but not including) stop,
    top down in one pass, recording what the pass meets in shape. See
-   dynchain.h. On failure, frees the partial clone.
+   dynchain.h. On failure, frees the partial clone. A node is copied
+   by kos_dyn_apply_copy for an attach and by kos_dyn_capture for a
+   template.
 
    For an attach, each node is completed while the pass holds it. The
    frames are met topmost first, so each takes its depth from the
@@ -1958,10 +1960,10 @@ KosDynNode *kos_dyn_clone_segment(
 
   for (KosDynNode *node = top; node && node != stop;
        node = KosDynNode_PARENT(node)) {
-    /* a copy for an attach is of a template's node; a template's is
-       of a live one */
+    /* a template's node is copied by apply for an attach; a live node
+       is copied by capture for a template */
     KosDynNode *cloned = for_attach
-        ? kos_dyn_clone(node) : kos_dyn_capture(node, handled);
+        ? kos_dyn_apply_copy(node) : kos_dyn_capture(node, handled);
 
     if (! cloned) {
       SAYF("[xfer] clone_segment failed node=%p kind=%u",
@@ -3113,48 +3115,6 @@ KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node) {
 
 
 /**
-   Allocate a copy of node.  Returns NULL on error or if the node kind
-   does not support cloning.
-*/
-static KosDynNode *kos_dyn_clone_dispatch(KosDynNode *node) {
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_FRAME:
-      return (KosDynNode *) kos_dynframe_clone((KosDynFrame *) node);
-    case KOS_DYN_PROMPT:
-      return (KosDynNode *) kos_dynprompt_clone((KosDynPrompt *) node);
-    case KOS_DYN_WIND:
-      return (KosDynNode *) kos_dynwind_clone((KosDynWind *) node);
-    case KOS_DYN_TRY:
-      return (KosDynNode *) kos_dyntry_clone((KosDynTry *) node);
-    case KOS_DYN_FINALLY:
-      return (KosDynNode *) kos_dynfinally_clone((KosDynFinally *) node);
-    case KOS_DYN_LOOP:
-      return (KosDynNode *) kos_dynloop_clone((KosDynLoop *) node);
-    case KOS_DYN_FOREACH:
-      return (KosDynNode *) kos_dynforeach_clone((KosDynForeach *) node);
-    case KOS_DYN_NS:
-      return (KosDynNode *) kos_dynns_clone((KosDynNs *) node);
-    case KOS_DYN_CC:
-      return (KosDynNode *) kos_dyncc_clone((KosDynCC *) node);
-    case KOS_DYN_PARAM:
-      return (KosDynNode *) kos_dynparam_clone((KosDynParam *) node);
-    case KOS_DYN_WITH:
-      return (KosDynNode *) kos_dyn_with_clone((KosDynWith *) node);
-
-    case KOS_DYN_GEN:
-      return (KosDynNode *) kos_dyngen_clone((KosDynGen *) node);
-    case KOS_DYN_COLLECT:
-      return (KosDynNode *) kos_dyncollect_clone((KosDynCollect *) node);
-    default:
-      PyErr_Format(PyExc_RuntimeError,
-                   "kos_dyn_clone: unknown node kind %u",
-                   (unsigned) KosDynNode_KIND(node));
-      return NULL;
-  }
-}
-
-
-/**
    The copy of a live node for a continuation's template, by kind: the
    kind's clone, but for a frame, whose resume may be captured, and a
    TRY or FINALLY, whose copy holds a handled exception at rest with
@@ -3204,9 +3164,54 @@ static KosDynNode *kos_dyn_capture_dispatch(
 
 
 /**
+   The copy of a template's node that an application attaches, by
+   kind: the kind's clone. Returns NULL on error or if the node kind
+   does not support it.
+*/
+static KosDynNode *kos_dyn_apply_copy_dispatch(KosDynNode *node) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      return (KosDynNode *) kos_dynframe_clone((KosDynFrame *) node);
+    case KOS_DYN_PROMPT:
+      return (KosDynNode *) kos_dynprompt_clone((KosDynPrompt *) node);
+    case KOS_DYN_WIND:
+      return (KosDynNode *) kos_dynwind_clone((KosDynWind *) node);
+    case KOS_DYN_TRY:
+      return (KosDynNode *) kos_dyntry_clone((KosDynTry *) node);
+    case KOS_DYN_FINALLY:
+      return (KosDynNode *) kos_dynfinally_clone((KosDynFinally *) node);
+    case KOS_DYN_LOOP:
+      return (KosDynNode *) kos_dynloop_clone((KosDynLoop *) node);
+    case KOS_DYN_FOREACH:
+      return (KosDynNode *) kos_dynforeach_clone((KosDynForeach *) node);
+    case KOS_DYN_NS:
+      return (KosDynNode *) kos_dynns_clone((KosDynNs *) node);
+    case KOS_DYN_CC:
+      return (KosDynNode *) kos_dyncc_clone((KosDynCC *) node);
+    case KOS_DYN_PARAM:
+      return (KosDynNode *) kos_dynparam_clone((KosDynParam *) node);
+    case KOS_DYN_WITH:
+      return (KosDynNode *) kos_dyn_with_clone((KosDynWith *) node);
+
+    case KOS_DYN_GEN:
+      return (KosDynNode *) kos_dyngen_clone((KosDynGen *) node);
+    case KOS_DYN_COLLECT:
+      return (KosDynNode *) kos_dyncollect_clone((KosDynCollect *) node);
+    default:
+      PyErr_Format(PyExc_RuntimeError,
+                   "kos_dyn_apply_copy: unknown node kind %u",
+                   (unsigned) KosDynNode_KIND(node));
+      return NULL;
+  }
+}
+
+
+/**
    What every kind's copy takes from its source once the kind has made
-   it: the namespace fill and the operand segment. Frees the copy and
-   returns NULL when the segment cannot be copied.
+   it, for a capture and for an apply's copy alike: the namespace fill
+   and the operand segment. Frees the copy and returns NULL when the
+   segment cannot be copied.
 */
 static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
 
@@ -3220,9 +3225,9 @@ static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
   if (! KosDynNode_NS(cloned) && KosDynNode_NS(node))
     KosDynNode_NS(cloned) = KosNamespace_Reveal(KosDynNode_NS(node));
 
-  /* Segment copy is centralized here for clones built through the
-     dispatchers; kos_dynframe_clone copies its own segment so a direct
-     caller (kos_frame_clone) stays faithful too. */
+  /* Segment copy is centralized here for copies built through either
+     dispatch; a frame's copy takes its own segment so a direct caller
+     (kos_frame_clone) stays faithful too. */
   if (kos_dyn_clone_copy_segment(cloned, node) < 0) {
     kos_dynnode_free(cloned);
     return NULL;
@@ -3232,21 +3237,21 @@ static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
 }
 
 
-KosDynNode *kos_dyn_clone(KosDynNode *node) {
-
-  if (! node)
-    return NULL;
-
-  return kos_dyn_copy_fill(kos_dyn_clone_dispatch(node), node);
-}
-
-
 KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled) {
 
   if (! node)
     return NULL;
 
   return kos_dyn_copy_fill(kos_dyn_capture_dispatch(node, handled), node);
+}
+
+
+KosDynNode *kos_dyn_apply_copy(KosDynNode *node) {
+
+  if (! node)
+    return NULL;
+
+  return kos_dyn_copy_fill(kos_dyn_apply_copy_dispatch(node), node);
 }
 
 

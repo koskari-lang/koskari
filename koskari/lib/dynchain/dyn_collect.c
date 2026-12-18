@@ -45,7 +45,7 @@ static KosDynCollect *kos_dyncollect_new(
   KosDynNode_NS((KosDynNode *) col_node) = ns;
   /* segment attaches at push (kos_dyn_ensure_region_segment): a clone
      built through this constructor must arrive stackless so the
-     centralized copy in kos_dyn_clone can carry the source's values */
+     centralized copy in kos_dyn_copy_fill can carry the source's values */
   return col_node;
 }
 

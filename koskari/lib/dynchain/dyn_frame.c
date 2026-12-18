@@ -230,8 +230,8 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame, int capturing) {
   KosDynFrame_FLAGS(clone) = KosDynFrame_FLAGS(frame)
       & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED
           | KOS_FRAME_RESUME_CAPTURED);
-  /* A snapshot stands where its source stood; kos_dyn_clone_segment
-     renumbers a copy cloned for an attach. */
+  /* A copy stands where its source stood; kos_dyn_clone_segment
+     renumbers a copy made for an attach. */
   KosDynFrame_DEPTH(clone) = KosDynFrame_DEPTH(frame);
   KosDynFrame_CACHE_SLOT(clone) = NULL;
   /* clones opt out of the per-function frame cache */
@@ -272,9 +272,10 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame, int capturing) {
 
 /**
    Clone a frame with its operand segment: the copy of a template's
-   frame an application attaches. Callers: kos_dyn_clone and
-   kos_frame_clone; the segment copy happens here so a direct caller
-   stays faithful without the dispatcher.
+   frame an application attaches, sharing a resume held as a capture
+   and copying any other by its kind's clone. Callers:
+   kos_dyn_apply_copy and kos_frame_clone; the segment copy happens
+   here so a direct caller stays faithful without the dispatch.
 */
 KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
 

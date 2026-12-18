@@ -1040,15 +1040,19 @@ KosDynFrame *kos_dynframe_new(
 
 
 /**
-   Clone a frame node for continuation capture.
+   Clone a template's frame node: the copy an application attaches
+   (kos_dyn_apply_copy).
 
    Copies the frame's operand segment: into the clone's inline segment
-   when it fits, by KosStack_DeepCopy otherwise. Does NOT clone the
-   parent chain; use kos_dyn_clone_segment for that.
+   when it fits, by KosStack_DeepCopy otherwise. A resume held as a
+   capture (KOS_FRAME_RESUME_CAPTURED) is shared, and any other is
+   copied by its kind's clone. Does NOT clone the parent chain; use
+   kos_dyn_clone_segment for that.
 
    :param frame: frame to clone
 
-   :return: cloned frame, or NULL on error
+   :return: the clone, or NULL with the error set; a resume whose kind
+       has no clone is refused by name
 */
 KosDynFrame *kos_dynframe_clone(KosDynFrame *frame);
 
@@ -1212,7 +1216,7 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
       above top, owned by the caller, which clears it after the pass
       whatever its answer: the pass exchanges it with the copy of each
       region handling an exception (kos_dyn_capture). NULL for a copy
-      an invoke attaches
+      an invoke attaches, whose nodes are copied by kos_dyn_apply_copy
    :param shape: filled with what the pass met; see KosCloneShape
 
    :return: cloned chain top, or NULL on error (shape is then empty)
@@ -2014,9 +2018,10 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
 
 /**
-   What a node of a continuation's copy does as it goes onto a chain,
-   by kind. Generic dispatch over the node kinds, as kos_dyn_clone is.
-   A node with such work is a split point of its copy
+   The second half of applying a continuation's node, after
+   kos_dyn_apply_copy made its copy: what a node of the copy does as it
+   goes onto a chain, by kind. Generic dispatch over the node kinds, as
+   kos_dyn_capture is. A node with such work is a split point of its copy
    (kos_dyn_clone_segment): a transfer's ENTERING applies it at
    dyn_top with nothing above it linked, as it runs the enter of a
    node that winds, and a refusal is that enter's failure.
@@ -2392,28 +2397,32 @@ void kos_dyn_gen_wind_reset(KosGenState *state);
 
 
 /**
+  Create the copy of a live node that a continuation's template holds.
   Generic dispatch over the node kinds: switches on the node's kind and
   invokes the per-kind implementation directly, so the compiler emits
-  a jump table with inlined handlers rather than an indirect call.
-  Allocate a copy of the node; NULL on error or when the kind forbids
-  cloning. This is the copy of a node of a continuation's template; a
-  live node goes into a template through kos_dyn_capture.
+  a jump table with inlined handlers rather than an indirect call. A
+  frame's resume is copied by its kind's capture when it has one
+  (KosResumeKind.capture), else by its clone. A TRY or FINALLY
+  handling an exception is copied FROZEN: handled, the handler-visible
+  state above the node, which is the region's own exception, goes into
+  the copy, and handled takes what the region displaced, the state
+  above the node below it. handled is NULL only for a node holding no
+  exception slot. NULL on error or when the kind refuses.
 */
-KosDynNode *kos_dyn_clone(KosDynNode *node);
+KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled);
 
 
 /**
-  The copy of a live node that a continuation's template holds, by
-  kind, dispatched as kos_dyn_clone is. A frame's resume is copied by
-  its kind's capture when it has one (KosResumeKind.capture), else by
-  its clone. A TRY or FINALLY handling an exception is copied FROZEN:
-  handled, the handler-visible state above the node, which is the
-  region's own exception, goes into the copy, and handled takes what
-  the region displaced, the state above the node below it. handled is
-  NULL only for a node holding no exception slot. NULL on error or
-  when the kind refuses.
+  The first half of applying a continuation's node: create from a
+  template's node the copy an application attaches, at
+  kos_invoke_prepare, before anything leaves. Generic dispatch over
+  the node kinds, as kos_dyn_capture is. A frame's resume held as a
+  capture (KOS_FRAME_RESUME_CAPTURED) is shared, and any other resume
+  is copied by its kind's clone. kos_dyn_apply sets the copy up as a
+  live node as ENTERING reaches it. NULL on error or when the kind
+  refuses.
 */
-KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled);
+KosDynNode *kos_dyn_apply_copy(KosDynNode *node);
 
 
 /**

@@ -46,8 +46,8 @@ KosDynTry *kos_dyntry_new(KosDynNode *parent, KosOp *handler_pc) {
 
 /**
    Copy enabled flag, handler_pc and the exception slot as they stand:
-   a template's node for an attach, and the base of a live node's
-   capture (kos_dyntry_capture).
+   the copy apply makes of a template's region (kos_dyn_apply_copy),
+   and the base of the region's capture (kos_dyntry_capture).
 */
 KosDynTry *kos_dyntry_clone(KosDynTry *node) {
   KosDynTry *clone = kos_dynnode_clone_base(node);
@@ -61,10 +61,10 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
 
 
 /**
-   The template's copy of a live TRY: its clone, and a region handling
-   an exception holds it at rest in the copy (kos_exc_slot_capture),
-   handled giving the exception and taking what the region displaced.
-   Callers: kos_dyn_capture.
+   The copy of a live TRY for a template: its clone, and a region
+   handling an exception holds it at rest in the copy
+   (kos_exc_slot_capture), handled giving the exception and taking
+   what the region displaced. Callers: kos_dyn_capture.
 */
 static KosDynTry *kos_dyntry_capture(KosDynTry *node, KosExcState *handled) {
   KosDynTry *clone = kos_dyntry_clone(node);

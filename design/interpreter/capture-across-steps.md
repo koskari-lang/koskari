@@ -107,14 +107,31 @@ makes a new token at each.
 
 ## The contract
 
-Three operations act on a node, each a switch on the node kind to a
-static in that kind's own file under `dynchain/`:
+Two verbs act on a node of a continuation, and both copy:
 
-| Operation | From | To | When |
+- **capture** creates a copy from a live node for use in a template;
+- **apply** creates a copy from a template node and sets it up as a
+  live node.
+
+Neither calls the other. Each is a switch on the node kind to a static
+in that kind's own file under `dynchain/`, and each calls the kind's
+clone where a plain copy is what it needs.
+
+| Function | From | To | When |
 | --- | --- | --- | --- |
 | `kos_dyn_capture` | a live node | a template node | a `call/cc` capture; a shift's copy of its prompt |
-| `kos_dyn_clone` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
-| `kos_dyn_apply` | a copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
+| `kos_dyn_apply_copy` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
+| `kos_dyn_apply` | that copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
+
+Apply is two calls because a transfer makes its whole copy before it
+leaves and sets each node up as it enters.
+
+A capture takes a frame's resume through the kind: a `capture` when
+the kind has one, else its `clone`. It copies a TRY or FINALLY that is
+handling an exception with the exception held frozen. For the other
+kinds it is the kind's clone. Apply's copy is the kind's clone for
+every kind: a template frame whose kind has a `capture` holds a
+capture object, which the copy shares.
 
 A shift keeps live nodes into its template without copying them
 (`kos_dyn_keep_node`), and does for a kept frame what `kos_dyn_capture`
@@ -520,8 +537,9 @@ no bytecode changes.
 
 - `capture` and `apply` on `KosResumeKind`, and
   `KOS_FRAME_RESUME_CAPTURED`.
-- `kos_dyn_capture` and `kos_dyn_apply` beside `kos_dyn_clone`, and a
-  split point for each node with an apply (`kos_dyn_copy_splits`).
+- The node verbs: `kos_dyn_capture`, and apply as `kos_dyn_apply_copy`
+  and `kos_dyn_apply`; a split point for each node with an apply
+  (`kos_dyn_copy_splits`).
 - `ki_open` on `KosIterSlots`.
 - `KOS_RESUME_KIND_STEP_THROWABLE`, a step-kind declaration that
   carries a throw kind.
