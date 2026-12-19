@@ -1524,8 +1524,6 @@ int kos_dyn_gen_install(KosContext *ctx, PyObject *owner, KosGenState *state);
 void kos_dyn_gen_unsplice(KosContext *ctx, KosGenState *state);
 
 
-
-
 /**
    Bootstrap install: graft the chain headed by chain_head onto the
    consumer ctx. A chain whose root is a bare frame, the unstarted
