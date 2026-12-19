@@ -242,8 +242,7 @@ static inline void kos_dyn_gen_splice(
      the registers just recorded. Done before the registers change:
      stamps never overwrite, so a stale link here would survive the
      rebuild. */
-  if (KosDynNode_IS_FRAME(bottom))
-    KosDynFrame_BACK_FRAME(bottom) = state->host.frame;
+  KosDynFrame_BACK_FRAME(bottom) = state->host.frame;
   if (KosDynNode_STACK(bottom))
     KosSegment_BACK(KosDynNode_STACK(bottom)) = state->host.block;
 
@@ -995,8 +994,7 @@ static int kos_dyngen_apply(
   }
 
   if (bottom) {
-    KosDynFrame *below = KosDynNode_IS_FRAME(bottom)
-        ? (KosDynFrame *) KosDynFrame_BACK_FRAME(bottom) : NULL;
+    KosDynFrame *below = (KosDynFrame *) KosDynFrame_BACK_FRAME(bottom);
 
     state->bottom = bottom;
 
