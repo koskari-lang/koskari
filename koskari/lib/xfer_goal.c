@@ -1160,14 +1160,14 @@ static KOS_NOINLINE KosOpResult goal_deliver_signal(
    nothing, and the goal only retires.
    A shift's abort carries the continuation, pushed for the handler's
    first instruction to store.
-   A receiving frame that carries a resume the goal
-   installed, through a restore record or an attached copy, was
-   waiting on a delivery when it was captured: the payload is that
-   delivery, staged in the pending slot for the prologue pass that
-   follows the drive. A goal that installed no frame state resumes the
-   live frame at a pc, and a resume that frame still carries belongs to
-   the instruction the transfer left: it is cleared and the payload is
-   pushed.
+   A receiving frame that carries a resume a restore record put back
+   held it when the continuation was captured: the payload is that
+   resume's delivery, staged in the pending slot for the prologue pass
+   that follows the drive. Any other goal resumes the live frame at a
+   pc, and the payload is pushed. The top frame of an attached copy was
+   running when it was captured and holds no resume. A resume on a
+   frame the transfer returns to belongs to the instruction the
+   transfer left, and is cleared.
 */
 static KosOpResult goal_deliver(KosContext *ctx, KosXferGoal *goal) {
 
@@ -1179,7 +1179,7 @@ static KosOpResult goal_deliver(KosContext *ctx, KosXferGoal *goal) {
         "transfer: no frame to deliver to");
     return EVAL_RAISE();
   }
-  if (! goal->target && ! goal->restore)
+  if (! goal->restore)
     kos_dynframe_clear_resume(KosContext_FRAME(ctx));
 
   if (! goal->payload) {

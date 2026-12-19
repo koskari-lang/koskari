@@ -2396,8 +2396,9 @@ unlinked (every outer when the seam is NULL);
 `goal_enter` asks `kos_dyn_extent_enter` of the split point the piece ended
 at, a `KOS_DYN_CAP_WINDS` node (WIND, PARAM, dyn-with), and the goal step
 goes back to ATTACHING while target remains; `goal_deliver` pushes the payload,
-or stages it in the pending slot when the frame delivered to carries a
-resume, or raises a cc-unwind's signal from the context's root, its
+clearing any resume the frame delivered to carries, or stages it in the
+pending slot for a resume a restore record put back on that frame, or
+raises a cc-unwind's signal from the context's root, its
 seam, as the boundary raise (`goal_deliver_signal`: every goal freed,
 `ctx->terminal` set). `goal_wait` records the
 frontier and marks it `KOS_DYNF_GOAL_WAIT` when a leave or enter answers
