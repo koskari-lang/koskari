@@ -985,17 +985,15 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
      run, below the first piece, and the run beneath each GEN below
      that. The seam's frame is the live one, so its pcs go into the
      live registers, and the first piece's register load flushes them
-     back into it. */
+     back into it. The restore keeps every slot's address and the
+     seam's frame live, so the frame, block and namespace registers
+     stand. */
   if (first && goal->restore) {
     goal_restore_demand(goal);
     if (goal_restore_end_steps(goal) < 0)
       return EVAL_RAISE();
-    if (goal_apply_restore(ctx, goal) < 0) {
-      kos_dyn_resync_chain(ctx);
+    if (goal_apply_restore(ctx, goal) < 0)
       return EVAL_RAISE();
-    }
-    if (! goal->target)
-      kos_dyn_resync_chain(ctx);
   }
 
   if (goal->target) {

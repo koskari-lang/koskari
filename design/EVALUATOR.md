@@ -154,7 +154,7 @@ These fields hold the live frame, operand-segment slot, and namespace for opcode
 | --------- | ---- |
 | **`kos_dyn_resync_after_push(ctx, new_node)`** | O(1) update after a single-node push: frame nodes replace all live fields; other nodes update only what they carry. Stamps the pushed node's unwind caches (segment `back` = displaced owning slot; frames also record `back_frame` = displaced frame). |
 | **`kos_dyn_resync_after_pop(ctx, removed, new_top)`** | O(1) update after `kos_dyn_commit_dyn_top` pops a single head: block from the removed segment's `back` (or the surviving owner), namespace read from the survivor's `ns`, frame from `back_frame`. Every build trusts the cache model and fails fast on violation; the one walk is the namespace when the survivor carries none and the dying node held the live one (counted as `retarget_walk_fallback`). |
-| **`kos_dyn_resync_chain(ctx)`** | Full walk from **`dyn_top`** when incremental retarget does not apply (a transfer that puts restore records back with no target, splices, a gen freeze or install whose recorded registers do not apply, `koskari_eval` entry). A continuation's copy is attached without it: its clone carries its own links and registers (§6.2). Finishes by **restamping** the contiguous unstamped prefix at the top of the chain -- a spliced span arrives with cleared caches, a frozen GEN span with only its bottom frame's rewritten -- so subsequent pops stay O(1). |
+| **`kos_dyn_resync_chain(ctx)`** | Full walk from **`dyn_top`** when incremental retarget does not apply (splices, a gen freeze or install whose recorded registers do not apply, `koskari_eval` entry). A continuation's copy is attached without it: its clone carries its own links and registers (§6.2). A transfer's restore needs none either: each segment goes into the slot its node already had, and the live frame's pcs are written into the registers. Finishes by **restamping** the contiguous unstamped prefix at the top of the chain -- a spliced span arrives with cleared caches, a frozen GEN span with only its bottom frame's rewritten -- so subsequent pops stay O(1). |
 
 Optional **`KOS_DEBUG_PATCH_DYN_CACHES`**: cross-check every cache answer (push retarget vs full rebuild; pop-side caches vs the walk) and raise on drift.
 
@@ -2287,8 +2287,9 @@ Rules:
    records the registers live at its top and at each split point
    (`KosCloneShape`); the first ATTACHING fills the links at the copy's
    bottom from the seam (`kos_dyn_settle_clone`), and each piece is a
-   relink and a register load. A goal that attaches no target but puts
-   restore records back ends in **`kos_dyn_resync_chain`**. A frozen
+   relink and a register load. Restore records are put back with no
+   walk: each segment goes into the slot its node already had and takes
+   the displaced segment's back link. A frozen
    GEN span is the exception: its interior caches name nodes of the same
    span and survive the freeze, and **`kos_dyn_gen_install`** rewrites only
    the bottom frame's two, which name the consumer.
