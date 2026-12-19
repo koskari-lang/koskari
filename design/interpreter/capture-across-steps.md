@@ -307,9 +307,9 @@ lists (`goal_winding_died`). Nothing is added for either.
 A template can outlive every record that steps the generator, so a GEN
 in a template, and a copy of one until it is applied, holds a
 reference to its generator (`KOS_DYNF_OWNER_HELD`), which the node's
-traverse visits and its free releases. The continuation counts the
-GENs its template holds (`KosContinuation_GENS`), which is what makes
-an application record the runs beneath each GEN.
+traverse visits and its free releases. An application's seam search
+(`kos_chain_common_ancestor`) counts the GENs both chains hold below
+the seam, which is what makes it record the runs beneath each GEN.
 
 **Applying a GEN copy** (`kos_dyngen_apply`). It is the splice of
 `kos_dyn_gen_splice`, with the span above the GEN coming from the
@@ -560,7 +560,7 @@ no bytecode changes.
 - `KosTransformCapture` and the transforms' capture and apply.
 - The capture and apply of `iter_pending_kind`, and its capture
   object.
-- `KOS_DYNF_OWNER_HELD` and `KosContinuation_GENS`.
+- `KOS_DYNF_OWNER_HELD`.
 
 ### Tests
 

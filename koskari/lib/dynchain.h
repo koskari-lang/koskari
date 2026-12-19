@@ -287,8 +287,6 @@ typedef struct KosCloneShape {
   struct KosDynNode *ns_open;
   KosXferPiece *pieces;        /* outermost first; owned */
   size_t piece_count;
-  /* the GEN nodes met */
-  unsigned gens;
 } KosCloneShape;
 
 
@@ -1005,7 +1003,6 @@ struct KosContinuation {
   uint8_t delimited;            /* 1 = shift capture, 0 = call/cc */
   PyObject *token_ref;          /* KosEvaluatorToken (ownership marker) */
   unsigned frames;              /* frames in captured_chain */
-  unsigned gens;                /* GEN nodes in captured_chain */
 };
 
 
@@ -1014,7 +1011,6 @@ struct KosContinuation {
 #define KosContinuation_DELIMITED(k)       (((KosContinuation *)(k))->delimited)
 #define KosContinuation_TOKEN_REF(k)       (((KosContinuation *)(k))->token_ref)
 #define KosContinuation_FRAMES(k)          (((KosContinuation *)(k))->frames)
-#define KosContinuation_GENS(k)            (((KosContinuation *)(k))->gens)
 
 
 /* === DynNode allocation and lifecycle === */
@@ -2529,14 +2525,17 @@ void kos_continuation_free(KosContinuation *k);
   reaches both roots. *out_live on the chain, *out_tmpl its
   counterpart; both NULL when the roots differ. *out_frames is the
   number of template frames above *out_tmpl, or in the whole template
-  when there is none: the frames a transfer attaches.
+  when there is none: the frames a transfer attaches. *out_gens is
+  the number of GENs both chains hold below *out_live, 0 when there
+  is none: the restore records the run beneath each.
 */
 void kos_chain_common_ancestor(
     KosContext *ctx,
     KosDynNode *tmpl,
     KosDynNode **out_live,
     KosDynNode **out_tmpl,
-    unsigned *out_frames);
+    unsigned *out_frames,
+    unsigned *out_gens);
 
 /**
   Invoke a captured continuation.

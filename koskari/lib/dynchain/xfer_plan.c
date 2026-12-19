@@ -27,8 +27,9 @@
 
 /**
    What a transfer to k needs before its goal is made: the seam, the
-   template node the copy stops at, and a fresh clone of the template
-   with the shape its clone recorded. For a delimited k the caller
+   template node the copy stops at, the number of GENs both chains hold
+   below the seam, and a fresh clone of the template with the shape
+   its clone recorded. For a delimited k the caller
    stays on the chain and the clone is attached on its dyn_top, every
    time; for an undelimited k the chain above the seam is replaced.
    Returns 0, or -1 with PyErr set and nothing to release.
@@ -39,6 +40,7 @@ static int kos_invoke_prepare(
     KosDynNode **out_target,
     KosDynNode **out_seam,
     KosDynNode **out_tmpl_stop,
+    unsigned *out_gens,
     KosCloneShape *out_shape) {
 
   if (! k) {
@@ -59,11 +61,13 @@ static int kos_invoke_prepare(
   KosDynNode *seam = NULL;
   KosDynNode *tmpl_stop = NULL;
   unsigned frames = KosContinuation_FRAMES(k);
+  unsigned gens = 0;
   unsigned top_depth;
 
   if (! is_delimited)
     kos_chain_common_ancestor(
-        ctx, KosContinuation_CAPTURED_CHAIN(k), &seam, &tmpl_stop, &frames);
+        ctx, KosContinuation_CAPTURED_CHAIN(k), &seam, &tmpl_stop, &frames,
+        &gens);
 
   /* The attached frames sit above the live frame, on the caller's
      dyn_top (delimited), or above the seam's frame (undelimited);
@@ -127,6 +131,7 @@ static int kos_invoke_prepare(
   *out_target = target;
   *out_seam = seam;
   *out_tmpl_stop = tmpl_stop;
+  *out_gens = gens;
   return 0;
 }
 
@@ -145,10 +150,12 @@ int kos_invoke_continuation(
   KosDynNode *target;
   KosDynNode *seam;
   KosDynNode *tmpl_stop;
+  unsigned gens;
   KosCloneShape shape;
   KosXferGoal *goal;
 
-  if (kos_invoke_prepare(ctx, k, &target, &seam, &tmpl_stop, &shape) < 0)
+  if (kos_invoke_prepare(
+          ctx, k, &target, &seam, &tmpl_stop, &gens, &shape) < 0)
     return -1;
 
   goal = kos_xfer_goal_new(
@@ -162,7 +169,7 @@ int kos_invoke_continuation(
   goal->shape = shape;
   if (tmpl_stop
       && kos_xfer_goal_capture_restore(
-             goal, seam, tmpl_stop, KosContinuation_GENS(k) != 0) < 0) {
+             goal, seam, tmpl_stop, gens != 0) < 0) {
     kos_xfer_goal_free(goal);
     return -1;
   }
@@ -184,6 +191,7 @@ KosOpResult kos_call_continuation(
   KosDynNode *target;
   KosDynNode *seam;
   KosDynNode *tmpl_stop;
+  unsigned gens;
   KosXferGoal goal;
 
   /* An undelimited k may take the calling frame off the chain, and the
@@ -200,7 +208,7 @@ KosOpResult kos_call_continuation(
      is no template node to stop at and so nothing to restore. The
      clone records its shape in the goal directly. */
   if (kos_invoke_prepare(
-          ctx, k, &target, &seam, &tmpl_stop, &goal.shape) < 0)
+          ctx, k, &target, &seam, &tmpl_stop, &gens, &goal.shape) < 0)
     return EVAL_RAISE();
 
   kos_xfer_goal_init(
@@ -220,18 +228,23 @@ KosOpResult kos_call_continuation(
    hand, a match records one when none is in hand, so what remains is
    the top of the root-anchored run. The template's frames are counted
    on the way down, and a match keeps the count of those above it.
+   The GENs below the pair in hand are counted the same way and
+   reported in *out_gens, 0 when there is no seam: the restore records
+   the run beneath each.
 */
 void kos_chain_common_ancestor(
     KosContext *ctx,
     KosDynNode *tmpl,
     KosDynNode **out_live,
     KosDynNode **out_tmpl,
-    unsigned *out_frames) {
+    unsigned *out_frames,
+    unsigned *out_gens) {
 
   size_t n_live = 0;
   size_t n_tmpl = 0;
   unsigned frames = 0;
   unsigned above = 0;
+  unsigned gens = 0;
   KosDynNode *live = KosContext_DYN_TOP(ctx);
   KosDynNode *node;
 
@@ -259,11 +272,15 @@ void kos_chain_common_ancestor(
       *out_live = live;
       *out_tmpl = tmpl;
       above = frames;
+      gens = 0;
+    } else if (KosDynNode_IS_GEN(live)) {
+      gens++;
     }
     if (KosDynNode_IS_FRAME(tmpl))
       frames++;
   }
   *out_frames = *out_tmpl ? above : frames;
+  *out_gens = *out_tmpl ? gens : 0;
 }
 
 

@@ -1987,8 +1987,6 @@ KosDynNode *kos_dyn_clone_segment(
         KosDynNode_SKIP(n) = cloned;
       run = cloned;
       shape->tail = cloned;
-      if (KosDynNode_IS_GEN(cloned))
-        shape->gens++;
     } else if (! run) {
       run = cloned;
     }
@@ -3415,10 +3413,8 @@ static KosContinuation *kos_continuation_capture_segment(
       kos_dynchain_free(captured_chain, NULL);
     return NULL;
   }
-  /* what an invoke's depth check needs, counted once here, and what
-     says whether its restore looks for a GEN below the seam */
+  /* what an invoke's depth check needs, counted once here */
   KosContinuation_FRAMES(k) = shape.frames;
-  KosContinuation_GENS(k) = shape.gens;
   return k;
 }
 

@@ -256,8 +256,8 @@ void kos_xfer_goal_free(KosXferGoal *goal);
    The two runs must match by node id.
 
    A generator's span stays on the chain from one step to the next, and
-   the frame beneath its GEN runs in between: with gens set, the
-   template holding a GEN, the same is recorded for each GEN beneath
+   the frame beneath its GEN runs in between: with gens set, a GEN
+   lying below the seam, the same is recorded for each GEN beneath
    the seam's frame, from the GEN's parent down to and including its
    frame. Such a frame has its step open at the GEN above it, and
    keeps it open through the restore (KosXferRestore.keep_step).
