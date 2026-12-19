@@ -693,6 +693,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     KosDynFrame *kos_ye_frame_ = KosContext_FRAME(ctx);                 \
                                                                         \
     if (! (value) && ! PyErr_Occurred()) {                              \
+      (void) kos_dynframe_take_step(kos_ye_frame_);                     \
       Py_DECREF(kos_ye_delegate_);                                      \
       PyErr_SetString(PyExc_SystemError,                                \
                       "yield-from element with no delivery");           \
