@@ -75,10 +75,6 @@ static int islice_bound(
 
 /* === the step's CPS resumes ===
 
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way fetches from where the sources are by then.
-
    The walk is carried by the counters rather than by a resume per
    element: SKIP runs the discard loop and only leaves it for a fetch
    that suspends, DISCARD drops that element and hops back into the

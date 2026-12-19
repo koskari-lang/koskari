@@ -36,11 +36,7 @@
 */
 
 
-/* === the step's CPS resumes ===
-
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way steps the source from where it is by then. */
+/* === the step's CPS resumes === */
 
 
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_iter_resume_step(

@@ -66,10 +66,6 @@ static void zip_longest_fill(KosZipLongest *z, PyObject *row, uint16_t i) {
 
 /* === the step's CPS resumes ===
 
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way fetches from where the sources are by then.
-
    The row walk is carried by base.idx rather than by a resume per
    source: FETCH runs the loop and only leaves it for a source that
    suspends, and DELIVER files that source's element -- or its fill

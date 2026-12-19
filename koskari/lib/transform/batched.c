@@ -58,10 +58,6 @@ static PyObject *batched_short(KosBatched *b) {
 
 /* === the step's CPS resumes ===
 
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way fetches from where the sources are by then.
-
    The fill is carried by b->filled rather than by a resume per
    element: FILL runs the loop and only leaves it for a fetch that
    suspends, and DELIVER files that element and hops back in. */

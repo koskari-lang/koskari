@@ -44,11 +44,7 @@ static PyObject *accumulate_fold(KosAccumulate *a, PyObject *element) {
 }
 
 
-/* === the step's CPS resumes ===
-
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way fetches from where the sources are by then. */
+/* === the step's CPS resumes === */
 
 
 /* the resume kinds: one static record per resume function, its

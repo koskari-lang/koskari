@@ -52,10 +52,6 @@ static inline int filter_keeps(KosFilter *f, int ok) {
 
 /* === the step's CPS resumes ===
 
-   A continuation holds a step in flight through the kinds' capture,
-   and their apply opens the step again (transform.h). A step resumed
-   that way fetches from where the sources are by then.
-
    The FETCH -> INVOKE -> VERDICT progression each step runs is
    carried by the resume set on the frame, not by a phase field: the
    resume function pointer is itself the state. */
