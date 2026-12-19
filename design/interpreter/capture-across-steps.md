@@ -409,14 +409,14 @@ none of it, so the step kinds have no `clone` and declare `capture` and
 `apply` (`KOS_TRANSFORM_STEP_KIND_OF`, `transform.h`).
 
 **The capture** is a `KosTransformCapture`, an object: the transform,
-its source iterators by identity, `pending`, `idx`, and a count for a
-provider that keeps one. Three shapes cover the providers:
+its source iterators by identity, `pending` and `idx`. Four shapes
+cover the providers:
 
 | Step holds | Providers | Capture | Apply |
 | --- | --- | --- | --- |
 | `pending` as one value, `idx` | `filter`, `compress`, `accumulate`, `takewhile`, `dropwhile`, `chain`, `cycle`, `islice`, `pairwise`, `starmap`, `demand-iter` | `pending` by reference | `pending` by reference (`kos_transform_step_capture`, `_apply`) |
 | a row in `pending`, filled to `idx` | `zip`, `zip-longest` | the elements filed so far | a row of the transform's own holding them (`kos_transform_row_capture`, `_apply`) |
-| a batch in `pending`, filled to `filled` | `batched` | the elements filed so far and their count | a batch of its own holding them (`batched_step_capture`, `_apply`) |
+| a batch in `pending`, filled to `filled` | `batched` | the elements filed so far | a batch of its own holding them, `filled` their number (`batched_step_capture`, `_apply`) |
 | the argument vector `row`, filled to `idx` | `map` | the elements filed so far | the vector refilled, the rest emptied (`map_step_capture`, `_apply`) |
 
 **The apply** opens the transform's step for the frame, as

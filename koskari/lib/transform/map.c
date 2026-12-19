@@ -109,7 +109,7 @@ static PyObject *map_step_capture(void *state) {
     for (i = 0; i < count; i++)
       PyTuple_SET_ITEM(filed, i, Py_NewRef(PyTuple_GET_ITEM(z->row, i)));
   }
-  return kos_transform_capture_new(t, filed, count);
+  return kos_transform_capture_new(t, filed);
 }
 
 
@@ -123,6 +123,7 @@ static void *map_step_apply(
 
   KosTransformCapture *c = (KosTransformCapture *) capture;
   KosTransformMulti *z = (KosTransformMulti *) c->transform;
+  Py_ssize_t count = c->pending ? PyTuple_GET_SIZE(c->pending) : 0;
   Py_ssize_t i;
 
   if (! kos_transform_capture_open(ctx, capture, live))
@@ -130,7 +131,7 @@ static void *map_step_apply(
 
   if (z->row) {
     for (i = 0; i < (Py_ssize_t) z->base.nsrc; i++) {
-      PyObject *element = i < c->count
+      PyObject *element = i < count
           ? Py_NewRef(PyTuple_GET_ITEM(c->pending, i)) : NULL;
 
       kos_transform_row_set(z->row, i, element);

@@ -493,7 +493,6 @@ typedef struct KosTransformCapture {
                            NULL. For a provider whose step fills a
                            row, a tuple of the elements filed so far,
                            the capture's own */
-  Py_ssize_t count;     /* a provider's own count of those elements */
   uint16_t idx;         /* base.idx */
 } KosTransformCapture;
 
@@ -503,10 +502,7 @@ typedef struct KosTransformCapture {
 
    :return: a new reference, or NULL with PyErr set
 */
-PyObject *kos_transform_capture_new(
-    KosTransform *t,
-    PyObject *pending,
-    Py_ssize_t count);
+PyObject *kos_transform_capture_new(KosTransform *t, PyObject *pending);
 
 
 /**

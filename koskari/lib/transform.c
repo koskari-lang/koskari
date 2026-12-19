@@ -408,10 +408,7 @@ static PyTypeObject KosTransformCaptureType = {
 #define TRANSFORM_SOURCE_UNACQUIRED Py_Ellipsis
 
 
-PyObject *kos_transform_capture_new(
-    KosTransform *t,
-    PyObject *pending,
-    Py_ssize_t count) {
+PyObject *kos_transform_capture_new(KosTransform *t, PyObject *pending) {
 
   Py_ssize_t nsrc = t->reqs ? (Py_ssize_t) t->nsrc : 0;
   PyObject *sources = PyTuple_New(nsrc);
@@ -441,7 +438,6 @@ PyObject *kos_transform_capture_new(
   c->transform = Py_NewRef((PyObject *) t);
   c->sources = sources;
   c->pending = pending;
-  c->count = count;
   c->idx = t->idx;
   PyObject_GC_Track((PyObject *) c);
   return (PyObject *) c;
@@ -510,7 +506,7 @@ PyObject *kos_transform_step_capture(void *state) {
 
   KosTransform *t = (KosTransform *) state;
 
-  return kos_transform_capture_new(t, Py_XNewRef(t->pending), 0);
+  return kos_transform_capture_new(t, Py_XNewRef(t->pending));
 }
 
 
@@ -554,7 +550,7 @@ PyObject *kos_transform_row_capture(void *state) {
     if (! filed)
       return NULL;
   }
-  return kos_transform_capture_new(t, filed, 0);
+  return kos_transform_capture_new(t, filed);
 }
 
 
