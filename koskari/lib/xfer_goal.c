@@ -960,8 +960,8 @@ static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
    the target is linked then, and the raise goes on from the seam.
 
    The node a piece was linked onto, the seam or the split point
-   ENTERING applied, is told what rests on it (kos_dyn_apply): a GEN
-   takes the piece's bottom as the root of its generator's span.
+   ENTERING applied, is told so (kos_dyn_piece_linked): a GEN takes the
+   piece's bottom as the root of its generator's span.
 
    An outer goal whose frontier LEAVING unlinked is void: the node it
    waited on and everything above it are gone, and the extent it was
@@ -1028,9 +1028,8 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
     goal_settle_demand(KosContext_FRAME(ctx), (KosDynFrame *) regs->frame);
     kos_live_regs_apply(ctx, regs);
 
-    /* a node already on the chain refuses nothing */
     if (base)
-      (void) kos_dyn_apply(ctx, base, bottom);
+      kos_dyn_piece_linked(ctx, base, bottom);
   }
 
   /* the resume pc is the copy's top frame's: set once the target is
@@ -1096,7 +1095,7 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
 
   node = goal->shape.pieces[goal->piece_entered].regs.top;
   if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-    if (kos_dyn_apply(ctx, node, NULL) < 0) {
+    if (kos_dyn_apply(ctx, node) < 0) {
       goal_drop_refused(ctx, node);
       return EVAL_RAISE();
     }

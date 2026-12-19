@@ -3253,7 +3253,7 @@ KosDynNode *kos_dyn_apply_copy(KosDynNode *node) {
 }
 
 
-int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above) {
+int kos_dyn_apply(KosContext *ctx, KosDynNode *node) {
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_FRAME:
@@ -3265,10 +3265,27 @@ int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above) {
       kos_dynfinally_apply(ctx, (KosDynFinally *) node);
       return 0;
     case KOS_DYN_GEN:
-      return kos_dyngen_apply(ctx, (KosDynGen *) node, above);
+      return kos_dyngen_apply(ctx, (KosDynGen *) node);
     default:
       /* a copy of any other kind is whole as it was cloned */
       return 0;
+  }
+}
+
+
+void kos_dyn_piece_linked(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosDynNode *bottom) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_GEN:
+      kos_dyngen_piece_linked(ctx, (KosDynGen *) node, bottom);
+      break;
+    default:
+      /* a node of any other kind keeps nothing of what is linked
+         onto it */
+      break;
   }
 }
 

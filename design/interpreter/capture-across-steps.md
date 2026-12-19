@@ -344,10 +344,12 @@ generator as stepping and clears `closed`. Then it:
   (`KOS_DYNF_OWNER_HELD`), which a linked GEN borrows;
 - clears `KOS_FRAME_STEP_COPIED` on the frame beneath.
 
-As the next piece is linked onto the GEN, the record takes that
-piece's bottom as `bottom`, and the piece's frames are marked as
-running in demand when the generator does. A seam that is a GEN takes
-the first piece the same way.
+A node a piece is linked onto is told so (`kos_dyn_piece_linked`, a
+switch on the node kind as the verbs are), and only a GEN has anything
+to do (`kos_dyngen_piece_linked`): the record takes that piece's
+bottom as `bottom`, and the piece's frames are marked as running in
+demand when the generator does. A seam that is a GEN takes the first
+piece the same way.
 
 Nothing of the copy's own effects comes from the state record. A TRY
 handling an exception is installed as a frozen region and a
@@ -559,7 +561,8 @@ no bytecode changes.
   begins with (`KosResumeCapture`).
 - The node verbs: `kos_dyn_capture`, and apply as `kos_dyn_apply_copy`
   and `kos_dyn_apply`; a split point for each node with an apply
-  (`kos_dyn_copy_splits`).
+  (`kos_dyn_copy_splits`); `kos_dyn_piece_linked` for the node a piece
+  is linked onto.
 - `ki_open` on `KosIterSlots`.
 - `KOS_RESUME_KIND_STEP_THROWABLE`, a step-kind declaration that
   carries a throw kind.

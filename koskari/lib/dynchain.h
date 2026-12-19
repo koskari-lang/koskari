@@ -2070,19 +2070,31 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
    applied, holds the step opened there: KOS_FRAME_STEP_COPIED comes
    off it.
 
-   A node a piece was linked onto is told so, with above the piece's
-   bottom: the split point applied before the piece, or the seam. A
-   GEN takes above as the root of its generator's span; no other kind
-   has anything to do, and none refuses.
-
    :param ctx: the context whose chain holds node, the registers live
-       with node at dyn_top, or with the piece linked onto it
-   :param node: the split point, or the node a piece was linked onto
-   :param above: NULL for a split point being applied; else the bottom
-       of the piece just linked onto node
+       with node at dyn_top
+   :param node: the split point
    :return: 0, or -1 with the refusal set and node as it was
 */
-int kos_dyn_apply(KosContext *ctx, KosDynNode *node, KosDynNode *above);
+int kos_dyn_apply(KosContext *ctx, KosDynNode *node);
+
+
+/**
+   What a node on the chain does as a transfer's piece is linked onto
+   it, by kind: the seam, or the split point ENTERING applied before
+   the piece (kos_dyn_apply). Generic dispatch over the node kinds, as
+   kos_dyn_apply is. A GEN takes bottom as the root of its generator's
+   span, and the frames of the piece run in demand when the generator
+   does; no other kind has anything to do, and none refuses.
+
+   :param ctx: the context whose chain holds node, the registers live
+       with the piece linked onto it
+   :param node: the node the piece was linked onto
+   :param bottom: the bottom of the piece
+*/
+void kos_dyn_piece_linked(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosDynNode *bottom);
 
 
 /**
