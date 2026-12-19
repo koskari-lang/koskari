@@ -2472,13 +2472,13 @@ static int iter_pending_traverse(void *state, visitproc visit, void *arg) {
 
 
 /* What a continuation holds of a request waiting on its source's
-   iterator: the record's request and kinds, and the capture the
-   waiting request's kind made of its state. */
+   iterator: the record's request and async kind, and the capture the
+   waiting request's kind made of its state, whose header names that
+   kind. */
 typedef struct KosIterPendingCapture {
-  PyObject_HEAD
+  KosResumeCapture head;  /* iter_pending_kind, which made it */
   /* the held record, its holder's own, which capture keeps alive */
   KosIterRequest *req;
-  const KosResumeKind *resume;
   const KosResumeKind *async_resume;
   PyObject *capture;
 } KosIterPendingCapture;
@@ -2528,7 +2528,9 @@ static PyTypeObject KosIterPendingCaptureType = {
 
 /* The kind's capture: the waiting request's state is captured through
    its own kind. A waiting kind with no capture refuses by its name. */
-static PyObject *iter_pending_capture(void *state) {
+static PyObject *iter_pending_capture(
+    const KosResumeKind *kind,
+    void *state) {
 
   KosIterPending *rec = (KosIterPending *) state;
   KosIterPendingCapture *c;
@@ -2542,7 +2544,7 @@ static PyObject *iter_pending_capture(void *state) {
     return NULL;
   }
 
-  capture = rec->resume->capture(rec->state);
+  capture = rec->resume->capture(rec->resume, rec->state);
   if (! capture)
     return NULL;
 
@@ -2552,8 +2554,8 @@ static PyObject *iter_pending_capture(void *state) {
     return NULL;
   }
 
+  c->head.kind = kind;
   c->req = rec->req;
-  c->resume = rec->resume;
   c->async_resume = rec->async_resume;
   c->capture = capture;
   PyObject_GC_Track((PyObject *) c);
@@ -2572,6 +2574,7 @@ static void *iter_pending_apply(
     void *live) {
 
   KosIterPendingCapture *c = (KosIterPendingCapture *) capture;
+  const KosResumeKind *resume = KosResumeCapture_KIND(c->capture);
   KosIterPending *held = (KosIterPending *) live;
   KosIterPending *rec = PyMem_Malloc(sizeof(KosIterPending));
   void *held_state = NULL;
@@ -2581,10 +2584,10 @@ static void *iter_pending_apply(
     PyErr_NoMemory();
     return NULL;
   }
-  if (held && held->resume->apply == c->resume->apply)
+  if (held && held->resume->apply == resume->apply)
     held_state = held->state;
 
-  state = c->resume->apply(ctx, c->capture, held_state);
+  state = resume->apply(ctx, c->capture, held_state);
   if (! state) {
     PyMem_Free(rec);
     return NULL;
@@ -2595,7 +2598,7 @@ static void *iter_pending_apply(
   }
 
   rec->req = c->req;
-  rec->resume = c->resume;
+  rec->resume = resume;
   rec->async_resume = c->async_resume;
   rec->state = state;
   return rec;

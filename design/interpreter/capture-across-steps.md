@@ -154,14 +154,19 @@ does for a copied one.
 - **clone.** A copy of the state that can stand in its place: the
   state handed on, a new reference to one object, a copy of a record.
 - **capture and apply.** Two optional fields, for a kind whose state a
-  copy cannot stand for. `capture(state)` returns an object the
+  copy cannot stand for. `capture(kind, state)` returns an object the
   template holds in the state's place; `apply(ctx, capture, live)`
   returns the live state for a frame on `ctx`'s chain. With both NULL
-  the clone copies the state as it is. A frame whose state is a
-  capture carries `KOS_FRAME_RESUME_CAPTURED`: the kind's `fn`,
-  `clear`, `clone`, `traverse` and `abandon` are never handed one, and
-  whatever holds the frame releases and visits the capture as an
-  object.
+  the clone copies the state as it is.
+- **The capture kind.** A frame or a restore record that holds a
+  capture holds it under one resume kind, `kos_capture_resume_kind`:
+  its `clone` is a new reference, its `clear` a release, its
+  `traverse` a visit, and it steps nothing. Every capture object
+  begins with a `KosResumeCapture`, which names the kind that made
+  it. That kind is handed the capture only by its `apply`, found
+  through the header; its `fn`, `clear`, `clone`, `traverse` and
+  `abandon` are never handed one. A frame holding a capture is
+  applied or taken off the chain before anything is delivered to it.
 - **A step kind.** `steps`, `abandon`, `kos_frame_step_over`,
   `kos_dynframe_take_step` and `KOS_FRAME_STEP_COPIED` keep their
   meaning. A kind whose frame takes a provider's step outcome through
@@ -172,10 +177,11 @@ does for a copied one.
 - **A request waiting on its source's iterator.** `iter_pending_kind`
   holds a request while a Koskari `__iter__` runs for it, in a record
   that wraps the waiting request's kind and state. Its `capture` holds
-  the record's request and kinds with the capture the waiting kind
-  makes of its state; its `apply` applies that capture through the
-  waiting kind, which opens the step, and makes the record again. A
-  record the frame holds hands the waiting kind the state it holds.
+  the record's request and async kind with the capture the waiting
+  kind makes of its state, which names that kind; its `apply` applies
+  that capture through the waiting kind, which opens the step, and
+  makes the record again. A record the frame holds hands the waiting
+  kind the state it holds.
 
 `apply` is called in two places. `kos_dynframe_apply` calls it with
 `live` NULL for a copy of the frame just linked: the step is opened,
@@ -198,7 +204,8 @@ Three kinds have an apply:
   walk carries the handler-visible state down the chain, from what the
   thread shows; each handling region's copy takes it and gives the
   walk what the region displaced. The live slot is not touched;
-- a FRAME whose resume is held as a capture: the kind's `apply`;
+- a FRAME holding a capture: the `apply` of the kind the capture
+  names;
 - a GEN: below.
 
 A node with an apply is a split point of the copy made for an attach
@@ -547,8 +554,9 @@ no bytecode changes.
 
 ### Added
 
-- `capture` and `apply` on `KosResumeKind`, and
-  `KOS_FRAME_RESUME_CAPTURED`.
+- `capture` and `apply` on `KosResumeKind`, the capture kind
+  (`kos_capture_resume_kind`) and the header every capture object
+  begins with (`KosResumeCapture`).
 - The node verbs: `kos_dyn_capture`, and apply as `kos_dyn_apply_copy`
   and `kos_dyn_apply`; a split point for each node with an apply
   (`kos_dyn_copy_splits`).

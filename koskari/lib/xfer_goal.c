@@ -93,22 +93,6 @@ KosXferGoal *kos_xfer_goal_new(
 }
 
 
-/**
-   Release the resume state a restore record never put back: a capture
-   is an object, and a clone goes through its kind's clear.
-*/
-static void goal_restore_release(
-    const KosResumeKind *kind,
-    void *state,
-    int captured) {
-
-  if (captured)
-    Py_DECREF((PyObject *) state);
-  else if (kind && kind->clear)
-    kind->clear(state);
-}
-
-
 void kos_xfer_goal_free(KosXferGoal *goal) {
 
   if (! goal)
@@ -139,7 +123,8 @@ void kos_xfer_goal_free(KosXferGoal *goal) {
       if (stack)
         KosStack_Release(stack);
       /* a resume state never put back is only released */
-      goal_restore_release(kind, state, r->captured);
+      if (kind && kind->clear)
+        kind->clear(state);
     }
     PyMem_Free(goal->restore);
     goal->restore = NULL;
@@ -251,18 +236,13 @@ int kos_xfer_goal_capture_restore(
       r->pc = KosDynFrame_PC(tmpl);
       r->acting_pc = KosDynFrame_ACTING_PC(tmpl);
       r->demand = KosDynFrame_FLAGS(tmpl) & KOS_FRAME_DEMAND;
-      /* The template keeps its state for the next application: the record
-         takes a reference to a capture, which is never changed, and
-         otherwise the kind's clone. The capture that built the
-         template refused any kind with neither; a template reaching
-         here with one is refused the same way rather than called
-         through. */
-      if (kind && (KosDynFrame_FLAGS(tmpl) & KOS_FRAME_RESUME_CAPTURED)) {
-        r->resume_kind = kind;
-        r->resume_state = Py_NewRef(
-            (PyObject *) KosDynFrame_RESUME_STATE(tmpl));
-        r->captured = 1;
-      } else if (kind) {
+      /* The template keeps its state for the next application: the
+         record takes the kind's clone, which for a capture, held under
+         the capture kind, is a reference to it. The capture that built
+         the template refused any kind with neither a capture nor a
+         clone; a template reaching here with one is refused the same
+         way rather than called through. */
+      if (kind) {
         if (unlikely(! kind->clone)) {
           PyErr_Format(PyExc_SystemError,
               "transfer: a template resume '%s' that cannot be cloned",
@@ -282,10 +262,12 @@ int kos_xfer_goal_capture_restore(
 
 fail:
   for (size_t at = 0; at < count; at++) {
+    const KosResumeKind *kind = recs[at].resume_kind;
+
     if (recs[at].stack)
       KosStack_Release(recs[at].stack);
-    goal_restore_release(recs[at].resume_kind, recs[at].resume_state,
-                         recs[at].captured);
+    if (kind && kind->clear)
+      kind->clear(recs[at].resume_state);
   }
   PyMem_Free(recs);
   return -1;
@@ -348,11 +330,13 @@ static int goal_restore_end_steps(KosXferGoal *goal) {
    chains hold takes over the step the frame has open there: the live
    resume's references are dropped and the provider is told nothing.
 
-   A record that holds a capture takes the live state from the kind's
-   apply. A frame that kept its step open under a kind with the same
-   apply hands it the state it holds: an apply that answers with that
-   state has put the capture on it, and the frame's resume is not
-   cleared. Any other has its step opened.
+   A record that holds a capture, under the capture kind, takes the
+   live state from the apply of the kind the capture's header names,
+   and that kind is the record's from then on. A frame that kept its
+   step open under a kind with the same apply hands it the state it
+   holds: an apply that answers with that state has put the capture on
+   it, and the frame's resume is not cleared. Any other has its step
+   opened.
 
    :return: 0, or -1 with the kind's refusal set, the records from the
        refused one on not put back
@@ -365,20 +349,21 @@ static int goal_apply_restore(KosContext *ctx, KosXferGoal *goal) {
     /* whether the state the live frame held is the one put back */
     int taken = 0;
 
-    if (r->captured) {
+    if (r->resume_kind == &kos_capture_resume_kind) {
       const KosResumeKind *held = KosDynFrame_RESUME_KIND(node);
       PyObject *capture = (PyObject *) r->resume_state;
+      const KosResumeKind *kind = KosResumeCapture_KIND(capture);
       void *live = NULL;
       void *state;
 
-      if (r->keep_step && held && held->apply == r->resume_kind->apply)
+      if (r->keep_step && held && held->apply == kind->apply)
         live = KosDynFrame_RESUME_STATE(node);
-      state = r->resume_kind->apply(ctx, capture, live);
+      state = kind->apply(ctx, capture, live);
       if (! state)
         return -1;
       taken = live && state == live;
+      r->resume_kind = kind;
       r->resume_state = state;
-      r->captured = 0;
       Py_DECREF(capture);
     }
 
@@ -768,10 +753,6 @@ int kos_xfer_goal_traverse(KosXferGoal *goal, visitproc visit, void *arg) {
     int r = KosStack_Traverse(goal->restore[i].stack, visit, arg);
     if (r)
       return r;
-    if (goal->restore[i].captured) {
-      Py_VISIT((PyObject *) goal->restore[i].resume_state);
-      continue;
-    }
     r = kos_resume_traverse(goal->restore[i].resume_kind,
                             goal->restore[i].resume_state, visit, arg);
     if (r)

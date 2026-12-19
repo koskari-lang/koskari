@@ -483,7 +483,7 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
    place of the transform. Made once and never changed.
 */
 typedef struct KosTransformCapture {
-  PyObject_HEAD
+  KosResumeCapture head;  /* the step kind that made it */
   PyObject *transform;  /* the transform whose step it is, owned */
   PyObject *sources;    /* a tuple of the transform's source iterators
                            as the step held them, None for a slot
@@ -498,11 +498,15 @@ typedef struct KosTransformCapture {
 
 
 /**
-   A capture of t's step. pending is stolen, and may be NULL.
+   A capture of t's step, made by the step kind kind. pending is
+   stolen, and may be NULL.
 
    :return: a new reference, or NULL with PyErr set
 */
-PyObject *kos_transform_capture_new(KosTransform *t, PyObject *pending);
+PyObject *kos_transform_capture_new(
+    const KosResumeKind *kind,
+    KosTransform *t,
+    PyObject *pending);
 
 
 /**
@@ -527,7 +531,7 @@ KosTransform *kos_transform_capture_open(
 
 /* The capture and apply of a step kind whose step holds no more than
    base.pending, by reference, and base.idx. */
-PyObject *kos_transform_step_capture(void *state);
+PyObject *kos_transform_step_capture(const KosResumeKind *kind, void *state);
 void *kos_transform_step_apply(
     KosContext *ctx,
     PyObject *capture,
@@ -537,7 +541,7 @@ void *kos_transform_step_apply(
    element per source in base.pending, up to base.idx (zip,
    zip-longest): the capture takes the elements filed so far, and each
    apply gives the transform a row of its own holding them. */
-PyObject *kos_transform_row_capture(void *state);
+PyObject *kos_transform_row_capture(const KosResumeKind *kind, void *state);
 void *kos_transform_row_apply(
     KosContext *ctx,
     PyObject *capture,

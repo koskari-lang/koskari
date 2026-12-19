@@ -73,7 +73,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_fill(
 
 /* The capture of a batched step: the elements already in the batch
    under construction. */
-static PyObject *batched_step_capture(void *state) {
+static PyObject *batched_step_capture(
+    const KosResumeKind *kind,
+    void *state) {
 
   KosBatched *b = (KosBatched *) state;
   KosTransform *t = &b->base;
@@ -84,7 +86,7 @@ static PyObject *batched_step_capture(void *state) {
     if (! filed)
       return NULL;
   }
-  return kos_transform_capture_new(t, filed);
+  return kos_transform_capture_new(kind, t, filed);
 }
 
 

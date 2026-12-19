@@ -1857,7 +1857,7 @@ static int kos_dyn_copy_splits(KosDynNode *node) {
   if (KosDynNode_IS_GEN(node))
     return 1;
   if (KosDynNode_IS_FRAME(node))
-    return (KosDynFrame_FLAGS(node) & KOS_FRAME_RESUME_CAPTURED) != 0;
+    return KosDynFrame_RESUME_KIND(node) == &kos_capture_resume_kind;
   return kos_dyn_region_frozen(node);
 }
 

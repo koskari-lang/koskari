@@ -121,10 +121,6 @@ typedef struct KosXferRestore {
                                   state, owned until applied */
   uint8_t keep_step;           /* a node beneath a GEN both chains hold:
                                   the frame's step stays open */
-  uint8_t captured;            /* resume_state is the template's
-                                  capture, a reference: the put-back
-                                  takes the live state from the kind's
-                                  apply */
 } KosXferRestore;
 
 

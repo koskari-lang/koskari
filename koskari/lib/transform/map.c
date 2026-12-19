@@ -88,7 +88,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
 /* The capture of a map step: for a map of several sources, the
    elements filed in the argument vector so far. The vector is empty
    once the call has its arguments. */
-static PyObject *map_step_capture(void *state) {
+static PyObject *map_step_capture(const KosResumeKind *kind, void *state) {
 
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
@@ -105,7 +105,7 @@ static PyObject *map_step_capture(void *state) {
     for (i = 0; i < count; i++)
       PyTuple_SET_ITEM(filed, i, Py_NewRef(PyTuple_GET_ITEM(z->row, i)));
   }
-  return kos_transform_capture_new(t, filed);
+  return kos_transform_capture_new(kind, t, filed);
 }
 
 
