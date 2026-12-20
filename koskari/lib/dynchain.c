@@ -2972,10 +2972,11 @@ int kos_dyn_node_capturable(KosDynNode *node) {
    recorded at capture. Identity says the two are one region; phase
    says the region is still where the capture left it. A TRY running
    its handler, a FINALLY handling a raise, a WIND inside a thunk, a
-   loop whose else clause has started, a for-each with a step in flight
-   (the iteration cap), or a WITH past its body is not the state the
-   continuation describes, so an invoke leaves it and attaches the
-   template's copy instead. Kinds with no phase match on identity.
+   loop or a for-each whose else clause has started
+   (KOS_DYN_CAP_LOOP_REGION, compared with the caps word), or a WITH
+   past its body is not the state the continuation describes, so an
+   invoke leaves it and attaches the template's copy instead. Kinds
+   with no phase match on identity.
    Callers: the seam search (seam_pair_matches), and its reference
    under KOS_DEBUG_PATCH_DYN_CACHES.
 */
