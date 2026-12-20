@@ -304,9 +304,9 @@ static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
 
 /**
    A provider's own node, a GEN or a frame whose capture was applied,
-   opened a step of its provider as it went onto the chain: the frame
-   beneath node waits on that step and finishes it when it takes the
-   outcome.
+   opened a step of its provider as it went onto the chain: the step
+   is the one the resume of the frame beneath node is for, and that
+   frame finishes it when it takes the outcome.
 */
 static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
 
@@ -323,8 +323,8 @@ static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
    What a frame of a continuation's copy does once its piece is
    linked: a resume held as a capture, under the capture kind, takes
    its live state from the apply of the kind the capture's header
-   names, which opens the step the frame beneath waits on. Callers:
-   kos_dyn_apply.
+   names, which opens the step the resume of the frame beneath is
+   for. Callers: kos_dyn_apply.
 
    :return: 0, or -1 with the kind's refusal set and the frame holding
        its capture still
