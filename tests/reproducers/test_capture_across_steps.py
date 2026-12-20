@@ -17,12 +17,17 @@ tests.reproducers.test_capture_across_steps
 
 A call/cc capture across a step in flight, and where it is applied
 
-A continuation captured inside a generator, a yield-from delegate or
-the function of a transform holds the step it was captured in. Applied
-in that step, in a later one, from the consumer or from another
-context, it puts the generator's span and every frame that has run
-since back at the capture point. The iterators themselves are not put
-back: a source goes on from where it is.
+A continuation captured inside a generator, a yield-from delegate, the
+function or a source of a transform, the __iter__ a transform's first
+request of a source runs, or a defer awaited from Koskari holds the
+step it was captured in. Applied in that step, in a later one, from the
+consumer or from another context, it puts the generator's span and
+every frame that has run since back at the capture point. The iterators
+themselves are not put back: a source goes on from where it is. A
+provider busy elsewhere or whose sources have changed refuses the
+application, among dyn-winds as anywhere. A capture in a region
+handling an exception copies the exception with it; one in a dyn-wind's
+after segment or a with's exit is refused.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -305,6 +310,30 @@ class TestPythonSteppedGenerator(CaptureAcrossSteps):
              ["a", 1], _DEAD, ["finally", 1, 0], [["b", 1], "closed"]])
 
 
+class TestPythonSteppedTransform(CaptureAcrossSteps):
+    """
+    A continuation captured in a step of a transform that Python made
+    """
+
+    async def test_dead_in_a_later_step(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['python-stepped-map'](),
+            [[1, 2, 3], [_DEAD], _DEAD])
+
+
+class TestAwaitedCapture(CaptureAcrossSteps):
+    """
+    A continuation captured inside a defer awaited from Koskari
+    """
+
+    async def test_a_capture_inside_an_awaited_defer(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['defer-awaited'](),
+            [0, 1])
+
+
 class TestYieldFromCapture(CaptureAcrossSteps):
     """
     A continuation captured inside a yield-from delegate, or in the
@@ -333,6 +362,22 @@ class TestYieldFromCapture(CaptureAcrossSteps):
         self.assertEqual(
             await ns['resting-delegate-not-closed'](),
             ["i2", [], [["outer", 0], ["outer", 1], "inner finally"]])
+
+
+    async def test_captured_while_the_delegate_closes(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['yield-from-close-in-flight'](),
+            ["i1", ["inner finally", 0], "closed",
+             ["inner finally", 7], "closed"])
+
+
+    async def test_a_throw_into_a_copy_reaches_its_delegate(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['yield-from-throw-into-a-copy'](),
+            ["i1", ["caught", 0, "t"], ["caught", 7, "t"],
+             ["again", 7, "u"], "i2"])
 
 
 class TestTransformCapture(CaptureAcrossSteps):
@@ -400,6 +445,137 @@ class TestTransformCapture(CaptureAcrossSteps):
              "cannot resume a chain step: its sources have changed"])
 
 
+    async def test_zip_longest_refused_once_it_retired_the_source(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['zip-longest-retired'](),
+            [[["a", 0], "p"], [["b", 0], "q"], [None, "r"],
+             "cannot resume a zip-longest step: its sources have changed"])
+
+
+    async def test_refused_once_the_transform_is_closed(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['closed-filter'](),
+            [["a", 0],
+             "cannot resume a filter step: its sources have changed"])
+
+
+    async def test_refused_while_the_transform_steps_elsewhere(self):
+        # the holder coroutine stepped the filter on its own chain and
+        # holds the continuation; Python then steps the filter, and that
+        # step resumes the holder, which applies it
+        ns = await self.load()
+        box = []
+        log = []
+        fut = asyncio.get_running_loop().create_future()
+        fl = await ns['filter-busy'](box, log)
+        coro = ns['holder'](fl, box, fut)
+        waiting = coro.send(None)
+
+        def resume_holder():
+            fut.set_result(None)
+            coro.send(None)
+
+        ns['resume_holder'] = resume_holder
+        self.assertIs(waiting, fut)
+        self.assertEqual(next(iter(fl)), 2)
+        self.assertEqual(
+            log,
+            [["ValueError", "filter is already being iterated"]])
+
+
+    async def test_filter_step_kept_open_beneath_the_generator(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['filter-step-kept-beneath'](),
+            [[["first", 0], ["first", 1]], [["b", 1]]])
+
+
+    async def test_zip_row_kept_open_beneath_the_generator(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['zip-row-kept-beneath'](),
+            [[0, 1], [["x", ["y", 1], "z"]]])
+
+
+class TestTransformStepCapture(CaptureAcrossSteps):
+    """
+    A continuation captured in a source of each provider, applied from
+    the consumer: the step goes on from what the capture held, and from
+    where the provider's running fields and the sources are
+    """
+
+    async def take_applied(self, maker):
+        """
+        The script's take-applied over what the named maker builds
+        """
+
+        ns = await self.load()
+        return await ns['take-applied'](ns[maker])
+
+
+    async def test_accumulate_goes_on_from_its_total(self):
+        self.assertEqual(
+            await self.take_applied('over-accumulate'),
+            [1, 3, 14, 26, 39, 53])
+
+
+    async def test_compress_keeps_the_data_element_it_held(self):
+        self.assertEqual(
+            await self.take_applied('over-compress'),
+            ["p", "q", "p", "r", "s", "t"])
+
+
+    async def test_cycle_goes_on_from_its_buffer(self):
+        self.assertEqual(
+            await self.take_applied('over-cycle'),
+            [1, 2, 11, 12, 13, 14, 1, 2, "enough"])
+
+
+    async def test_dropwhile_stays_passed(self):
+        self.assertEqual(
+            await self.take_applied('over-dropwhile'),
+            [2, 3, 11, 12, 13, 14])
+
+
+    async def test_islice_goes_on_from_its_counters(self):
+        self.assertEqual(
+            await self.take_applied('over-islice'),
+            [1, 3, 11, 14])
+
+
+    async def test_pairwise_goes_on_from_its_held_element(self):
+        self.assertEqual(
+            await self.take_applied('over-pairwise'),
+            [(1, 2), (2, 3), (3, 11), (11, 12), (12, 13), (13, 14)])
+
+
+    async def test_starmap_over_a_zip(self):
+        self.assertEqual(
+            await self.take_applied('over-starmap'),
+            [2, 4, 22, 24, 26, 28])
+
+
+    async def test_takewhile_goes_on(self):
+        self.assertEqual(
+            await self.take_applied('over-takewhile'),
+            [1, 2, 11, 12, 13, 14])
+
+
+    async def test_zip_longest_keeps_the_row_it_was_filling(self):
+        self.assertEqual(
+            await self.take_applied('over-zip-longest'),
+            [("p", 1), ("q", 2), ("p", 11),
+             (None, 12), (None, 13), (None, 14)])
+
+
+    async def test_demand_iter_goes_on(self):
+        self.assertEqual(
+            await self.take_applied('over-demand-iter'),
+            [1, 2, 11, 12, 13, 14])
+
+
 class TestIterMethodCapture(CaptureAcrossSteps):
     """
     A continuation captured inside a __iter__ that a transform's
@@ -435,6 +611,14 @@ class TestIterMethodCapture(CaptureAcrossSteps):
             [["a", 1, 2, 3, "z", 1, 2, 3], ["iter", "iter"]])
 
 
+    async def test_refused_once_the_filter_let_go_of_the_iterator(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['iter-method-after-a-close'](),
+            [[1, "cannot resume a filter step: its sources have changed"],
+             ["iter"]])
+
+
 class TestRefusedApplication(CaptureAcrossSteps):
     """
     A provider that refuses while a continuation's copy is going on
@@ -449,6 +633,15 @@ class TestRefusedApplication(CaptureAcrossSteps):
              ["outer in", "inner in", "inner out", "outer out",
               "calling", "outer in", "outer out",
               "cannot resume a chain step: its sources have changed"]])
+
+
+    async def test_a_refusal_in_the_restore_of_the_seam(self):
+        # the chain's step frame is the seam; the apply of its capture
+        # refuses before any piece is linked
+        ns = await self.load()
+        self.assertEqual(
+            await ns['chain-moved-on-in-its-step'](),
+            ["cannot resume a chain step: its sources have changed"])
 
 
 class TestHandledExceptionCapture(CaptureAcrossSteps):
