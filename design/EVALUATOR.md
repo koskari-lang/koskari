@@ -2665,8 +2665,7 @@ KosOpResult kos_xfer_goal_run_pushed(KosContext *ctx);
    holder's Py_DECREF deallocates it */
 KosContext *KosContext_New(KosDynFrame *top, KosTlsState *s);
 
-/* Frame constructor; kos_frame_new, kos_frame_clone and kos_frame_free
-   are macros in eval.h over kos_dynframe_new/clone/free */
+/* Frame constructor */
 KosDynFrame *kos_dynframe_new(KosDynNode *parent, KosCode *code,
         PyObject *ns);
 ```

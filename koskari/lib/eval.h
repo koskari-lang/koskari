@@ -1552,13 +1552,6 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
     KosContext_FLAGS(kos_ctx_mark_dr_) |= KOS_CTX_DEAD; \
   } while (0)
 
-#define kos_frame_new(code, ns, stack, parent) \
-  kos_dynframe_new((parent), (code), (ns), (stack))
-
-#define kos_frame_clone(frame) kos_dynframe_clone(frame)
-
-#define kos_frame_free(frame) kos_dynframe_free(frame)
-
 
 /**
    Begin a drive on ctx: set breaker and terminal for it. tstate is
@@ -1747,13 +1740,6 @@ int KosContext_Recycle(KosContext *ctx);
 */
 void KosContext_ReleaseChain(KosContext *ctx);
 
-
-/* === Frame management === */
-
-/**
-  kos_frame_new, kos_frame_clone, and kos_frame_free are macros in this
-  header (wrappers around kos_dynframe_*).
-*/
 
 /* === Drive loop === */
 
