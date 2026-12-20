@@ -2974,7 +2974,8 @@ int kos_dyn_node_capturable(KosDynNode *node) {
    (the iteration cap), or a WITH past its body is not the state the
    continuation describes, so an invoke leaves it and attaches the
    template's copy instead. Kinds with no phase match on identity.
-   Callers: kos_chain_common_ancestor.
+   Callers: the seam search (seam_pair_matches), and its reference
+   under KOS_DEBUG_PATCH_DYN_CACHES.
 */
 int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
 

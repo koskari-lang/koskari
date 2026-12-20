@@ -147,6 +147,56 @@ class TestGeneratorCapture(CaptureAcrossSteps):
             [["a", 1], ["b", 1], [["first", 0], ["first", 1]], []])
 
 
+    async def test_applied_in_a_step_another_frame_at_its_depth_made(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['later-step-same-depth'](),
+            [["a", 1], ["b", 1], [["first", 0], ["first", 1]], []])
+
+
+    async def test_applied_in_a_step_made_from_deeper(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['later-step-deeper'](),
+            [["a", 1], ["b", 1], [["first", 0], ["first", 1]], []])
+
+
+    async def test_applied_in_a_step_made_inside_a_try(self):
+        # the try the second step was made in is left; the frame goes
+        # back to its first next and enters the try afresh
+        ns = await self.load()
+        self.assertEqual(
+            await ns['later-step-in-a-try'](),
+            [[["a", 0], ["a", 1], ["b", 1]],
+             [["first", 0], ["first", 1]], []])
+
+
+    async def test_applied_after_a_first_step_made_inside_a_try(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['first-step-in-a-try'](),
+            [[["a", 0], ["a", 1], ["b", 1]],
+             [["first", 0], ["first", 1]], []])
+
+
+    async def test_applied_in_a_step_made_inside_a_loop(self):
+        # the loop is left; the frame goes back to its first next, and
+        # the loop it enters again finds its body already run
+        ns = await self.load()
+        self.assertEqual(
+            await ns['later-step-in-a-loop'](),
+            [[["a", 0], ["a", 1]],
+             [["first", 0], ["first", 1]], [["b", 1]]])
+
+
+    async def test_applied_after_a_first_step_made_inside_a_loop(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['first-step-in-a-loop'](),
+            [[["a", 0], ["a", 1], ["b", 1]],
+             [["first", 0], ["first", 1]], []])
+
+
     async def test_applied_from_the_consumer_while_resting(self):
         ns = await self.load()
         self.assertEqual(

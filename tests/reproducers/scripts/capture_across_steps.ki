@@ -194,6 +194,92 @@ def later-step-other-frame []:
     #[a b log (list g)]
 
 
+def later-step-same-depth []:
+    ;; the two steps are made from two frames at one depth
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-one []:
+        (next g)
+    def step-two []:
+        (next g)
+    var a (step-one)
+    var b (step-two)
+    #[a b log (list g)]
+
+
+def later-step-deeper []:
+    ;; the second step is made two frames deeper than the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-it []:
+        (next g)
+    def step-deeper []:
+        (step-it)
+    var a (next g)
+    var b (step-deeper)
+    #[a b log (list g)]
+
+
+def later-step-in-a-try []:
+    ;; the second step is made inside a try of the frame that made the
+    ;; first, so the GEN goes onto the try
+    var box #[]
+    var log #[]
+    var out #[]
+    var g (gen-later box log)
+    (out.append (next g))
+    try:
+        (out.append (next g))
+    except [e Exception]:
+        (out.append "raised")
+    #[out log (list g)]
+
+
+def first-step-in-a-try []:
+    ;; the first step is made inside a try, the second outside it
+    var box #[]
+    var log #[]
+    var out #[]
+    var g (gen-later box log)
+    try:
+        (out.append (next g))
+    except [e Exception]:
+        (out.append "raised")
+    (out.append (next g))
+    #[out log (list g)]
+
+
+def later-step-in-a-loop []:
+    ;; the second step is made inside a loop body, a region with no
+    ;; skip bit
+    var box #[]
+    var log #[]
+    var out #[]
+    var once #[]
+    var g (gen-later box log)
+    (out.append (next g))
+    while (not once):
+        (once.append 1)
+        (out.append (next g))
+    #[out log (list g)]
+
+
+def first-step-in-a-loop []:
+    ;; the first step is made inside a loop body, the second outside it
+    var box #[]
+    var log #[]
+    var out #[]
+    var once #[]
+    var g (gen-later box log)
+    while (not once):
+        (once.append 1)
+        (out.append (next g))
+    (out.append (next g))
+    #[out log (list g)]
+
+
 def from-consumer-resting []:
     var box #[]
     var log #[]

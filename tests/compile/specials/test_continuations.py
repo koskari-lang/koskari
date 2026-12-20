@@ -285,6 +285,126 @@ class TestUndelimitedSeam(SpecialsTestCase):
         self.assertEqual(log, [11, 110, 210])
 
 
+    async def test_wind_without_before_is_never_shared(self):
+        """
+        a dyn-wind with no before segment matches no capture: an invoke
+        from the frame that captured, above the wind, leaves it and
+        enters its copy, so its after runs on every re-entry
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0]]
+          (let [[inner (lambda []
+                         (let/cc k (setq saved k))
+                         (setq n (+ n 1))
+                         (call record (+ "body" (str n)))
+                         (cond ((< n 3) (call saved 0)) (else: nil))
+                         n)]]
+            (dyn-wind
+              (call inner)
+              (call record "after"))))
+        """
+        log = []
+        expr, mod = self.compile_expr(src_str, record=log.append, str=str)
+        result = await expr()
+        self.assertEqual(result, 3)
+        self.assertEqual(
+            log, ["body1", "after", "body2", "after", "body3", "after"])
+
+
+    async def test_wind_with_before_below_the_capture_frame_is_shared(self):
+        """
+        the same shape with a before segment: the wind both points sit
+        inside runs neither thunk on the re-entries
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0]]
+          (let [[inner (lambda []
+                         (let/cc k (setq saved k))
+                         (setq n (+ n 1))
+                         (call record (+ "body" (str n)))
+                         (cond ((< n 3) (call saved 0)) (else: nil))
+                         n)]]
+            (dyn-wind
+              (call record "before")
+              (call inner)
+              (call record "after"))))
+        """
+        log = []
+        expr, mod = self.compile_expr(src_str, record=log.append, str=str)
+        result = await expr()
+        self.assertEqual(result, 3)
+        self.assertEqual(
+            log, ["before", "body1", "body2", "body3", "after"])
+
+
+    async def test_deep_try_frames_shared_below_the_seam(self):
+        """
+        captured and invoked at the bottom of a recursion with a try in
+        every frame: each frame and its try are shared, the recursion
+        returns once, and no handler runs
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0] [rec nil]]
+          (begin
+            (setq rec
+              (lambda [d]
+                (try
+                  (cond
+                    ((> d 0) (+ 1 (call rec (- d 1))))
+                    (else:
+                      (begin
+                        (let/cc k (setq saved k))
+                        (setq n (+ n 1))
+                        (call record n)
+                        (cond ((< n 3) (call saved 0)) (else: nil))
+                        n)))
+                  ([e ValueError] -1))))
+            (call rec 100)))
+        """
+        log = []
+        expr, mod = self.compile_expr(
+            src_str, record=log.append, ValueError=ValueError)
+        result = await expr()
+        self.assertEqual(result, 103)
+        self.assertEqual(log, [1, 2, 3])
+
+
+    async def test_deep_try_frames_left_above_the_seam(self):
+        """
+        captured before a recursion with a try in every frame and
+        invoked at its bottom: every frame and try of the recursion is
+        left, and the operands pending at the capture come back
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0] [rec nil] [got nil]]
+          (begin
+            (setq rec
+              (lambda [d]
+                (try
+                  (cond
+                    ((> d 0) (+ 1 (call rec (- d 1))))
+                    (else:
+                      (begin
+                        (cond ((< n 3) (call saved n)) (else: nil))
+                        0)))
+                  ([e ValueError] -1))))
+            (setq got (+ 1000 (let/cc k (setq saved k) 0)))
+            (setq n (+ n 1))
+            (call record got)
+            (call rec 100)))
+        """
+        log = []
+        expr, mod = self.compile_expr(
+            src_str, record=log.append, ValueError=ValueError)
+        result = await expr()
+        self.assertEqual(result, 100)
+        self.assertEqual(log, [1000, 1001, 1002])
+
+
 class TestNestedUndelimitedVoidsOuter(SpecialsTestCase):
     """
     A goal waiting on a wind's after thunk is void once an inner

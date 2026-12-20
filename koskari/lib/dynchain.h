@@ -824,8 +824,11 @@ struct KosDynNode {
          generator's span is spliced in over a base depth other than
          the one it was numbered for, so the frame depth test against
          the frame depth limit at install is one load and one compare.
-         The limit defaults to KOS_FRAME_DEPTH_DEFAULT and is settable
-         up to KOS_FRAME_DEPTH_MAX, natively the width of this field. */
+         The seam search pairs a live frame with the template frame of
+         its depth, so the depth counts the frames from this one to its
+         root exactly. The limit defaults to KOS_FRAME_DEPTH_DEFAULT and
+         is settable up to KOS_FRAME_DEPTH_MAX, natively the width of
+         this field. */
       uint16_t depth;
       /* A caller-owned one-frame cache (KosDynFrame **) this frame
          is stored into when the return path frees it; meaningful
@@ -2561,7 +2564,9 @@ void kos_continuation_free(KosContinuation *k);
   the top of the run of pairs, matched by node id and by phase (a live
   node that has moved on since the capture ends the match), that
   reaches both roots. *out_live on the chain, *out_tmpl its
-  counterpart; both NULL when the roots differ. *out_frames is the
+  counterpart; both NULL when the roots differ. The frames of the two
+  chains are paired by depth, and below a pair only the skip-bit nodes
+  and the parent of each GEN are compared. *out_frames is the
   number of template frames above *out_tmpl, or in the whole template
   when there is none: the frames a transfer attaches. *out_gens is
   the number of GENs both chains hold below *out_live, 0 when there
@@ -2702,7 +2707,9 @@ uint32_t kos_dynnode_mint_id(void);
   snapshots); a node that is never captured, matched or snapshotted
   never pays for one. Zero is the unminted state: kos_dynnode_init
   leaves it so, a clone copies its source's id through this accessor,
-  and a reused cached frame is reset to it.
+  and a reused cached frame is reset to it. The seam search relies on
+  two nodes of one id, neither a GEN, having parents of one id, or
+  none.
 */
 static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
   uint32_t id = KosDynNode_NODE_ID(node);

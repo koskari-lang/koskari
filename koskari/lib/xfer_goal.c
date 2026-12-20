@@ -179,19 +179,26 @@ int kos_xfer_goal_capture_restore(
   seam_count = count;
 
   /* and under each GEN below it, the GEN's parent down to and
-     including its frame */
+     including its frame. A GEN carries a skip bit, so the walk from
+     one run to the next GEN follows the skip links. */
   if (gens) {
     int run = 0;
 
-    for (live = KosDynNode_PARENT(live); live;
-         live = KosDynNode_PARENT(live)) {
+    for (live = KosDynNode_SKIP(live); live;) {
       if (run) {
         count++;
-        if (KosDynNode_IS_FRAME(live))
+        if (KosDynNode_IS_FRAME(live)) {
           run = 0;
+          live = KosDynNode_SKIP(live);
+          continue;
+        }
       } else if (KosDynNode_IS_GEN(live)) {
         run = 1;
+      } else {
+        live = KosDynNode_SKIP(live);
+        continue;
       }
+      live = KosDynNode_PARENT(live);
     }
   }
 
@@ -201,8 +208,9 @@ int kos_xfer_goal_capture_restore(
     return -1;
   }
 
-  for (live = live_seam, tmpl = tmpl_seam; i < count;
-       live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
+  /* The two chains mirror each other below the seam, skip links
+     included: between runs both are walked by them. */
+  for (live = live_seam, tmpl = tmpl_seam; i < count;) {
     KosXferRestore *r;
 
     if (! live || ! tmpl || kos_dynnode_id(tmpl) != kos_dynnode_id(live)) {
@@ -215,6 +223,11 @@ int kos_xfer_goal_capture_restore(
       if (KosDynNode_IS_GEN(live)) {
         in_run = 1;
         keep_step = 1;
+        live = KosDynNode_PARENT(live);
+        tmpl = KosDynNode_PARENT(tmpl);
+      } else {
+        live = KosDynNode_SKIP(live);
+        tmpl = KosDynNode_SKIP(tmpl);
       }
       continue;
     }
@@ -252,6 +265,14 @@ int kos_xfer_goal_capture_restore(
         r->resume_kind = kind;
         r->resume_state = kind->clone(KosDynFrame_RESUME_STATE(tmpl));
       }
+    }
+
+    if (in_run) {
+      live = KosDynNode_PARENT(live);
+      tmpl = KosDynNode_PARENT(tmpl);
+    } else {
+      live = KosDynNode_SKIP(live);
+      tmpl = KosDynNode_SKIP(tmpl);
     }
   }
 
