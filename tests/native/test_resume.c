@@ -63,9 +63,10 @@ static KOS_PRESERVE_NONE KosOpResult resume_probe(
 }
 
 
-/* a step kind (state is the probe's own, capture refuses) and a kind
-   whose clone shares the state (kos_resume_clone_shared, as the
-   procedure and demand kinds use) over the same probe */
+/* a kind with neither a clone nor a capture, which a capture refuses
+   by name, and a kind whose clone shares the state
+   (kos_resume_clone_shared, as the procedure and demand kinds use)
+   over the same probe */
 KOS_RESUME_KIND(resume_probe_kind, "test-resume", resume_probe, NULL, NULL);
 KOS_RESUME_KIND(resume_probe_node_kind, "test-node-resume", resume_probe,
                 NULL, kos_resume_clone_shared);
@@ -1106,9 +1107,9 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
 }
 
 
-/* A step resume's state is the step's own and has no clone story, so
-   capture across that frame refuses by name. */
-static int test_capture_refuses_step_resume_frame(void) {
+/* A frame whose resume kind has neither a clone nor a capture cannot
+   go into a continuation: the capture refuses it by the kind's name. */
+static int test_capture_refuses_uncapturable_frame(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
 
@@ -1119,7 +1120,7 @@ static int test_capture_refuses_step_resume_frame(void) {
   KosDynFrame_RESUME_STATE(frame) = (void *) frame;
 
   KosDynNode *copy = kos_dyn_capture((KosDynNode *) frame, NULL);
-  TEST_ASSERT_NULL(copy, "capture refuses a step resume frame");
+  TEST_ASSERT_NULL(copy, "capture refuses a frame it cannot capture");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_RuntimeError),
               "refusal raises RuntimeError");
 
@@ -1566,7 +1567,7 @@ int run_resume_tests(void) {
   RUN_TEST(test_free_unnames_resume_before_clear);
   RUN_TEST(test_capture_restore_apply_unnames_prior_before_clear);
   RUN_TEST(test_capture_restore_refuses_uncloneable_kind);
-  RUN_TEST(test_capture_refuses_step_resume_frame);
+  RUN_TEST(test_capture_refuses_uncapturable_frame);
   RUN_TEST(test_clone_refuses_uncloneable_template_frame);
   RUN_TEST(test_cache_inert_clears_resume_triple);
   RUN_TEST(test_reset_for_tail_clears_resume_triple);
