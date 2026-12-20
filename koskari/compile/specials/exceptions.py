@@ -113,6 +113,7 @@ def special_check_exception(compiler, called_by, checks):
 def special_clear_exception(compiler, called_by):
     fragment = compiler.fragment(called_by.datum)
     fragment.instruction(OpCode.EXCEPTION_CLEAR, 0)
+    fragment.instruction(OpCode.CONST, None)
 
     return fragment
 

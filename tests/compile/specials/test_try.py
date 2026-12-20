@@ -524,4 +524,51 @@ class TestTryCompoundExceptionType(SpecialsTestCase):
         self.assertEqual(accu2, [-111])
 
 
+class TestClearException(SpecialsTestCase):
+    """
+    The clear-exception form leaves None, as a statement and as a value
+    """
+
+    async def test_statement_in_an_except_body(self):
+        accu, bad_guy = make_raise_accumulator(ValueError)
+
+        src = """
+        (try
+          (bad_guy 567)
+          ([ValueError]
+            (clear-exception)
+            "handled"))
+        """
+        expr, mod = self.compile_expr(
+            src, bad_guy=bad_guy, ValueError=ValueError)
+        res = await expr()
+        self.assertEqual(res, "handled")
+
+
+    async def test_last_form_of_an_except_body(self):
+        accu, bad_guy = make_raise_accumulator(ValueError)
+
+        src = """
+        (try
+          (bad_guy 567)
+          ([ValueError]
+            (clear-exception)))
+        """
+        expr, mod = self.compile_expr(
+            src, bad_guy=bad_guy, ValueError=ValueError)
+        res = await expr()
+        self.assertIsNone(res)
+
+
+    async def test_outside_a_handler(self):
+        src = """
+        (begin
+          (clear-exception)
+          (clear-exception))
+        """
+        expr, mod = self.compile_expr(src)
+        res = await expr()
+        self.assertIsNone(res)
+
+
 # The end.
