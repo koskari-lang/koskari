@@ -26,7 +26,8 @@ A step in flight keeps state in three places:
 A capture copies the first two through `kos_dyn_capture` and says
 nothing to the provider. What a step keeps on the provider object is
 held by the resume kind's `capture`; a generator's state record is not
-copied, and takes the copy's span when the GEN copy is applied.
+copied, and takes the root of the copy's span as the piece above the
+applied GEN copy is linked.
 
 | In flight | Answer | Where |
 | --- | --- | --- |
@@ -35,7 +36,8 @@ copied, and takes the copy's span when the GEN copy is applied.
 | splat, `apply`, unpack | the record is copied with a slice of its partial list | `collect_state_clone` |
 | `demand`, `demand-iter`, a procedure, `apply`'s call | the state is handed on as it is | `kos_resume_clone_shared` |
 | a transform's step frame (`filter`, `zip`, the `koskari.itertools` set, `demand-iter-step`, `map` over a source that installs) | the kind's `capture` holds what the step keeps on the transform, and its `apply` opens the step again | `KOS_TRANSFORM_STEP_KIND_OF`, `transform.h` |
-| `yield-from`, every kind | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
+| `yield-from`, a delegate's step or its close | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
+| `yield-from`, its operand's iterator not yet in hand | no step is open; the state is cloned by a new reference | `yf_acquired_kind`, `opcode/YIELD_FROM.c` |
 | a request waiting on its source's iterator | `capture` and `apply` through the waiting request's kind | `iter_pending_kind`, `eval.c` |
 | GEN | copied with its span; the copy's apply opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_apply`, `dynchain/dyn_gen.c` |
 
@@ -50,10 +52,11 @@ put the awaited frame in the await frame's place (`coro.c:1028`), and
 awaited from Koskari succeeds.
 
 `KOS_FRAME_STEP_COPIED` says a frame's resume holds no open step of
-its iterator. It is set by `kos_dynframe_clone` and
-`kos_dynframe_capture` on a copy, by `kos_dynframe_keep`
+its iterator. Only a frame whose resume is of a step kind carries it.
+It is set by `kos_dynframe_clone` on a copy, by `kos_dynframe_keep`
 for a frame kept by a shift, by `goal_apply_restore` on a live frame
-whose resume a transfer put back, and by `kos_dyn_foreach_end_step`.
+whose resume a transfer put back, by `kos_dyngen_apply` on the frames
+of a resting span it frees, and by `kos_dyn_foreach_end_step`.
 `kos_dynframe_take_step` reads and clears it, on the delivery path
 (`kos_frame_step_over`) and on the paths that give a step up. A frame
 that carries it is delivered its value and tells the provider nothing.
@@ -66,7 +69,7 @@ its frame gets back the operands, pc and resume it had at the capture
 (`kos_xfer_goal_capture_restore`). No frame beneath the seam's frame
 can have run since the capture, because each is halted in a call to a
 frame that is still on the chain. A frame matches its template copy by
-node id alone (`kos_dyn_node_same_phase`). A called function's frame
+node id and caps (`kos_dyn_node_same_phase`). A called function's frame
 and a transform's step frame are new instances at each step
 (`kos_dyn_push_ready_frame` resets the id), so a continuation captured
 in a `map`'s function and applied inside a later step finds its seam at
@@ -79,9 +82,8 @@ A `call/cc` continuation is dead when its context's token has no
 evaluation on the C stack (`cont.c:195`). A token is cleared by
 `KosContext_Recycle`, by the context's teardown, and as a step Python
 made of a generator goes back to Python with no recycle (Contexts). A
-context
-recycled after each step, as a transform's is under a Python caller,
-makes a new token at each.
+context recycled after each step, as a transform's is under a Python
+caller, makes a new token at each.
 
 ## Rules
 
@@ -94,8 +96,8 @@ makes a new token at each.
    a node the provider put on the chain for its step, a GEN or a
    transform's step frame, opens a step through the provider, and a
    provider with a step in flight elsewhere refuses, as it refuses a
-   second `next`. For a generator this is the existing invariant: one
-   span, resting in the state record or installed under one GEN.
+   second `next`. For a generator this is its invariant: one span,
+   resting in the state record or installed under one GEN.
 3. **An application puts every frame that has run since the capture
    back at the capture point.** Beneath the seam those are the seam's
    frame and the frame beneath each GEN.
@@ -167,12 +169,14 @@ does for a copied one.
   through the header; its `fn`, `clear`, `clone`, `traverse` and
   `abandon` are never handed one. A frame holding a capture is
   applied or taken off the chain before anything is delivered to it.
-- **A step kind.** `steps`, `abandon`, `kos_frame_step_over`,
-  `kos_dynframe_take_step` and `KOS_FRAME_STEP_COPIED` keep their
-  meaning. A kind whose frame takes a provider's step outcome through
-  the suite is a step kind: `clear` drops references and nothing else,
-  and what the provider is told when the step is given up is in
-  `abandon`. The `yield-from` kinds are step kinds.
+- **A step kind.** A kind whose frame takes a provider's step outcome
+  through the suite is a step kind (`steps`): `clear` drops references
+  and nothing else, and what the provider is told when the step is
+  given up is in `abandon`. Its frame carries `KOS_FRAME_STEP_COPIED`
+  when it holds no open step, which `kos_dynframe_take_step` and
+  `kos_frame_step_over` read. The `yield-from` kinds that hold a
+  delegate are step kinds; the one that holds the frame until the
+  operand's iterator is in hand (`yf_acquired_kind`) is not.
 - A kind with neither a `capture` nor a `clone` refuses by its name.
 - **A request waiting on its source's iterator.** `iter_pending_kind`
   holds a request while a Koskari `__iter__` runs for it, in a record
@@ -183,19 +187,24 @@ does for a copied one.
   makes the record again. A record the frame holds hands the waiting
   kind the state it holds.
 
-`apply` is called in two places. `kos_dynframe_apply` calls it with
+`apply` is called in three places. `kos_dynframe_apply` calls it with
 `live` NULL for a copy of the frame just linked: the step is opened,
 and a provider with a step open elsewhere refuses with its own error.
 `goal_apply_restore` calls it for a restore record that holds a
 capture, with the state the live frame holds when that frame kept its
 step open under a kind with the same `apply`: an `apply` that answers
 with that state has put the capture on it, and the frame's resume is
-not cleared.
+not cleared. `iter_pending_apply` calls the waiting kind's `apply` for
+the capture its own capture holds, with the state a held record
+carries when that record's kind has the same `apply`.
 
 ### The node kind
 
-`kos_dyn_node_capturable` is where a node kind refuses a capture.
-Three kinds have an apply:
+A node kind refuses a `call/cc` capture in its own capture: a frame
+whose resume cannot go into a template (`kos_dynframe_capturable`), a
+`dyn-wind` or `dyn-with` with a segment in flight.
+`kos_dyn_node_capturable` asks the same of each node a shift's seek
+will keep. Three kinds have an apply:
 
 - a TRY or FINALLY captured while handling an exception:
   `kos_exc_slot_in`. The capture copies its slot frozen, holding the
@@ -308,7 +317,7 @@ capture is made then: it would be inside a `dyn-wind` or `dyn-with`
 with a segment in flight, which refuses. An application from inside
 such a segment leaves the winder, which never matches its template
 copy, and that voids the winding goal; giving the goal up empties the
-lists (`goal_winding_died`). Nothing is added for either.
+lists (`goal_winding_died`, through `kos_dyn_gen_wind_reset`).
 
 **Owners.** An installed GEN borrows its owner and holds no reference.
 A template can outlive every record that steps the generator, so a GEN
@@ -334,11 +343,12 @@ generator as stepping and clears `closed`. Then it:
   runs it, and the span's `dyn-wind`, `dyn-with` and `parameterize`
   nodes were left at the yield that rested it. An iterator the span
   held the last reference to is collected as any dropped iterator is;
-- empties the state record's effect and winding lists
-  (`kos_dyn_gen_wind_reset`), which named nodes of the freed span;
+- empties the state record's effect and winding lists in the same
+  call, which named nodes of the freed span;
 - records `base_depth` as the splice does;
-- clears `host.top`, which leaves the yield's freeze to rebuild the
-  consumer's registers from the chain;
+- clears `host.top` and `frozen.top`: the yield's freeze rebuilds the
+  consumer's registers from the chain, and the install after it loads
+  what that freeze records;
 - sets `started`;
 - gives up the copy's reference to the generator
   (`KOS_DYNF_OWNER_HELD`), which a linked GEN borrows;
@@ -369,41 +379,47 @@ generator. A generator that has a span installed is not closed.
 | Applied | Seam | What happens |
 | --- | --- | --- |
 | in the step that captured it | inside the span | the frames above the seam are left and their copies attached; the GEN is shared |
-| in a later step, the same frame beneath the GEN and its regions in the phase they were captured in | inside the span | the same, and the frame beneath the GEN goes back to the capture point with its step open |
-| in a later step, another frame beneath the GEN, or a region of it in another phase | below the GEN | the live GEN is left and the generator finished; the copy is attached and the generator has a span again |
+| in a later step, the GEN linked onto the node it was on at the capture, the regions beneath it in the phase they were captured in | inside the span | the same, and the frame beneath the GEN goes back to the capture point with its step open |
+| in a later step, the GEN linked onto another node (another frame, or a block the same frame entered for that step), or a region beneath it in another phase | below the GEN | the live GEN is left and the generator finished; the copy is attached and the generator has a span again |
 | from the consumer, the generator resting | below the GEN | the copy is attached and the resting span freed |
 | from the consumer, the generator finished or closed | below the GEN | the copy is attached and `closed` cleared |
 | from another context | -- | `KoskariContinuationApply` reaches the capturing context, each context it crosses is left to its root, and the capturing context applies it as above |
 | the generator busy on another chain | -- | refused as the GEN copy is applied |
 
-**Leaving and yielding do not change.** A transfer that unlinks a GEN
+**Leaving and yielding.** A transfer that unlinks a GEN
 finishes its owner (`kos_dyn_uninstall_handler`). A copy's yield finds
 its GEN by the skip links and freezes into the state record. A raise or
 a return that reaches a GEN copy reads the owner and the state record,
 as for any GEN.
 
-**`shift` and `abort` stay denied at a GEN.** A shift keeps the nodes
+**`shift` and `abort` are denied at a GEN.** A shift keeps the nodes
 it unlinks into the template, which would leave a generator marked
-busy with its span in a continuation. The seek's own test stays, so
-`kos_dyn_keep_leave` still never meets a GEN.
+busy with its span in a continuation. The seek tests for a GEN
+itself, so `kos_dyn_keep_leave` never meets one.
 
 ## `yield-from`
 
 The delegating frame is a generator's, so a capture inside a delegate
-reaches it once the GEN is copied. Its kinds become step kinds:
+reaches it once the GEN is copied. The kinds that hold a delegate are
+step kinds:
 
-- declared as step kinds, with a declaration that carries a throw
-  kind, which `KOS_RESUME_KIND_STEP` does not and the four drive kinds
-  need;
+- the four drive kinds are declared with
+  `KOS_RESUME_KIND_STEP_THROWABLE`, a step-kind declaration that
+  carries a throw kind, which `KOS_RESUME_KIND_STEP` does not;
 - the clone is `kos_resume_clone_object`; the closing kinds' state is
   a pair, one object as well;
-- the three direct calls of `kos_iter_finish` in `opcode/YIELD_FROM.c`
-  go through `kos_frame_step_over`, so a copied frame over a delegate
-  with no node on the chain tells the delegate nothing, as a copied
-  `next` does;
-- the delegate's close moves from `yield_from_state_clear` to the
-  kinds' `abandon`. A copied frame does not run it, and neither does a
-  frame of a span freed by an attach.
+- an element's delivery ends the delegate's step through
+  `kos_frame_step_over`, so a copied frame over a delegate with no
+  node on the chain tells the delegate nothing, as a copied `next`
+  does;
+- the delegate's close is the kinds' `abandon`, and
+  `yield_from_state_clear` drops references only. A copied frame does
+  not run the close, and neither does a frame of a span freed by an
+  attach.
+
+The kind that holds the frame until the operand's iterator is in hand
+(`yf_acquired_kind`) has no delegate and no step open, and is no step
+kind.
 
 The drive kinds hold the delegate between the delegating generator's
 steps, with no step in flight at it. Their `abandon` is the close of a
@@ -440,8 +456,7 @@ transform's own request for it (`kos_transform_fetched`), so a capture
 is applied only to a transform that holds the sources it held. One
 that has moved on (`chain`), retired a source (`zip-longest`, `cycle`)
 or let go of them (a close) refuses with `ValueError`, "cannot resume
-a ... step: its sources have changed". `kos_transform_fetched` and the
-fetch path are unchanged.
+a ... step: its sources have changed".
 
 A source whose iterable had not been asked for its iterator at the
 capture is recorded as not acquired. No fetch was made of it, so the
@@ -460,11 +475,12 @@ once that step is complete.
 
 **The source's node.** A step frame that waits on a source's element
 has the source's own node above it in the template, a GEN or another
-transform's step frame. That node's apply opens the source's step and
-clears `KOS_FRAME_STEP_COPIED` on the step frame, which then finishes
-the source at its delivery. The transform's step kinds are therefore
-not step kinds in the sense of `steps`: the frame never gives a
-source's step up on its own.
+transform's step frame. That node's apply opens the source's step, and
+the step frame finishes the source at its delivery through the
+transform's own request (`kos_transform_fetched`). The transform's
+step kinds are not step kinds in the sense of `steps`: the frame never
+carries `KOS_FRAME_STEP_COPIED` and never gives a source's step up on
+its own.
 
 A step frame is a new instance at each step, so an application in a
 later step finds its seam at the consumer frame, unless the frame is
@@ -495,25 +511,25 @@ its next step from Python enters the same context.
 
 A continuation captured in a step is dead once the step has returned,
 as one captured in a step Python made of a transform is. An await
-inside an async
-generator's step leaves the C stack and comes back in the same step:
+inside an async generator's step leaves the C stack and comes back in
+the same step:
 `stepper_drive` returns at `KOS_RES_AWAIT` without finishing the step,
 and the token is kept across it. A step on a Koskari consumer's chain
 returns to no C caller, so its continuations live as long as the
 consumer's evaluation.
 
-**The signal path is unchanged.** A continuation applied from a context
+**The signal path.** A continuation applied from a context
 above a Python boundary travels as `KoskariContinuationApply`. A
 generator's own context is left down to its root GEN, which a transfer
 never unlinks (`kos_dyn_uninstall_handler` raises `SystemError` for a
 GEN with no parent), the step ends there, and the continuations
 captured in that context are dead.
 
-## What changes for a user
+## What a user sees
 
 - A `call/cc`, `let/cc` or `capture/cc` capture across a generator
-  succeeds. `KoskariPromptUnreachable` with boundary `generator`
-  remains for `shift` and `abort`.
+  succeeds. A `shift` or an `abort` across one raises
+  `KoskariPromptUnreachable` with boundary `generator`.
 - A capture across a transform's step frame or a `yield-from`
   succeeds, and so does one inside the `__iter__` a transform's first
   request of a source runs.
@@ -528,50 +544,37 @@ captured in that context are dead.
   `ValueError`.
 - A `shift` across a transform's step frame succeeds.
 
-Tests that assert the old answers change with them, among them
-`tests/reproducers/test_kosmap_gen_source.py` and
-`tests/reproducers/test_kosfilter_gen_source.py` for the step frames,
-and the `call/cc` cases of the continuation error tests. No opcode and
-no bytecode changes.
-
 ## Implementation
 
-### Reused
+### Parts
 
 - **The step kinds.** `steps`, `abandon`, `kos_frame_step_over`,
-  `kos_dynframe_take_step` and `KOS_FRAME_STEP_COPIED` stay as they
-  are for for-each, `next` and its kin, and the collector, and take in
-  `yield-from`.
-- **`ki_busy` and `ki_finish`.** The refusal of a second step and the
-  end of a step go through the suite.
-- **`kos_gen_state_clear` and `kos_dyn_gen_wind_reset`.** The frees of
-  a resting span and its GEN, and the emptying of the effect and
-  winding lists.
-- **The freeze's rebuild.** A freeze whose `host.top` does not match
-  rebuilds the consumer's registers from the chain.
-- **`goal_winding_died`.** A winding goal voided by an application
-  empties its generator's lists.
-- **A transform's fetch path.** `kos_transform_fetched` and the step's
-  resumes are as they were.
-
-### Added
-
-- `capture` and `apply` on `KosResumeKind`, the capture kind
-  (`kos_capture_resume_kind`) and the header every capture object
-  begins with (`KosResumeCapture`).
-- The node verbs: `kos_dyn_capture`, and apply as `kos_dyn_apply_copy`
-  and `kos_dyn_apply`; a split point for each node with an apply
-  (`kos_dyn_copy_splits`); `kos_dyn_piece_linked` for the node a piece
-  is linked onto.
-- `ki_open` on `KosIterSlots`.
-- `KOS_RESUME_KIND_STEP_THROWABLE`, a step-kind declaration that
-  carries a throw kind.
-- The restore's runs beneath each GEN, and a restore record that holds
-  a capture.
-- `KosTransformCapture` and the transforms' capture and apply.
-- The capture and apply of `iter_pending_kind`, and its capture
-  object.
-- `KOS_DYNF_OWNER_HELD`.
+  `kos_dynframe_take_step` and `KOS_FRAME_STEP_COPIED` serve for-each,
+  `next` and its kin, the collector, and the `yield-from` kinds that
+  hold a delegate. `KOS_RESUME_KIND_STEP_THROWABLE` is a step-kind
+  declaration that carries a throw kind.
+- **The provider suite.** `ki_busy` refuses a second step, `ki_finish`
+  ends one, and `ki_open` opens one for a GEN copy.
+- **The resume kind.** `capture` and `apply` on `KosResumeKind`, the
+  capture kind (`kos_capture_resume_kind`) and the header every
+  capture object begins with (`KosResumeCapture`).
+- **The node verbs.** `kos_dyn_capture`, and apply as
+  `kos_dyn_apply_copy` and `kos_dyn_apply`; a split point for each
+  node with an apply (`kos_dyn_copy_splits`); `kos_dyn_piece_linked`
+  for the node a piece is linked onto.
+- **The generator's state record.** `kos_gen_state_clear` frees a
+  resting span and its GEN and empties the effect and winding lists.
+  A freeze whose `host.top` does not match rebuilds the consumer's
+  registers from the chain. `goal_winding_died` empties the lists of
+  a winding goal an application voided. A GEN off the chain holds its
+  owner (`KOS_DYNF_OWNER_HELD`).
+- **The restore.** The seam's run, the runs beneath each GEN, and a
+  restore record that holds a capture.
+- **Transforms.** `KosTransformCapture` and the transforms' capture
+  and apply. A step's resumes finish a source through
+  `kos_transform_fetched`.
+- **A request waiting on its source's iterator.** The capture and
+  apply of `iter_pending_kind`, and its capture object.
 
 ### Tests
 
