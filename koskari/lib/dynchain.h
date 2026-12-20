@@ -1301,7 +1301,9 @@ int kos_dyn_push(KosContext *ctx, KosDynNode *node);
 
 
 /**
-   Flush live PCs, set dyn_top to new_top, retarget live fields on ctx.
+   Set dyn_top to new_top and retarget live fields on ctx. A parent pop
+   flushes no PCs; the full rebuild, taken for any other new_top,
+   flushes the live PCs onto the outgoing frame.
 
    Use for pops, splices, gen install, and any dyn_top change that is not
    kos_dyn_push. Internally captures the previous dyn_top and calls
@@ -1315,11 +1317,14 @@ void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top);
    Full chain walk: recompute live frame, block, and namespace on ctx from
    dyn_top.
 
-   Call from outside the dynchain TU when eval lifecycle or opcodes must refresh
-   live fields after a non-standard chain edit (koskari_eval entry, tail
-   koscall, stack assigned on dyn_top after push). Inside dynchain.c, xfer
-   INSTALL/PUSH, gen install fallback, and kos_dyn_resync_after_pop when the
-   edit is not a single-head parent pop use this instead of incremental retarget.
+   Call from outside the dynchain TU when the live fields must be read
+   from the chain after a non-standard chain edit (koskari_eval entry,
+   a transfer goal dropping a split point that refused its apply or
+   given up while winding in). Inside dynchain.c a generator's freeze
+   and wind-out, and kos_dyn_resync_after_pop when the edit is not a
+   single-head parent pop, use this instead of incremental retarget. A
+   transfer attaching a continuation's copy does not: the attach loads
+   the registers the clone recorded (kos_live_regs_apply).
    Do not call on every opcode; ordinary pushes and pops go through
    kos_dyn_push and kos_dyn_commit_dyn_top.
 */

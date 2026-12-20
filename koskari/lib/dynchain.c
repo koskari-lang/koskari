@@ -2215,8 +2215,7 @@ static void kos_dyn_resync_from(
    Frame nodes replace frame, code, block, and namespace; other nodes update
    only the slots they carry. Passes flush=1 to kos_dyn_resync_apply so the
    outgoing frame's PCs are saved before the new frame is loaded. Do not use
-   after splices, gen install, or
-   xfer INSTALL/PUSH; use kos_dyn_resync_chain instead.
+   after splices or gen install; use kos_dyn_resync_chain instead.
 */
 static void kos_dyn_resync_after_push(
     KosContext *ctx,
@@ -2555,9 +2554,10 @@ static void kos_dyn_stamp_span(
    Full chain walk: recompute live frame, block, and namespace on ctx from dyn_top.
 
    Use when incremental push or pop retarget does not apply:
-   kos_dyn_gen_install, koskari_eval entry, tail koscall frame
-   replacement, opcode paths that assign a segment after push, or any
-   time dyn_top was published without new_top == parent(removed). A
+   kos_dyn_gen_install, koskari_eval entry, a generator's freeze and
+   wind-out, a transfer goal dropping a split point that refused its
+   apply or given up while winding in, or any time dyn_top was
+   published without new_top == parent(removed). A
    transfer attaching a continuation's copy does not need it: the clone
    recorded the registers each piece leaves live, and the attach loads
    them (kos_live_regs_apply). Walks from
@@ -2637,7 +2637,9 @@ int kos_dyn_push(KosContext *ctx, KosDynNode *node) {
 
 
 /**
-   Flush live PCs, set dyn_top to new_top, retarget live fields on ctx.
+   Set dyn_top to new_top and retarget live fields on ctx. A parent pop
+   flushes no PCs; the full rebuild, taken for any other new_top,
+   flushes the live PCs onto the outgoing frame.
 
    Central commit for pops and any dyn_top publish that is not a push. Captures
    the old dyn_top as removed and calls kos_dyn_resync_after_pop. Use for
