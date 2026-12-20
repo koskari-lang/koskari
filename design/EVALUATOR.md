@@ -2412,15 +2412,14 @@ through `goal_run_answer` (§6.2, "Threading").
 
 #### Continuation capture (`dynchain.c`)
 
-**`kos_capture_cc`** calls
-**`kos_continuation_capture_segment(ctx, segment_top, stop, resume_pc,
-delimited, tag, no_frame_err)`**: clone `segment_top..stop` in one pass
-(`kos_dyn_clone_segment`, keeping the source ids; its `KosCloneShape`
-reports the clone's bottom, its frame count and its top registers),
-unlink the clone's bottom from the live chain, check that the clone
-holds a frame, then **`kos_continuation_create`**, recording the frame
-count. A node that refuses fails the capture: a frame whose resume kind
-has neither a `capture` nor a `clone` refuses by the kind's name.
+**`kos_capture_cc`** clones the chain from the CC node's parent to the
+root in one pass (`kos_dyn_clone_segment`, keeping the source ids; its
+`KosCloneShape` reports the clone's bottom, its frame count and its top
+registers), unlinks the clone's bottom from the live chain, checks that
+the clone holds a frame, then calls **`kos_continuation_create`** and
+records the frame count. A node that refuses fails the capture: a frame
+whose resume kind has neither a `capture` nor a `clone` refuses by the
+kind's name.
 
 **`kos_shift_capture`** clones nothing but the prompt. It seeks the
 prompt, refusing on the way a GEN and what a capture would refuse

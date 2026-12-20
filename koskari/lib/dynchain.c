@@ -3363,81 +3363,6 @@ static KosContinuation *kos_continuation_create(
 
 
 /**
-   Clone segment_top..stop and wire KosContinuation. Caller
-   supplies whether the capture is delimited (a shift) or not (call/cc),
-   the sought prompt tag (NULL for the default tag and for call/cc) and
-   no_frame_err text.
-*/
-static KosContinuation *kos_continuation_capture_segment(
-    KosContext *ctx,
-    KosDynNode *segment_top,
-    KosDynNode *stop,
-    KosOp *resume_pc,
-    int delimited,
-    PyObject *tag,
-    const char *no_frame_err) {
-
-  KosCloneShape shape;
-  KosExcState handled;
-  KosDynNode *captured_chain;
-  KosContinuation *k;
-  PyObject *token;
-
-  /* What the handlers above segment_top show: nothing above it handles
-     an exception, so this is the handled exception of the region
-     innermost on the chain, which the pass gives to that region's copy
-     and replaces with the one below (kos_exc_slot_capture). */
-  KosExc_Init(&handled);
-  if (kos_exc_on_thread(ctx))
-    KosExc_Fetch(&handled);
-  else
-    KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
-
-  /* a delimited template's nodes are new instances, and so is each
-     copy attached from it; call/cc clones keep their source's id */
-  captured_chain = kos_dyn_clone_segment(segment_top, stop, delimited, 0, 0,
-                                         &handled, &shape);
-  KosExc_Clear(&handled);
-  if (! captured_chain && segment_top != stop) {
-    /* a clone that refused names the boundary; the construct and the
-       prompt are known here */
-    kos_capture_note(tag, delimited ? "shift" : "call/cc");
-    return NULL;
-  }
-  /* the template owns no part of the live chain below it */
-  if (captured_chain)
-    KosDynNode_PARENT(shape.bottom) = NULL;
-
-  if (! shape.top.frame) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    PyErr_SetString(PyExc_RuntimeError, no_frame_err);
-    return NULL;
-  }
-
-  token = (PyObject *) KosContext_EnsureToken(ctx);
-  if (! token) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    return NULL;
-  }
-  k = kos_continuation_create(
-      captured_chain,
-      resume_pc,
-      delimited,
-      token);
-  if (! k) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    return NULL;
-  }
-  /* what an invoke's depth check needs, counted once here */
-  KosContinuation_FRAMES(k) = shape.frames;
-  return k;
-}
-
-
-/**
    The nearest prompt carrying tag, for an abort or the abort a shift
    makes. One walk from dyn_top, for the two caps that decide it: a
    generator's node denies (no abort crosses one), and a barrier, a
@@ -3560,7 +3485,14 @@ int kos_shift_capture(
 */
 int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
 
+  KosCloneShape shape;
+  KosExcState handled;
+  KosDynNode *segment_top;
+  KosDynNode *captured_chain;
+  KosContinuation *k;
+  PyObject *token;
   KosDynCC *cc = kos_dyn_find_cc(ctx);
+
   if (! cc) {
     PyErr_SetString(PyExc_RuntimeError, "CAPTURE_CC: no CC block on dynamic chain");
     return -1;
@@ -3568,26 +3500,58 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
 
   /* Capture from the CC block's parent down to root. On invoke we
    * install this segment and resume at resume_pc in its innermost frame. */
-  KosDynNode *segment_top = KosDynNode_PARENT(cc);
+  segment_top = KosDynNode_PARENT(cc);
   if (! segment_top) {
     PyErr_SetString(PyExc_RuntimeError, "CAPTURE_CC: CC block has no parent");
     return -1;
   }
 
-  {
-    KosContinuation *k = kos_continuation_capture_segment(
-        ctx,
-        segment_top,
-        NULL,
-        KosDynCC_RESUME_PC(cc),
-        0,
-        NULL,
-        "CAPTURE_CC: no frame in captured segment");
+  /* What the handlers above segment_top show: nothing above it handles
+     an exception, so this is the handled exception of the region
+     innermost on the chain, which the pass gives to that region's copy
+     and replaces with the one below (kos_exc_slot_capture). */
+  KosExc_Init(&handled);
+  if (kos_exc_on_thread(ctx))
+    KosExc_Fetch(&handled);
+  else
+    KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
 
-    if (! k)
-      return -1;
-    *out_k = k;
+  /* the template's nodes keep their source's id */
+  captured_chain = kos_dyn_clone_segment(
+      segment_top, NULL, 0, 0, 0, &handled, &shape);
+  KosExc_Clear(&handled);
+  if (! captured_chain) {
+    /* a clone that refused names the boundary; the construct is known
+       here */
+    kos_capture_note(NULL, "call/cc");
+    return -1;
   }
+  /* the template owns no part of the live chain below it */
+  KosDynNode_PARENT(shape.bottom) = NULL;
+
+  if (! shape.top.frame) {
+    kos_dynchain_free(captured_chain, NULL);
+    PyErr_SetString(PyExc_RuntimeError,
+                    "CAPTURE_CC: no frame in captured segment");
+    return -1;
+  }
+
+  token = (PyObject *) KosContext_EnsureToken(ctx);
+  if (! token) {
+    kos_dynchain_free(captured_chain, NULL);
+    return -1;
+  }
+
+  k = kos_continuation_create(
+      captured_chain, KosDynCC_RESUME_PC(cc), 0, token);
+  if (! k) {
+    kos_dynchain_free(captured_chain, NULL);
+    return -1;
+  }
+
+  /* what an invoke's depth check needs, counted once here */
+  KosContinuation_FRAMES(k) = shape.frames;
+  *out_k = k;
   return 0;
 }
 
