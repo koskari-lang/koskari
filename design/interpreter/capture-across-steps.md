@@ -39,7 +39,7 @@ applied GEN copy is linked.
 | `yield-from`, a delegate's step or its close | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
 | `yield-from`, its operand's iterator not yet in hand | no step is open; the state is cloned by a new reference | `yf_acquired_kind`, `opcode/YIELD_FROM.c` |
 | a request waiting on its source's iterator | `capture` and `apply` through the waiting request's kind | `iter_pending_kind`, `eval.c` |
-| GEN | copied with its span; the copy's apply opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_apply`, `dynchain/dyn_gen.c` |
+| GEN | the copy holds the owner and the state record, under the source's id; the span above it is copied node by node, as the rest of the chain is; the copy's apply opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_apply`, `dynchain/dyn_gen.c` |
 
 A `map` over a sync source installs only the called function's frame
 for its step and keeps nothing on the object between the call and its
