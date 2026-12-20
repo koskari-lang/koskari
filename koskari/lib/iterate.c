@@ -452,8 +452,7 @@ static PyObject *stepper_finish_yield(KosIterStepper *st, PyObject *val) {
    Outcomes: 1 with *still set -- the awaitable yielded again (hand
    *still to the event loop); 0 -- completed or failed, awaiting
    cleared, with the completion in *hsend or the failure in the
-   httyp/htexc pair for the eval ingress; -1 -- hard failure (PyErr
-   set, provider finished). send_val is consumed.
+   httyp/htexc pair for the eval ingress. send_val is consumed.
 */
 static int stepper_resume_await(
     KosIterStepper *st,
@@ -628,13 +627,9 @@ static PyObject *stepper_drive(
       int rr = stepper_resume_await(
           st, send_val, &still, &hsend, &httyp, &htexc);
       send_val = NULL;
-      if (rr > 0) {
+      if (rr) {
         Py_XDECREF(throw_exc);
         return still;
-      }
-      if (rr < 0) {
-        Py_XDECREF(throw_exc);
-        return NULL;
       }
       eval_pending = 1;
     } else {
