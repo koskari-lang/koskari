@@ -188,7 +188,8 @@ in Koskari is covered in
   too.
 - `iter-close` raises `GeneratorExit` at that `yield` and waits for the
   cleanup, one that awaits included. A generator that yields in answer
-  raises `RuntimeError`. A closed or unstarted generator runs nothing.
+  raises `RuntimeError`, and is closed again when it is let go. A closed
+  or unstarted generator runs nothing.
   An iterator with no `close` or `aclose` is left as it is.
 
 Two of these give no sign that the iterator lacked the method.

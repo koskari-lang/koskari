@@ -58,6 +58,7 @@ the close runs depends on whether an event loop is running:
 | under an event loop     | by the loop, as a task of its own, some time after the drop | completes while the loop keeps running |
 | with no event loop      | at the drop                                   | stops at the await; Python reports `RuntimeError: async generator ignored GeneratorExit` as an unraisable exception |
 | while a step is waiting | at the drop, with or without a loop           | as with no event loop |
+| after it yielded in answer to a close | at the drop, with or without a loop | as with no event loop |
 
 The `koskari` command and `asyncio.run` each run such a loop. When the
 loop ends it closes the generators it has not yet closed, and cancels a

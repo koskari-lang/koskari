@@ -329,8 +329,10 @@ static void asyncgen_call_finalizer(KosPyAsyncGen *agen) {
    run against its frame as it was. GeneratorExit is thrown at the
    suspension point through the same drive aclose uses, and nothing
    comes back out of it: an error the cleanup raises, or a suspend the
-   close cannot honor, is reported as unraisable. A finished or closed
-   generator has nothing left to unwind, and one mid-drive belongs to
+   close cannot honor, is reported as unraisable. A finished generator
+   has nothing to unwind. One that ignored a close at a yield is closed
+   again here and is not handed to the hook, as CPython hands only an
+   async generator without ag_closed to it. One mid-drive belongs to
    that drive.
 
    A step left mid-await on the wrapper's context (asyncgen_parked) is
@@ -350,7 +352,9 @@ static void asyncgen_finalize(PyObject *self) {
   KosPyAsyncGen *agen = (KosPyAsyncGen *) self;
   KosGenState *state = &agen->state;
 
-  if (agen->closed)
+  /* closed with no span resting is finished; one whose close it
+     ignored at a yield rests under the mark and is closed again below */
+  if (agen->closed && ! state->active)
     return;
   if (state->busy) {
     if (asyncgen_parked(agen)) {
@@ -362,7 +366,9 @@ static void asyncgen_finalize(PyObject *self) {
   if (! state->active && ! (agen->ctx && KosContext_DYN_TOP(agen->ctx)))
     return;
 
-  if (agen->finalizer && state->active) {
+  /* the hook takes a generator not marked closed, as CPython's takes
+     one with ag_closed unset: a close it ignored is closed here */
+  if (agen->finalizer && state->active && ! agen->closed) {
     asyncgen_call_finalizer(agen);
     return;
   }
