@@ -95,8 +95,9 @@ static KosDynFinally *kos_dynfinally_apply(KosDynFinally *node) {
 
 /**
    Whether a live FINALLY is in the phase its template copy recorded:
-   its handler enabled or not, handling a raise or a control transfer
-   or neither, and handling an exception or not, as the copy is.
+   its handler enabled or not, and handling a raise or a control
+   transfer or neither, as the copy is. Whether each is handling an
+   exception is in the caps the caller compared (KOS_DYN_CAP_EFFECT).
    Callers: kos_dyn_node_same_phase.
 */
 static int kos_dynfinally_same_phase(
@@ -107,9 +108,7 @@ static int kos_dynfinally_same_phase(
       && KosDynFinally_HANDLING_RAISE(live)
          == KosDynFinally_HANDLING_RAISE(tmpl)
       && KosDynFinally_HANDLING_CONTROL(live)
-         == KosDynFinally_HANDLING_CONTROL(tmpl)
-      && (KosDynFinally_EXC(live)->state != KOS_EXC_NONE)
-         == (KosDynFinally_EXC(tmpl)->state != KOS_EXC_NONE);
+         == KosDynFinally_HANDLING_CONTROL(tmpl);
 }
 
 
@@ -180,6 +179,7 @@ static KosHandleResult kos_dynfinally_handle(
       kos_eval_note_crossed_frame(ctx);
       KosExc_TakeRaised(&raised);
       kos_exc_slot_displace(KosDynFinally_EXC(node));
+      KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
       KosExc_Clear(KosDynFinally_HANDLING(node));
       KosExc_Copy(KosDynFinally_HANDLING(node), &raised);
       KosExc_Install(&raised);

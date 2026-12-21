@@ -60,7 +60,7 @@
   KOS_DYN_PARAM    - Parameter bindings (parameterize extent)
   KOS_DYN_WITH     - Context manager (with / dyn-with); a dyn-with carries
                      KOS_DYN_CAP_WINDS, not a second kind
-  KOS_DYN_GEN      - Generator node; intercepts handle(RETURN/RAISE);
+  KOS_DYN_GEN      - Generator node; its root takes a raise (kos_dyn_handle);
                      no abort's prompt seek crosses it
   KOS_DYN_UNKNOWN  - Sentinel value for unknown node kind
 */
@@ -142,14 +142,19 @@ typedef enum KosDynFlags {
    its segment and nothing more */
 #define KOS_DYN_CAP_LEAVES                   (1u << 1)
 
-/* a transfer runs this node: its leave on the way out, its enter on
-   re-entry. Carried by WIND, PARAM, and a WITH pushed by dyn-with; the
-   kind's own enter and leave do the work (kos_dyn_enter) */
+/* a transfer runs this node's thunk: its leave on the way out, its
+   enter on re-entry, and the transfer goes on when the thunk returns.
+   Carried by WIND and a WITH pushed by dyn-with; the kind's own enter
+   and leave do the work (kos_dyn_enter) */
 #define KOS_DYN_CAP_WINDS                    (1u << 2)
 
 /* the node holds runtime-owned state outside itself, which leaves with
-   it when its span rests: the parameter cells a PARAM swapped in, the
-   handled exception a TRY or FINALLY installed on the thread */
+   it when its span rests and goes back when a copy of it is entered:
+   the parameter cells a PARAM swapped in, a GEN's open step of its
+   generator, the handled exception a TRY or FINALLY installed on the
+   thread. PARAM and GEN carry it for life; a TRY or FINALLY takes it
+   when it takes a raise (kos_dyn_handle) and keeps it, as its copies
+   do */
 #define KOS_DYN_CAP_EFFECT                   (1u << 3)
 
 /**
@@ -247,8 +252,9 @@ typedef struct KosLiveRegs {
    at rest (NULL when it is the copy's top), and the registers live
    with regs.top at dyn_top. The node is one that winds
    (KOS_DYN_CAP_WINDS), whose enter is its thunk, or one that is
-   applied (kos_dyn_enter): a GEN, a frame whose resume is held as a
-   capture, a TRY or FINALLY holding its handled exception. Borrowed:
+   applied (kos_dyn_enter): one that holds an effect
+   (KOS_DYN_CAP_EFFECT), or a frame whose resume is held as a
+   capture. Borrowed:
    they belong to the copy until attached and to the chain after.
 */
 typedef struct KosXferPiece {
@@ -2114,12 +2120,13 @@ void kos_dyn_piece_linked(
 
 /**
    Whether the generator span whose top is top holds a handled
-   exception of its own on the thread: a TRY or FINALLY region (the
-   nodes carrying both KOS_DYN_CAP_INTERCEPT and KOS_DYN_CAP_EFFECT)
-   handling its exception, between top and the span's GEN, the first
-   node down carrying KOS_DYN_CAP_GEN. The consumer's regions below the
-   GEN are not the span's. Proportional to the span; for the throw
-   paths only.
+   exception of its own on the thread: a TRY or FINALLY region that
+   took a raise (a node carrying both KOS_DYN_CAP_INTERCEPT and
+   KOS_DYN_CAP_EFFECT), between top and the span's GEN, the first
+   node down carrying KOS_DYN_CAP_GEN. The span is on the chain, so
+   each such region is handling. The consumer's regions below the GEN
+   are not the span's. Proportional to the span; for the throw paths
+   only.
 */
 int kos_dyn_span_handles(const KosDynNode *top);
 

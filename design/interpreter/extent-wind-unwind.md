@@ -124,9 +124,9 @@ raise. The GC traverses the slot through the node.
 3. **Transfer goals** (`xfer_goal.c`): LEAVING unlinks with
    `KOS_XFER_EVENT_TRANSFER` down to the seam; ATTACHING and ENTERING
    alternate, outermost first, ENTERING asking `kos_dyn_enter` of
-   each `KOS_DYN_CAP_WINDS` node (WIND, PARAM, dyn-with) with only the
-   extents outside it attached. The walks test that one cap, never the
-   kind. After a leave or enter that answers REPROLOGUE or AWAIT the goal
+   each split point (a `KOS_DYN_CAP_WINDS` node, a WIND or a dyn-with;
+   a `KOS_DYN_CAP_EFFECT` node, a PARAM among them) with only the
+   extents outside it attached. The walks test caps, never the kind. After a leave or enter that answers REPROLOGUE or AWAIT the goal
    waits on that node. See [EVALUATOR.md §6](../EVALUATOR.md).
 
 Suspension inside a thunk is ordinary: the thunk's own AWAIT reaches the

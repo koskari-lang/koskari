@@ -266,7 +266,7 @@ constraint.
 * `KOS_DYN_CAP_CATCH` — node may swallow exception (WITH)
 * `KOS_DYN_CAP_LOOP_REGION` — a LOOP or FOREACH region still running its body, the target of break and continue; CLEAR_LOOP and CLEAR_FOREACH take it away
 * `KOS_DYN_CAP_BARRIER` — normal pop refused (PROMPT); the raise walk crosses it in one unlink with the barrier allowed
-* `KOS_DYN_CAP_WINDS` -- a transfer runs the node: its leave on the way out, its enter on re-entry. WIND, PARAM, and a dyn-with's WITH. A transfer walk tests this one cap, never the kind; a node without it (a plain WITH, TRY, FINALLY) is local and a transfer runs nothing of it
+* `KOS_DYN_CAP_WINDS` -- a transfer runs the node: its leave on the way out, its enter on re-entry. WIND and a dyn-with's WITH. A transfer walk tests caps, never the kind; a PARAM (`KOS_DYN_CAP_EFFECT`) swaps its cells out and in, and a node with neither cap (a plain WITH, a TRY or FINALLY handling nothing) is local and a transfer runs nothing of it
 * `KOS_DYN_CAP_CONTROL_HOOK` -- node answers the extent contract (enter, leave, settle, abort) and carries an obligation slot: WIND, WITH
 * `KOS_DYN_CAP_INTERCEPTS_RAISE` -- the raise walk offers handle(RAISE): TRY, FINALLY, GEN
 * `KOS_DYN_CAP_OWNS_NS` — node introduced its own namespace, which the collector reaches through it (code FRAME, NS, COLLECT)

@@ -1088,13 +1088,14 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
 
 /**
    ENTERING: run the enter of the split point the last ATTACHING put at
-   dyn_top, if it ended at one. A node that winds, a wind, a dyn-with
-   or a param extent (KOS_DYN_CAP_WINDS), runs its thunk: its thunk or
+   dyn_top, if it ended at one. A node that winds, a wind or a
+   dyn-with (KOS_DYN_CAP_WINDS), runs its thunk: its thunk or
    __enter__ frame installs directly above it, and the goal waits on
    it. A node already entered answers NORMAL, so the pass after the
    wait re-derives its place. Any other split point is applied
-   (kos_dyn_enter): a provider's own node opens a step of its
-   provider, and a region holding its handled exception puts it back.
+   (kos_dyn_enter): a param extent swaps its cells in, a provider's
+   own node opens a step of its provider, and a region holding its
+   handled exception puts it back.
    A node without an enter, a plain with among them, is no split
    point.
 

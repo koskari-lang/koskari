@@ -219,7 +219,7 @@ will keep. Three kinds have an apply:
 - a GEN: below.
 
 A node with an apply is a split point of the copy made for an attach
-(`kos_dyn_copy_splits`), as a node that winds is. The apply is that
+(`kos_dyn_clone_segment`), as a node that winds is. The apply is that
 node's enter.
 
 ### The provider suite
@@ -561,7 +561,7 @@ captured in that context are dead.
   capture object begins with (`KosResumeCapture`).
 - **The node verbs.** `kos_dyn_capture`, and apply as
   `kos_dyn_apply` and `kos_dyn_enter`; a split point for each
-  node with an apply (`kos_dyn_copy_splits`); `kos_dyn_piece_linked`
+  node with an apply (`kos_dyn_clone_segment`); `kos_dyn_piece_linked`
   for the node a piece is linked onto.
 - **The generator's state record.** `kos_gen_state_clear` frees a
   resting span and its GEN and empties the effect and winding lists.

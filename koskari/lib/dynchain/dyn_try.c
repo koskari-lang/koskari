@@ -82,13 +82,12 @@ static KosDynTry *kos_dyntry_apply(KosDynTry *node) {
 
 /**
    Whether a live TRY is in the phase its template copy recorded: its
-   handler enabled or not, and handling an exception or not, as the
-   copy is. Callers: kos_dyn_node_same_phase.
+   handler enabled or not, as the copy is. Whether each is handling an
+   exception is in the caps the caller compared (KOS_DYN_CAP_EFFECT).
+   Callers: kos_dyn_node_same_phase.
 */
 static int kos_dyntry_same_phase(KosDynTry *live, KosDynTry *tmpl) {
-  return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl)
-      && (KosDynTry_EXC(live)->state != KOS_EXC_NONE)
-         == (KosDynTry_EXC(tmpl)->state != KOS_EXC_NONE);
+  return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl);
 }
 
 
@@ -155,6 +154,7 @@ static KosHandleResult kos_dyntry_handle(
   kos_eval_note_crossed_frame(ctx);
   KosExc_TakeRaised(&raised);
   kos_exc_slot_displace(KosDynTry_EXC(node));
+  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
   KosExc_Install(&raised);
 
   *out = EVAL_REPROLOGUE();

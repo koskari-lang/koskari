@@ -29,14 +29,15 @@
    first, and ENTERING runs that node's enter before the next piece
    goes on, so it runs with only the extents outside it on the chain,
    as dynamic-wind runs a before thunk. A node that winds
-   (KOS_DYN_CAP_WINDS) runs its thunk or __enter__; a provider's own
-   node, a GEN or a frame whose resume is held as a capture, opens a
-   step of its provider, and a region holding its handled exception
-   puts it back (kos_dyn_enter). An enter that fails, a thunk that
-   raises or a provider that refuses, is one event: the node is not
-   entered, nothing above it was linked, and the raise goes on from
-   beneath it. The two phases alternate until the target is used up,
-   and the last piece installs the resume pc.
+   (KOS_DYN_CAP_WINDS) runs its thunk or __enter__; a param extent
+   swaps its cells in, a provider's own node, a GEN or a frame whose
+   resume is held as a capture, opens a step of its provider, and a
+   region holding its handled exception puts it back (kos_dyn_enter).
+   An enter that fails, a thunk that raises or a provider that
+   refuses, is one event: the node is not entered, nothing above it
+   was linked, and the raise goes on from beneath it. The two phases
+   alternate until the target is used up, and the last piece installs
+   the resume pc.
    The target arrives as one clone that already numbered its frames,
    linked its frames' and segments' back links, and recorded each split
    point with the registers live there (KosCloneShape); the first

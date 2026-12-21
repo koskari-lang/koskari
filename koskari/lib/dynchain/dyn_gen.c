@@ -535,7 +535,7 @@ static int kos_dyn_gen_pieces(KosGenState *state, KosDynNode *top) {
   size_t at;
 
   for (size_t i = 0; i < fx->count; i++)
-    count += (size_t) kos_dyn_node_winder(items[i]);
+    count += (KosDynNode_CAPS(items[i]) & KOS_DYN_CAP_WINDS) != 0;
 
   if (count > state->piece_cap) {
     /* no winding goal is live here: the yield is about to fill it */
@@ -557,7 +557,7 @@ static int kos_dyn_gen_pieces(KosGenState *state, KosDynNode *top) {
 
   at = count;
   for (KosDynNode *n = top; at; n = KosDynNode_PARENT(n)) {
-    if (kos_dyn_node_winder(n)) {
+    if (KosDynNode_HAS_CAP(n, KOS_DYN_CAP_WINDS)) {
       KosXferPiece *piece = &state->pieces[--at];
 
       piece->rest = above;
@@ -612,7 +612,7 @@ KosDynNode *kos_dyn_gen_wind_out_next(KosContext *ctx, KosXferGoal *goal) {
     KosDynNode *node = items[goal->piece_next];
     KosXferPiece *piece;
 
-    if (! kos_dyn_node_winder(node)) {
+    if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
       (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
       goal->piece_next++;
       continue;
@@ -674,7 +674,7 @@ static int kos_dyn_gen_wind_in_outer(
   KosDynNode **items = kos_dyn_effects_items(&state->effects);
   size_t at = state->wound_count;
 
-  while (! kos_dyn_node_winder(items[at - 1])) {
+  while (! KosDynNode_HAS_CAP(items[at - 1], KOS_DYN_CAP_WINDS)) {
     if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < state->wound_count; at++)
         (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
@@ -702,7 +702,7 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
 
   /* the effects go back while their nodes are still off the chain, so
      a refusal leaves no node on it with its effect out */
-  while (at && ! kos_dyn_node_winder(items[at - 1])) {
+  while (at && ! KosDynNode_HAS_CAP(items[at - 1], KOS_DYN_CAP_WINDS)) {
     if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < goal->piece_next; at++)
         (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
@@ -774,11 +774,11 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
      winding was going: they go back, outermost first, while their
      nodes are still off the chain */
   for (at = goal->piece_next; at; at--) {
-    if (kos_dyn_node_winder(items[at - 1]))
+    if (KosDynNode_HAS_CAP(items[at - 1], KOS_DYN_CAP_WINDS))
       continue;
     if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < goal->piece_next; at++) {
-        if (! kos_dyn_node_winder(items[at]))
+        if (! KosDynNode_HAS_CAP(items[at], KOS_DYN_CAP_WINDS))
           (void) kos_dyn_leave(ctx, items[at],
                                KOS_XFER_EVENT_TRANSFER, NULL);
       }

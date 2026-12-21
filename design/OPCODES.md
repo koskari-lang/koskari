@@ -5181,8 +5181,8 @@ ABORT (`kos_abort_to_prompt`) makes the handler's frame, linked to
 nothing, and runs a transfer goal in place with the prompt as its seam
 and that frame as its target. LEAVING unlinks everything above the
 prompt, the running frame included; a node carrying
-`KOS_DYN_CAP_WINDS` runs its leave (a WIND after aside, a dyn-with exit,
-a PARAM restore), and a plain WITH, TRY or FINALLY is unlinked without
+`KOS_DYN_CAP_WINDS` runs its leave (a WIND after aside, a dyn-with exit),
+a PARAM restores its cells, and a plain WITH, TRY or FINALLY is unlinked without
 running its exit or finally body. ATTACHING links the frame on the
 prompt. The caller supplies the handler's namespace. ABORT passes the
 live one, revealed (`KosNamespace_TrackChain`) first: the frame that
@@ -5221,9 +5221,9 @@ which records the split points with their live registers in a
 `KosCloneShape`) and attaches the copy on the caller's `dyn_top` through
 a transfer goal. Nothing on the caller's side is left. ATTACHING and
 ENTERING alternate, outermost extent first, so each node a transfer runs
-(**`KOS_DYN_CAP_WINDS`**: a WIND, a PARAM, a dyn-with) re-enters with
-only the extents outside it on the chain. A frozen TRY or FINALLY, a
-GEN, and a frame whose resume is held as a capture are split points
+(**`KOS_DYN_CAP_WINDS`**: a WIND, a dyn-with) re-enters with
+only the extents outside it on the chain. A PARAM, a frozen TRY or
+FINALLY, a GEN, and a frame whose resume is held as a capture are split points
 too, and ENTERING enters each (`kos_dyn_enter`), so a copy of an
 except body is handling its exception again and a copy of a step in
 flight has its step open. DELIVERING pushes k's argument on the

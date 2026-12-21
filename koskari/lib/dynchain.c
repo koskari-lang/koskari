@@ -117,20 +117,18 @@ static const uint16_t kos_dyn_kind_caps[KOS_DYN_UNKNOWN] = {
   [KOS_DYN_PROMPT] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_BARRIER,
   [KOS_DYN_WIND] =
       KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_TRY] =
-      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_FINALLY] =
-      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_TRY] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_FINALLY] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_LOOP] = KOS_DYN_CAP_MAJOR,
   [KOS_DYN_FOREACH] = KOS_DYN_CAP_MAJOR,
   [KOS_DYN_NS] = KOS_DYN_CAP_OWNS_NS | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_COLLECT] = KOS_DYN_CAP_OWNS_NS | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_CC] = KOS_DYN_CAP_CC,
-  [KOS_DYN_PARAM] =
-      KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_PARAM] = KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_WITH] =
       KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_GEN] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_GEN,
+  [KOS_DYN_GEN] =
+      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
 };
 
 
@@ -904,30 +902,15 @@ int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop) {
 /* === Effect lists === */
 
 
-/**
-  The effect a node holds outside itself (KOS_DYN_CAP_EFFECT): a
-  PARAM's cells in the context's table, a TRY's or FINALLY's handled
-  exception on the thread. A span that rests off the chain moves
-  intact, and only these act: lists says whether the node has an
-  effect to take out and changes nothing, out takes it out, and in
-  puts it back over the tables as they are then. A PARAM is always
-  live; a TRY or FINALLY is while it handles an exception that is not
-  out already. out cannot fail and does nothing on a node that is not
-  live. in returns 0, or -1 with PyErr set and the node's effect not
-  applied. Defined below, after the region exchanges they call.
-
-  lists also answers for a winder, which a generator's yield lists
-  among the effects, and counts it in *winders. The winder test sits
-  in the arm of the kind switch that no kind with an effect reaches,
-  so a node with an effect, live or not, costs a walk nothing for the
-  winders it looks for.
-
-  Callers: the effect list functions here, and the keep of a node for
-  a continuation (out).
-*/
-KOS_OP_INLINE int kos_dyn_effect_lists(
-    const KosDynNode *node,
-    int *winders);
+/* The effect a node holds outside itself (KOS_DYN_CAP_EFFECT): a
+   PARAM's cells in the context's table, the handled exception a TRY
+   or FINALLY put on the thread when it took a raise, a GEN's open
+   step of its generator. A span that rests off the chain moves
+   intact, and only the nodes carrying the cap act: the node's leave
+   takes its effect out, and its enter puts it back over the tables as
+   they are then (kos_dyn_leave, kos_dyn_enter). A generator's yield
+   lists them with the span's winders (KOS_DYN_CAP_WINDS), which it
+   leaves first. */
 
 
 static inline KosDynNode **kos_dyn_effects_items(KosDynEffects *fx) {
@@ -983,17 +966,7 @@ static inline KosDynNode *kos_dyn_skip_from(KosDynNode *top) {
 
 
 /**
-   A winder: a node a transfer runs whose wind is not its effect, a
-   dyn-wind or a dyn-with. A PARAM's effect is its wind.
-*/
-static inline int kos_dyn_node_winder(const KosDynNode *node) {
-  return (KosDynNode_CAPS(node) & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
-      == KOS_DYN_CAP_WINDS;
-}
-
-
-/**
-   List the live effects and the winders of the nodes from top down to
+   List the nodes that hold an effect and the winders from top down to
    stop, innermost first, by a walk over the skip links that changes
    nothing: what a generator's yield takes out and leaves. The walk
    fills the room the list has as it counts; a list that needs more is
@@ -1008,6 +981,7 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
     KosDynNode *top,
     KosDynNode *stop) {
 
+  const uint32_t acts = KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_WINDS;
   KosDynNode *first = kos_dyn_skip_from(top);
   KosDynNode **items = kos_dyn_effects_items(fx);
   size_t room = fx->cap ? (size_t) fx->cap : 2u;
@@ -1015,7 +989,10 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
   int winders = 0;
 
   for (KosDynNode *n = first; n && n != stop; n = KosDynNode_SKIP(n)) {
-    if (kos_dyn_effect_lists(n, &winders)) {
+    uint32_t caps = KosDynNode_CAPS(n);
+
+    if (caps & acts) {
+      winders += (caps & KOS_DYN_CAP_WINDS) != 0;
       if (count < room)
         items[count] = n;
       count++;
@@ -1029,9 +1006,7 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
       return -1;
     items = kos_dyn_effects_items(fx);
     for (KosDynNode *n = first; at < count; n = KosDynNode_SKIP(n)) {
-      int again = 0;
-
-      if (kos_dyn_effect_lists(n, &again))
+      if (KosDynNode_CAPS(n) & acts)
         items[at++] = n;
     }
   }
@@ -1272,13 +1247,6 @@ static inline void kos_exc_slot_capture(
 }
 
 
-/* The slot of a TRY or FINALLY region */
-static inline KosExcSlot *kos_dyn_region_slot(KosDynNode *node) {
-  return KosDynNode_IS_TRY(node)
-      ? KosDynTry_EXC(node) : KosDynFinally_EXC(node);
-}
-
-
 #include "dynchain/dyn_try.c"
 #include "dynchain/dyn_finally.c"
 #include "dynchain/dyn_loop.c"
@@ -1480,21 +1448,6 @@ static inline void kos_dyn_extent_aborted(KosDynNode *node, KosExtent *ext) {
 }
 
 
-/**
-   Whether node is a TRY or FINALLY region holding its own handled
-   exception off the thread: frozen with a generator's span, or kept
-   for a continuation.
-*/
-static int kos_dyn_region_frozen(KosDynNode *node) {
-
-  if (KosDynNode_IS_TRY(node))
-    return KosDynTry_EXC(node)->state == KOS_EXC_FROZEN;
-  if (KosDynNode_IS_FINALLY(node))
-    return KosDynFinally_EXC(node)->state == KOS_EXC_FROZEN;
-  return 0;
-}
-
-
 int kos_dyn_span_handles(const KosDynNode *top) {
 
   const uint32_t region = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT;
@@ -1502,34 +1455,10 @@ int kos_dyn_span_handles(const KosDynNode *top) {
   for (const KosDynNode *n = top;
        n && ! (KosDynNode_CAPS(n) & KOS_DYN_CAP_GEN);
        n = KosDynNode_PARENT(n)) {
-    if ((KosDynNode_CAPS(n) & region) == region
-        && kos_dyn_region_slot((KosDynNode *) n)->state == KOS_EXC_HANDLING)
+    if ((KosDynNode_CAPS(n) & region) == region)
       return 1;
   }
   return 0;
-}
-
-
-KOS_OP_INLINE int kos_dyn_effect_lists(
-    const KosDynNode *node,
-    int *winders) {
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-      return 1;
-    case KOS_DYN_TRY:
-      return KosDynTry_EXC(node)->state == KOS_EXC_HANDLING;
-    case KOS_DYN_FINALLY:
-      return KosDynFinally_EXC(node)->state == KOS_EXC_HANDLING;
-    default:
-      /* no kind left here carries an effect: one a transfer runs is a
-         winder, a dyn-wind or a dyn-with */
-      if (KosDynNode_CAPS(node) & KOS_DYN_CAP_WINDS) {
-        (*winders)++;
-        return 1;
-      }
-      return 0;
-  }
 }
 
 
@@ -1672,26 +1601,6 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop) {
 
 
 /**
-   Whether a node of a copy made for an attach is a split point: one
-   with an enter of its own, which a transfer runs with only the nodes
-   outside it on the chain. A node that winds runs its thunk
-   (KOS_DYN_CAP_WINDS); a GEN, a frame whose resume is held as a
-   capture, and a TRY or FINALLY holding its handled exception are
-   applied (kos_dyn_enter).
-*/
-static int kos_dyn_copy_splits(KosDynNode *node) {
-
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS))
-    return 1;
-  if (KosDynNode_IS_GEN(node))
-    return 1;
-  if (KosDynNode_IS_FRAME(node))
-    return KosDynFrame_RESUME_KIND(node) == &kos_capture_resume_kind;
-  return kos_dyn_region_frozen(node);
-}
-
-
-/**
    Record cut as a split point of a copy, with rest the node resting on
    it, its registers open. Grows the array by doubling.
 
@@ -1820,7 +1729,17 @@ KosDynNode *kos_dyn_clone_segment(
       run = cloned;
     }
 
-    if (for_attach && kos_dyn_copy_splits(cloned)
+    /* a split point of a copy made for an attach: a node with an
+       enter of its own, which a transfer runs with only the nodes
+       outside it on the chain. One that winds runs its thunk; one
+       that holds an effect, and a frame whose resume is held as a
+       capture, is applied (kos_dyn_enter). */
+    if (for_attach
+        && ((KosDynNode_CAPS(cloned)
+             & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
+            || (KosDynNode_IS_FRAME(cloned)
+                && KosDynFrame_RESUME_KIND(cloned)
+                   == &kos_capture_resume_kind))
         && kos_clone_add_piece(shape, &cap, cloned, prev) < 0)
       goto fail;
 

@@ -1056,7 +1056,7 @@ A walk that removes nothing follows `skip` and so visits only nodes with a skip 
 |---------|------|----------------|
 | RETURN | handle(RETURN) per node above the frame; an enabled FINALLY consumes and may overwrite the value; if not consumed, unwind → pop callee frame; a plain parent takes the value through `eval_plain_return`, a PROMPT parent is popped with the frame and the value goes below it, any other non-GEN parent takes it through **`eval_parent_return_deliver`** after the pop. A root frame, or a frame whose GEN or PROMPT parent is the context root, returns `EVAL_RETURN(val)`. | `kos_dyn_unwind_return`; `eval_event_return_at_frame` |
 | RAISE | handle(RAISE) on nodes with the INTERCEPT cap; TRY/FINALLY catch (node-authoritative); else unwind → pop, **crossing frames** (each added to the traceback) until the chain root or a root GEN; an async teardown stores the exception as the node's obligation; teardown failures supersede with `__context__` | `process_raise` → `kos_dyn_unwind_raise`; `kos_dyn_handle` behind the INTERCEPT gate (§4.2, §4.4) |
-| YIELD | No offer and no unlink: a yield is not an unwind. **`kos_dyn_yield_gen`** locates the GEN; **`eval_event_yield`** freezes it, then delivers to the receiver or stops. The freeze is a skip walk that swaps out the state of the span's `EFFECT` nodes; a span holding a `WINDS` node that is not an `EFFECT` (a dyn-wind, a dyn-with) is wound out first, by a goal that runs each leave (§6.6) | `kos_dyn_yield_gen`, `kos_dyn_gen_freeze`, `eval_yield_unfrozen` |
+| YIELD | No offer and no unlink: a yield is not an unwind. **`kos_dyn_yield_gen`** locates the GEN; **`eval_event_yield`** freezes it, then delivers to the receiver or stops. The freeze is a skip walk that swaps out the state of the span's `EFFECT` nodes; a span holding a `WINDS` node (a dyn-wind, a dyn-with) is wound out first, by a goal that runs each leave (§6.6) | `kos_dyn_yield_gen`, `kos_dyn_gen_freeze`, `eval_yield_unfrozen` |
 | AWAIT | **No** chain unwind or pop; full dynchain preserved; evaluator returns `EVAL_AWAIT(val)` | AWAIT opcode, `revive_await` |
 | BREAK / CONTINUE | Find the nearest enabled LOOP or FOREACH in the running frame (`kos_dyn_find_loop`); offer handle to each node above it (an enabled FINALLY consumes and re-issues at POP_FINALLY), else unlink it; CONTINUE stores the result on the region and continues at its continue pc; BREAK pops the region, pushes the result and continues at its break pc | `kos_dyn_unwind_to_loop` |
 | ABORT | No offer: one walk locates the nearest prompt with the tag, for an abort and for a shift; a prompt whose tag differs is crossed, and a GEN refuses the walk with `KoskariPromptUnreachable`. For a shift the walk also refuses a node that cannot be captured. The abort to the prompt follows (§6.4) | `kos_prompt_seek`, from `kos_abort_prompt` and `kos_shift_capture`; `kos_abort_to_prompt` |
@@ -1083,7 +1083,7 @@ RAISE transit), not a separate inbound channel.
 
 `KOS_DYN_GEN` marks a generator's span on the chain while it is **installed** (when Python steps a Koskari generator via `send`/`throw`, or a Koskari consumer steps it on its own chain); the generator's root frame has the GEN as its parent, and the GEN's parent is the consumer's top or NULL at the context root. The node is a marker: it names the generator object, borrowed, and the object's state record. Everything the generator keeps between steps lives in that record on the object: the resting span, its bottom frame, the consumer depth the span is numbered for, the two register snapshots of the flattened step cycle, the effect list, the winding pieces and their goal's storage (§6.6), and the started and busy flags. A span's frame count is not stored: depths are contiguous, so it is the top frame's depth minus the bottom frame's plus one. The node itself rests there between installs too, so a step reuses it rather than the freelist. A generator object is created with its unstarted frame alone as the span; the first install creates the node.
 
-- **YIELD**: no node is offered the event. **`kos_dyn_yield_gen`** walks outward from the running frame to its GEN, and **`eval_event_yield`** freezes it through **`kos_dyn_gen_freeze`**: the span from dyn_top down to the generator's root frame leaves the chain into the object's state, the GEN unlinks and rests there, the GEN's old parent becomes dyn_top, and the live registers retarget to it. The freeze first collects the span's effect list by a skip walk from dyn_top to the GEN (`KosDynEffects`: the `EFFECT` nodes whose state is live, innermost first) and swaps each out (`kos_dyn_leave`: a PARAM's cells, a handling TRY's or FINALLY's exception); the install swaps them back from the list's end and walks nothing else. A span with no skip-bit node is one compare, the top's skip link against the GEN. Two entries are inline in the state and a longer list uses an array the state keeps, so a step allocates nothing once it is sized; the list's growth is the only step that can fail, before the chain changes (`kos_dyn_gen_freeze` answers -2 and the yield raises `MemoryError`). A span holding a `WINDS` node that is not an `EFFECT` (a dyn-wind, a dyn-with; a PARAM's cells go out as an effect) is not frozen at once: the freeze answers 1 with nothing changed and the yield winds out (§6.6). Resumption is via **`revive_yield`**, which pushes **`send_val`** onto the stack and continues at the next instruction.
+- **YIELD**: no node is offered the event. **`kos_dyn_yield_gen`** walks outward from the running frame to its GEN, and **`eval_event_yield`** freezes it through **`kos_dyn_gen_freeze`**: the span from dyn_top down to the generator's root frame leaves the chain into the object's state, the GEN unlinks and rests there, the GEN's old parent becomes dyn_top, and the live registers retarget to it. The freeze first collects the span's effect list by a skip walk from dyn_top to the GEN (`KosDynEffects`: the `EFFECT` nodes, innermost first) and swaps each out (`kos_dyn_leave`: a PARAM's cells, a handling TRY's or FINALLY's exception); the install swaps them back from the list's end and walks nothing else. A span with no skip-bit node is one compare, the top's skip link against the GEN. Two entries are inline in the state and a longer list uses an array the state keeps, so a step allocates nothing once it is sized; the list's growth is the only step that can fail, before the chain changes (`kos_dyn_gen_freeze` answers -2 and the yield raises `MemoryError`). A span holding a `WINDS` node that is not an `EFFECT` (a dyn-wind, a dyn-with; a PARAM's cells go out as an effect) is not frozen at once: the freeze answers 1 with nothing changed and the yield winds out (§6.6). Resumption is via **`revive_yield`**, which pushes **`send_val`** onto the stack and continues at the next instruction.
 - **Lifetime**: an installed GEN is the chain's, freed with it like any other node; a chain free that reaches a GEN touches neither the object nor its state, and the busy flag is cleared by whatever finishes the object (the unlink of a flattened GEN, a consumer's resume, the generator's teardown, a transform's finalize), so only a raw chain free leaves a step marked running. The borrowed object is alive for as long as the node is installed: the record stepping it (a for-each request, a next request's resume, a yield-from delegate slot, a native frame's record, a Python adapter) sits below the node on the chain or releases its context before the object, and the object clears its own context in its dealloc. The node holds no reference, so a generator dropped by Python dies at its last reference and its close runs there, as CPython's finalizer does; the collector is involved only when user references form a cycle.
 
 Whether control returns to the caller depends on evaluator flattening:
@@ -1098,8 +1098,8 @@ Whether control returns to the caller depends on evaluator flattening:
   **pop**. A WITH does not handle RAISE: it carries `KOS_DYN_CAP_CATCH` and
   may swallow the exception during its unwind. A yield does not touch a
   plain one.
-- **Transfer-aware nodes** (`KOS_DYN_CAP_WINDS`: `dynamic-wind`, `dyn-with`,
-  `parameterize`): **unwind** on RETURN, RAISE, BREAK, CONTINUE and
+- **Transfer-aware nodes** (`KOS_DYN_CAP_WINDS`: `dynamic-wind`, `dyn-with`;
+  `KOS_DYN_CAP_EFFECT`: `parameterize`): **unwind** on RETURN, RAISE, BREAK, CONTINUE and
   TRANSFER, and **wind** again when a transfer re-enters them. A yield
   leaves a `dynamic-wind` and a `dyn-with` and the next step enters them,
   without unlinking (§6.6); a `parameterize`'s cells are swapped as an
@@ -1205,7 +1205,7 @@ flowchart LR
 
 1. **Wait.** A leave or enter answering REPROLOGUE or AWAIT makes the goal wait on that node (`frontier`, marked `KOS_DYNF_GOAL_WAIT`); the goal step returns and the thunk runs as an ordinary frame directly above the node.
 2. **Resume.** The goal step acts again only when `dyn_top` is the frontier: the thunk's frame came and went. Everything above the frontier belongs to the thunk, including any nested goal it pushes.
-3. **ATTACHING is a relink.** The clone already numbered its frames for the frame depth limit (§7.7), linked its back links, and recorded each split point -- the next node a transfer runs (`KOS_DYN_CAP_WINDS`) -- with the registers live there. The first ATTACHING completes the clone from the registers at the seam (`kos_dyn_settle_clone`), sets the skip links of the copy's tail from the seam (`kos_dyn_repair_tail`: the nodes from the bottom up to its lowest skip-bit node) and puts back the restore records; each ATTACHING then links the next piece, from the target's bottom up to and including the next split point, and loads its registers. No other walk. The piece that uses the target up sets the resume pc. Every outer goal whose frontier LEAVING unlinked is freed (all of them when the seam is NULL).
+3. **ATTACHING is a relink.** The clone already numbered its frames for the frame depth limit (§7.7), linked its back links, and recorded each split point -- the next node with an enter of its own (`KOS_DYN_CAP_WINDS` or `KOS_DYN_CAP_EFFECT`, or a frame whose resume is held as a capture) -- with the registers live there. The first ATTACHING completes the clone from the registers at the seam (`kos_dyn_settle_clone`), sets the skip links of the copy's tail from the seam (`kos_dyn_repair_tail`: the nodes from the bottom up to its lowest skip-bit node) and puts back the restore records; each ATTACHING then links the next piece, from the target's bottom up to and including the next split point, and loads its registers. No other walk. The piece that uses the target up sets the resume pc. Every outer goal whose frontier LEAVING unlinked is freed (all of them when the seam is NULL).
 4. **Outermost first.** ATTACHING and ENTERING alternate until the target is used up: each split point's enter (a before thunk, `__enter__`, a parameter binding) runs with only the extents outside it on the chain, as dynamic-wind runs a before thunk.
 5. **Raise.** A raise frees every goal not waiting on a live thunk, from the active one down to the first that waits on one (`kos_xfer_goal_abandon_stepping`). A goal whose thunk is still above its node stays: a raise the thunk catches itself leaves the transfer going, and one that leaves the thunk frees the goal when the walk unlinks the node it waits on (`kos_xfer_goal_thunk_died`). The chain a walk left behind is a chain to raise through.
 
@@ -1285,7 +1285,7 @@ A reset's body and a shift's or an abort's handler are asides: each runs in a fr
 
 ### 6.6 Winding across a yield
 
-A yield leaves the `KOS_DYN_CAP_WINDS` nodes of the generator's span, innermost first, before the value is presented, and the step that resumes the generator enters them again, outermost first. A WIND runs its after and before asides, a dyn-with its `__exit__` and `__enter__`, and a PARAM, which is also an `EFFECT`, swaps its cells. No node leaves the chain for good: the nodes stay the generator's.
+A yield leaves the `KOS_DYN_CAP_WINDS` and `KOS_DYN_CAP_EFFECT` nodes of the generator's span, innermost first, before the value is presented, and the step that resumes the generator enters them again, outermost first. A WIND runs its after and before asides, a dyn-with its `__exit__` and `__enter__`, and a PARAM, an `EFFECT`, swaps its cells. No node leaves the chain for good: the nodes stay the generator's.
 
 A leave or an enter may install a frame or suspend, so both run as a transfer goal with no seam, whose target is only the part of the span cut off (below), in two phases of its own, `KOS_GOAL_WINDING_OUT` and `KOS_GOAL_WINDING_IN`. Neither runs `goal_leave` or `goal_attach`.
 
@@ -2126,8 +2126,8 @@ to what its caller passes.
 | --- | --- | --- | --- |
 | 0 | `KOS_DYN_CAP_INTERCEPT` | may consume or deny a transit | TRY, FINALLY, GEN, PROMPT |
 | 1 | `KOS_DYN_CAP_LEAVES` | runs user code on a local unwind; has an obligation slot | WIND, WITH |
-| 2 | `KOS_DYN_CAP_WINDS` | a transfer and a yield run it out and in | WIND, dyn-with, PARAM |
-| 3 | `KOS_DYN_CAP_EFFECT` | holds runtime-owned state outside itself | PARAM, TRY, FINALLY |
+| 2 | `KOS_DYN_CAP_WINDS` | a transfer and a yield run its thunk out and in | WIND, dyn-with |
+| 3 | `KOS_DYN_CAP_EFFECT` | holds runtime-owned state outside itself | PARAM, GEN; a TRY or FINALLY from where it takes a raise |
 | 4 | `KOS_DYN_CAP_BARRIER` | a plain pop refuses to unlink it | PROMPT |
 | 5 | `KOS_DYN_CAP_LOOP_REGION` | break/continue target while its body runs | LOOP, FOREACH |
 | 6 | `KOS_DYN_CAP_CATCH` | may swallow an exception during its unwind | WITH |
@@ -2807,8 +2807,9 @@ The context's own traverse is the static `context_traverse` in
 
 On continuation transfer from the current chain to a target segment:
 
-A transfer runs only nodes carrying `KOS_DYN_CAP_WINDS` (WIND, PARAM,
-dyn-with); the walks test that one cap, never the kind. A plain `with`,
+A transfer runs the thunk of a node carrying `KOS_DYN_CAP_WINDS` (WIND,
+dyn-with) and swaps the cells of a PARAM (`KOS_DYN_CAP_EFFECT`); the
+walks test caps, never the kind. A plain `with`,
 `try` and `finally` are local and run nothing of their own under a
 transfer.
 
@@ -2816,7 +2817,7 @@ transfer.
    Each WIND with `entered = 1` runs its `after` thunk; each dyn-with runs
    `__exit__`; PARAM extents restore.
 2. **ATTACHING** and **ENTERING** alternate, outermost extent first:
-   ATTACHING links the target up to and including the next `WINDS` node,
+   ATTACHING links the target up to and including the next split point,
    and ENTERING runs that node's enter with only the extents outside it on
    the chain. Each WIND runs its `before` thunk and is marked
    `entered = 1` when it returns; PARAM extents re-bind; a dyn-with runs

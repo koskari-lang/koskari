@@ -801,16 +801,16 @@ static int test_caps_by_kind(void) {
         KosDynNode_CAPS(prompt), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_BARRIER,
         "a prompt intercepts and is a barrier, and is minor");
     TEST_ASSERT_EQ(
-        KosDynNode_CAPS(try_),
-        KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
-        "a try intercepts and holds an effect");
+        KosDynNode_CAPS(try_), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
+        "a try intercepts, and holds no effect until it takes a raise");
     TEST_ASSERT_EQ(
         KosDynNode_CAPS(wind),
         KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
         "a wind leaves and winds");
     TEST_ASSERT_EQ(
-        KosDynNode_CAPS(gen), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_GEN,
-        "a GEN intercepts and is minor");
+        KosDynNode_CAPS(gen),
+        KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
+        "a GEN intercepts, holds an effect and is minor");
     TEST_ASSERT(KosDynNode_IS_GEN(gen), "a GEN is found by its cap");
     TEST_ASSERT(! KosDynNode_IS_GEN(prompt), "a prompt is not a GEN");
 
@@ -1218,6 +1218,7 @@ static KosContext *span_with_effects(
         if (! trys[i])
             return NULL;
         KosDynTry_EXC(trys[i])->state = KOS_EXC_HANDLING;
+        KosDynNode_CAPS(trys[i]) |= KOS_DYN_CAP_EFFECT;
     }
     if (! kos_dyn_push_frame_empty(ctx))
         return NULL;
@@ -1386,6 +1387,7 @@ static int push_trys_and_frame(KosContext *ctx, int count, KosDynNode **trys) {
         trys[i] = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
         TEST_ASSERT_NOT_NULL(trys[i], "push a try");
         KosDynTry_EXC(trys[i])->state = KOS_EXC_HANDLING;
+        KosDynNode_CAPS(trys[i]) |= KOS_DYN_CAP_EFFECT;
     }
     TEST_ASSERT_NOT_NULL(
         kos_dyn_push_frame_empty(ctx), "push a frame on them");
@@ -1445,8 +1447,10 @@ static int test_freeze_effects_grow_between_yields(void) {
             "the effect is in");
 
     /* the outer four are done handling */
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 4; i++) {
         KosDynTry_EXC(trys[i])->state = KOS_EXC_NONE;
+        KosDynNode_CAPS(trys[i]) &= ~KOS_DYN_CAP_EFFECT;
+    }
     TEST_ASSERT_EQ(
         kos_dyn_gen_freeze(ctx, kos_dyn_find_gen(ctx)), 0, "freeze under one");
     TEST_ASSERT_EQ(state.effects.count, 1, "one effect is listed");
@@ -1601,6 +1605,7 @@ static int test_wind_out_and_in(void) {
         trys[i] = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
         TEST_ASSERT_NOT_NULL(trys[i], "push a try");
         KosDynTry_EXC(trys[i])->state = KOS_EXC_HANDLING;
+        KosDynNode_CAPS(trys[i]) |= KOS_DYN_CAP_EFFECT;
         winds[i] = (KosDynNode *) kos_dyn_push_wind(
             ctx, NULL, &bare_wind_row);
         TEST_ASSERT_NOT_NULL(winds[i], "push a wind");
@@ -2070,6 +2075,7 @@ static int test_install_refused_takes_effects_out_again(void) {
     try_ = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
     TEST_ASSERT_NOT_NULL(try_, "push a try");
     KosDynTry_EXC(try_)->state = KOS_EXC_HANDLING;
+    KosDynNode_CAPS(try_) |= KOS_DYN_CAP_EFFECT;
     param = push_refusing_param(ctx, type);
     TEST_ASSERT_NOT_NULL(param, "push the param");
     TEST_ASSERT_NOT_NULL(kos_dyn_push_frame_empty(ctx), "push the top frame");
@@ -2176,6 +2182,7 @@ static int test_winding_install_refused_takes_effects_out_again(void) {
     try_ = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
     TEST_ASSERT_NOT_NULL(try_, "push a try");
     KosDynTry_EXC(try_)->state = KOS_EXC_HANDLING;
+    KosDynNode_CAPS(try_) |= KOS_DYN_CAP_EFFECT;
     param = push_refusing_param(ctx, type);
     TEST_ASSERT_NOT_NULL(param, "push the param");
     wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, &bare_wind_row);
@@ -2299,6 +2306,7 @@ static int test_winding_attach_refused_takes_effects_out_again(void) {
     try_ = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
     TEST_ASSERT_NOT_NULL(try_, "push a try");
     KosDynTry_EXC(try_)->state = KOS_EXC_HANDLING;
+    KosDynNode_CAPS(try_) |= KOS_DYN_CAP_EFFECT;
     param = push_refusing_param(ctx, type);
     TEST_ASSERT_NOT_NULL(param, "push the param");
     winds[1] = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, &bare_wind_row);
@@ -2378,6 +2386,7 @@ static KosDynNode *push_handling_try(KosContext *ctx, PyObject *exc) {
     if (! node)
         return NULL;
     KosDynTry_EXC(node)->state = KOS_EXC_HANDLING;
+    KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
     PyErr_SetExcInfo(
         Py_NewRef((PyObject *) Py_TYPE(exc)), Py_NewRef(exc), NULL);
     return node;
@@ -2613,6 +2622,7 @@ static int test_leave_and_enter_of_a_handling_try(void) {
     KosExc_Fetch(&KosDynTry_EXC(try_)->saved);
     PyErr_SetExcInfo(Py_NewRef(PyExc_ValueError), Py_NewRef(own), NULL);
     KosDynTry_EXC(try_)->state = KOS_EXC_HANDLING;
+    KosDynNode_CAPS(try_) |= KOS_DYN_CAP_EFFECT;
 
     TEST_ASSERT(
         kos_dyn_leave(ctx, try_, KOS_XFER_EVENT_TRANSFER, NULL).kind
@@ -3230,6 +3240,105 @@ static int test_handle_of_a_finally_takes_a_return(void) {
 }
 
 
+/* === The effect cap of a TRY === */
+
+
+/* A TRY holds no effect when pushed. It takes the cap where it takes
+   a raise, and its capture carries it. */
+static int test_a_try_takes_the_effect_cap_with_a_raise(void) {
+
+    PyObject *ns = PyDict_New();
+    KosOpResult out = EVAL_NORMAL();
+    KosExcState handled;
+    KosDynNode *try_;
+    KosDynNode *tmpl;
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    ctx = KosContext_New(NULL, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    /* a context the evaluator runs keeps its handled exception on
+       the thread */
+    KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
+    TEST_ASSERT_NOT_NULL(
+        kos_dyn_push_frame(ctx, NULL, ns), "push a codeless frame");
+    try_ = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
+    TEST_ASSERT_NOT_NULL(try_, "push a try");
+    TEST_ASSERT(
+        ! KosDynNode_HAS_CAP(try_, KOS_DYN_CAP_EFFECT),
+        "a pushed try holds no effect");
+
+    PyErr_SetNone(PyExc_ValueError);
+    TEST_ASSERT(
+        kos_dyn_handle(ctx, try_, KOS_XFER_EVENT_RAISE, NULL,
+                       KOS_PENDING_RETURN_NONE, &out)
+        == KOS_HANDLE_CONSUMED,
+        "the try takes a raise");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(try_, KOS_DYN_CAP_EFFECT),
+        "and holds an effect from there");
+    TEST_ASSERT(
+        KosDynTry_EXC(try_)->state == KOS_EXC_HANDLING,
+        "its handled exception on the thread");
+
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture(try_, &handled);
+    KosExc_Clear(&handled);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the try");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(tmpl, KOS_DYN_CAP_EFFECT),
+        "the capture holds the effect");
+    TEST_ASSERT(
+        KosDynTry_EXC(tmpl)->state == KOS_EXC_FROZEN,
+        "at rest in the copy");
+    kos_dynnode_free(tmpl);
+
+    TEST_ASSERT_EQ(
+        kos_dyn_pop_try(ctx, (KosDynTry *) try_), 0, "pop the try");
+    PyErr_SetExcInfo(NULL, NULL, NULL);
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* A span whose TRYs handle nothing rests with no effect listed. */
+static int test_freeze_lists_no_try_that_handles_nothing(void) {
+
+    PyObject *owner = PyList_New(0);
+    KosGenState state;
+    KosDynNode *trys[2] = { NULL, NULL };
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(owner, "create a stand-in owner");
+    ctx = span_with_effects(owner, &state, 0, trys);
+    TEST_ASSERT_NOT_NULL(ctx, "build the installed span");
+    for (int i = 0; i < 2; i++) {
+        trys[i] = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
+        TEST_ASSERT_NOT_NULL(trys[i], "push a try that handles nothing");
+    }
+    TEST_ASSERT_NOT_NULL(
+        kos_dyn_push_frame_empty(ctx), "push the frame that yields");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_freeze(ctx, kos_dyn_find_gen(ctx)), 0,
+        "freeze the span");
+    TEST_ASSERT_EQ(state.effects.count, 0, "no effect is listed");
+    for (int i = 0; i < 2; i++)
+        TEST_ASSERT(
+            KosDynTry_EXC(trys[i])->state == KOS_EXC_NONE,
+            "and the try is as it was");
+
+    kos_gen_state_clear(&state);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
 /* === Test runner === */
 
 
@@ -3323,6 +3432,10 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);
     RUN_TEST(test_handle_of_a_root_gen_takes_a_raise);
     RUN_TEST(test_handle_of_a_finally_takes_a_return);
+
+    /* The effect cap of a TRY */
+    RUN_TEST(test_a_try_takes_the_effect_cap_with_a_raise);
+    RUN_TEST(test_freeze_lists_no_try_that_handles_nothing);
 
     return 0;
 }
