@@ -113,6 +113,18 @@ constructor and clone step that was withdrawn is spelled out there.
 
 Ref: [interpreter/push-pop-shapes.md](interpreter/push-pop-shapes.md).
 
+### A transfer leaves a run of nodes as one unit (experiment)
+
+LEAVING takes each node with no skip bit off the chain on its own: one
+register retarget each and, for a shift's keep, one relink. Idea: the
+run down to the next skip-bit node or the seam leaves together, with
+one commit of `dyn_top`. It needs a retarget for a run, and it moves
+the frees of a run after its leaves. Kept only if the shift kernels
+fall and none rises.
+
+Ref: [interpreter/dynnode-reunification.md](interpreter/dynnode-reunification.md)
+(Stage 10).
+
 ### Namespace size survey (investigate)
 
 Size classes were declined. Survey function namespace slot counts over

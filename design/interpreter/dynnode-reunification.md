@@ -288,7 +288,8 @@ the parents of a matched pair are one node.
 ## Implementation plan
 
 Ten stages. Stages 1 to 4 move code and change no behaviour. Stages 5
-to 9 each change one behaviour. Stage 10 is kept only on a counter
+to 9 each change one behaviour. Stage 10 is an experiment for after the
+work is accepted, a possible optimization kept only on a counter
 comparison. The tree is green and committable after each. The stages
 replace "Order of work", and "Positions" closes the four open points.
 
@@ -679,13 +680,29 @@ Taken on a ruling (Unsettled). No other stage reads it.
 
 ### Stage 10. A run of nodes with no skip bit moves as one unit
 
+An experiment for after the work is accepted: a possible optimization,
+not part of what is accepted.
+
 - **Changes.** `goal_leave`: from `dyn_top` down to the next skip-bit
   node or the seam, the run's nodes get their `leave` and their free or
   keep, and `dyn_top` is committed once for the run. For a keep the run
   goes under the template with one relink.
-- **Behaviour.** None.
-- **Proof.** The existing suites. Kept only when the shift kernels fall
-  and none rises.
+- **What it saves.** FRAME, LOOP, FOREACH, NS, COLLECT and CC carry no
+  skip bit. For each node of a run beyond the first: one register
+  retarget (`kos_dyn_commit_dyn_top`) and, for a keep, the relink of
+  `goal_keep_node`. The `leave`, the kind's keep, the frame count and
+  the skip link of a node that named the seam stay per node.
+- **What it needs.** `kos_dyn_commit_dyn_top` retargets from the
+  node's own caches only for a pop to the parent; any other new top
+  takes `kos_dyn_resync_chain` and the restamp. A run needs a retarget
+  of its own to come out ahead.
+- **Behaviour.** The frees of a run come after every `leave` of the
+  run, where today each node is freed, which can run Python, before the
+  node beneath it is left. FOREACH's is the one `leave` in a run that
+  acts.
+- **Proof.** The existing suites, and the length of the runs in the
+  shift kernels, not yet measured. Kept only when the shift kernels
+  fall and none rises.
 
 ### Statements each stage makes stale
 
