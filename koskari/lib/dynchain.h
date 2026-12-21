@@ -1080,27 +1080,6 @@ KosDynFrame *kos_dynframe_new(
 
 
 /**
-   Clone a frame node with the frame's resume as it stands: the copy an
-   application attaches (kos_dyn_apply_copy), and the copy a capture
-   makes of a live frame whose resume has nothing to capture.
-
-   Copies the frame's operand segment: into the clone's inline segment
-   when it fits, by KosStack_DeepCopy otherwise. The resume is copied
-   by its kind's clone: a capture, held under the capture kind, is
-   shared. A frame whose kind has neither a capture nor a clone is
-   refused by capture (kos_dynframe_capturable) and never reaches a
-   template; one reaching here is an error in every build
-   (SystemError), never called through. Does NOT clone the parent
-   chain; use kos_dyn_clone_segment for that.
-
-   :param frame: frame to clone
-
-   :return: the clone, or NULL with the error set
-*/
-KosDynFrame *kos_dynframe_clone(KosDynFrame *frame);
-
-
-/**
    Free a frame node and release its resources.
 
    Releases code; the segment and namespace release in the freelist
@@ -1150,16 +1129,6 @@ KosDynWind *kos_dynwind_new(
 
 
 /**
-   Clone a wind node for continuation capture.
-
-   :param wind: wind node to clone
-
-   :return: cloned wind node, or NULL on error
-*/
-KosDynWind *kos_dynwind_clone(KosDynWind *wind);
-
-
-/**
    Free a wind node.
 
    :param wind: wind to free (may be NULL)
@@ -1188,19 +1157,6 @@ KosDynForeach *kos_dynforeach_new(
     KosDynNode *parent,
     KosOp *break_pc,
     KosOp *continue_pc);
-
-
-/**
-   Clone a region node for continuation capture.
-
-   :param region: region to clone
-
-   :return: cloned region, or NULL on error
-*/
-KosDynTry *kos_dyntry_clone(KosDynTry *node);
-KosDynFinally *kos_dynfinally_clone(KosDynFinally *node);
-KosDynLoop *kos_dynloop_clone(KosDynLoop *node);
-KosDynForeach *kos_dynforeach_clone(KosDynForeach *node);
 
 
 /**
@@ -1259,7 +1215,7 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
       above top, owned by the caller, which clears it after the pass
       whatever its answer: the pass exchanges it with the copy of each
       region handling an exception (kos_dyn_capture). NULL for a copy
-      an invoke attaches, whose nodes are copied by kos_dyn_apply_copy
+      an invoke attaches, whose nodes are copied by kos_dyn_apply
    :param shape: filled with what the pass met; see KosCloneShape
 
    :return: cloned chain top, or NULL on error (shape is then empty)
@@ -1926,17 +1882,6 @@ KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node);
 
 
 /**
-   Clone a WITH node for continuation capture. Copies mgr, enter, exit,
-   name with new references and the caps from src. A dyn-with's clone is
-   not entered, for a transfer to enter; a plain with's clone keeps the
-   source's entered state, so the copy runs __exit__ when it exits.
-
-   :return: cloned node, or NULL on error
-*/
-KosDynWith *kos_dyn_with_clone(KosDynWith *src);
-
-
-/**
    Pop a with extent from the dynamic chain.
 
    :param ctx: execution context
@@ -2010,7 +1955,7 @@ KosOpResult kos_dyn_unlink_top(
    resume a FOREACH's step left on the frame below, which is kept in
    its turn. A frame gives up a
    holder's cache slot it was to return to and has its namespace
-   revealed, as a frame's clone does.
+   revealed, as a frame's copy does.
 
    The caller has checked every node it will keep with
    kos_dyn_node_capturable, before the first one left.
@@ -2495,10 +2440,10 @@ void kos_dyn_gen_wind_reset(KosGenState *state);
 /**
   Create the copy of a live node that a continuation's template holds.
   Generic dispatch over the node kinds: switches on the node's kind and
-  invokes the per-kind implementation directly, so the compiler emits
-  a jump table with inlined handlers rather than an indirect call. A
-  frame's resume is copied by its kind's capture when it has one
-  (KosResumeKind.capture), else by its clone. A TRY or FINALLY
+  calls that kind's capture, a static in the kind's own file, so the
+  compiler emits a jump table with inlined handlers rather than an
+  indirect call. A frame's resume is copied by its kind's capture when
+  it has one (KosResumeKind.capture), else by its clone. A TRY or FINALLY
   handling an exception is copied FROZEN: handled, the handler-visible
   state above the node, which is the region's own exception, goes into
   the copy, and handled takes what the region displaced, the state
@@ -2509,15 +2454,16 @@ KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled);
 
 
 /**
-  The first half of applying a continuation's node: create from a
-  template's node the copy an application attaches, at
-  kos_invoke_prepare, before anything leaves. Generic dispatch over
-  the node kinds, as kos_dyn_capture is. A frame's resume is copied by
-  its kind's clone: a capture, held under the capture kind, is shared.
-  kos_dyn_enter sets the copy up as a live node as ENTERING reaches
-  it. NULL on error or when the kind refuses.
+  Apply a continuation's node: create from a template's node the copy
+  an application attaches, at kos_invoke_prepare, before anything
+  leaves. Generic dispatch over the node kinds to each kind's apply,
+  as kos_dyn_capture is to each kind's capture; neither calls the
+  other. A frame's resume is copied by its kind's clone: a capture,
+  held under the capture kind, is shared. kos_dyn_enter sets the copy
+  up as a live node as ENTERING reaches it. NULL on error or when the
+  kind refuses.
 */
-KosDynNode *kos_dyn_apply_copy(KosDynNode *node);
+KosDynNode *kos_dyn_apply(KosDynNode *node);
 
 
 /**

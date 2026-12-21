@@ -45,10 +45,27 @@ KosDynPrompt *kos_dynprompt_new(KosDynNode *parent, PyObject *tag) {
 
 
 /**
-   Clone a prompt for captured segments: the same tag, by a reference
-   of its own.
+   The copy of a live prompt that a continuation's template holds: the
+   same tag, by a reference of its own. Callers: kos_dyn_capture.
 */
-static KosDynPrompt *kos_dynprompt_clone(KosDynPrompt *prompt) {
+static KosDynPrompt *kos_dynprompt_capture(KosDynPrompt *prompt) {
+  if (! prompt)
+    return NULL;
+
+  KosDynPrompt *clone = kos_dynnode_clone_base_minor(prompt);
+  if (! clone)
+    return NULL;
+
+  KosDynPrompt_TAG(clone) = Py_XNewRef(KosDynPrompt_TAG(prompt));
+  return clone;
+}
+
+
+/**
+   The copy of a template's prompt that an application attaches: the
+   same tag, by a reference of its own. Callers: kos_dyn_apply.
+*/
+static KosDynPrompt *kos_dynprompt_apply(KosDynPrompt *prompt) {
   if (! prompt)
     return NULL;
 

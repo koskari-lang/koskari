@@ -87,9 +87,51 @@ static int kos_dyn_with_capturable(KosDynWith *src) {
 
 
 /**
-   Clone mgr/enter/exit/name for continuation segment (not in pending await).
+   The copy of a live WITH that a continuation's template holds: the
+   manager, its two methods, the name and the resume pc, idle, with
+   nothing stored. A WITH with a call in flight or a completion stored
+   is refused (kos_dyn_with_capturable). Callers: kos_dyn_capture.
 */
-KosDynWith *kos_dyn_with_clone(KosDynWith *src) {
+static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
+  if (! src)
+    return NULL;
+  if (kos_dyn_with_capturable(src) < 0)
+    return NULL;
+
+  KosDynWith *node = (KosDynWith *) kos_dynnode_clone_base(
+      (KosDynNode *) src);
+  if (! node)
+    return NULL;
+
+  KosDynWith_MGR(node) = KosDynWith_MGR(src);
+  Py_XINCREF(KosDynWith_MGR(node));
+  KosDynWith_ENTER(node) = KosDynWith_ENTER(src);
+  Py_XINCREF(KosDynWith_ENTER(node));
+  KosDynWith_EXIT(node) = KosDynWith_EXIT(src);
+  Py_XINCREF(KosDynWith_EXIT(node));
+  KosDynWith_SELF_BIND(node) = KosDynWith_SELF_BIND(src);
+  /* A transfer enters a dyn-with's copy afresh. A plain with's copy is
+     the extent its body already entered, and runs __exit__ when that
+     copy exits locally. */
+  KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
+      ? 0 : KosDynWith_ENTERED(src);
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  KosDynWith_NAME(node) = KosDynWith_NAME(src);
+  if (KosDynWith_NAME(node))
+    Py_INCREF(KosDynWith_NAME(node));
+  KosDynWith_RESUME_PC(node) = KosDynWith_RESUME_PC(src);
+  KosDynWith_OB(node)->kind = KOS_OB_NONE;
+  kos_exc_slot_init(KosDynWith_EXC(node));
+  return node;
+}
+
+
+/**
+   The copy of a template's WITH that an application attaches: the
+   manager, its two methods, the name and the resume pc, idle, with
+   nothing stored. Callers: kos_dyn_apply.
+*/
+static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
   if (! src)
     return NULL;
   if (kos_dyn_with_capturable(src) < 0)
@@ -480,6 +522,19 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
   if (! result)
     return -1;
   return kos_dyn_with_classify_exit(node, result);
+}
+
+
+/**
+   Whether a live WITH is in the phase a template copy records. A
+   template's WITH is always idle, so the live one matches only while
+   its body runs: entered, with no __enter__ or __exit__ in flight or
+   awaited and nothing stored. Callers: kos_dyn_node_same_phase.
+*/
+static int kos_dyn_with_same_phase(KosDynWith *live) {
+  return KosDynWith_ENTERED(live)
+      && KosDynWith_PHASE(live) == KOS_EXTENT_IDLE
+      && KosDynWith_OB(live)->kind == KOS_OB_NONE;
 }
 
 

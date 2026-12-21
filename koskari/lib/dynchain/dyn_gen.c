@@ -923,15 +923,35 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
 
 
 /**
-   A GEN's copy for a continuation: the owner and its state record,
-   and the source's id, so a live GEN and its copy are one extent to
-   kos_chain_common_ancestor. The copy can outlive every record that
-   steps the generator, so off the chain it holds its owner
-   (KOS_DYNF_OWNER_HELD) until kos_dyngen_enter or its free. A live
-   GEN going into a template and a template's GEN copied for an attach
-   are copied alike. Callers: kos_dyn_capture, kos_dyn_apply_copy.
+   The copy of a live GEN that a continuation's template holds: the
+   owner and its state record, and the source's id, so a live GEN and
+   its copy are one extent to kos_chain_common_ancestor. The copy can
+   outlive every record that steps the generator, so off the chain it
+   holds its owner (KOS_DYNF_OWNER_HELD) until its free. Callers:
+   kos_dyn_capture.
 */
-static KosDynGen *kos_dyngen_clone(KosDynGen *gen) {
+static KosDynGen *kos_dyngen_capture(KosDynGen *gen) {
+
+  KosDynGen *clone = (KosDynGen *) kos_dynnode_clone_base_minor(
+      (KosDynNode *) gen);
+
+  if (! clone)
+    return NULL;
+
+  KosDynGen_OWNER(clone) = Py_NewRef(KosDynGen_OWNER(gen));
+  KosDynGen_STATE(clone) = KosDynGen_STATE(gen);
+  KosDynNode_FLAGS(clone) |= KOS_DYNF_OWNER_HELD;
+  return clone;
+}
+
+
+/**
+   The copy of a template's GEN that an application attaches: the
+   owner and its state record, under the template's id. Off the chain
+   it holds its owner (KOS_DYNF_OWNER_HELD) until kos_dyngen_enter or
+   its free. Callers: kos_dyn_apply.
+*/
+static KosDynGen *kos_dyngen_apply(KosDynGen *gen) {
 
   KosDynGen *clone = (KosDynGen *) kos_dynnode_clone_base_minor(
       (KosDynNode *) gen);

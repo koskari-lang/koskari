@@ -81,13 +81,45 @@ static KosDynParam *kos_dynparam_new_from_bindings(
 
 
 /**
-   PyDict_Copy bindings for INSTALL/PUSH segments. The copy is of cell
-   pointers: a clone shares its cells with the source node, so multi-shot
+   The copy of a live PARAM that a continuation's template holds: the
+   bindings by PyDict_Copy, and nothing saved. The copy is of cell
+   pointers: it shares its cells with the source node, so multi-shot
    continuation applications share cells (a set! in one application is
-   visible in the next). This is the deliberate Racket-cell semantics; see
-   design/archive/domain-task-isolation.md D4.
+   visible in the next). This is the deliberate Racket-cell semantics;
+   see design/archive/domain-task-isolation.md D4. Callers:
+   kos_dyn_capture.
 */
-static KosDynParam *kos_dynparam_clone(KosDynParam *node) {
+static KosDynParam *kos_dynparam_capture(KosDynParam *node) {
+
+  if (! node)
+    return NULL;
+
+  PyObject *bindings = KosDynParam_BINDINGS(node);
+  PyObject *copy = PyDict_Copy(bindings);
+  if (! copy)
+    return NULL;
+
+  KosDynParam *clone = (KosDynParam *) kos_dynnode_clone_base(
+      (KosDynNode *) node);
+  if (! clone) {
+    Py_DECREF(copy);
+    return NULL;
+  }
+
+  KosDynParam_BINDINGS(clone) = copy;
+  KosDynParam_SAVED(clone) = NULL;
+
+  return clone;
+}
+
+
+/**
+   The copy of a template's PARAM that an application attaches: the
+   bindings by PyDict_Copy, sharing the cells as kos_dynparam_capture's
+   copy does, and nothing saved: its enter binds them
+   (kos_dynparam_enter). Callers: kos_dyn_apply.
+*/
+static KosDynParam *kos_dynparam_apply(KosDynParam *node) {
 
   if (! node)
     return NULL;

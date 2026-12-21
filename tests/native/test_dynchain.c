@@ -67,7 +67,8 @@ static int test_dynframe_clone(void) {
 
     KosDynFrame_PC(frame) = FAKE_INSN(2);
 
-    KosDynFrame *clone = kos_dynframe_clone(frame);
+    KosDynFrame *clone =
+        (KosDynFrame *) kos_dyn_apply((KosDynNode *) frame);
     TEST_ASSERT_NOT_NULL(clone, "clone frame");
 
     TEST_ASSERT_NOT_SAME(frame, clone, "clone is different object");
@@ -131,7 +132,7 @@ static int test_dynwind_clone(void) {
 
     KosDynWind_ENTERED(wind) = 1;
 
-    KosDynWind *clone = kos_dynwind_clone(wind);
+    KosDynWind *clone = (KosDynWind *) kos_dyn_apply((KosDynNode *) wind);
     TEST_ASSERT_NOT_NULL(clone, "clone wind");
 
     TEST_ASSERT_NOT_SAME(wind, clone, "clone is different object");
@@ -171,7 +172,7 @@ static int test_dyntry_clone(void) {
 
     KosDynTry_ENABLED(node) = 0;
 
-    KosDynTry *clone = kos_dyntry_clone(node);
+    KosDynTry *clone = (KosDynTry *) kos_dyn_apply((KosDynNode *) node);
     TEST_ASSERT_NOT_NULL(clone, "clone TRY");
 
     TEST_ASSERT_NOT_SAME(node, clone, "clone is different object");
@@ -2870,6 +2871,179 @@ static int test_leave_of_a_gen(void) {
 }
 
 
+/* === Capture and apply by kind === */
+
+
+/* Whether copy carries the payload of src, the node it was made from,
+   by kind. */
+static int copy_carries_payload(KosDynNode *src, KosDynNode *copy) {
+
+    switch (KosDynNode_KIND(src)) {
+    case KOS_DYN_FRAME:
+        return KosDynFrame_PC(copy) == KosDynFrame_PC(src)
+            && KosDynFrame_CODE(copy) == KosDynFrame_CODE(src)
+            && KosDynNode_NS(copy) == KosDynNode_NS(src);
+    case KOS_DYN_PROMPT:
+        return KosDynPrompt_TAG(copy) == KosDynPrompt_TAG(src);
+    case KOS_DYN_CC:
+        return KosDynCC_RESUME_PC(copy) == KosDynCC_RESUME_PC(src);
+    case KOS_DYN_WIND:
+        return KosDynWind_CODE(copy) == KosDynWind_CODE(src)
+            && KosDynWind_ROW(copy) == KosDynWind_ROW(src);
+    case KOS_DYN_TRY:
+        return KosDynTry_HANDLER_PC(copy) == KosDynTry_HANDLER_PC(src)
+            && KosDynTry_ENABLED(copy) == KosDynTry_ENABLED(src);
+    case KOS_DYN_FINALLY:
+        return KosDynFinally_HANDLER_PC(copy) == KosDynFinally_HANDLER_PC(src)
+            && KosDynFinally_ENABLED(copy) == KosDynFinally_ENABLED(src);
+    case KOS_DYN_LOOP:
+        return KosDynLoop_BREAK_PC(copy) == KosDynLoop_BREAK_PC(src)
+            && KosDynLoop_CONTINUE_PC(copy) == KosDynLoop_CONTINUE_PC(src);
+    case KOS_DYN_FOREACH:
+        return KosDynForeach_BREAK_PC(copy) == KosDynForeach_BREAK_PC(src)
+            && KosDynForeach_CONTINUE_PC(copy)
+               == KosDynForeach_CONTINUE_PC(src)
+            && KosDynForeach_REQ(copy)->iter == KosDynForeach_REQ(src)->iter;
+    case KOS_DYN_NS:
+    case KOS_DYN_COLLECT:
+        return KosDynNode_NS(copy) == KosDynNode_NS(src);
+    case KOS_DYN_PARAM:
+        /* the bindings are a dict of the copy's own over the same cells */
+        return KosDynParam_BINDINGS(copy) != KosDynParam_BINDINGS(src)
+            && PyObject_RichCompareBool(
+                KosDynParam_BINDINGS(copy), KosDynParam_BINDINGS(src),
+                Py_EQ) == 1;
+    case KOS_DYN_WITH:
+        return KosDynWith_MGR(copy) == KosDynWith_MGR(src)
+            && KosDynWith_ENTER(copy) == KosDynWith_ENTER(src)
+            && KosDynWith_EXIT(copy) == KosDynWith_EXIT(src);
+    case KOS_DYN_GEN:
+        return KosDynGen_OWNER(copy) == KosDynGen_OWNER(src)
+            && KosDynGen_STATE(copy) == KosDynGen_STATE(src);
+    default:
+        return 0;
+    }
+}
+
+
+/* The capture of a live node, and the apply of that capture, each
+   carry the node's kind, id, caps and payload. */
+static int check_capture_then_apply(KosDynNode *node) {
+
+    KosExcState handled;
+    KosDynNode *tmpl;
+    KosDynNode *applied;
+
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture(node, &handled);
+    KosExc_Clear(&handled);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the node");
+    TEST_ASSERT_NOT_SAME(tmpl, node, "the capture is a copy");
+    TEST_ASSERT_EQ(
+        KosDynNode_KIND(tmpl), KosDynNode_KIND(node),
+        "the capture has the node's kind");
+    TEST_ASSERT_EQ(
+        kos_dynnode_id(tmpl), kos_dynnode_id(node),
+        "the capture is under the node's id");
+    TEST_ASSERT_EQ(
+        KosDynNode_CAPS(tmpl), KosDynNode_CAPS(node),
+        "the capture has the node's caps");
+    TEST_ASSERT(
+        copy_carries_payload(node, tmpl), "the capture has the payload");
+
+    applied = kos_dyn_apply(tmpl);
+    TEST_ASSERT_NOT_NULL(applied, "apply the capture");
+    TEST_ASSERT_NOT_SAME(applied, tmpl, "the apply is a copy");
+    TEST_ASSERT_EQ(
+        KosDynNode_KIND(applied), KosDynNode_KIND(node),
+        "the applied copy has the node's kind");
+    TEST_ASSERT_EQ(
+        kos_dynnode_id(applied), kos_dynnode_id(node),
+        "the applied copy is under the node's id");
+    TEST_ASSERT_EQ(
+        KosDynNode_CAPS(applied), KosDynNode_CAPS(node),
+        "the applied copy has the node's caps");
+    TEST_ASSERT(
+        copy_carries_payload(tmpl, applied),
+        "the applied copy has the payload");
+
+    kos_dynnode_free(applied);
+    kos_dynnode_free(tmpl);
+    return 0;
+}
+
+
+/* One live node of each kind, on one chain but for the GEN: the
+   capture of each and the apply of that capture. */
+static int test_capture_and_apply_by_kind(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *owner = PyList_New(0);
+    PyObject *bindings = PyDict_New();
+    KosGenState state;
+    KosDynFrame *frame;
+    KosDynNode *nodes[12];
+    KosDynGen *gen;
+    KosContext *ctx;
+    size_t count = 0;
+
+    TEST_ASSERT(ns && owner && bindings, "create the objects");
+    TEST_ASSERT_EQ(
+        PyDict_SetItemString(bindings, "level", Py_True), 0,
+        "fill the bindings");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    KosDynFrame_PC(frame) = FAKE_INSN(1);
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    nodes[count++] = (KosDynNode *) frame;
+    nodes[count++] = (KosDynNode *) kos_dyn_push_prompt(ctx, Py_True);
+    nodes[count++] = (KosDynNode *) kos_dyn_push_cc(ctx, FAKE_INSN(2));
+    nodes[count++] = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, NULL);
+    nodes[count++] = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(3));
+    nodes[count++] = (KosDynNode *) kos_dyn_push_finally(ctx, FAKE_INSN(1));
+    nodes[count++] = (KosDynNode *) kos_dyn_push_loop(
+        ctx, FAKE_INSN(2), FAKE_INSN(3));
+    nodes[count++] = (KosDynNode *) kos_dyn_push_foreach(
+        ctx, FAKE_INSN(1), FAKE_INSN(2));
+    if (nodes[count - 1])
+        KosDynForeach_REQ(nodes[count - 1])->iter = PyList_New(0);
+    nodes[count++] = (KosDynNode *) kos_dyn_push_ns(ctx, PyDict_New());
+    nodes[count++] = (KosDynNode *) kos_dyn_push_collect(ctx, PyDict_New());
+    nodes[count++] = (KosDynNode *) kos_dyn_push_param_dict(ctx, bindings);
+    nodes[count++] = (KosDynNode *) kos_dyn_push_with_provisional(
+        ctx, PyLong_FromLong(200021), PyLong_FromLong(200022),
+        PyLong_FromLong(200023), 0, NULL, FAKE_INSN(3), 0);
+    Py_DECREF(bindings);
+
+    for (size_t i = 0; i < count; i++) {
+        TEST_ASSERT_NOT_NULL(nodes[i], "push each node");
+        if (check_capture_then_apply(nodes[i]) < 0) {
+            printf("        for kind %s\n",
+                   kos_dynnode_kind_name(KosDynNode_KIND(nodes[i])));
+            return -1;
+        }
+    }
+
+    kos_gen_state_init(&state, NULL);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+    TEST_ASSERT_EQ(
+        check_capture_then_apply((KosDynNode *) gen), 0,
+        "the GEN's capture and its apply");
+    TEST_ASSERT_EQ(Py_REFCNT(owner), 1, "the freed copies gave the owner up");
+    kos_dyngen_rest(gen);
+    kos_gen_state_clear(&state);
+
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
 /* === Test runner === */
 
 
@@ -2955,6 +3129,9 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_leave_of_a_foreach_ends_the_step);
     RUN_TEST(test_leave_of_a_plain_with_by_event);
     RUN_TEST(test_leave_of_a_gen);
+
+    /* Capture and apply by kind */
+    RUN_TEST(test_capture_and_apply_by_kind);
 
     return 0;
 }

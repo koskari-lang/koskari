@@ -45,11 +45,31 @@ KosDynTry *kos_dyntry_new(KosDynNode *parent, KosOp *handler_pc) {
 
 
 /**
-   Copy enabled flag, handler_pc and the exception slot as they stand:
-   the copy apply makes of a template's region (kos_dyn_apply_copy),
-   and the base of the region's capture (kos_dyntry_capture).
+   The copy of a live TRY that a continuation's template holds: the
+   enabled flag, the handler_pc and the exception slot, and a region
+   handling an exception holds it at rest in the copy
+   (kos_exc_slot_capture), handled giving the exception and taking
+   what the region displaced. Callers: kos_dyn_capture.
 */
-KosDynTry *kos_dyntry_clone(KosDynTry *node) {
+static KosDynTry *kos_dyntry_capture(KosDynTry *node, KosExcState *handled) {
+  KosDynTry *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynTry_HANDLER_PC(clone) = KosDynTry_HANDLER_PC(node);
+  KosDynTry_ENABLED(clone) = KosDynTry_ENABLED(node);
+  kos_exc_slot_copy(KosDynTry_EXC(clone), KosDynTry_EXC(node));
+  kos_exc_slot_capture(KosDynTry_EXC(clone), handled);
+  return clone;
+}
+
+
+/**
+   The copy of a template's TRY that an application attaches: the
+   enabled flag, the handler_pc and the exception slot as they stand.
+   A slot at rest goes back on the thread as the copy is entered
+   (kos_dyntry_enter). Callers: kos_dyn_apply.
+*/
+static KosDynTry *kos_dyntry_apply(KosDynTry *node) {
   KosDynTry *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;
@@ -61,17 +81,14 @@ KosDynTry *kos_dyntry_clone(KosDynTry *node) {
 
 
 /**
-   The copy of a live TRY for a template: its clone, and a region
-   handling an exception holds it at rest in the copy
-   (kos_exc_slot_capture), handled giving the exception and taking
-   what the region displaced. Callers: kos_dyn_capture.
+   Whether a live TRY is in the phase its template copy recorded: its
+   handler enabled or not, and handling an exception or not, as the
+   copy is. Callers: kos_dyn_node_same_phase.
 */
-static KosDynTry *kos_dyntry_capture(KosDynTry *node, KosExcState *handled) {
-  KosDynTry *clone = kos_dyntry_clone(node);
-
-  if (clone)
-    kos_exc_slot_capture(KosDynTry_EXC(clone), handled);
-  return clone;
+static int kos_dyntry_same_phase(KosDynTry *live, KosDynTry *tmpl) {
+  return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl)
+      && (KosDynTry_EXC(live)->state != KOS_EXC_NONE)
+         == (KosDynTry_EXC(tmpl)->state != KOS_EXC_NONE);
 }
 
 

@@ -47,11 +47,38 @@ KosDynFinally *kos_dynfinally_new(KosDynNode *parent, KosOp *handler_pc) {
 
 
 /**
-   Copy the finally state and the exception slot as they stand: the
-   copy apply makes of a template's region (kos_dyn_apply_copy), and
-   the base of the region's capture (kos_dynfinally_capture).
+   The copy of a live FINALLY that a continuation's template holds:
+   the finally state and the exception slot, and a region handling an
+   exception holds it at rest in the copy (kos_exc_slot_capture),
+   handled giving the exception and taking what the region displaced.
+   Callers: kos_dyn_capture.
 */
-KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
+static KosDynFinally *kos_dynfinally_capture(
+    KosDynFinally *node,
+    KosExcState *handled) {
+
+  KosDynFinally *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynFinally_HANDLER_PC(clone) = KosDynFinally_HANDLER_PC(node);
+  KosDynFinally_ENABLED(clone) = KosDynFinally_ENABLED(node);
+  KosDynFinally_HANDLING_RAISE(clone) = KosDynFinally_HANDLING_RAISE(node);
+  KosDynFinally_HANDLING_CONTROL(clone) = KosDynFinally_HANDLING_CONTROL(node);
+  kos_exc_slot_copy(KosDynFinally_EXC(clone), KosDynFinally_EXC(node));
+  KosExc_Init(KosDynFinally_HANDLING(clone));
+  KosExc_Copy(KosDynFinally_HANDLING(clone), KosDynFinally_HANDLING(node));
+  kos_exc_slot_capture(KosDynFinally_EXC(clone), handled);
+  return clone;
+}
+
+
+/**
+   The copy of a template's FINALLY that an application attaches: the
+   finally state and the exception slot as they stand. A slot at rest
+   goes back on the thread as the copy is entered
+   (kos_dynfinally_enter). Callers: kos_dyn_apply.
+*/
+static KosDynFinally *kos_dynfinally_apply(KosDynFinally *node) {
   KosDynFinally *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;
@@ -67,20 +94,22 @@ KosDynFinally *kos_dynfinally_clone(KosDynFinally *node) {
 
 
 /**
-   The copy of a live FINALLY for a template: its clone, and a region
-   handling an exception holds it at rest in the copy
-   (kos_exc_slot_capture), handled giving the exception and taking
-   what the region displaced. Callers: kos_dyn_capture.
+   Whether a live FINALLY is in the phase its template copy recorded:
+   its handler enabled or not, handling a raise or a control transfer
+   or neither, and handling an exception or not, as the copy is.
+   Callers: kos_dyn_node_same_phase.
 */
-static KosDynFinally *kos_dynfinally_capture(
-    KosDynFinally *node,
-    KosExcState *handled) {
+static int kos_dynfinally_same_phase(
+    KosDynFinally *live,
+    KosDynFinally *tmpl) {
 
-  KosDynFinally *clone = kos_dynfinally_clone(node);
-
-  if (clone)
-    kos_exc_slot_capture(KosDynFinally_EXC(clone), handled);
-  return clone;
+  return KosDynFinally_ENABLED(live) == KosDynFinally_ENABLED(tmpl)
+      && KosDynFinally_HANDLING_RAISE(live)
+         == KosDynFinally_HANDLING_RAISE(tmpl)
+      && KosDynFinally_HANDLING_CONTROL(live)
+         == KosDynFinally_HANDLING_CONTROL(tmpl)
+      && (KosDynFinally_EXC(live)->state != KOS_EXC_NONE)
+         == (KosDynFinally_EXC(tmpl)->state != KOS_EXC_NONE);
 }
 
 

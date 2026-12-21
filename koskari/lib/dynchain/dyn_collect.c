@@ -51,11 +51,12 @@ static KosDynCollect *kos_dyncollect_new(
 
 
 /**
-   Clone for a continuation segment: the clone shares the node's
-   namespace, revealed so that only the collector, and not each holder,
-   reports its contents (see kos_dynns_clone).
+   The copy of a live COLLECT that a continuation's template holds:
+   the copy shares the node's namespace, revealed so that only the
+   collector, and not each holder, reports its contents (see
+   kos_dynns_capture). Callers: kos_dyn_capture.
 */
-static KosDynCollect *kos_dyncollect_clone(KosDynCollect *col_node) {
+static KosDynCollect *kos_dyncollect_capture(KosDynCollect *col_node) {
   if (! col_node)
     return NULL;
 
@@ -68,6 +69,37 @@ static KosDynCollect *kos_dyncollect_clone(KosDynCollect *col_node) {
   }
   KosDynNode_NS((KosDynNode *) clone) = ns;  /* owned */
   return clone;
+}
+
+
+/**
+   The copy of a template's COLLECT that an application attaches: the
+   copy shares the node's namespace, revealed as kos_dynns_capture
+   reveals it. Callers: kos_dyn_apply.
+*/
+static KosDynCollect *kos_dyncollect_apply(KosDynCollect *col_node) {
+  if (! col_node)
+    return NULL;
+
+  PyObject *ns = KosNamespace_Reveal(KosDynNode_NS((KosDynNode *) col_node));
+  KosDynCollect *clone = (KosDynCollect *) kos_dynnode_clone_base(
+      (KosDynNode *) col_node);
+  if (! clone) {
+    Py_DECREF(ns);
+    return NULL;
+  }
+  KosDynNode_NS((KosDynNode *) clone) = ns;  /* owned */
+  return clone;
+}
+
+
+/**
+   A COLLECT kept for a continuation is captured in place: its
+   namespace is revealed to the collector, since the continuation can
+   be stored back into scope. Callers: kos_dyn_keep_node.
+*/
+static void kos_dyncollect_keep(KosDynCollect *col_node) {
+  KosNamespace_TrackChain(KosDynNode_NS((KosDynNode *) col_node));
 }
 
 

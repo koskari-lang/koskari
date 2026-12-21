@@ -733,7 +733,7 @@ static int test_raise_walk_defers_after_a_pop_reveals_a_resume(void) {
 }
 
 
-/* === kos_dynframe_clone and the resume triple === */
+/* === A frame's apply and the resume triple === */
 
 
 /* A resume whose kind shares its state on clone copies with the
@@ -748,7 +748,8 @@ static int test_clone_copies_node_resume(void) {
   KosDynFrame_RESUME_KIND(frame) = &resume_probe_node_kind;
   KosDynFrame_RESUME_STATE(frame) = NULL;
 
-  KosDynFrame *clone = kos_dynframe_clone(frame);
+  KosDynFrame *clone =
+      (KosDynFrame *) kos_dyn_apply((KosDynNode *) frame);
   TEST_ASSERT_NOT_NULL(clone, "clone copies a shared-state resume frame");
   TEST_ASSERT(! PyErr_Occurred(), "no error raised");
   TEST_ASSERT(KosDynFrame_RESUME_KIND(clone) == &resume_probe_node_kind,
@@ -1157,7 +1158,8 @@ static int test_clone_refuses_uncloneable_template_frame(void) {
   KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
   KosDynFrame_RESUME_STATE(frame) = (void *) frame;
 
-  KosDynFrame *clone = kos_dynframe_clone(frame);
+  KosDynFrame *clone =
+      (KosDynFrame *) kos_dyn_apply((KosDynNode *) frame);
   TEST_ASSERT_NULL(clone, "clone refuses a resume it cannot clone");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_SystemError),
               "the refusal is a SystemError");

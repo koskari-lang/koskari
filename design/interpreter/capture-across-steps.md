@@ -31,7 +31,7 @@ applied GEN copy is linked.
 
 | In flight | Answer | Where |
 | --- | --- | --- |
-| for-each step | the FOREACH clone takes a reference to the request's iterator; the three step kinds share their state | `kos_dynforeach_clone`, `eval/eval_iter.c:1325` |
+| for-each step | the FOREACH copy takes a reference to the request's iterator; the three step kinds share their state | `kos_dynforeach_capture` and `kos_dynforeach_apply`, `eval/eval_iter.c:1325` |
 | `next`, `send`, `throw`, `close`, as instructions and as called values | the state is the iterator, cloned by a new reference | `kos_resume_clone_object` |
 | splat, `apply`, unpack | the record is copied with a slice of its partial list | `collect_state_clone` |
 | `demand`, `demand-iter`, a procedure, `apply`'s call | the state is handed on as it is | `kos_resume_clone_shared` |
@@ -39,7 +39,7 @@ applied GEN copy is linked.
 | `yield-from`, a delegate's step or its close | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
 | `yield-from`, its operand's iterator not yet in hand | no step is open; the state is cloned by a new reference | `yf_acquired_kind`, `opcode/YIELD_FROM.c` |
 | a request waiting on its source's iterator | `capture` and `apply` through the waiting request's kind | `iter_pending_kind`, `eval.c` |
-| GEN | the copy holds the owner and the state record, under the source's id; the span above it is copied node by node, as the rest of the chain is; the copy's enter opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_enter`, `dynchain/dyn_gen.c` |
+| GEN | the copy holds the owner and the state record, under the source's id; the span above it is copied node by node, as the rest of the chain is; the copy's enter opens the generator's step | `kos_dyngen_capture`, `kos_dyngen_apply` and `kos_dyngen_enter`, `dynchain/dyn_gen.c` |
 
 A `map` over a sync source installs only the called function's frame
 for its step and keeps nothing on the object between the call and its
@@ -53,7 +53,8 @@ awaited from Koskari succeeds.
 
 `KOS_FRAME_STEP_COPIED` says a frame's resume holds no open step of
 its iterator. Only a frame whose resume is of a step kind carries it.
-It is set by `kos_dynframe_clone` on a copy, by `kos_dynframe_keep`
+It is set by `kos_dynframe_capture` and `kos_dynframe_apply` on a copy
+whose resume went through the kind's `clone`, by `kos_dynframe_keep`
 for a frame kept by a shift, by `goal_apply_restore` on a live frame
 whose resume a transfer put back, by `kos_dyngen_enter` on the frames
 of a resting span it frees, and by `kos_dyn_foreach_end_step`.
@@ -123,7 +124,7 @@ clone where a plain copy is what it needs.
 | Function | From | To | When |
 | --- | --- | --- | --- |
 | `kos_dyn_capture` | a live node | a template node | a `call/cc` capture; a shift's copy of its prompt |
-| `kos_dyn_apply_copy` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
+| `kos_dyn_apply` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
 | `kos_dyn_enter` | that copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
 
 Apply is two calls because a transfer makes its whole copy before it
@@ -141,8 +142,8 @@ A frame has three functions for this in `dyn_frame.c`:
 | Function | Makes | Decides |
 | --- | --- | --- |
 | `kos_dynframe_copy` | the frame without its resume | nothing |
-| `kos_dynframe_clone` | that copy with the resume as it stands: a held capture shared, any other state through the kind's `clone` | nothing; a template's resume of a kind with neither is a `SystemError` |
-| `kos_dynframe_capture` | the copy of a live frame for a template: the clone, or for a kind with a `capture` the copy holding what `capture` answers | whether the frame can go into a template (`kos_dynframe_capturable`), before anything is made |
+| `kos_dynframe_apply` | the copy of a template's frame for an attach, with the resume as it stands: a held capture shared, any other state through the kind's `clone` | nothing; a template's resume of a kind with neither is a `SystemError` |
+| `kos_dynframe_capture` | the copy of a live frame for a template: for a kind with a `capture` the copy holding what `capture` answers, else the state through the kind's `clone` | whether the frame can go into a template (`kos_dynframe_capturable`), before anything is made |
 
 A shift's seek asks `kos_dynframe_capturable` too, of every frame it
 will keep, while each is still on the chain.
@@ -559,7 +560,7 @@ captured in that context are dead.
   capture kind (`kos_capture_resume_kind`) and the header every
   capture object begins with (`KosResumeCapture`).
 - **The node verbs.** `kos_dyn_capture`, and apply as
-  `kos_dyn_apply_copy` and `kos_dyn_enter`; a split point for each
+  `kos_dyn_apply` and `kos_dyn_enter`; a split point for each
   node with an apply (`kos_dyn_copy_splits`); `kos_dyn_piece_linked`
   for the node a piece is linked onto.
 - **The generator's state record.** `kos_gen_state_clear` frees a

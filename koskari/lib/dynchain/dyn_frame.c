@@ -127,7 +127,7 @@ static int kos_dynframe_capturable(KosDynFrame *frame) {
    segment below it. Its namespace is revealed, since the continuation
    can be stored back into scope, and the function's frame cache takes
    no frame with a revealed namespace, so the frame gives up its
-   function reference too, as a clone does. A step it was waiting on is
+   function reference too, as a copy does. A step it was waiting on is
    abandoned. A resume whose kind has a capture is captured in place:
    the frame holds the capture under the capture kind, and the live
    state is released as it is for any frame that gets no delivery.
@@ -182,7 +182,7 @@ static int kos_dynframe_keep(KosDynFrame *frame) {
    resume: its code, pc and acting pc, its namespace revealed, its
    flags less a cache return and a copied step, and its depth. The
    copy takes no cache slot, function or back frame, and holds no
-   resume until kos_dynframe_clone or kos_dynframe_capture gives it
+   resume until kos_dynframe_capture or kos_dynframe_apply gives it
    one.
 
    :return: the copy, or NULL with the error set
@@ -226,52 +226,14 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame) {
 
 
 /**
-   Clone a frame with its operand segment and the frame's resume as it
-   stands: the copy of a template's frame an application attaches, and
-   the copy of a live frame whose resume has nothing to capture. The
-   resume is copied by its kind's clone: a capture, held under the
-   capture kind, is shared. A frame whose kind has neither a capture
-   nor a clone is refused by capture (kos_dynframe_capturable) and
-   never reaches a template; one reaching here is an error in every
-   build (SystemError), never called through. Callers:
-   kos_dyn_apply_copy, kos_dynframe_capture.
-*/
-KosDynFrame *kos_dynframe_clone(KosDynFrame *frame) {
-
-  const KosResumeKind *kind;
-  KosDynFrame *clone;
-
-  if (! frame)
-    return NULL;
-
-  kind = KosDynFrame_RESUME_KIND(frame);
-  if (unlikely(kind && ! kind->clone)) {
-    PyErr_Format(PyExc_SystemError,
-                 "kos_dynframe_clone: a resume '%s' that cannot be cloned",
-                 kind->name ? kind->name : "?");
-    return NULL;
-  }
-
-  clone = kos_dynframe_copy(frame);
-  if (! clone || ! kind)
-    return clone;
-
-  KosDynFrame_RESUME_STATE(clone) =
-      kind->clone(KosDynFrame_RESUME_STATE(frame));
-  KosDynFrame_RESUME_KIND(clone) = kind;
-  if (kind->steps)
-    KosDynFrame_FLAGS(clone) |= KOS_FRAME_STEP_COPIED;
-  return clone;
-}
-
-
-/**
-   The copy of a live frame that a continuation's template holds. A
-   frame whose resume cannot go into a template is refused before
+   The copy of a live frame that a continuation's template holds: the
+   frame with its operand segment (kos_dynframe_copy) and its resume.
+   A frame whose resume cannot go into a template is refused before
    anything is made (kos_dynframe_capturable). A resume whose kind has
    a capture is copied by it, and the copy holds the capture under the
-   capture kind; any other frame is copied as kos_dynframe_clone
-   copies it. Callers: kos_dyn_capture.
+   capture kind; any other resume is copied by its kind's clone, and
+   one that steps leaves the copy with no step open
+   (KOS_FRAME_STEP_COPIED). Callers: kos_dyn_capture.
 
    :return: the copy, or NULL with the error set
 */
@@ -279,25 +241,69 @@ static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
 
   const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
   KosDynFrame *copy;
-  PyObject *capture;
 
   if (kos_dynframe_capturable(frame) < 0)
     return NULL;
 
-  if (! kind || ! kind->capture)
-    return kos_dynframe_clone(frame);
-
   copy = kos_dynframe_copy(frame);
-  if (! copy)
-    return NULL;
+  if (! copy || ! kind)
+    return copy;
 
-  capture = kind->capture(kind, KosDynFrame_RESUME_STATE(frame));
-  if (! capture) {
-    kos_dynnode_free((KosDynNode *) copy);
+  if (kind->capture) {
+    PyObject *capture = kind->capture(kind, KosDynFrame_RESUME_STATE(frame));
+
+    if (! capture) {
+      kos_dynnode_free((KosDynNode *) copy);
+      return NULL;
+    }
+    KosDynFrame_RESUME_KIND(copy) = &kos_capture_resume_kind;
+    KosDynFrame_RESUME_STATE(copy) = capture;
+    return copy;
+  }
+
+  KosDynFrame_RESUME_STATE(copy) =
+      kind->clone(KosDynFrame_RESUME_STATE(frame));
+  KosDynFrame_RESUME_KIND(copy) = kind;
+  if (kind->steps)
+    KosDynFrame_FLAGS(copy) |= KOS_FRAME_STEP_COPIED;
+  return copy;
+}
+
+
+/**
+   The copy of a template's frame that an application attaches: the
+   frame with its operand segment (kos_dynframe_copy) and the frame's
+   resume as it stands, copied by its kind's clone. A capture, held
+   under the capture kind, is shared. A resume that steps leaves the
+   copy with no step open (KOS_FRAME_STEP_COPIED). A frame whose kind
+   has neither a capture nor a clone is refused by capture
+   (kos_dynframe_capturable) and never reaches a template; one
+   reaching here is an error in every build (SystemError), never
+   called through. Callers: kos_dyn_apply.
+
+   :return: the copy, or NULL with the error set
+*/
+static KosDynFrame *kos_dynframe_apply(KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
+  KosDynFrame *copy;
+
+  if (unlikely(kind && ! kind->clone)) {
+    PyErr_Format(PyExc_SystemError,
+                 "kos_dynframe_apply: a resume '%s' that cannot be cloned",
+                 kind->name ? kind->name : "?");
     return NULL;
   }
-  KosDynFrame_RESUME_KIND(copy) = &kos_capture_resume_kind;
-  KosDynFrame_RESUME_STATE(copy) = capture;
+
+  copy = kos_dynframe_copy(frame);
+  if (! copy || ! kind)
+    return copy;
+
+  KosDynFrame_RESUME_STATE(copy) =
+      kind->clone(KosDynFrame_RESUME_STATE(frame));
+  KosDynFrame_RESUME_KIND(copy) = kind;
+  if (kind->steps)
+    KosDynFrame_FLAGS(copy) |= KOS_FRAME_STEP_COPIED;
   return copy;
 }
 

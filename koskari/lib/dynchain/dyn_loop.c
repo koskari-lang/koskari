@@ -47,10 +47,28 @@ KosDynLoop *kos_dynloop_new(
 
 
 /**
-   Clone PCs and RESULT ref for capture; the enabled state travels
-   with the capabilities the base clone copies.
+   The copy of a live LOOP that a continuation's template holds: the
+   PCs and a reference to the result. The enabled state travels with
+   the capabilities the base copy takes. Callers: kos_dyn_capture.
 */
-KosDynLoop *kos_dynloop_clone(KosDynLoop *node) {
+static KosDynLoop *kos_dynloop_capture(KosDynLoop *node) {
+  KosDynLoop *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynLoop_BREAK_PC(clone) = KosDynLoop_BREAK_PC(node);
+  KosDynLoop_CONTINUE_PC(clone) = KosDynLoop_CONTINUE_PC(node);
+  KosDynLoop_RESULT(clone) = KosDynLoop_RESULT(node);
+  Py_XINCREF(KosDynLoop_RESULT(clone));
+  return clone;
+}
+
+
+/**
+   The copy of a template's LOOP that an application attaches: the PCs
+   and a reference to the result. The enabled state travels with the
+   capabilities the base copy takes. Callers: kos_dyn_apply.
+*/
+static KosDynLoop *kos_dynloop_apply(KosDynLoop *node) {
   KosDynLoop *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;

@@ -53,9 +53,30 @@ KosDynForeach *kos_dynforeach_new(
 
 
 /**
-   Clone iterator and result refs for continuation capture.
+   The copy of a live FOREACH that a continuation's template holds:
+   the PCs, a reference to the result, and the request with a
+   reference to its iterator. Callers: kos_dyn_capture.
 */
-KosDynForeach *kos_dynforeach_clone(KosDynForeach *node) {
+static KosDynForeach *kos_dynforeach_capture(KosDynForeach *node) {
+  KosDynForeach *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynForeach_BREAK_PC(clone) = KosDynForeach_BREAK_PC(node);
+  KosDynForeach_CONTINUE_PC(clone) = KosDynForeach_CONTINUE_PC(node);
+  KosDynForeach_RESULT(clone) = KosDynForeach_RESULT(node);
+  Py_XINCREF(KosDynForeach_RESULT(clone));
+  *KosDynForeach_REQ(clone) = *KosDynForeach_REQ(node);
+  Py_XINCREF(KosDynForeach_REQ(clone)->iter);
+  return clone;
+}
+
+
+/**
+   The copy of a template's FOREACH that an application attaches: the
+   PCs, a reference to the result, and the request with a reference to
+   its iterator. Callers: kos_dyn_apply.
+*/
+static KosDynForeach *kos_dynforeach_apply(KosDynForeach *node) {
   KosDynForeach *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;

@@ -103,14 +103,13 @@ these facts:
 - `kos_dyn_clone_copy_segment(cloned, src)` copies the source node's
   operand values into a continuation clone, and it returns without
   copying when the clone already has a segment
-  (`if (KosDynNode_STACK(cloned) || ! seg) return 0;`). Every `_clone`
-  constructor therefore leaves `stack` NULL. This is how continuation
+  (`if (KosDynNode_STACK(cloned) || ! seg) return 0;`). Every kind's
+  `_capture` and `_apply` therefore leaves `stack` NULL. This is how continuation
   capture works today and is not affected by changing `_new`, which the
-  copy dispatches (`kos_dyn_capture_dispatch`,
-  `kos_dyn_apply_copy_dispatch`) never call.
+  two copies (`kos_dyn_capture`, `kos_dyn_apply`) never call.
 - The comment on `kos_dyncollect_new` says the deferred attach is so "a
-  clone built through this constructor" arrives stackless. The dispatch
-  uses `kos_dyncollect_clone`, so the stated reason no longer holds;
+  clone built through this constructor" arrives stackless. The two copies
+  use `kos_dyncollect_capture` and `kos_dyncollect_apply`, so the stated reason no longer holds;
   whether an older path still reaches `_new` for a clone has not been
   checked.
 

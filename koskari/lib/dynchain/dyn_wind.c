@@ -74,9 +74,40 @@ static int kos_dynwind_capturable(KosDynWind *wind) {
 
 
 /**
-   Clone the code, row and phase for continuation segments.
+   The copy of a live WIND that a continuation's template holds: the
+   code and the row, idle and not entered, with nothing stored. A WIND
+   with a segment in flight or a completion stored is refused
+   (kos_dynwind_capturable). Callers: kos_dyn_capture.
 */
-KosDynWind *kos_dynwind_clone(KosDynWind *wind) {
+static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
+  if (! wind)
+    return NULL;
+
+  if (kos_dynwind_capturable(wind) < 0)
+    return NULL;
+
+  KosDynWind *clone = kos_dynnode_clone_base(wind);
+  if (! clone)
+    return NULL;
+
+  Py_XINCREF(KosDynWind_CODE(wind));
+  KosDynWind_CODE(clone) = KosDynWind_CODE(wind);  /* owned */
+  KosDynWind_ROW(clone) = KosDynWind_ROW(wind);
+  KosDynWind_OB(clone)->kind = KOS_OB_NONE;
+  KosDynWind_ENTERED(clone) = 0;
+  KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+  kos_exc_slot_init(KosDynWind_EXC(clone));
+  return clone;
+}
+
+
+/**
+   The copy of a template's WIND that an application attaches: the
+   code and the row, idle and not entered, with nothing stored. The
+   transfer runs its before segment as it enters the copy
+   (kos_dynwind_enter). Callers: kos_dyn_apply.
+*/
+static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
   if (! wind)
     return NULL;
 
@@ -215,6 +246,20 @@ static int kos_dyn_wind_call_done(KosContext *ctx) {
     Py_DECREF(val);
   }
   return 0;
+}
+
+
+/**
+   Whether a live WIND is in the phase a template copy records. A
+   template's WIND is always idle and not entered, for the transfer
+   that attaches a copy of it to enter, so the live one matches only
+   while its body runs. One that never ran a before segment matches no
+   template. Callers: kos_dyn_node_same_phase.
+*/
+static int kos_dynwind_same_phase(KosDynWind *live) {
+  return KosDynWind_ENTERED(live)
+      && KosDynWind_PHASE(live) == KOS_EXTENT_IDLE
+      && KosDynWind_BEFORE(live);
 }
 
 
