@@ -1093,7 +1093,7 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
    __enter__ frame installs directly above it, and the goal waits on
    it. A node already entered answers NORMAL, so the pass after the
    wait re-derives its place. Any other split point is applied
-   (kos_dyn_apply): a provider's own node opens a step of its
+   (kos_dyn_enter): a provider's own node opens a step of its
    provider, and a region holding its handled exception puts it back.
    A node without an enter, a plain with among them, is no split
    point.
@@ -1113,20 +1113,15 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
     return EVAL_NORMAL();
 
   node = goal->shape.pieces[goal->piece_entered].regs.top;
-  if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-    if (kos_dyn_apply(ctx, node) < 0) {
-      goal_drop_refused(ctx, node);
-      return EVAL_RAISE();
-    }
-    goal->piece_entered++;
-    return EVAL_NORMAL();
-  }
-
-  r = kos_dyn_extent_enter(ctx, node);
+  r = kos_dyn_enter(ctx, node);
   if (r.kind == KOS_RES_NORMAL)
     goal->piece_entered++;
   else if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT)
     goal_wait(goal, node);
+  else if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS))
+    /* a node a transfer does not run refused: it comes off the chain
+       as a copy that never went on */
+    goal_drop_refused(ctx, node);
   return r;
 }
 
@@ -1208,7 +1203,7 @@ static KOS_NOINLINE KosOpResult goal_wind_out(
   PyObject *val;
 
   while ((node = kos_dyn_gen_wind_out_next(ctx, goal))) {
-    KosOpResult r = kos_dyn_extent_leave(ctx, node);
+    KosOpResult r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
 
     if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT) {
       goal_wait(goal, node);
@@ -1251,7 +1246,7 @@ static KOS_NOINLINE KosOpResult goal_wind_in(
 
   while (goal->piece_entered < state->piece_count) {
     KosDynNode *node = state->pieces[goal->piece_entered].regs.top;
-    KosOpResult r = kos_dyn_extent_enter(ctx, node);
+    KosOpResult r = kos_dyn_enter(ctx, node);
 
     if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT) {
       goal_wait(goal, node);
@@ -1344,7 +1339,7 @@ static KosOpResult goal_drive(KosContext *ctx, const KosXferGoal *only) {
         return EVAL_RAISE();
       }
 #endif
-      if (kos_dyn_extent_settle(ctx, goal->frontier) < 0)
+      if (kos_dyn_settle(ctx, goal->frontier) < 0)
         return EVAL_RAISE();
       goal_end_wait(goal);
       /* the settle took a staged result; anything still staged was for

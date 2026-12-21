@@ -337,7 +337,7 @@ static void kos_dyn_with_exit_resume(KosContext *ctx, KosDynWith *node) {
 
 
 /**
-   The enter call: __enter__. See the extent machine in dynchain.c.
+   The enter call: __enter__. See kos_dyn_with_enter.
 */
 KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
 
@@ -371,9 +371,9 @@ KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
 
 
 /**
-   The leave call: __exit__. See the extent machine in dynchain.c. The
-   body value and a re-raise are not delivered here; the unlink does that
-   after the node is gone.
+   The leave call: __exit__. See kos_dyn_with_leave. The body value
+   and a re-raise are not delivered here; the unlink does that after
+   the node is gone.
 */
 static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
 
@@ -483,7 +483,98 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
 }
 
 
+/**
+   A WITH is entered: __enter__ is called, once. One already entered,
+   as a plain with's copy is, or left, has nothing to run. One whose
+   __enter__ is in flight has that call's frame above it. Callers:
+   kos_dyn_enter.
+*/
+static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
+
+  if (KosDynWith_PHASE(node) == KOS_EXTENT_LEFT || KosDynWith_ENTERED(node))
+    return EVAL_NORMAL();
+  if (KosDynWith_PHASE(node) == KOS_EXTENT_ENTERING)
+    return EVAL_REPROLOGUE();
+
+  return kos_dyn_with_call_enter(ctx, node);
+}
+
+
+/**
+   A WITH is left, as dyn_top: __exit__ is called. One already left
+   has nothing to run. A call in flight sat in a frame above the node;
+   the node is dyn_top, so that frame is gone and the call is dead: an
+   __enter__ never entered, and an __exit__ that raised has replaced
+   the exception it was handling and gives back the handler-visible
+   state it displaced. A transfer does not run a local extent, a WITH
+   with no KOS_DYN_CAP_WINDS: nothing more of it runs. A WITH never
+   entered runs nothing. Callers: kos_dyn_leave.
+*/
+static KosOpResult kos_dyn_with_leave(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent ev) {
+
+  switch (KosDynWith_PHASE(node)) {
+    case KOS_EXTENT_LEFT:
+      return EVAL_NORMAL();
+
+    case KOS_EXTENT_ENTERING:
+    case KOS_EXTENT_LEAVING:
+      kos_exc_slot_leave(KosDynWith_EXC(node));
+      KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
+      return EVAL_NORMAL();
+
+    default:
+      break;
+  }
+
+  if (ev == KOS_XFER_EVENT_TRANSFER
+      && ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS))
+    return EVAL_NORMAL();
+
+  if (! KosDynWith_ENTERED(node)) {
+    KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
+    return EVAL_NORMAL();
+  }
+
+  return kos_dyn_with_call_leave(ctx, node);
+}
+
+
+/**
+   The __enter__ or __exit__ a WITH's enter or leave started has
+   returned: the phase advances. An __exit__ whose result could not be
+   classified stays in flight for the raise walk to abort; one that
+   was classified gave its handled state back then. Callers:
+   kos_dyn_settle.
+
+   :return: 0, or -1 with the error set
+*/
+static int kos_dyn_with_settle(KosContext *ctx, KosDynWith *node) {
+
+  switch (KosDynWith_PHASE(node)) {
+    case KOS_EXTENT_ENTERING:
+      if (kos_dyn_with_enter_done(ctx, node) < 0)
+        return -1;
+      KosDynWith_ENTERED(node) = 1;
+      KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+      return 0;
+
+    case KOS_EXTENT_LEAVING:
+      if (kos_dyn_with_leave_done(ctx, node) < 0)
+        return -1;
+      KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
+      return 0;
+
+    default:
+      return 0;
+  }
+}
+
+
 /* === GC traversal === */
+
 
 
 /**

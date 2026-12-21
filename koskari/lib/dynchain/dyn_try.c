@@ -76,14 +76,27 @@ static KosDynTry *kos_dyntry_capture(KosDynTry *node, KosExcState *handled) {
 
 
 /**
-   What a TRY of a continuation's copy does once its piece is linked:
-   one captured while handling an exception, its slot FROZEN, puts it
-   back on the thread and records what was handler-visible before it
-   (kos_exc_slot_in, which leaves any other slot as it is). Callers:
-   kos_dyn_apply.
+   A TRY goes back onto a chain: one that left while handling an
+   exception, its slot FROZEN, puts it back on the thread and records
+   what was handler-visible before it (kos_exc_slot_in, which leaves
+   any other slot as it is). Callers: kos_dyn_enter.
 */
-static void kos_dyntry_apply(KosContext *ctx, KosDynTry *node) {
+static void kos_dyntry_enter(KosContext *ctx, KosDynTry *node) {
   kos_exc_slot_in(ctx, KosDynTry_EXC(node));
+}
+
+
+/**
+   A TRY leaves a chain: one that is handling an exception takes it
+   off the handler-visible state into its slot and gives back the
+   state it displaced when it consumed the raise (kos_exc_slot_out). A
+   TRY that consumed nothing changes nothing. The free that follows a
+   pop or a walk releases the exception the slot then holds; a TRY
+   that rests with a generator's span, or is kept for a continuation,
+   holds it for its enter. Callers: kos_dyn_leave, kos_dyn_pop_try.
+*/
+static void kos_dyntry_leave(KosContext *ctx, KosDynTry *node) {
+  kos_exc_slot_out(ctx, KosDynTry_EXC(node));
 }
 
 
@@ -139,7 +152,7 @@ int kos_dyn_pop_try(KosContext *ctx, KosDynTry *node) {
   {
     KosDynNode *parent = KosDynNode_PARENT((KosDynNode *) node);
 
-    kos_dyn_region_leave_exc((KosDynNode *) node);
+    kos_dyntry_leave(ctx, node);
     kos_dyn_commit_dyn_top(ctx, parent);
     KosDynNode_PARENT((KosDynNode *) node) = NULL;
     kos_dyntry_free(node);

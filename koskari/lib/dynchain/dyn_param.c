@@ -217,7 +217,9 @@ static int kos_dynparam_enter(KosContext *ctx, KosDynParam *node) {
 
 
 /**
-   Restore the prior cells from SAVED (unwind / transfer). The swap-back
+   A PARAM leaves a chain: the prior cells go back from SAVED, on a
+   pop, a walk, a transfer, a generator's yield and a keep alike. A
+   node with nothing saved changes nothing. The swap-back
    writes into the context's own table: one shared with a coroutine
    created inside the extent, or with a nested boundary call, is copied
    first. If that copy fails the error is cleared and the table is left
@@ -226,11 +228,14 @@ static int kos_dynparam_enter(KosContext *ctx, KosDynParam *node) {
    that exception is held across the best-effort work and put back
    after it, as the enter's rollback does.
 */
-static void kos_dynparam_restore(KosContext *ctx, KosDynParam *node) {
+static void kos_dynparam_leave(KosContext *ctx, KosDynParam *node) {
 
   PyObject *saved = KosDynParam_SAVED(node);
   PyObject *typ, *val, *tb;
   PyObject *cells;
+
+  if (KOS_XFER_TRACE)
+    SAYF("[xfer] param leave node=%p", (void *) node);
 
   if (! saved)
     return;
@@ -245,25 +250,6 @@ static void kos_dynparam_restore(KosContext *ctx, KosDynParam *node) {
   else
     PyErr_Clear();
   PyErr_Restore(typ, val, tb);
-}
-
-
-/**
-   INSTALL wind: enter bindings. Callers: kos_dyn_wind, install wind span.
-*/
-int kos_dyn_param_wind(KosContext *ctx, KosDynParam *node) {
-  return kos_dynparam_enter(ctx, node);
-}
-
-
-/**
-   Restore outer param values on extent unwind. Callers:
-   kos_dyn_effect_out and kos_dyn_uninstall_handler.
-*/
-void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node) {
-  if (KOS_XFER_TRACE)
-    SAYF("[xfer] param unwind node=%p", (void *) node);
-  kos_dynparam_restore(ctx, node);
 }
 
 
@@ -299,7 +285,7 @@ KosDynParam *kos_dyn_push_param_dict(KosContext *ctx, PyObject *bindings) {
   }
 
   if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynparam_restore(ctx, node);
+    kos_dynparam_leave(ctx, node);
     kos_dynparam_free(node);
     return NULL;
   }
@@ -319,7 +305,7 @@ int kos_dyn_pop_param(KosContext *ctx, KosDynParam *node) {
 
   KOS_DYN_POP_REQUIRE_KIND(node, KOS_DYN_PARAM, "POP_PARAM", "PARAM");
 
-  kos_dynparam_restore(ctx, node);
+  kos_dynparam_leave(ctx, node);
   return kos_dyn_pop_transparent_deliver(ctx, (KosDynNode *) node);
 }
 

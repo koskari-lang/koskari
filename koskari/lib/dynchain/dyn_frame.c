@@ -324,12 +324,12 @@ static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
    linked: a resume held as a capture, under the capture kind, takes
    its live state from the apply of the kind the capture's header
    names, which opens the step the resume of the frame beneath is
-   for. Callers: kos_dyn_apply.
+   for. Callers: kos_dyn_enter.
 
    :return: 0, or -1 with the kind's refusal set and the frame holding
        its capture still
 */
-static int kos_dynframe_apply(KosContext *ctx, KosDynFrame *frame) {
+static int kos_dynframe_enter(KosContext *ctx, KosDynFrame *frame) {
 
   const KosResumeKind *kind;
   PyObject *capture;

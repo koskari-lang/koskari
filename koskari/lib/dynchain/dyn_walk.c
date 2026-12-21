@@ -188,8 +188,9 @@ typedef struct KosTransit {
 
 void kos_dyn_release_top(KosContext *ctx, KosDynNode *node) {
 
-  if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
-    kos_dyn_foreach_unwind(ctx, (KosDynForeach *) node);
+  /* a node with no skip bit runs nothing and owes nothing: its leave
+     answers NORMAL */
+  (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_NONE, NULL);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
   kos_dynnode_free(node);
@@ -198,8 +199,7 @@ void kos_dyn_release_top(KosContext *ctx, KosDynNode *node) {
 
 int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
 
-  if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
-    kos_dyn_foreach_keep(ctx, (KosDynForeach *) node);
+  (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
   return kos_dyn_keep_node(node);

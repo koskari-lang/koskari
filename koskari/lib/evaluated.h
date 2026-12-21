@@ -212,7 +212,7 @@ typedef void (*KosIterOpenFunc)(PyObject *self);
    sites that step on the running context.
 
    ki_open marks a step in flight for a continuation's copy of the
-   provider's GEN as it goes onto a chain (kos_dyn_apply), ki_busy
+   provider's GEN as it goes onto a chain (kos_dyn_enter), ki_busy
    having answered 0. A provider with no GEN leaves it NULL: one whose
    own node is a frame opens its step in its resume kind's apply.
 */

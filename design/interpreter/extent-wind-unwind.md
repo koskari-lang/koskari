@@ -14,9 +14,9 @@ Four entry points on the node, dispatched by kind (`dyn_wind.c`,
 
 | Call | Meaning | Answers |
 |---|---|---|
-| `kos_dyn_extent_enter(es, node)` | establish the extent: run the before thunk, call `__enter__` | NORMAL, REPROLOGUE, AWAIT, RAISE |
-| `kos_dyn_extent_leave(es, node, ev)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
-| `kos_dyn_extent_settle(es, node)` | the pending call returned; take its result off the live block and advance the phase | 0 / -1 |
+| `kos_dyn_enter(ctx, node)` | establish the extent: run the before thunk, call `__enter__` | NORMAL, REPROLOGUE, AWAIT, RAISE |
+| `kos_dyn_leave(ctx, node, ev, after)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
+| `kos_dyn_settle(ctx, node)` | the pending call returned; take its result off the live block and advance the phase | 0 / -1 |
 | `kos_dyn_extent_abort(node)` | the pending call died; advance without a result | -- |
 
 NORMAL means the obligation is discharged. REPROLOGUE means a thunk or
@@ -68,7 +68,7 @@ Every node leaves through **`kos_dyn_unlink_top(es, ev, allow_barrier)`**:
 
 | Kind | Enter | Synchronous teardown at unlink |
 |---|---|---|
-| PARAM | `kos_dyn_param_wind`: bind the cells (also re-bound when a goal re-enters the extent) | `kos_dyn_param_unwind`: restore what they displaced |
+| PARAM | `kos_dynparam_enter`: bind the cells (also re-bound when a goal re-enters the extent) | `kos_dynparam_leave`: restore what they displaced |
 | WIND | before thunk (contract) | after thunk if entered (contract), then free |
 | WITH | `__enter__` (contract) | `__exit__` (contract; under TRANSFER only for a dyn-with), then free |
 | NS | owns the let namespace (set at push) | drop the node; the live namespace follows the chain top |
@@ -123,7 +123,7 @@ raise. The GC traverses the slot through the node.
    stores the value.
 3. **Transfer goals** (`xfer_goal.c`): LEAVING unlinks with
    `KOS_XFER_EVENT_TRANSFER` down to the seam; ATTACHING and ENTERING
-   alternate, outermost first, ENTERING asking `kos_dyn_extent_enter` of
+   alternate, outermost first, ENTERING asking `kos_dyn_enter` of
    each `KOS_DYN_CAP_WINDS` node (WIND, PARAM, dyn-with) with only the
    extents outside it attached. The walks test that one cap, never the
    kind. After a leave or enter that answers REPROLOGUE or AWAIT the goal

@@ -151,8 +151,8 @@ static KosOpResult kos_dyn_wind_fire(
 
 
 /**
-   The enter call: the before segment, when the wind has one. See the
-   extent machine in dynchain.c.
+   The enter call: the before segment, when the wind has one. See
+   kos_dynwind_enter.
 */
 KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
 
@@ -177,7 +177,7 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    done, or chains it under whatever the segment, or the attempt to
    run it, raised. The segment runs as that exception's handler, and
    the state it displaced is given back when the segment is done
-   (kos_dyn_extent_settle) or its call is dead (kos_dyn_extent_aborted).
+   (kos_dynwind_settle) or its call is dead (kos_dynwind_leave).
    A wind with no after segment runs nothing, and the exception stays
    pending.
 */
@@ -215,6 +215,87 @@ static int kos_dyn_wind_call_done(KosContext *ctx) {
     Py_DECREF(val);
   }
   return 0;
+}
+
+
+/**
+   A WIND is entered: its before segment runs, once. One already
+   entered, or left, has nothing to run. One whose before segment is
+   in flight has that call's frame above it. Callers: kos_dyn_enter.
+*/
+static KosOpResult kos_dynwind_enter(KosContext *ctx, KosDynWind *node) {
+
+  if (KosDynWind_PHASE(node) == KOS_EXTENT_LEFT || KosDynWind_ENTERED(node))
+    return EVAL_NORMAL();
+  if (KosDynWind_PHASE(node) == KOS_EXTENT_ENTERING)
+    return EVAL_REPROLOGUE();
+
+  return kos_dyn_wind_call_enter(ctx, node);
+}
+
+
+/**
+   A WIND is left, as dyn_top: its after segment runs. One already
+   left has nothing to run, and one never entered runs nothing: a copy
+   a transfer attached and has not yet entered arrives that way. A
+   segment in flight sat in a frame above the node; the node is
+   dyn_top, so that frame is gone (it raised, or a walk crossed it)
+   and the call is dead: an after segment gives back the
+   handler-visible state it displaced, and what the node stored stays
+   for the unlink to chain or discard. Callers: kos_dyn_leave.
+*/
+static KosOpResult kos_dynwind_leave(KosContext *ctx, KosDynWind *node) {
+
+  switch (KosDynWind_PHASE(node)) {
+    case KOS_EXTENT_LEFT:
+      return EVAL_NORMAL();
+
+    case KOS_EXTENT_ENTERING:
+    case KOS_EXTENT_LEAVING:
+      kos_exc_slot_leave(KosDynWind_EXC(node));
+      KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
+      return EVAL_NORMAL();
+
+    default:
+      break;
+  }
+
+  if (! KosDynWind_ENTERED(node)) {
+    KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
+    return EVAL_NORMAL();
+  }
+
+  return kos_dyn_wind_call_leave(ctx, node);
+}
+
+
+/**
+   The segment a WIND's enter or leave started has returned: the phase
+   advances, and an after segment is done handling the exception it
+   ran under. Callers: kos_dyn_settle.
+
+   :return: 0, or -1 with the error set
+*/
+static int kos_dynwind_settle(KosContext *ctx, KosDynWind *node) {
+
+  switch (KosDynWind_PHASE(node)) {
+    case KOS_EXTENT_ENTERING:
+      if (kos_dyn_wind_call_done(ctx) < 0)
+        return -1;
+      KosDynWind_ENTERED(node) = 1;
+      KosDynWind_PHASE(node) = KOS_EXTENT_IDLE;
+      return 0;
+
+    case KOS_EXTENT_LEAVING:
+      if (kos_dyn_wind_call_done(ctx) < 0)
+        return -1;
+      kos_exc_slot_leave(KosDynWind_EXC(node));
+      KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
+      return 0;
+
+    default:
+      return 0;
+  }
 }
 
 

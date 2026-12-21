@@ -85,14 +85,24 @@ static KosDynFinally *kos_dynfinally_capture(
 
 
 /**
-   What a FINALLY of a continuation's copy does once its piece is
-   linked: one captured while handling an exception, its slot FROZEN,
-   puts it back on the thread and records what was handler-visible
-   before it (kos_exc_slot_in, which leaves any other slot as it is).
-   Callers: kos_dyn_apply.
+   A FINALLY goes back onto a chain: one that left while handling an
+   exception, its slot FROZEN, puts it back on the thread and records
+   what was handler-visible before it (kos_exc_slot_in, which leaves
+   any other slot as it is). Callers: kos_dyn_enter.
 */
-static void kos_dynfinally_apply(KosContext *ctx, KosDynFinally *node) {
+static void kos_dynfinally_enter(KosContext *ctx, KosDynFinally *node) {
   kos_exc_slot_in(ctx, KosDynFinally_EXC(node));
+}
+
+
+/**
+   A FINALLY leaves a chain, as a TRY does (kos_dyntry_leave): one
+   that is handling an exception takes it into its slot and gives back
+   the state it displaced. Callers: kos_dyn_leave,
+   kos_dyn_pop_finally.
+*/
+static void kos_dynfinally_leave(KosContext *ctx, KosDynFinally *node) {
+  kos_exc_slot_out(ctx, KosDynFinally_EXC(node));
 }
 
 
@@ -148,7 +158,7 @@ int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
 
   KosDynNode *parent = KosDynNode_PARENT((KosDynNode *) node);
 
-  kos_dyn_region_leave_exc((KosDynNode *) node);
+  kos_dynfinally_leave(ctx, node);
   kos_dyn_commit_dyn_top(ctx, parent);
   KosDynNode_PARENT((KosDynNode *) node) = NULL;
   kos_dynfinally_free(node);

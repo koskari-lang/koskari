@@ -143,9 +143,9 @@ void kos_gen_state_clear(KosGenState *state) {
 
 /**
    Mark a flattened generator's owner closed, once the unlink that left
-   its span has freed the GEN: the work a GEN's uninstall hands back to
-   the unlink (kos_dyn_uninstall_handler). The owner is held by the
-   record that steps the generator for the installed span: the for-each
+   its span has freed the GEN: the work a GEN's leave hands back to
+   the unlink (kos_dyngen_leave). The owner is held by the record that
+   steps the generator for the installed span: the for-each
    request, the next request's resume state, the native frame's record,
    the yield-from delegate slot, or a Python adapter. The unlink holds
    its own reference through the free and this finish, whose side
@@ -160,7 +160,32 @@ static void kos_dyngen_finish_owner(PyObject *owner) {
 }
 
 
+/**
+   A GEN leaves a chain by an unlink. A flattened one, with the
+   consumer beneath it, is left with its generator finished once the
+   GEN is gone: the finish runs Python, so it is handed back as the
+   work after the free, with a reference to the owner. The root of a
+   generator's own context is the boundary no transfer leaves. A
+   yield does not come here: the GEN rests (kos_dyngen_rest). Callers:
+   kos_dyn_leave.
+*/
+static KosOpResult kos_dyngen_leave(KosDynGen *gen, KosAfterFree *after) {
+
+  if (! KosDynNode_PARENT(gen)) {
+    PyErr_SetString(PyExc_SystemError,
+                    "transfer would leave a generator context");
+    return EVAL_RAISE();
+  }
+  if (after) {
+    after->fn = kos_dyngen_finish_owner;
+    after->arg = Py_NewRef(KosDynGen_OWNER(gen));
+  }
+  return EVAL_NORMAL();
+}
+
+
 static int dynnode_to_dict_gen(KosDynNode *node, PyObject *data) {
+
 
   return snapshot_set_obj(data, "owner", KosDynGen_OWNER(node));
 }
@@ -499,7 +524,7 @@ KosDynNode *kos_dyn_gen_wind_out_next(KosContext *ctx, KosXferGoal *goal) {
     KosXferPiece *piece;
 
     if (! kos_dyn_node_winder(node)) {
-      kos_dyn_effect_out(ctx, node);
+      (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
       goal->piece_next++;
       continue;
     }
@@ -561,9 +586,10 @@ static int kos_dyn_gen_wind_in_outer(
   size_t at = state->wound_count;
 
   while (! kos_dyn_node_winder(items[at - 1])) {
-    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+    if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < state->wound_count; at++)
-        kos_dyn_effect_out(ctx, items[at]);
+        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
+                             NULL);
       return -1;
     }
     at--;
@@ -588,9 +614,10 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
   /* the effects go back while their nodes are still off the chain, so
      a refusal leaves no node on it with its effect out */
   while (at && ! kos_dyn_node_winder(items[at - 1])) {
-    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+    if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < goal->piece_next; at++)
-        kos_dyn_effect_out(ctx, items[at]);
+        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
+                             NULL);
       return -1;
     }
     at--;
@@ -660,10 +687,11 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
   for (at = goal->piece_next; at; at--) {
     if (kos_dyn_node_winder(items[at - 1]))
       continue;
-    if (kos_dyn_effect_in(ctx, items[at - 1]) < 0) {
+    if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < goal->piece_next; at++) {
         if (! kos_dyn_node_winder(items[at]))
-          kos_dyn_effect_out(ctx, items[at]);
+          (void) kos_dyn_leave(ctx, items[at],
+                               KOS_XFER_EVENT_TRANSFER, NULL);
       }
       return -1;
     }
@@ -899,7 +927,7 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
    and the source's id, so a live GEN and its copy are one extent to
    kos_chain_common_ancestor. The copy can outlive every record that
    steps the generator, so off the chain it holds its owner
-   (KOS_DYNF_OWNER_HELD) until kos_dyngen_apply or its free. A live
+   (KOS_DYNF_OWNER_HELD) until kos_dyngen_enter or its free. A live
    GEN going into a template and a template's GEN copied for an attach
    are copied alike. Callers: kos_dyn_capture, kos_dyn_apply_copy.
 */
@@ -931,14 +959,14 @@ static KosDynGen *kos_dyngen_clone(KosDynGen *gen) {
    GEN; the consumer's registers are not recorded, so the yield's
    freeze rebuilds them from the chain. The copy gives up its reference
    to the owner (KOS_DYNF_OWNER_HELD), and the frame beneath it holds
-   the step. Callers: kos_dyn_apply.
+   the step. Callers: kos_dyn_enter.
 
    :param ctx: the context whose chain holds gen, the registers live
        with gen at dyn_top
    :param gen: the GEN copy
    :return: 0, or -1 with the generator's refusal set
 */
-static int kos_dyngen_apply(KosContext *ctx, KosDynGen *gen) {
+static int kos_dyngen_enter(KosContext *ctx, KosDynGen *gen) {
 
   PyObject *owner = KosDynGen_OWNER(gen);
   KosGenState *state = KosDynGen_STATE(gen);

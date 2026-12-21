@@ -8,7 +8,7 @@ transfer-goal rules.
 **See also:** [OPCODES.md](../OPCODES.md) (opcode reference), [extent-wind-unwind.md](extent-wind-unwind.md)
 (extent contract and unlink), [execution-invariants.md](execution-invariants.md).
 
-WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_extent_enter` / `kos_dyn_extent_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `settle` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
+WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_enter` / `kos_dyn_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `settle` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
 
 
 ## Goal
@@ -226,7 +226,7 @@ the node on the chain. The exit result must **not** become the
 with-expression value.
 
 - **Sync completion:** The exit result settled in one step and was pushed. The node's leave settles it at once
-  (`kos_dyn_extent_settle` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
+  (`kos_dyn_settle` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
   (`kos_dyn_unlink_top`) drops the owned segment, pops the WITH node, sets
   the frame PC to `resume_pc`, and pushes the stored body value (`None`
   after a swallow).
@@ -290,7 +290,7 @@ in flight refuses capture with `KoskariPromptUnreachable`.
 ### Rule 2: `dyn-with` participates in transfer goals
 
 A `dyn-with` node answers the extent contract like a wind: when a goal
-LEAVES through it, `kos_dyn_extent_leave` runs `exit` (the no-exception
+LEAVES through it, `kos_dyn_leave` runs `exit` (the no-exception
 form; a transfer is not a raise); when a goal ATTACHES a segment containing
 it, ENTERING runs `enter` and re-binds `name` if present, with only the
 extents outside it on the chain. A copy of a `dyn-with` starts not

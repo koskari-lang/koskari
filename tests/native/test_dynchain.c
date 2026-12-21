@@ -2566,6 +2566,310 @@ static int test_state_clear_releases_wound_span(void) {
 }
 
 
+/* === Leave and enter by kind === */
+
+
+/* The value the thread shows as the handled exception, borrowed. */
+static PyObject *handled_value(void) {
+
+    PyObject *typ, *val, *tb;
+
+    PyErr_GetExcInfo(&typ, &val, &tb);
+    Py_XDECREF(typ);
+    Py_XDECREF(tb);
+    Py_XDECREF(val);
+    return val;
+}
+
+
+/* A TRY handling an exception leaves a chain with its own exception
+   taken into itself and the one it displaced back on the thread, and
+   is handling it again once it is entered. */
+static int test_leave_and_enter_of_a_handling_try(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *outer = PyObject_CallNoArgs(PyExc_KeyError);
+    PyObject *own = PyObject_CallNoArgs(PyExc_ValueError);
+    KosDynFrame *frame;
+    KosDynNode *try_;
+    KosContext *ctx;
+
+    TEST_ASSERT(ns && outer && own, "create the namespace and exceptions");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    /* a context the evaluator runs keeps its handled exception on
+       the thread */
+    KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
+
+    /* a handler outside the region is running, then the region takes
+       a raise of its own */
+    PyErr_SetExcInfo(Py_NewRef(PyExc_KeyError), Py_NewRef(outer), NULL);
+    try_ = (KosDynNode *) kos_dyn_push_try(ctx, FAKE_INSN(1));
+    TEST_ASSERT_NOT_NULL(try_, "push a try");
+    KosExc_Fetch(&KosDynTry_EXC(try_)->saved);
+    PyErr_SetExcInfo(Py_NewRef(PyExc_ValueError), Py_NewRef(own), NULL);
+    KosDynTry_EXC(try_)->state = KOS_EXC_HANDLING;
+
+    TEST_ASSERT(
+        kos_dyn_leave(ctx, try_, KOS_XFER_EVENT_TRANSFER, NULL).kind
+        == KOS_RES_NORMAL,
+        "the leave completes");
+    TEST_ASSERT(
+        KosDynTry_EXC(try_)->state == KOS_EXC_FROZEN,
+        "the try holds its own exception");
+    TEST_ASSERT_SAME(
+        KosDynTry_EXC(try_)->saved.value, own, "which is the one it took");
+    TEST_ASSERT_SAME(
+        handled_value(), outer, "the thread shows the displaced one");
+
+    TEST_ASSERT(
+        kos_dyn_enter(ctx, try_).kind == KOS_RES_NORMAL,
+        "the enter completes");
+    TEST_ASSERT(
+        KosDynTry_EXC(try_)->state == KOS_EXC_HANDLING,
+        "the try is handling again");
+    TEST_ASSERT_SAME(handled_value(), own, "the thread shows the try's own");
+    TEST_ASSERT_SAME(
+        KosDynTry_EXC(try_)->saved.value, outer,
+        "the try holds the displaced one");
+
+    /* a pop is a leave too */
+    TEST_ASSERT_EQ(
+        kos_dyn_pop_try(ctx, (KosDynTry *) try_), 0, "pop the try");
+    TEST_ASSERT_SAME(
+        handled_value(), outer, "the pop gives back the displaced one");
+
+    PyErr_SetExcInfo(NULL, NULL, NULL);
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(outer);
+    Py_DECREF(own);
+    return 0;
+}
+
+
+/* What a for-each step's provider was told */
+static int step_finish_calls = 0;
+static int step_finish_exhausted = -1;
+
+static void step_finish(PyObject *self, int exhausted) {
+
+    (void) self;
+    step_finish_calls++;
+    step_finish_exhausted = exhausted;
+}
+
+
+static KOS_PRESERVE_NONE KosOpResult step_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+    (void) ctx;
+    (void) state;
+    Py_XDECREF(value);
+    return EVAL_NORMAL();
+}
+
+
+/* A step kind with no abandon, as a step instruction's is: the region
+   holds the iterator. */
+static KOS_RESUME_KIND_STEP(leave_step_kind, "test-for-each-step",
+                            step_resume, NULL, kos_resume_clone_shared,
+                            NULL, NULL);
+
+
+/* A FOREACH leaving a chain with a step in flight finishes the
+   request, once, and leaves the resume on the loop's frame. */
+static int test_leave_of_a_foreach_ends_the_step(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *iter = PyList_New(0);
+    KosIterSlots islots;
+    KosDynFrame *frame;
+    KosDynNode *node;
+    KosContext *ctx;
+
+    TEST_ASSERT(ns && iter, "create the namespace and the iterator");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    node = (KosDynNode *) kos_dyn_push_foreach(
+        ctx, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "push a for-each");
+    TEST_ASSERT_SAME(KosContext_FRAME(ctx), frame, "the frame is live");
+
+    memset(&islots, 0, sizeof(islots));
+    islots.ki_finish = step_finish;
+    KosDynForeach_REQ(node)->iter = iter;
+    KosDynForeach_REQ(node)->islots = &islots;
+    KosDynFrame_RESUME_KIND(frame) = &leave_step_kind;
+    step_finish_calls = 0;
+    step_finish_exhausted = -1;
+
+    TEST_ASSERT(
+        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL).kind
+        == KOS_RES_NORMAL,
+        "the leave completes");
+    TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told");
+    TEST_ASSERT_EQ(step_finish_exhausted, 0, "that the step is over");
+    TEST_ASSERT(
+        KosDynFrame_FLAGS(frame) & KOS_FRAME_STEP_COPIED,
+        "the frame has no step open");
+    TEST_ASSERT_SAME(
+        KosDynFrame_RESUME_KIND(frame), &leave_step_kind,
+        "the resume stays the frame's");
+
+    /* a second leave, a kept copy's among them, has no step to end */
+    TEST_ASSERT(
+        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_NONE, NULL).kind
+        == KOS_RES_NORMAL,
+        "a second leave completes");
+    TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told once");
+
+    KosDynFrame_RESUME_KIND(frame) = NULL;
+    KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_STEP_COPIED;
+    KosDynForeach_REQ(node)->islots = NULL;
+    TEST_ASSERT_EQ(
+        kos_dyn_pop_foreach(ctx, (KosDynForeach *) node), 0,
+        "pop the for-each");
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* How often a with's __exit__ stand-in ran */
+static int exit_calls = 0;
+
+static PyObject *counting_exit(PyObject *self, PyObject *args) {
+
+    (void) self;
+    (void) args;
+    exit_calls++;
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef counting_exit_def = {
+    "counting_exit", counting_exit, METH_VARARGS, NULL
+};
+
+
+/* A transfer runs nothing of a plain with, which is local to its
+   body; any other leave calls its __exit__. */
+static int test_leave_of_a_plain_with_by_event(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *mgr = PyList_New(0);
+    PyObject *enter = PyLong_FromLong(200011);
+    PyObject *exit = PyCFunction_New(&counting_exit_def, NULL);
+    KosDynFrame *frame;
+    KosDynWith *node;
+    KosContext *ctx;
+
+    TEST_ASSERT(ns && mgr && enter && exit, "create the with's parts");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    node = kos_dyn_push_with_provisional(ctx, mgr, enter, exit, 0, NULL, 0, 0);
+    TEST_ASSERT_NOT_NULL(node, "push a plain with");
+    KosDynWith_ENTERED(node) = 1;
+    exit_calls = 0;
+
+    TEST_ASSERT(
+        kos_dyn_leave(
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_TRANSFER, NULL).kind
+        == KOS_RES_NORMAL,
+        "the leave under a transfer completes");
+    TEST_ASSERT_EQ(exit_calls, 0, "and runs nothing");
+    TEST_ASSERT(
+        KosDynWith_PHASE(node) == KOS_EXTENT_IDLE,
+        "the with is as it was");
+
+    TEST_ASSERT(
+        kos_dyn_leave(
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE, NULL).kind
+        == KOS_RES_NORMAL,
+        "the leave of a pop completes");
+    TEST_ASSERT_EQ(exit_calls, 1, "and has called __exit__");
+    TEST_ASSERT(
+        KosDynWith_PHASE(node) == KOS_EXTENT_LEFT, "the with is left");
+
+    TEST_ASSERT(
+        kos_dyn_leave(
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE, NULL).kind
+        == KOS_RES_NORMAL,
+        "a with already left completes");
+    TEST_ASSERT_EQ(exit_calls, 1, "and runs nothing more");
+
+    TEST_ASSERT_EQ(kos_dyn_pop_with(ctx, node), 0, "pop the with");
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* A flattened GEN's leave hands back the finish of its generator as
+   work for after the free, holding the owner; the root of a
+   generator's own context refuses to be left. */
+static int test_leave_of_a_gen(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    KosAfterFree after = { NULL, NULL };
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynGen *gen;
+    KosOpResult r;
+
+    TEST_ASSERT(owner && ns, "create the owner and the namespace");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(consumer, "create the consumer's frame");
+    kos_gen_state_init(&state, NULL);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+
+    /* a root: no parent */
+    r = kos_dyn_leave(NULL, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER,
+                      &after);
+    TEST_ASSERT(r.kind == KOS_RES_RAISE, "a root GEN refuses the leave");
+    TEST_ASSERT(
+        PyErr_ExceptionMatches(PyExc_SystemError), "with a SystemError");
+    PyErr_Clear();
+    TEST_ASSERT(! after.fn, "and hands back no work");
+
+    /* flattened: the consumer beneath it */
+    KosDynNode_PARENT(gen) = (KosDynNode *) consumer;
+    r = kos_dyn_leave(NULL, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER,
+                      &after);
+    TEST_ASSERT(r.kind == KOS_RES_NORMAL, "a flattened GEN leaves");
+    TEST_ASSERT(after.fn != NULL, "handing back the finish");
+    TEST_ASSERT_SAME(after.arg, owner, "of its owner");
+    TEST_ASSERT_EQ(Py_REFCNT(owner), 2, "which the work holds");
+
+    /* the owner is no provider: the finish tells nothing */
+    after.fn(after.arg);
+    Py_DECREF(after.arg);
+
+    KosDynNode_PARENT(gen) = NULL;
+    kos_dyngen_rest(gen);
+    kos_gen_state_clear(&state);
+    kos_dynnode_free((KosDynNode *) consumer);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
 /* === Test runner === */
 
 
@@ -2645,6 +2949,12 @@ int run_dynchain_tests(void) {
     /* Clearing a resting span */
     RUN_TEST(test_state_clear_releases_resting_effects);
     RUN_TEST(test_state_clear_releases_wound_span);
+
+    /* Leave and enter by kind */
+    RUN_TEST(test_leave_and_enter_of_a_handling_try);
+    RUN_TEST(test_leave_of_a_foreach_ends_the_step);
+    RUN_TEST(test_leave_of_a_plain_with_by_event);
+    RUN_TEST(test_leave_of_a_gen);
 
     return 0;
 }

@@ -39,7 +39,7 @@ applied GEN copy is linked.
 | `yield-from`, a delegate's step or its close | a step kind; the state is the delegate, cloned by a new reference | `YF_KIND`, `opcode/YIELD_FROM.c` |
 | `yield-from`, its operand's iterator not yet in hand | no step is open; the state is cloned by a new reference | `yf_acquired_kind`, `opcode/YIELD_FROM.c` |
 | a request waiting on its source's iterator | `capture` and `apply` through the waiting request's kind | `iter_pending_kind`, `eval.c` |
-| GEN | the copy holds the owner and the state record, under the source's id; the span above it is copied node by node, as the rest of the chain is; the copy's apply opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_apply`, `dynchain/dyn_gen.c` |
+| GEN | the copy holds the owner and the state record, under the source's id; the span above it is copied node by node, as the rest of the chain is; the copy's enter opens the generator's step | `kos_dyngen_clone` and `kos_dyngen_enter`, `dynchain/dyn_gen.c` |
 
 A `map` over a sync source installs only the called function's frame
 for its step and keeps nothing on the object between the call and its
@@ -55,7 +55,7 @@ awaited from Koskari succeeds.
 its iterator. Only a frame whose resume is of a step kind carries it.
 It is set by `kos_dynframe_clone` on a copy, by `kos_dynframe_keep`
 for a frame kept by a shift, by `goal_apply_restore` on a live frame
-whose resume a transfer put back, by `kos_dyngen_apply` on the frames
+whose resume a transfer put back, by `kos_dyngen_enter` on the frames
 of a resting span it frees, and by `kos_dyn_foreach_end_step`.
 `kos_dynframe_take_step` reads and clears it, on the delivery path
 (`kos_frame_step_over`) and on the paths that give a step up. A frame
@@ -124,7 +124,7 @@ clone where a plain copy is what it needs.
 | --- | --- | --- | --- |
 | `kos_dyn_capture` | a live node | a template node | a `call/cc` capture; a shift's copy of its prompt |
 | `kos_dyn_apply_copy` | a template node | a copy for an attach | `kos_invoke_prepare`, before anything leaves |
-| `kos_dyn_apply` | that copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
+| `kos_dyn_enter` | that copy at `dyn_top`, nothing above it linked | the same node, live | ENTERING, the node a split point of the copy |
 
 Apply is two calls because a transfer makes its whole copy before it
 leaves and sets each node up as it enters.
@@ -187,7 +187,7 @@ does for a copied one.
   makes the record again. A record the frame holds hands the waiting
   kind the state it holds.
 
-`apply` is called in three places. `kos_dynframe_apply` calls it with
+`apply` is called in three places. `kos_dynframe_enter` calls it with
 `live` NULL for a copy of the frame just linked: the step is opened,
 and a provider with a step open elsewhere refuses with its own error.
 `goal_apply_restore` calls it for a restore record that holds a
@@ -327,7 +327,7 @@ traverse visits and its free releases. An application's seam search
 (`kos_chain_common_ancestor`) counts the GENs both chains hold below
 the seam, which is what makes it record the runs beneath each GEN.
 
-**Applying a GEN copy** (`kos_dyngen_apply`). It is the splice of
+**Applying a GEN copy** (`kos_dyngen_enter`). It is the splice of
 `kos_dyn_gen_splice`, with the span above the GEN coming from the
 template. The copy is a split point, applied at `dyn_top` with its
 span not yet linked. It asks `ki_busy`, which refuses a generator with
@@ -387,7 +387,7 @@ generator. A generator that has a span installed is not closed.
 | the generator busy on another chain | -- | refused as the GEN copy is applied |
 
 **Leaving and yielding.** A transfer that unlinks a GEN
-finishes its owner (`kos_dyn_uninstall_handler`). A copy's yield finds
+finishes its owner (`kos_dyngen_leave`). A copy's yield finds
 its GEN by the skip links and freezes into the state record. A raise or
 a return that reaches a GEN copy reads the owner and the state record,
 as for any GEN.
@@ -395,7 +395,7 @@ as for any GEN.
 **`shift` and `abort` are denied at a GEN.** A shift keeps the nodes
 it unlinks into the template, which would leave a generator marked
 busy with its span in a continuation. The seek tests for a GEN
-itself, so `kos_dyn_keep_leave` never meets one.
+itself, so a keep never meets one.
 
 ## `yield-from`
 
@@ -521,7 +521,7 @@ consumer's evaluation.
 **The signal path.** A continuation applied from a context
 above a Python boundary travels as `KoskariContinuationApply`. A
 generator's own context is left down to its root GEN, which a transfer
-never unlinks (`kos_dyn_uninstall_handler` raises `SystemError` for a
+never unlinks (`kos_dyngen_leave` raises `SystemError` for a
 GEN with no parent), the step ends there, and the continuations
 captured in that context are dead.
 
@@ -559,7 +559,7 @@ captured in that context are dead.
   capture kind (`kos_capture_resume_kind`) and the header every
   capture object begins with (`KosResumeCapture`).
 - **The node verbs.** `kos_dyn_capture`, and apply as
-  `kos_dyn_apply_copy` and `kos_dyn_apply`; a split point for each
+  `kos_dyn_apply_copy` and `kos_dyn_enter`; a split point for each
   node with an apply (`kos_dyn_copy_splits`); `kos_dyn_piece_linked`
   for the node a piece is linked onto.
 - **The generator's state record.** `kos_gen_state_clear` frees a

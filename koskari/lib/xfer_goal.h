@@ -32,7 +32,7 @@
    (KOS_DYN_CAP_WINDS) runs its thunk or __enter__; a provider's own
    node, a GEN or a frame whose resume is held as a capture, opens a
    step of its provider, and a region holding its handled exception
-   puts it back (kos_dyn_apply). An enter that fails, a thunk that
+   puts it back (kos_dyn_enter). An enter that fails, a thunk that
    raises or a provider that refuses, is one event: the node is not
    entered, nothing above it was linked, and the raise goes on from
    beneath it. The two phases alternate until the target is used up,

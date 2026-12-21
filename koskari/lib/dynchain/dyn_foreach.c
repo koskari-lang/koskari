@@ -157,33 +157,19 @@ void kos_dyn_foreach_end_step(KosDynForeach *node, KosDynFrame *frame) {
 
 
 /**
-   The region leaves the chain by an unlink (a transfer, or the raise
-   walk once the step resume has declined). A step still in flight is
+   A FOREACH leaves a chain, freed or kept. A step still in flight is
    recorded on the loop's frame, the live frame at this point, as its
    resume: the frame halted inside this region deferring the step, and
    anything else that halts the frame sits in a frame or region above.
-   The region owns the iterator, so it finishes the request and clears
-   the frame's resume; a transfer that follows then finds a frame with
-   no halt to serve.
+   The region owns the iterator, so it finishes the request, the
+   iterator being told the step is over either way. The resume stays
+   the frame's: a frame kept next carries it into its copies, which
+   resume the step, and a frame that stays on the chain has it cleared
+   by whoever resumes it (the transfer's restore or its delivery). The
+   raise walk offers the failure to the frame's resume before it
+   reaches the region, so it finds none here. Callers: kos_dyn_leave.
 */
-void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node) {
-  KosDynFrame *frame = KosContext_FRAME(ctx);
-
-  if (frame && KosDynFrame_RESUME_KIND(frame)) {
-    kos_dyn_foreach_end_step(node, frame);
-    kos_dynframe_clear_resume(frame);
-  }
-}
-
-
-/**
-   The region leaves the chain kept for a continuation. A step still
-   in flight has its request finished, as kos_dyn_foreach_unwind does,
-   since the iterator is told the step is over either way. The resume
-   it left on the loop's frame stays: that frame is kept next, and the
-   step in flight is what its copies resume.
-*/
-static void kos_dyn_foreach_keep(KosContext *ctx, KosDynForeach *node) {
+static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
 
   if (frame)

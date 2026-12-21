@@ -104,7 +104,7 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          in a transfer's target, holds a reference to
                          its owner; the attach gives it up, and the
                          node borrows from then on as an installed GEN
-                         does (kos_dyn_apply)
+                         does (kos_dyn_enter)
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
@@ -144,7 +144,7 @@ typedef enum KosDynFlags {
 
 /* a transfer runs this node: its leave on the way out, its enter on
    re-entry. Carried by WIND, PARAM, and a WITH pushed by dyn-with; the
-   kind's own enter and leave do the work (kos_dyn_extent_enter) */
+   kind's own enter and leave do the work (kos_dyn_enter) */
 #define KOS_DYN_CAP_WINDS                    (1u << 2)
 
 /* the node holds runtime-owned state outside itself, which leaves with
@@ -247,7 +247,7 @@ typedef struct KosLiveRegs {
    at rest (NULL when it is the copy's top), and the registers live
    with regs.top at dyn_top. The node is one that winds
    (KOS_DYN_CAP_WINDS), whose enter is its thunk, or one that is
-   applied (kos_dyn_apply): a GEN, a frame whose resume is held as a
+   applied (kos_dyn_enter): a GEN, a frame whose resume is held as a
    capture, a TRY or FINALLY holding its handled exception. Borrowed:
    they belong to the copy until attached and to the chain after.
 */
@@ -338,7 +338,7 @@ typedef struct KosExcSlot {
 
 /**
    An effect list: the nodes of a resting span whose effect is out
-   (kos_dyn_effect_out), innermost first, the order they went out in.
+   (kos_dyn_leave), innermost first, the order they went out in.
    They go back in from the list's end, so each node finds the tables
    as the node outside it left them. The nodes are the span's own and
    borrowed. Two entries are held inline; a longer list moves to a heap
@@ -499,6 +499,17 @@ typedef enum KosXferEvent {
 } KosXferEvent;
 
 
+/**
+   What an unlink runs once the node is freed: fn(arg), with arg owned
+   and released after. A node's leave fills it when its kind has work
+   that must wait for the node to be gone; fn NULL is nothing.
+*/
+typedef struct KosAfterFree {
+  void (*fn)(PyObject *arg);
+  PyObject *arg;
+} KosAfterFree;
+
+
 /* === Obligations === */
 
 
@@ -552,8 +563,8 @@ typedef struct KosObligation {
 /**
    The state of an extent that runs user code on the way in and on the
    way out: a WIND's before and after segments, a WITH's __enter__ and
-   __exit__. One machine runs both kinds (kos_dyn_extent_enter, _leave,
-   _settle, _abort); the kind supplies the two calls. A call in flight
+   __exit__. Each kind runs it through its own enter, leave and settle
+   (kos_dyn_enter, kos_dyn_leave, kos_dyn_settle). A call in flight
    has been started and has not returned: its frame is installed above
    the node, or it suspended on an awaitable. entered is 1 once the
    enter has completed, and says whether a leave has anything to run.
@@ -767,7 +778,7 @@ typedef struct KosResumeCapture {
    The capture kind: the kind of the frame's resume, or a transfer's
    restore record, whose state is a capture. A frame of a
    continuation's template holds its capture under it, and so does a
-   copy of one until the copy is applied (kos_dyn_apply). Its clone
+   copy of one until the copy is applied (kos_dyn_enter). Its clone
    shares the capture, its clear releases it and its traverse visits
    it; it steps nothing, and a delivery to it raises SystemError.
    Applying takes the live state from the apply of the kind the
@@ -1727,7 +1738,7 @@ KosDynWind *kos_dyn_push_wind(
 /**
    Enter a wind fresh from kos_dyn_push_wind: phase IDLE, not entered.
    Runs the before segment, or with none marks the wind entered. Any
-   other wind enters through kos_dyn_extent_enter.
+   other wind enters through kos_dyn_enter.
 
    :return: EVAL_NORMAL, EVAL_REPROLOGUE with the segment's frame
      installed, or EVAL_RAISE
@@ -1757,12 +1768,6 @@ KosDynForeach *kos_dyn_push_foreach(
     KosContext *ctx,
     KosOp *break_pc,
     KosOp *continue_pc);
-
-
-/* Uninstall hook: a step still in flight is finished and the loop
-   frame's resume cleared. Callers: kos_dyn_uninstall_handler,
-   kos_dyn_release_top. */
-void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node);
 
 
 /**
@@ -1912,7 +1917,7 @@ KosDynWith *kos_dyn_push_with_provisional(
 /**
    Enter a WITH fresh from kos_dyn_push_with_provisional: phase IDLE,
    not entered. Calls __enter__ and binds its result when it returns
-   in hand. Any other WITH enters through kos_dyn_extent_enter.
+   in hand. Any other WITH enters through kos_dyn_enter.
 
    :return: EVAL_NORMAL, EVAL_REPROLOGUE with __enter__'s frame
      installed, EVAL_AWAIT, or EVAL_RAISE
@@ -1947,17 +1952,15 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node);
    kos_dyn_release_top, and the pops of most kinds unlink their node
    directly (kos_dyn_pop_try).
 
-   1. A KOS_DYN_CAP_LEAVES node is asked to leave
-      (kos_dyn_extent_leave); any answer but NORMAL returns unchanged,
-      with the node still on the chain -- the caller stores what it
-      carries and asks again later. Under KOS_XFER_EVENT_TRANSFER a
-      node without KOS_DYN_CAP_WINDS is local and is not asked: a call
-      of its in flight is discharged (kos_dyn_extent_abort) and nothing
-      else of it runs.
-   2. The synchronous per-kind teardown runs (PARAM restore,
-      TRY/FINALLY exception-state restore).
-   3. The node's obligation is detached.
-   4. The parent becomes dyn_top; the node is freed.
+   1. The node is asked to leave (kos_dyn_leave), under ev. Any answer
+      but NORMAL returns unchanged, with the node still on the chain:
+      a KOS_DYN_CAP_LEAVES node's thunk or __exit__ is running, and
+      the caller stores what it carries and asks again later.
+   2. A KOS_DYN_CAP_LEAVES node's obligation is detached.
+   3. Work the leave handed back for after the free is held (a GEN's
+      finish of its generator).
+   4. The parent becomes dyn_top; the node is freed, and the work of
+      step 3 runs.
    5. The obligation is acted on, by its kind and by ev. Under
       KOS_XFER_EVENT_NONE (a plain pop, or the hook finishing a leave):
       a VALUE goes onto the revealed block, an EXCEPTION is re-raised,
@@ -2036,14 +2039,14 @@ size_t kos_dyn_kind_size(KosDynKind kind);
 /**
    Take node, which is dyn_top and carries no skip bit
    (KOS_DYN_CAP_SKIP), off the chain. Such a node is offered nothing,
-   runs nothing and holds nothing outside itself, and no goal waits on
-   one, so its leaving is one step with no answer to read: release
-   frees it, as kos_dyn_unlink_top would, and keep hands it to the
-   caller with no parent, as kos_dyn_unlink_top_keep would. A FOREACH
-   finishes the request of a step in flight either way, by kind on the
-   node in hand. Every walk that takes nodes off the chain tests the
-   skip bits first and comes here for a node without one. Implemented
-   in dynchain/dyn_walk.c.
+   runs nothing and stores nothing for after it has left, and no goal
+   waits on one, so its leave (kos_dyn_leave) answers NORMAL and its
+   leaving is one step with no answer to read: release frees it, as
+   kos_dyn_unlink_top would, and keep hands it to the caller with no
+   parent, as kos_dyn_unlink_top_keep would. A FOREACH's leave
+   finishes the request of a step in flight either way. Every walk
+   that takes nodes off the chain tests the skip bits first and comes
+   here for a node without one. Implemented in dynchain/dyn_walk.c.
 */
 void kos_dyn_release_top(KosContext *ctx, KosDynNode *node);
 
@@ -2053,13 +2056,20 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
 
 /**
-   The second half of applying a continuation's node, after
-   kos_dyn_apply_copy made its copy: what a node of the copy does as it
-   goes onto a chain, by kind. Generic dispatch over the node kinds, as
-   kos_dyn_capture is. A node with such work is a split point of its copy
-   (kos_dyn_clone_segment): a transfer's ENTERING applies it at
-   dyn_top with nothing above it linked, as it runs the enter of a
-   node that winds, and a refusal is that enter's failure.
+   Control is entering node's extent: what the node does as it goes
+   onto a chain, or back onto one, by kind. Generic dispatch over the
+   node kinds, as kos_dyn_capture is. Three callers: a transfer's
+   ENTERING, for a split point of a continuation's copy
+   (kos_dyn_clone_segment), at dyn_top with nothing above it linked; a
+   generator's step, for each node its yield left; and a generator's
+   winding in.
+
+   A WIND runs its before thunk and a WITH pushed by dyn-with calls
+   __enter__, once: a node already entered, or left, answers NORMAL,
+   and one whose call is in flight answers REPROLOGUE. A plain WITH
+   has nothing to run.
+
+   A PARAM swaps its cells into the context's table.
 
    A TRY or FINALLY holding its handled exception puts it back on the
    thread: the region's exception becomes handler-visible and the
@@ -2080,17 +2090,69 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
    :param ctx: the context whose chain holds node, the registers live
        with node at dyn_top
-   :param node: the split point
-   :return: 0, or -1 with the refusal set and node as it was
+   :param node: the node being entered
+   :return: EVAL_NORMAL when the node is entered; EVAL_REPROLOGUE when
+       a thunk or an __enter__ frame was installed, or EVAL_AWAIT
+       (payload in .val) when the call suspended, the caller waiting on
+       the node; EVAL_RAISE with the refusal set and node as it was
 */
-int kos_dyn_apply(KosContext *ctx, KosDynNode *node);
+KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
+
+
+/**
+   Control is going away from node's extent: what the node does
+   outside itself as it leaves, by kind, run while it is dyn_top.
+   Generic dispatch over the node kinds. What follows is the caller's:
+   the node is freed (a pop, a walk, a transfer's LEAVING), kept as a
+   node of a continuation's template (kos_dyn_keep_node), or rests
+   with its generator's span to be entered again.
+
+   A WIND runs its after thunk and a WITH calls __exit__. A WITH with
+   no KOS_DYN_CAP_WINDS is local: under KOS_XFER_EVENT_TRANSFER it is
+   not run, and a call of its in flight is discharged. A node whose
+   call is in flight has nothing above it, so that call is dead and is
+   discharged. A node never entered, or already left, runs nothing.
+
+   A PARAM puts the cells it displaced back. A TRY or FINALLY that is
+   handling an exception takes it off the handler-visible state into
+   itself and gives back the state it displaced (kos_exc_slot_out). A
+   FOREACH ends a step in flight (kos_dyn_foreach_end_step); the
+   resume stays the frame's. A GEN with the consumer beneath it hands
+   back the finish of its generator, to run once the node is gone; the
+   root of a generator's own context is the boundary no transfer
+   leaves, and refuses.
+
+   :param ctx: the context whose chain holds node at dyn_top
+   :param node: the node leaving
+   :param ev: why it leaves
+   :param after: takes work to run once the node is freed, or NULL
+       from a caller that never frees a kind with such work
+   :return: EVAL_NORMAL when the node has left; EVAL_REPROLOGUE or
+       EVAL_AWAIT (payload in .val) when its thunk or __exit__ is
+       running and the node stays on the chain; EVAL_RAISE on error
+*/
+KosOpResult kos_dyn_leave(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent ev,
+    KosAfterFree *after);
+
+
+/**
+   The thunk, __enter__ or __exit__ node's enter or leave started has
+   returned, its result on the live block: take it and advance the
+   node's phase. A node with no call in flight changes nothing.
+
+   :return: 0, or -1 with the error set
+*/
+int kos_dyn_settle(KosContext *ctx, KosDynNode *node);
 
 
 /**
    What a node on the chain does as a transfer's piece is linked onto
    it, by kind: the seam, or the split point ENTERING applied before
-   the piece (kos_dyn_apply). Generic dispatch over the node kinds, as
-   kos_dyn_apply is. A GEN takes bottom as the root of its generator's
+   the piece (kos_dyn_enter). Generic dispatch over the node kinds, as
+   kos_dyn_enter is. A GEN takes bottom as the root of its generator's
    span, and the frames of the piece run in demand when the generator
    does; no other kind has anything to do, and none refuses.
 
@@ -2193,39 +2255,25 @@ KosOpResult kos_dyn_unwind_to_loop(
     PyObject *result);
 
 
-int kos_dyn_param_wind(KosContext *ctx, KosDynParam *node);
-
-void kos_dyn_param_unwind(KosContext *ctx, KosDynParam *node);
-
-
 /**
-  The extent contract for KOS_DYN_CAP_LEAVES nodes (WIND, WITH).
-  Total and re-entrant: asking again is always legal, the node never
-  unlinks itself, and the node never reads the transfer state. enter
-  also serves a PARAM, which a transfer re-enters as it does a WIND
-  (KOS_DYN_CAP_WINDS): it binds synchronously, answering EVAL_NORMAL
-  or EVAL_RAISE.
+  The extent contract for KOS_DYN_CAP_LEAVES nodes (WIND, WITH): the
+  enter, leave and settle of the two kinds (kos_dyn_enter,
+  kos_dyn_leave, kos_dyn_settle). Total and re-entrant: asking again is
+  always legal, the node never unlinks itself, and the node never reads
+  the transfer state.
 
   enter / leave answer EVAL_NORMAL when the obligation is discharged,
   EVAL_REPROLOGUE when a thunk or __enter__/__exit__ frame was
   installed, EVAL_AWAIT (payload in .val) when the call suspended on an
-  awaitable, EVAL_RAISE when the node's own code raised. A WIND or
-  WITH runs through one machine over its KosExtent, the kind supplying
-  the two calls. A node whose phase is ENTERING or LEAVING is in
-  flight: enter answers REPROLOGUE while its call's frame sits above
-  it, and leave aborts it once it is dyn_top, since nothing is above
-  it and the call is gone (it raised, or a walk crossed it).
+  awaitable, EVAL_RAISE when the node's own code raised. Each kind
+  keeps its phase in a KosExtent. A node whose phase is ENTERING or
+  LEAVING is in flight: enter answers REPROLOGUE while its call's
+  frame sits above it, and leave aborts it once it is dyn_top, since
+  nothing is above it and the call is gone (it raised, or a walk
+  crossed it).
 
-  settle: the pending call has returned and its result sits on the
-  live block; take it and advance the phase. abort: the pending call
-  died; advance without a result.
+  abort: the pending call died; the phase advances without a result.
 */
-KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node);
-
-KosOpResult kos_dyn_extent_leave(KosContext *ctx, KosDynNode *node);
-
-int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node);
-
 void kos_dyn_extent_abort(KosDynNode *node);
 
 
@@ -2334,7 +2382,7 @@ KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node);
   unwind: no node between the frame and its GEN but a winder acts on
   it (no finally, no plain with's __exit__), so the other open extents
   freeze with the chain and return on the next install. A node whose
-  effect lives outside itself takes it out (kos_dyn_effect_out) and
+  effect lives outside itself takes it out (kos_dyn_leave) and
   the install puts it back: the freeze follows the skip links from
   dyn_top to gen, lists the live effects in the state, then takes
   them out innermost first. The list is sized before anything
@@ -2466,7 +2514,7 @@ KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled);
   kos_invoke_prepare, before anything leaves. Generic dispatch over
   the node kinds, as kos_dyn_capture is. A frame's resume is copied by
   its kind's clone: a capture, held under the capture kind, is shared.
-  kos_dyn_apply sets the copy up as a live node as ENTERING reaches
+  kos_dyn_enter sets the copy up as a live node as ENTERING reaches
   it. NULL on error or when the kind refuses.
 */
 KosDynNode *kos_dyn_apply_copy(KosDynNode *node);
@@ -3025,7 +3073,7 @@ static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
   True while __enter__ or __exit__ has been started but has not
   returned: it suspended on an awaitable, or it is a callable whose
   frame is installed and has yet to run. A pending phase means in flight
-  and nothing else; kos_dyn_extent_settle advances it once the call has
+  and nothing else; kos_dyn_settle advances it once the call has
   returned, kos_dyn_extent_abort once the call has died.
 */
 #define KosDynWith_ENTER_PENDING(n) \

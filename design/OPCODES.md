@@ -5224,7 +5224,7 @@ ENTERING alternate, outermost extent first, so each node a transfer runs
 (**`KOS_DYN_CAP_WINDS`**: a WIND, a PARAM, a dyn-with) re-enters with
 only the extents outside it on the chain. A frozen TRY or FINALLY, a
 GEN, and a frame whose resume is held as a capture are split points
-too, and ENTERING applies each (`kos_dyn_apply`), so a copy of an
+too, and ENTERING enters each (`kos_dyn_enter`), so a copy of an
 except body is handling its exception again and a copy of a step in
 flight has its step open. DELIVERING pushes k's argument on the
 stack of the copy's top frame, which stands at the instruction after
@@ -5410,7 +5410,7 @@ path; it runs when the body exits normally.
 
 ## 22. Dynamic wind
 
-The extent contract and the single unlink site are described in [interpreter/extent-wind-unwind.md](interpreter/extent-wind-unwind.md): `kos_dyn_extent_enter` / `kos_dyn_extent_leave` on WIND and WITH, `kos_dyn_unlink_top` for every pop, walk, and transfer goal.
+The extent contract and the single unlink site are described in [interpreter/extent-wind-unwind.md](interpreter/extent-wind-unwind.md): `kos_dyn_enter` / `kos_dyn_leave` on WIND and WITH, `kos_dyn_unlink_top` for every pop, walk, and transfer goal.
 
 A dyn-wind's before and after segments are asides over the live
 namespace (see [§20](#20-delimited-continuations)). The wind node
@@ -5428,7 +5428,7 @@ reference to the code; the row is shared.
 ### KOS_OP_PUSH_WIND
 
 - **Style**: EXTRA (`ASIDE`, `ASIDE`, `NOARG`, `NOARG`). Instruction arg = index into the code object's extra table; that row holds `a0` = the before aside, or `None`, and `a1` = the after aside, or `None`. Hardened, `None` is NULL. These are the only ASIDE fields that accept `None`.
-- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_extent_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return settles the node and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
+- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_wind_call_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return settles the node and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
 - **Pushes:** KOS_DYN_WIND (static extent KOS_EXT_WIND).
 - **Invariants**: An entered node runs its after aside once when it is left: by POP_WIND, a raise, return, break or continue across it, an abort, or a transfer out. A transfer back in runs the before aside again. A node whose before aside raised was never entered and does not run its after aside.
 - **Errors**: Refused when the code is built: an aside whose NamespaceSpec does not lay a namespace out as the scope of the PUSH_WIND does (`ValueError`).
