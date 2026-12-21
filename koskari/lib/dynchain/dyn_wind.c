@@ -52,38 +52,16 @@ KosDynWind *kos_dynwind_new(
 
 
 /**
-   Whether a wind can be part of a continuation's template. A segment
-   in flight, or a value, exception or return stored for its
-   completion, belongs to this node's one run and to no template.
-   Returns 0, or -1 with the refusal set.
-*/
-static int kos_dynwind_capturable(KosDynWind *wind) {
-
-  if (KosDynWind_PHASE(wind) == KOS_EXTENT_ENTERING
-      || KosDynWind_PHASE(wind) == KOS_EXTENT_LEAVING
-      || KosDynWind_OB(wind)->kind != KOS_OB_NONE) {
-    kos_raise_prompt_unreachable(
-        NULL, KosDynWind_PHASE(wind) == KOS_EXTENT_ENTERING
-                  ? "before" : "after",
-        "cannot capture a continuation from inside a dyn-wind whose %s"
-        " segment is in flight");
-    return -1;
-  }
-  return 0;
-}
-
-
-/**
    The copy of a live WIND that a continuation's template holds: the
-   code and the row, idle and not entered, with nothing stored. A WIND
-   with a segment in flight or a completion stored is refused
-   (kos_dynwind_capturable). Callers: kos_dyn_capture.
+   code and the row, not entered, with nothing stored. A WIND whose
+   body runs is copied idle. One whose before or after segment is in
+   flight is copied in that phase as a dud (KOS_DYNF_DUD): the
+   segment's return belongs to the live node's one run, so the copy
+   cannot go back onto a chain, and its enter raises. Callers:
+   kos_dyn_capture.
 */
 static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
   if (! wind)
-    return NULL;
-
-  if (kos_dynwind_capturable(wind) < 0)
     return NULL;
 
   KosDynWind *clone = kos_dynnode_clone_base(wind);
@@ -95,7 +73,13 @@ static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
   KosDynWind_ROW(clone) = KosDynWind_ROW(wind);
   KosDynWind_OB(clone)->kind = KOS_OB_NONE;
   KosDynWind_ENTERED(clone) = 0;
-  KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+  if (KosDynWind_PHASE(wind) == KOS_EXTENT_ENTERING
+      || KosDynWind_PHASE(wind) == KOS_EXTENT_LEAVING) {
+    KosDynWind_PHASE(clone) = KosDynWind_PHASE(wind);
+    KosDynNode_FLAGS(clone) |= KOS_DYNF_DUD;
+  } else {
+    KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+  }
   kos_exc_slot_init(KosDynWind_EXC(clone));
   return clone;
 }
@@ -103,15 +87,14 @@ static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
 
 /**
    The copy of a template's WIND that an application attaches: the
-   code and the row, idle and not entered, with nothing stored. The
-   transfer runs its before segment as it enters the copy
-   (kos_dynwind_enter). Callers: kos_dyn_apply.
+   code and the row, not entered, with nothing stored. An idle one is
+   copied idle, and the transfer runs its before segment as it enters
+   the copy (kos_dynwind_enter). A dud is copied in the phase it
+   holds, the flag with the node's others, and that enter raises.
+   Callers: kos_dyn_apply.
 */
 static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
   if (! wind)
-    return NULL;
-
-  if (kos_dynwind_capturable(wind) < 0)
     return NULL;
 
   KosDynWind *clone = kos_dynnode_clone_base(wind);
@@ -123,7 +106,8 @@ static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
   KosDynWind_ROW(clone) = KosDynWind_ROW(wind);
   KosDynWind_OB(clone)->kind = KOS_OB_NONE;
   KosDynWind_ENTERED(clone) = 0;
-  KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+  KosDynWind_PHASE(clone) = (KosDynNode_FLAGS(wind) & KOS_DYNF_DUD)
+      ? KosDynWind_PHASE(wind) : KOS_EXTENT_IDLE;
   kos_exc_slot_init(KosDynWind_EXC(clone));
   return clone;
 }
@@ -250,13 +234,22 @@ static int kos_dyn_wind_call_done(KosContext *ctx) {
 
 
 /**
-   Whether a live WIND is in the phase a template copy records. A
-   template's WIND is always idle and not entered, for the transfer
-   that attaches a copy of it to enter, so the live one matches only
-   while its body runs. One that never ran a before segment matches no
-   template. Callers: kos_dyn_node_same_phase.
+   Whether a live WIND is in the phase a template copy records. An
+   idle copy is not entered, for the transfer that attaches a copy of
+   it to enter, so the live one matches only while its body runs; one
+   that never ran a before segment matches no idle copy. A dud was
+   copied with a segment in flight, and matches the live node while
+   that same segment is: a continuation applied from inside the
+   segment it was captured in has its seam at or above the node, which
+   is then neither left nor entered. Whether the segment in flight is
+   that call or a later one is the seam search's to tell
+   (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
 */
-static int kos_dynwind_same_phase(KosDynWind *live) {
+static int kos_dynwind_same_phase(KosDynWind *live, KosDynWind *tmpl) {
+
+  if (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD)
+    return KosDynWind_PHASE(live) == KosDynWind_PHASE(tmpl);
+
   return KosDynWind_ENTERED(live)
       && KosDynWind_PHASE(live) == KOS_EXTENT_IDLE
       && KosDynWind_BEFORE(live);
@@ -266,9 +259,20 @@ static int kos_dynwind_same_phase(KosDynWind *live) {
 /**
    A WIND is entered: its before segment runs, once. One already
    entered, or left, has nothing to run. One whose before segment is
-   in flight has that call's frame above it. Callers: kos_dyn_enter.
+   in flight has that call's frame above it. A dud, the copy of a WIND
+   captured with a segment in flight, cannot go on: the continuation
+   is refused here, by the segment. Callers: kos_dyn_enter.
 */
 static KosOpResult kos_dynwind_enter(KosContext *ctx, KosDynWind *node) {
+
+  if (unlikely(KosDynNode_FLAGS(node) & KOS_DYNF_DUD)) {
+    kos_raise_prompt_unreachable(
+        NULL, "apply",
+        KosDynWind_PHASE(node) == KOS_EXTENT_ENTERING ? "before" : "after",
+        "cannot apply a continuation captured inside a dyn-wind whose"
+        " %s segment was in flight");
+    return EVAL_RAISE();
+  }
 
   if (KosDynWind_PHASE(node) == KOS_EXTENT_LEFT || KosDynWind_ENTERED(node))
     return EVAL_NORMAL();

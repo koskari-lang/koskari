@@ -1119,9 +1119,10 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
     goal->piece_entered++;
   else if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT)
     goal_wait(goal, node);
-  else if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS))
-    /* a node a transfer does not run refused: it comes off the chain
-       as a copy that never went on */
+  else if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)
+           || (KosDynNode_FLAGS(node) & KOS_DYNF_DUD))
+    /* a node a transfer does not run refused, or a dud, which runs
+       nothing: it comes off the chain as a copy that never went on */
     goal_drop_refused(ctx, node);
   return r;
 }

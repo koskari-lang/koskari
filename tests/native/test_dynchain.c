@@ -3054,6 +3054,119 @@ static int test_capture_and_apply_by_kind(void) {
 }
 
 
+/* A node caught with its thunk in flight is copied as a dud in the
+   phase it was in: the copy matches the live node while that phase
+   lasts, the applied copy is a dud in that phase too, and its enter
+   raises. */
+static int check_in_flight_copy_is_a_dud(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosExtent *ext,
+    uint8_t phase) {
+
+    KosDynNode *tmpl;
+    KosDynNode *applied;
+    KosExtent *copied;
+    KosOpResult r;
+
+    /* entered, as a plain with whose __exit__ runs is */
+    KosExtent_ENTERED(ext) = (phase == KOS_EXTENT_LEAVING);
+    KosExtent_PHASE(ext) = phase;
+    tmpl = kos_dyn_capture(node, NULL);
+    TEST_ASSERT_NOT_NULL(tmpl, "a node in flight is captured");
+    copied = KosDynNode_KIND(tmpl) == KOS_DYN_WIND
+        ? KosDynWind_EXTENT(tmpl) : KosDynWith_EXTENT(tmpl);
+    TEST_ASSERT(
+        KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD, "its capture is a dud");
+    TEST_ASSERT_EQ(
+        KosExtent_PHASE(copied), phase, "the capture holds the phase");
+    TEST_ASSERT_EQ(
+        kos_dyn_node_same_phase(node, tmpl), 1,
+        "the live node in that phase matches the dud");
+
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
+    TEST_ASSERT_EQ(
+        kos_dyn_node_same_phase(node, tmpl), 0,
+        "the live node at rest does not match the dud");
+
+    applied = kos_dyn_apply(tmpl);
+    TEST_ASSERT_NOT_NULL(applied, "a dud is applied");
+    copied = KosDynNode_KIND(applied) == KOS_DYN_WIND
+        ? KosDynWind_EXTENT(applied) : KosDynWith_EXTENT(applied);
+    TEST_ASSERT(
+        KosDynNode_FLAGS(applied) & KOS_DYNF_DUD,
+        "the applied copy is a dud");
+    TEST_ASSERT_EQ(
+        KosExtent_PHASE(copied), phase, "the applied copy holds the phase");
+
+    r = kos_dyn_enter(ctx, applied);
+    TEST_ASSERT_EQ(
+        r.kind, KOS_RES_RAISE, "the dud's enter raises, entered or not");
+    TEST_ASSERT(PyErr_Occurred(), "with an error set");
+    PyErr_Clear();
+
+    kos_dynnode_free(applied);
+    kos_dynnode_free(tmpl);
+    return 0;
+}
+
+
+static int test_a_node_in_flight_is_captured_as_a_dud(void) {
+
+    PyObject *ns = PyDict_New();
+    KosDynFrame *frame;
+    KosDynNode *wind;
+    KosDynNode *with;
+    KosDynNode *tmpl;
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    KosDynFrame_PC(frame) = FAKE_INSN(1);
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, NULL);
+    TEST_ASSERT_NOT_NULL(wind, "push the wind");
+    with = (KosDynNode *) kos_dyn_push_with_provisional(
+        ctx, PyLong_FromLong(200031), PyLong_FromLong(200032),
+        PyLong_FromLong(200033), 0, NULL, FAKE_INSN(3), 0);
+    TEST_ASSERT_NOT_NULL(with, "push the with");
+
+    /* a node at rest is no dud */
+    tmpl = kos_dyn_capture(wind, NULL);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the wind at rest");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD),
+        "a wind at rest is no dud");
+    kos_dynnode_free(tmpl);
+
+    TEST_ASSERT_EQ(
+        check_in_flight_copy_is_a_dud(
+            ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_ENTERING), 0,
+        "a wind whose before segment is in flight");
+    TEST_ASSERT_EQ(
+        check_in_flight_copy_is_a_dud(
+            ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_LEAVING), 0,
+        "a wind whose after segment is in flight");
+    TEST_ASSERT_EQ(
+        check_in_flight_copy_is_a_dud(
+            ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_ENTERING), 0,
+        "a with whose enter is in flight");
+    TEST_ASSERT_EQ(
+        check_in_flight_copy_is_a_dud(
+            ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_LEAVING), 0,
+        "a with whose exit is in flight");
+
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
 /* === Handle by kind === */
 
 
@@ -3427,6 +3540,7 @@ int run_dynchain_tests(void) {
 
     /* Capture and apply by kind */
     RUN_TEST(test_capture_and_apply_by_kind);
+    RUN_TEST(test_a_node_in_flight_is_captured_as_a_dud);
 
     /* Handle by kind */
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);

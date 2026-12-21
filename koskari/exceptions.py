@@ -518,13 +518,15 @@ class KoskariPromptNotFound(KoskariContinuationError):
 @builtin("KoskariPromptUnreachable")
 class KoskariPromptUnreachable(KoskariContinuationError, RuntimeError):
     """
-    A boundary stands between a capture and its target.
+    A boundary stands between a transfer and its target.
 
-    A matching prompt exists but a crossed node denied the capture.
-    Adding a delimiter will not help; the region between the capture
-    point and the delimiter must be restructured. boundary describes
-    the denying node (for example a generator boundary, or the before
-    or after thunk of a dyn-wind in flight). Also a RuntimeError, as a
+    A matching prompt exists but a generator stands before it, or a
+    continuation is applied that was captured inside a call of a with
+    or dyn-wind that is over. Adding a delimiter will not help; the
+    region must be restructured. boundary describes what denied the
+    transfer (a generator boundary, the enter or exit of a with, or
+    the before or after thunk of a dyn-wind), and operation is what
+    was refused: shift, abort or apply. Also a RuntimeError, as a
     break outside a loop is
     """
 

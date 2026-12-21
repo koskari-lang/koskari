@@ -23,7 +23,8 @@ continuation), `VAR_STORE K` (stores into the current namespace's slot for
     (k 0)))
 ```
 
-**Errors:** As for [`call/cc`](compile-call-cc.md): a capture from inside a
-running `__enter__`, `__exit__`, before thunk or after thunk raises
-`KoskariPromptUnreachable` naming the boundary. A capture inside a
-generator succeeds.
+**Errors:** As for [`call/cc`](compile-call-cc.md): a continuation
+captured inside a running `__enter__`, `__exit__`, before thunk or after
+thunk can be called while that call runs, and raises
+`KoskariPromptUnreachable` naming the boundary once it is over. A
+capture inside a generator succeeds.

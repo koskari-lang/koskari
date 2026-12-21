@@ -51,9 +51,9 @@ tag) and `operation` (`abort`):
   `boundary` attribute is `generator`.
 
 An `abort` made inside a running `__enter__`, `__exit__`, before thunk or
-after thunk is allowed, where a `shift` is refused: there is nothing to
-capture. An `abort` in a before thunk leaves its `dyn-wind` unentered,
-so the after thunk does not run.
+after thunk abandons that call, as a `shift` made there does. An `abort`
+in a before thunk leaves its `dyn-wind` unentered, so the after thunk
+does not run.
 
 **Examples:**
 

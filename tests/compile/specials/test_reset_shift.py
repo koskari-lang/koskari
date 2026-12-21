@@ -763,8 +763,9 @@ class TestShiftCaptureErrors(SpecialsTestCase):
 
     async def test_shift_inside_enter_refuses_with_message(self):
         """
-        a shift from inside a Koskari __enter__ would capture a with node
-        whose enter is in flight; the capture refuses with a message
+        a shift from inside a Koskari __enter__ keeps a with node whose
+        enter is in flight; the shift is taken, and its continuation
+        refuses with a message where it is applied
         """
 
         enter_expr, _ = self.compile_expr("(lambda [self] (shift k k))")
@@ -778,14 +779,23 @@ class TestShiftCaptureErrors(SpecialsTestCase):
                 return False
 
         src_str = """
-        (reset
-          (with [(call make_mgr)] 1))
+        (let [[captured nil]]
+          (begin
+            (setq captured
+              (reset
+                (with [(call make_mgr)] 1)))
+            (call log "shifted")
+            (call captured 9)))
         """
-        expr, mod = self.compile_expr(src_str, make_mgr=Mgr)
+        log = []
+        expr, mod = self.compile_expr(
+            src_str, make_mgr=Mgr, log=log.append)
         with self.assertRaises(KoskariPromptUnreachable) as caught:
             await expr()
+        self.assertEqual(log, ["shifted"])
         self.assertIn("in flight", str(caught.exception))
         self.assertEqual("enter", caught.exception.boundary)
+        self.assertEqual("apply", caught.exception.operation)
 
 
     async def test_shift_across_generator_raises_prompt_unreachable(self):

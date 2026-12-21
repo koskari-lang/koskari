@@ -130,9 +130,17 @@ leaving action does not run. The extents the transfer had already
 entered are left as for any exception, and the exception reaches the
 call of the continuation.
 
-A continuation cannot be captured from inside an entering or leaving
-action while it runs, and a `yield` cannot be written in a `dyn-wind`
-segment. [`call/cc`](../reference/specials/compile-call-cc.md) and
+A continuation captured inside an entering or leaving action while it
+runs can be called for as long as that call of the action lasts: the
+action is neither left nor entered again, and goes on from the capture.
+Once the call has returned, or a `shift` made inside it has abandoned
+it, the continuation would put back a call that is over, and calling it
+raises `KoskariPromptUnreachable`. The error is found while the
+continuation is being entered, as an error from a `before` thunk run
+for the call is.
+
+A `yield` cannot be written in a `dyn-wind` segment.
+[`call/cc`](../reference/specials/compile-call-cc.md) and
 [`shift`](../reference/specials/compile-shift.md) list the errors.
 
 ## Mixing Python's extents with dynamic extents

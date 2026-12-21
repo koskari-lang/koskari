@@ -3,8 +3,9 @@
 ;; transform, the __iter__ a transform's first request of a source
 ;; runs, or a defer awaited from Koskari -- and the application of that
 ;; continuation from each place it can be applied; a refusal among
-;; dyn-winds; and a capture in a region handling an exception, in a
-;; dyn-wind's after segment and in a with's exit. pycall,
+;; dyn-winds; a capture in a region handling an exception; and a
+;; capture in a dyn-wind's after segment or a with's exit while that
+;; call is in flight, applied inside the call and after it. pycall,
 ;; resume_holder, step_then_aclose and step_suspend_close are injected
 ;; by the test.
 
@@ -1158,8 +1159,185 @@ def exc-in-exit [box log]:
         (raise (ValueError "boom"))
 
 
-def refused-capture [f]:
+def capture-under-raise [f]:
+    ;; f captures while the ValueError its body raised is handled
     var box #[]
     var log #[]
     (log.append (attempt (lambda [] (f box log))))
     #[log (len box)]
+
+
+;; === a capture in a call in flight ===
+
+
+def loop-in-after []:
+    ;; a loop made of call/cc inside one run of an after segment
+    var box #[]
+    var log #[]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (log.append "body"))
+      (after:
+        (begin
+          (log.append "out")
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append n)
+          (when (< n 2)
+            ((box.__getitem__ 0) (+ n 1))))))
+    log
+
+
+class ExitLoop [object]:
+    def __init__ [self log]:
+        set! self.log log
+
+    def __enter__ [self]:
+        (self.log.append "enter")
+        self
+
+    def __exit__ [self typ val tb]:
+        (self.log.append "exit")
+        var box #[]
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (self.log.append n)
+        when (< n 2):
+            ((box.__getitem__ 0) (+ n 1))
+        False
+
+
+def loop-in-exit []:
+    ;; a loop made of call/cc inside one call of __exit__
+    var log #[]
+    with [(ExitLoop log)]:
+        (log.append "body")
+    log
+
+
+def loop-in-applied-after []:
+    ;; the after segment an application runs as it leaves the dyn-wind
+    ;; holds the loop; the application goes on once the segment is done
+    var outer #[]
+    var done #[]
+    var log #[]
+    var v (call/cc (lambda [k] (begin (outer.append k) 0)))
+    (log.append #["top" v])
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (when (not done)
+          (done.append 1)
+          ((outer.__getitem__ 0) 7)))
+      (after:
+        (begin
+          (var box #[])
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n])
+          (when (< n 2)
+            ((box.__getitem__ 0) (+ n 1))))))
+    log
+
+
+def gen-loop-in-after [log]:
+    ;; the after segment a yield runs holds the loop
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (yield 1))
+      (after:
+        (begin
+          (var box #[])
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n])
+          (when (< n 2)
+            ((box.__getitem__ 0) (+ n 1))))))
+    (log.append "past")
+    yield 2
+
+
+def loop-in-yield-after []:
+    var log #[]
+    var out #[]
+    (for-each [x (gen-loop-in-after log)]
+      (out.append x))
+    #[out log]
+
+
+def loop-in-yield-after-by-list []:
+    var log #[]
+    #[(list (gen-loop-in-after log)) log]
+
+
+def after-returned [log]:
+    var box #[]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (log.append "body"))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n]))))
+    (log.append "past")
+    ((box.__getitem__ 0) 5)
+
+
+def applied-after-the-segment-returned []:
+    ;; the dyn-wind is gone from the chain: the continuation would put
+    ;; back a segment in flight, and is refused
+    var log #[]
+    (log.append (attempt (lambda [] (after-returned log))))
+    log
+
+
+class ExitKeep [object]:
+    def __init__ [self box log]:
+        set! self.box box
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var n (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.log.append #["exit" n])
+        False
+
+
+def exit-returned [log]:
+    var box #[]
+    with [(ExitKeep box log)]:
+        (log.append "body")
+    (log.append "past")
+    ((box.__getitem__ 0) 5)
+
+
+def applied-after-the-exit-returned []:
+    var log #[]
+    (log.append (attempt (lambda [] (exit-returned log))))
+    log
+
+
+def later-run [log]:
+    var in-body #[]
+    var in-after #[]
+    var done #[]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (call/cc (lambda [k] (begin (in-body.append k) 0))))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (in-after.append k) 0))))
+          (log.append #["out" n])
+          (when (and done (== n 0))
+            ((in-after.__getitem__ 0) 9)))))
+    when (not done):
+        (done.append 1)
+        ((in-body.__getitem__ 0) 1)
+    "end"
+
+
+def applied-in-a-later-run-of-the-segment []:
+    ;; the continuation of the after segment's first run, applied
+    ;; inside its second: another call of the same segment, so the one
+    ;; in flight is abandoned and the continuation is refused
+    var log #[]
+    (log.append (attempt (lambda [] (later-run log))))
+    log

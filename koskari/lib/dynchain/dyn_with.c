@@ -67,35 +67,16 @@ static KosDynWith *kos_dyn_with_allocate(
 
 
 /**
-   Whether a with can be part of a continuation's template. A pending
-   node has an __enter__ or __exit__ in flight, which no template can
-   carry; nor can what was stored for its completion. Returns 0, or -1
-   with the refusal set.
-*/
-static int kos_dyn_with_capturable(KosDynWith *src) {
-
-  if (KosDynWith_ENTER_PENDING(src) || KosDynWith_EXIT_PENDING(src)
-      || KosDynWith_OB(src)->kind != KOS_OB_NONE) {
-    kos_raise_prompt_unreachable(
-        NULL, KosDynWith_ENTER_PENDING(src) ? "enter" : "exit",
-        "cannot capture a continuation from inside a with whose %s is"
-        " in flight");
-    return -1;
-  }
-  return 0;
-}
-
-
-/**
    The copy of a live WITH that a continuation's template holds: the
-   manager, its two methods, the name and the resume pc, idle, with
-   nothing stored. A WITH with a call in flight or a completion stored
-   is refused (kos_dyn_with_capturable). Callers: kos_dyn_capture.
+   manager, its two methods, the name and the resume pc, with nothing
+   stored. A WITH whose body runs is copied idle. One whose __enter__
+   or __exit__ is in flight is copied in that phase as a dud
+   (KOS_DYNF_DUD): the call's return belongs to the live node's one
+   run, so the copy cannot go back onto a chain, and its enter raises.
+   Callers: kos_dyn_capture.
 */
 static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
   if (! src)
-    return NULL;
-  if (kos_dyn_with_capturable(src) < 0)
     return NULL;
 
   KosDynWith *node = (KosDynWith *) kos_dynnode_clone_base(
@@ -115,7 +96,12 @@ static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
      copy exits locally. */
   KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
       ? 0 : KosDynWith_ENTERED(src);
-  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  if (KosDynWith_ENTER_PENDING(src) || KosDynWith_EXIT_PENDING(src)) {
+    KosDynWith_PHASE(node) = KosDynWith_PHASE(src);
+    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
+  } else {
+    KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  }
   KosDynWith_NAME(node) = KosDynWith_NAME(src);
   if (KosDynWith_NAME(node))
     Py_INCREF(KosDynWith_NAME(node));
@@ -128,13 +114,13 @@ static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
 
 /**
    The copy of a template's WITH that an application attaches: the
-   manager, its two methods, the name and the resume pc, idle, with
-   nothing stored. Callers: kos_dyn_apply.
+   manager, its two methods, the name and the resume pc, with nothing
+   stored. An idle one is copied idle. A dud is copied in the phase it
+   holds, the flag with the node's others, and its enter raises.
+   Callers: kos_dyn_apply.
 */
 static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
   if (! src)
-    return NULL;
-  if (kos_dyn_with_capturable(src) < 0)
     return NULL;
 
   KosDynWith *node = (KosDynWith *) kos_dynnode_clone_base(
@@ -154,7 +140,8 @@ static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
      copy exits locally. */
   KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
       ? 0 : KosDynWith_ENTERED(src);
-  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  KosDynWith_PHASE(node) = (KosDynNode_FLAGS(src) & KOS_DYNF_DUD)
+      ? KosDynWith_PHASE(src) : KOS_EXTENT_IDLE;
   KosDynWith_NAME(node) = KosDynWith_NAME(src);
   if (KosDynWith_NAME(node))
     Py_INCREF(KosDynWith_NAME(node));
@@ -526,12 +513,21 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
 
 
 /**
-   Whether a live WITH is in the phase a template copy records. A
-   template's WITH is always idle, so the live one matches only while
-   its body runs: entered, with no __enter__ or __exit__ in flight or
-   awaited and nothing stored. Callers: kos_dyn_node_same_phase.
+   Whether a live WITH is in the phase a template copy records. An
+   idle copy matches the live one only while its body runs: entered,
+   with no __enter__ or __exit__ in flight or awaited and nothing
+   stored. A dud was copied with a call in flight, and matches the
+   live node while that same call is: a continuation applied from
+   inside the call it was captured in has its seam at or above the
+   node, which is then neither left nor entered. Whether the call in
+   flight is that one or a later one is the seam search's to tell
+   (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
 */
-static int kos_dyn_with_same_phase(KosDynWith *live) {
+static int kos_dyn_with_same_phase(KosDynWith *live, KosDynWith *tmpl) {
+
+  if (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD)
+    return KosDynWith_PHASE(live) == KosDynWith_PHASE(tmpl);
+
   return KosDynWith_ENTERED(live)
       && KosDynWith_PHASE(live) == KOS_EXTENT_IDLE
       && KosDynWith_OB(live)->kind == KOS_OB_NONE;
@@ -541,10 +537,20 @@ static int kos_dyn_with_same_phase(KosDynWith *live) {
 /**
    A WITH is entered: __enter__ is called, once. One already entered,
    as a plain with's copy is, or left, has nothing to run. One whose
-   __enter__ is in flight has that call's frame above it. Callers:
-   kos_dyn_enter.
+   __enter__ is in flight has that call's frame above it. A dud, the
+   copy of a WITH captured with a call in flight, cannot go on: the
+   continuation is refused here, by the call. Callers: kos_dyn_enter.
 */
 static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
+
+  /* before the entered test: a plain with's dud is entered */
+  if (unlikely(KosDynNode_FLAGS(node) & KOS_DYNF_DUD)) {
+    kos_raise_prompt_unreachable(
+        NULL, "apply", KosDynWith_ENTER_PENDING(node) ? "enter" : "exit",
+        "cannot apply a continuation captured inside a with whose %s"
+        " was in flight");
+    return EVAL_RAISE();
+  }
 
   if (KosDynWith_PHASE(node) == KOS_EXTENT_LEFT || KosDynWith_ENTERED(node))
     return EVAL_NORMAL();

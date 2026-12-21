@@ -551,16 +551,14 @@ static int kos_raise_prompt_not_found(PyObject *tag, const char *operation) {
 
 
 /**
-   Raise KoskariPromptUnreachable at a node that refused a capture: a
-   node that denied handle(ABORT), or one whose clone
-   refused because its call is in flight. fmt takes the boundary word
-   once. A capture's refuse
-   site does not know which prompt the walk was seeking, and a clone
-   site does not know which construct is capturing, so the tag is
-   left None and operation may be NULL for None; kos_capture_note
-   fills them in when the capture owner regains control.
+   Raise KoskariPromptUnreachable for the boundary a continuation
+   cannot cross: a generator's node a seek met, or a dud a transfer
+   came to enter. fmt takes the boundary word once. tag is the prompt
+   tag sought, NULL for None: the default tag, and a site that seeks
+   none.
 */
 void kos_raise_prompt_unreachable(
+    PyObject *tag,
     const char *operation,
     const char *boundary,
     const char *fmt) {
@@ -576,7 +574,7 @@ void kos_raise_prompt_unreachable(
   if (! msg)
     return;
 
-  op = operation ? PyUnicode_FromString(operation) : Py_NewRef(Py_None);
+  op = PyUnicode_FromString(operation);
   if (! op) {
     Py_DECREF(msg);
     return;
@@ -584,58 +582,13 @@ void kos_raise_prompt_unreachable(
 
   exc = PyObject_CallFunction(
       exc_prompt_unreachable, "OOOs",
-      msg, Py_None, op, boundary);
+      msg, tag ? tag : Py_None, op, boundary);
   Py_DECREF(msg);
   Py_DECREF(op);
   if (! exc)
     return;
   PyErr_SetObject(exc_prompt_unreachable, exc);
   Py_DECREF(exc);
-}
-
-
-/**
-   Note the sought prompt tag and the capturing construct on an
-   in-flight KoskariPromptUnreachable: the tag when there is one (NULL
-   for the default tag and for call/cc, which both leave it None), the
-   operation when the refuse site left it None. Any other in-flight
-   exception is left untouched.
-*/
-static void kos_capture_note(PyObject *tag, const char *operation) {
-  PyObject *typ;
-  PyObject *val;
-  PyObject *tb;
-
-  if (! exc_prompt_unreachable
-      || ! PyErr_ExceptionMatches(exc_prompt_unreachable))
-    return;
-
-  PyErr_Fetch(&typ, &val, &tb);
-  PyErr_NormalizeException(&typ, &val, &tb);
-
-  if (tag && PyObject_SetAttrString(val, "tag", tag))
-    PyErr_Clear();
-
-  {
-    PyObject *have = PyObject_GetAttrString(val, "operation");
-
-    if (! have) {
-      PyErr_Clear();
-    } else {
-      if (have == Py_None) {
-        PyObject *op = PyUnicode_FromString(operation);
-
-        if (op) {
-          if (PyObject_SetAttrString(val, "operation", op))
-            PyErr_Clear();
-          Py_DECREF(op);
-        }
-      }
-      Py_DECREF(have);
-    }
-  }
-
-  PyErr_Restore(typ, val, tb);
 }
 
 
@@ -1733,10 +1686,12 @@ KosDynNode *kos_dyn_clone_segment(
        enter of its own, which a transfer runs with only the nodes
        outside it on the chain. One that winds runs its thunk; one
        that holds an effect, and a frame whose resume is held as a
-       capture, is applied (kos_dyn_enter). */
+       capture, is applied (kos_dyn_enter). A dud is one too: its
+       enter is where the continuation is refused. */
     if (for_attach
         && ((KosDynNode_CAPS(cloned)
              & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
+            || (KosDynNode_FLAGS(cloned) & KOS_DYNF_DUD)
             || (KosDynNode_IS_FRAME(cloned)
                 && KosDynFrame_RESUME_KIND(cloned)
                    == &kos_capture_resume_kind))
@@ -2673,14 +2628,20 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
    a step in flight, and a TRY or FINALLY that is handling an
    exception freezes as it does with a generator's span; a copy of the
    region is handling that exception again once it is entered
-   (kos_dyn_enter). A GEN never comes here: the seek for the shift's
-   prompt denied it. Then the parent becomes dyn_top and the node is
-   the caller's, also when the keep fails and the answer is EVAL_RAISE.
+   (kos_dyn_enter). A wind or a with whose thunk is in flight has that
+   call abandoned, its frame already kept above it, as an abort from
+   there abandons it; the kept node holds the phase it was in as a
+   dud (KOS_DYNF_DUD), so a copy of it is refused where it would be
+   entered. A GEN never comes here: the seek for the shift's prompt
+   denied it. Then the parent becomes dyn_top and the node is the
+   caller's, also when the keep fails and the answer is EVAL_RAISE.
 */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
   KosObligation ob;
+  KosExtent *flight = NULL;
+  uint8_t phase = 0;
   int kept;
 
   ob.kind = KOS_OB_NONE;
@@ -2690,11 +2651,23 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
     return EVAL_RAISE();
   }
 
+  if (kos_dyn_extent_in_flight(node)) {
+    flight = kos_dyn_node_extent(node);
+    phase = (uint8_t) KosExtent_PHASE(flight);
+  }
+
   {
     KosOpResult r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
 
     if (r.kind != KOS_RES_NORMAL)
       return r;
+  }
+
+  /* the leave abandoned the call in flight; the kept node records
+     the phase the template caught it in */
+  if (flight) {
+    KosExtent_PHASE(flight) = phase;
+    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
   }
 
   if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
@@ -2710,19 +2683,6 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
   *out_kept = node;
   kos_dyn_ob_clear(&ob);
   return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
-}
-
-
-int kos_dyn_node_capturable(KosDynNode *node) {
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_WIND:
-      return kos_dynwind_capturable((KosDynWind *) node);
-    case KOS_DYN_WITH:
-      return kos_dyn_with_capturable((KosDynWith *) node);
-    default:
-      return 0;
-  }
 }
 
 
@@ -2751,9 +2711,11 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
       return kos_dynfinally_same_phase(
           (KosDynFinally *) live, (KosDynFinally *) tmpl);
     case KOS_DYN_WIND:
-      return kos_dynwind_same_phase((KosDynWind *) live);
+      return kos_dynwind_same_phase(
+          (KosDynWind *) live, (KosDynWind *) tmpl);
     case KOS_DYN_WITH:
-      return kos_dyn_with_same_phase((KosDynWith *) live);
+      return kos_dyn_with_same_phase(
+          (KosDynWith *) live, (KosDynWith *) tmpl);
     default:
       /* a loop region's enabled state is a capability, compared above */
       return 1;
@@ -3056,23 +3018,16 @@ static KosContinuation *kos_continuation_create(
    PROMPT, is the match when its tag agrees, crossed when it does not,
    so the walk goes on to the parent. Every other node is crossed.
    Reachability is implied by the walk itself. Returns NULL with an
-   exception set. With capturing set, for a shift, each node crossed
-   before the prompt is also one the continuation will hold, and one
-   that cannot be (kos_dyn_node_capturable) fails the seek: that walk
-   visits every node. An abort asks nothing of the nodes it crosses,
-   and both deciding caps are skip bits' company (a barrier and a
-   generator's node each carry INTERCEPT), so its walk follows the
-   skip links.
+   exception set. Nothing is asked of the nodes it crosses, and both
+   deciding caps are skip bits' company (a barrier and a generator's
+   node each carry INTERCEPT), so the walk follows the skip links.
 */
 static KosDynPrompt *kos_prompt_seek(
     KosContext *ctx,
     PyObject *tag,
-    const char *operation,
-    int capturing) {
+    const char *operation) {
 
-  KosDynNode *node = capturing
-      ? KosContext_DYN_TOP(ctx)
-      : kos_dyn_skip_from(KosContext_DYN_TOP(ctx));
+  KosDynNode *node = kos_dyn_skip_from(KosContext_DYN_TOP(ctx));
 
   while (node) {
     if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_BARRIER)) {
@@ -3080,23 +3035,10 @@ static KosDynPrompt *kos_prompt_seek(
         return (KosDynPrompt *) node;
     } else if (KosDynNode_IS_GEN(node)) {
       kos_raise_prompt_unreachable(
-          NULL, "generator", "cannot abort across a %s boundary");
-      kos_capture_note(tag, operation);
+          tag, operation, "generator", "cannot abort across a %s boundary");
       return NULL;
     }
-
-    if (! capturing) {
-      node = KosDynNode_SKIP(node);
-      continue;
-    }
-
-    /* a node the capture will keep: what its clone would refuse is
-       refused here, while every node is still on the chain */
-    if (kos_dyn_node_capturable(node) < 0) {
-      kos_capture_note(tag, operation);
-      return NULL;
-    }
-    node = KosDynNode_PARENT(node);
+    node = KosDynNode_SKIP(node);
   }
 
   kos_raise_prompt_not_found(tag, operation);
@@ -3109,13 +3051,13 @@ static KosDynPrompt *kos_prompt_seek(
    Callers: opcode ABORT.
 */
 KosDynPrompt *kos_abort_prompt(KosContext *ctx, PyObject *tag) {
-  return kos_prompt_seek(ctx, tag, "abort", 0);
+  return kos_prompt_seek(ctx, tag, "abort");
 }
 
 
 /**
-   Delimited shift: locate the prompt, check that every node up to it
-   can be captured, and build the KosContinuation the abort fills. See
+   Delimited shift: locate the prompt and build the KosContinuation
+   the abort fills. See
    dynchain.h. Callers: opcode SHIFT.
 */
 int kos_shift_capture(
@@ -3124,7 +3066,7 @@ int kos_shift_capture(
     KosContinuation **out_k,
     KosDynPrompt **out_prompt) {
 
-  KosDynPrompt *prompt = kos_prompt_seek(ctx, tag, "shift", 1);
+  KosDynPrompt *prompt = kos_prompt_seek(ctx, tag, "shift");
   KosDynNode *bottom;
   KosContinuation *k;
   PyObject *token;
@@ -3207,12 +3149,8 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
   captured_chain = kos_dyn_clone_segment(
       segment_top, NULL, 0, 0, 0, &handled, &shape);
   KosExc_Clear(&handled);
-  if (! captured_chain) {
-    /* a clone that refused names the boundary; the construct is known
-       here */
-    kos_capture_note(NULL, "call/cc");
+  if (! captured_chain)
     return -1;
-  }
   /* the template owns no part of the live chain below it */
   KosDynNode_PARENT(shape.bottom) = NULL;
 

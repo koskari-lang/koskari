@@ -105,12 +105,17 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          its owner; the attach gives it up, and the
                          node borrows from then on as an installed GEN
                          does (kos_dyn_enter)
+  KOS_DYNF_DUD         - A template's node that cannot go back onto a
+                         chain, and its applied copy: a WIND or WITH
+                         captured or kept with its thunk in flight.
+                         The kind's enter raises for it
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
   KOS_DYNF_CLONED      = 0x01,
   KOS_DYNF_GOAL_WAIT   = 0x02,
   KOS_DYNF_OWNER_HELD  = 0x04,
+  KOS_DYNF_DUD         = 0x08,
 } KosDynFlags;
 
 
@@ -1990,9 +1995,6 @@ KosOpResult kos_dyn_unlink_top(
    holder's cache slot it was to return to and has its namespace
    revealed, as a frame's copy does.
 
-   The caller has checked every node it will keep with
-   kos_dyn_node_capturable, before the first one left.
-
    :param ctx: execution context
    :param out_kept: receives the node, owned by the caller, with no
      parent; written on EVAL_NORMAL, and on the EVAL_RAISE of a frame
@@ -2156,18 +2158,6 @@ void kos_dyn_piece_linked(
    only.
 */
 int kos_dyn_span_handles(const KosDynNode *top);
-
-
-/**
-   Whether node can be part of a continuation's template: what
-   kos_dyn_capture refuses of it, kos_dyn_unlink_top_keep's caller
-   refuses here, before any node leaves. A wind or a with whose thunk
-   is in flight, or that holds something stored for its completion,
-   cannot. A frame always can.
-
-   :return: 0, or -1 with the refusal set
-*/
-int kos_dyn_node_capturable(KosDynNode *node);
 
 
 /**
@@ -2556,10 +2546,12 @@ int kos_shift_capture(
 
 
 /**
-   Raise KoskariPromptUnreachable at a node that refused a capture. fmt
-   takes the boundary word once; operation may be NULL for None.
+   Raise KoskariPromptUnreachable for the boundary a continuation
+   cannot cross. fmt takes the boundary word once; tag is the prompt
+   tag sought, or NULL for None.
 */
 void kos_raise_prompt_unreachable(
+    PyObject *tag,
     const char *operation,
     const char *boundary,
     const char *fmt);

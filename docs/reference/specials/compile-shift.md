@@ -174,15 +174,11 @@ own exception under the `KoskariContinuationError` category (see
 - `KoskariPromptNotFound` -- no matching prompt anywhere on the dynamic
   chain: `shift has no enclosing reset`. Establish a delimiter with
   [`reset`](compile-reset.md).
-- `KoskariPromptUnreachable` -- a matching prompt exists, but a node between
-  the shift and the prompt denied the capture: `cannot abort across a
-  generator boundary`. A `shift` made inside a running `__enter__`,
-  `__exit__`, before thunk or after thunk of a `with`, `dyn-with` or
-  `dyn-wind` in the region is refused the same way. Adding a `reset` will
-  not help; restructure so the capture does not cross the boundary. The
-  denying boundary is recorded on the exception's `boundary` attribute
-  (`generator`, `enter`, `exit`, `before` or `after`). It is also a
-  `RuntimeError`.
+- `KoskariPromptUnreachable` -- a matching prompt exists, but a generator
+  stands between the shift and the prompt: `cannot abort across a
+  generator boundary`. Adding a `reset` will not help; restructure so the
+  capture does not cross the boundary. The exception's `boundary`
+  attribute is `generator`. It is also a `RuntimeError`.
 
 Both carry `tag` (the prompt tag the capture was seeking, compared by
 identity; `None` is the default tag `reset` and `shift` use) and
@@ -190,6 +186,13 @@ identity; `None` is the default tag `reset` and `shift` use) and
 establishes its own delimiter can use `tag` to recognize failures against it and
 translate them into its own vocabulary, as `koskari.solve` does with
 `NoActiveSearch`.
+
+A `shift` made inside a running `__enter__`, `__exit__`, before thunk or
+after thunk of a `with`, `dyn-with` or `dyn-wind` in the region succeeds
+and abandons that call, as an `abort` made there does. Its continuation
+cannot put the call back: calling it raises `KoskariPromptUnreachable`,
+with `boundary` naming the call (`enter`, `exit`, `before` or `after`)
+and `operation` set to `apply`.
 
 **Examples:**
 

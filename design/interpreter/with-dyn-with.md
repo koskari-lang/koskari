@@ -285,7 +285,9 @@ WITH nodes are cloneable and may be captured in a chain segment. A copy of
 a `with` is the extent its body already entered: it keeps the entered
 state, and runs `exit` when that copy's body leaves it locally (completes,
 raises, returns, breaks or continues). A `with` whose `enter` or `exit` is
-in flight refuses capture with `KoskariPromptUnreachable`.
+in flight is copied in that phase as a dud (`KOS_DYNF_DUD`): it matches
+the live node while that same call runs, and a copy of it that a transfer
+comes to enter raises `KoskariPromptUnreachable`.
 
 ### Rule 2: `dyn-with` participates in transfer goals
 

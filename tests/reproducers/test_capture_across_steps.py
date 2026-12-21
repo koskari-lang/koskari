@@ -744,25 +744,96 @@ class TestHandledExceptionCapture(CaptureAcrossSteps):
              ["handler", boom], ["after", "None"], ["back", "None"]])
 
 
-    async def test_capture_in_an_after_thunk_is_refused(self):
+    async def test_capture_in_an_after_thunk_is_taken(self):
         ns = await self.load()
         self.assertEqual(
-            await ns['refused-capture'](ns['exc-in-after']),
-            [["in",
-              ["KoskariPromptUnreachable",
-               "cannot capture a continuation from inside a dyn-wind"
-               " whose after segment is in flight"]],
-             0])
+            await ns['capture-under-raise'](ns['exc-in-after']),
+            [["in", 0, ["ValueError", "boom"]], 1])
 
 
-    async def test_capture_in_an_exit_is_refused(self):
+    async def test_capture_in_an_exit_is_taken(self):
         ns = await self.load()
         self.assertEqual(
-            await ns['refused-capture'](ns['exc-in-exit']),
-            [[["KoskariPromptUnreachable",
-               "cannot capture a continuation from inside a with whose"
-               " exit is in flight"]],
-             0])
+            await ns['capture-under-raise'](ns['exc-in-exit']),
+            [[0, ["ValueError", "boom"]], 1])
+
+
+class TestCaptureInACallInFlight(CaptureAcrossSteps):
+    """
+    A continuation captured inside a dyn-wind's after segment or a
+    with's __exit__ is applied inside that call as any other is, the
+    call entered once. Applied once the call is over, it is refused at
+    the application
+    """
+
+    after_refusal = [
+        "KoskariPromptUnreachable",
+        "cannot apply a continuation captured inside a dyn-wind whose"
+        " after segment was in flight"]
+
+    exit_refusal = [
+        "KoskariPromptUnreachable",
+        "cannot apply a continuation captured inside a with whose exit"
+        " was in flight"]
+
+
+    async def test_loop_inside_one_after_segment(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['loop-in-after'](),
+            ["in", "body", "out", 0, 1, 2])
+
+
+    async def test_loop_inside_one_exit(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['loop-in-exit'](),
+            ["enter", "body", "exit", 0, 1, 2])
+
+
+    async def test_loop_inside_an_after_segment_an_application_runs(self):
+        ns = await self.load()
+        outs = [["out", 0], ["out", 1], ["out", 2]]
+        self.assertEqual(
+            await ns['loop-in-applied-after'](),
+            [["top", 0], "in", *outs, ["top", 7], "in", *outs])
+
+
+    async def test_loop_inside_an_after_segment_a_yield_runs(self):
+        ns = await self.load()
+        outs = [["out", 0], ["out", 1], ["out", 2]]
+        self.assertEqual(
+            await ns['loop-in-yield-after'](),
+            [[1, 2], ["in", *outs, "in", *outs, "past"]])
+
+
+    async def test_loop_inside_an_after_segment_a_root_yield_runs(self):
+        ns = await self.load()
+        outs = [["out", 0], ["out", 1], ["out", 2]]
+        self.assertEqual(
+            await ns['loop-in-yield-after-by-list'](),
+            [[1, 2], ["in", *outs, "in", *outs, "past"]])
+
+
+    async def test_applied_after_the_after_segment_returned(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['applied-after-the-segment-returned'](),
+            ["in", "body", ["out", 0], "past", self.after_refusal])
+
+
+    async def test_applied_after_the_exit_returned(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['applied-after-the-exit-returned'](),
+            ["body", ["exit", 0], "past", self.exit_refusal])
+
+
+    async def test_applied_in_a_later_run_of_the_after_segment(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['applied-in-a-later-run-of-the-segment'](),
+            ["in", ["out", 0], "in", ["out", 0], self.after_refusal])
 
 
 # The end.

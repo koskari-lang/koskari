@@ -624,13 +624,13 @@ class TestWaitingGoalThunkDeliveries(SpecialsTestCase):
         self.assertIsNone(ref())
 
 
-class TestCaptureRefusalsAreTyped(SpecialsTestCase):
+class TestCaptureIsNotRefused(SpecialsTestCase):
     """
-    A capture that cannot be taken raises KoskariPromptUnreachable
-    naming what stood in the way: a with or dyn-wind whose call is in
-    flight. A with or dyn-wind at rest inside the region is captured,
-    and so is a generator a call/cc is taken inside. Never a bare
-    RuntimeError
+    A capture is taken wherever it is made: inside a generator, and
+    inside a with or dyn-wind whose call is in flight, where it can be
+    applied for as long as that call lasts. A continuation that cannot
+    be applied raises KoskariPromptUnreachable at the application,
+    naming what stood in the way. Never a bare RuntimeError
     """
 
     async def test_let_cc_inside_a_generator_is_captured(self):
@@ -653,10 +653,7 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
 
         expr, mod = self.compile_expr(
             "(with [(call make_mgr)] 1)", make_mgr=Mgr)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual("exit", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
+        self.assertEqual(await expr(), 1)
 
 
     async def test_call_cc_inside_a_running_after_thunk(self):
@@ -667,10 +664,7 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
           (call/cc (lambda [k] (k 1))))
         """
         expr, mod = self.compile_expr(src)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual("after", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
+        self.assertEqual(await expr(), 4)
 
 
     async def test_shift_inside_a_running_exit_under_reset(self):
@@ -685,12 +679,22 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
 
             __exit__ = exit_fn
 
-        expr, mod = self.compile_expr(
-            "(reset (with [(call make_mgr)] 5))", make_mgr=Mgr)
+        # the shift is taken and abandons the __exit__ in flight; its
+        # continuation cannot put that call back
+        src = """
+        (let [[captured nil]]
+          (begin
+            (setq captured (reset (with [(call make_mgr)] 5)))
+            (call log "shifted")
+            (call captured 9)))
+        """
+        log = []
+        expr, mod = self.compile_expr(src, make_mgr=Mgr, log=log.append)
         with self.assertRaises(KoskariPromptUnreachable) as caught:
             await expr()
+        self.assertEqual(log, ["shifted"])
         self.assertEqual("exit", caught.exception.boundary)
-        self.assertEqual("shift", caught.exception.operation)
+        self.assertEqual("apply", caught.exception.operation)
         self.assertIsNone(caught.exception.tag)
 
 

@@ -201,11 +201,15 @@ carries when that record's kind has the same `apply`.
 
 ### The node kind
 
-A node kind refuses a `call/cc` capture in its own capture: a
-`dyn-wind` or `dyn-with` with a segment in flight. A frame is never
-refused.
-`kos_dyn_node_capturable` asks the same of each node a shift's seek
-will keep. Three kinds have an apply:
+No node kind refuses a capture. A `dyn-wind` or a `with` with a segment
+in flight is copied in that phase as a dud (`KOS_DYNF_DUD`), by its own
+capture for a `call/cc` and by the keep for a shift
+(`kos_dyn_unlink_top_keep`), and its copy's enter raises
+`KoskariPromptUnreachable`. The seam search matches a dud against the
+live node in that phase only beneath the pair of frames the segment
+runs in, so a continuation applied inside the call it was captured in
+neither leaves nor enters the node, and one applied inside a later call
+of the same segment is refused. Three kinds have an apply:
 
 - a TRY or FINALLY captured while handling an exception:
   `kos_exc_slot_in`. The capture copies its slot frozen, holding the
