@@ -1196,7 +1196,7 @@ flowchart LR
 | `payload`, `is_cc_unwind` | what delivery does: push (or stage in the pending slot when the frame delivered to carries a resume), or a boundary raise of a foreign continuation signal. An abort has no payload; a shift's abort carries the continuation, pushed for the handler's first instruction to store |
 | `keep`, `keep_tail` | a shift's abort: the continuation LEAVING keeps the nodes it unlinks into, and the last node kept (§6.3); NULL for every other goal, whose LEAVING frees |
 | `resume_pc`, `continuation_ref` | `KosOp *` installed when the target is used up (NULL when unset); the Python wrapper kept alive; a winding goal's is its generator, whose storage holds the goal |
-| `restore`, `restore_count` | the captured operand stacks of the shared nodes, put back at the first ATTACHING (§6.4) |
+| `restore` | the owned copies of the template's nodes for the seam's run, from the seam down to its frame, each put back onto its live node at the first ATTACHING (`kos_dyn_restore`, §6.4) |
 | `outer`, `voided_outer` | the waiting enclosing goal; set when LEAVING unlinked a node an outer goal waits on |
 | `in_place` | the goal's storage is not its own: 1, the caller of `kos_xfer_goal_run`, which the goal leaves for the heap if it pauses; 2, its generator's (`kos_xfer_goal_run_kept`), which outlives it |
 | `gen_state`, `is_throw` | a winding goal's only (§6.6): the generator state whose list it works through, and whether its payload is an exception to raise at the yield. The first winder's frame takes its demand bit from the frame below the GEN, recorded in the generator state at the splice |
