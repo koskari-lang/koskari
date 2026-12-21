@@ -75,3 +75,26 @@ tags:
   - early-exit
   - idiom
 notes: solve-first stops at the first accepted solution; remaining choices are skipped without running. Returns None when every branch fails
+---
+id: module-solve-amb-in-generator-001
+feature: module/koskari.solve
+source: |-
+  (begin
+    (import-from koskari.solve amb solve)
+    (solve
+      (lambda []
+        (var g ((lambda [] (yield (amb (#list 1 2))))))
+        (next g))))
+verify:
+  eval: list:[1,2]
+references:
+  - reference/runtime/koskari-solve.md
+stability: evolving
+tags:
+  - module
+  - solve
+  - amb
+  - generator
+  - nondeterminism
+  - search
+notes: "a choice point in a generator the thunk steps itself with next is an ordinary one: each choice enters a copy of the generator's body, and next gives what that copy yields. In a generator Python steps (list, a Python for loop) the same amb raises KoskariPromptUnreachable"

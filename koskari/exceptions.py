@@ -520,7 +520,8 @@ class KoskariPromptUnreachable(KoskariContinuationError, RuntimeError):
     """
     A boundary stands between a transfer and its target.
 
-    A matching prompt exists but a generator stands before it, or a
+    A shift or an abort has no matching prompt inside a generator that
+    Python is stepping, where one outside it cannot be reached, or a
     continuation is applied that was captured inside a call of a
     dyn-with or dyn-wind that a transfer made and that is over. Adding
     a delimiter will not help; the region must be restructured.

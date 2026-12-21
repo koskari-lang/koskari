@@ -27,7 +27,10 @@ themselves are not put back: a source goes on from where it is. A
 provider busy elsewhere or whose sources have changed refuses the
 application, among dyn-winds as anywhere. A capture in a region
 handling an exception copies the exception with it; one in a dyn-wind's
-after segment or a with's exit is refused.
+segment or a with's enter or exit finishes that call where it is
+applied, unless a transfer made the call. A shift in a generator whose
+reset is outside it holds the same when a Koskari frame steps the
+generator.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -874,6 +877,51 @@ class TestCaptureInACallInFlight(CaptureAcrossSteps):
             await ns['applied-after-a-segment-an-application-ran'](),
             [["top", 0], "in", ["out", 0], ["top", 7], "in", ["out", 0],
              self.after_refusal])
+
+
+class TestShiftAcrossAGenerator(CaptureAcrossSteps):
+    """
+    A shift in a generator whose reset is outside it. Across a step a
+    Koskari frame makes, the continuation holds the generator's body
+    and the frames stepping it, and the generator is finished until
+    the continuation is applied. Across a step Python makes, the shift
+    is refused.
+    """
+
+    first = [["first", 1], ["second", 1]]
+    second = [["first", 2], ["second", 2]]
+
+
+    async def test_applied_once(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['shift-across-a-stepped-generator'](),
+            [["gen in", "shifted", ["gen got", 1], "gen out", "end"],
+             self.first])
+
+
+    async def test_applied_twice(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['shift-across-a-stepped-generator-twice'](),
+            [["gen in", ["gen got", 1], "gen out", "end",
+              ["gen got", 2], "gen out", "end"],
+             self.first + self.second])
+
+
+    async def test_the_generator_is_finished_until_applied(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['generator-finished-by-a-shift'](),
+            ["finished", ["first", 1], ["second", 1], "finished"])
+
+
+    async def test_refused_across_a_step_python_makes(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['shift-across-a-python-stepped-generator'](),
+            ["KoskariPromptUnreachable",
+             "cannot abort across a generator boundary"])
 
 
 # The end.

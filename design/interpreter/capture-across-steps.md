@@ -538,8 +538,11 @@ captured in that context are dead.
 ## What a user sees
 
 - A `call/cc`, `let/cc` or `capture/cc` capture across a generator
-  succeeds. A `shift` or an `abort` across one raises
-  `KoskariPromptUnreachable` with boundary `generator`.
+  succeeds. A `shift` or an `abort` across one a Koskari frame is
+  stepping succeeds too: the shift keeps the GEN with the span and the
+  frames stepping it, and either finishes the generator. Across one
+  Python is stepping it raises `KoskariPromptUnreachable` with boundary
+  `generator`.
 - A capture across a transform's step frame or a `yield-from`
   succeeds, and so does one inside the `__iter__` a transform's first
   request of a source runs.

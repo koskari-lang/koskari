@@ -58,7 +58,8 @@ Enumeration is eager within a search: `solve` explores everything
 before returning, and `solve-first` stops early by skipping rather than
 by suspending. A lazy, one-solution-at-a-time enumerator is a
 non-goal for this module: it would require yielding across choice
-points, and a `shift` cannot cross a generator boundary (see the Errors section).
+points, and a `shift` cannot cross a generator that Python is stepping
+(see the Errors section).
 
 The search delimits with a tag of its own (see
 [`reset-at`](../specials/compile-reset-at.md)). A `reset` in the thunk
@@ -80,11 +81,14 @@ The module exports its own error vocabulary, rooted under the language's
   whole computation in `(solve (lambda [] ...))` or
   `(solve-first (lambda [] ...))`.
 
-A choice point inside a generator raises `KoskariPromptUnreachable`
-untranslated: the delimiter exists but the capture cannot cross the
-generator boundary, and no added delimiter will help -- the generator
-must be restructured out of the path between the choice point and the
-search. A capture failure against a foreign (non-search) delimiter also
+A choice point inside a generator that the thunk steps itself, by a
+`for-each` or `next`, is a choice point like any other: each choice
+enters a copy of the generator's body. Inside a generator that Python
+is stepping it raises `KoskariPromptUnreachable` untranslated: the
+search is beyond that step, and no added delimiter will help -- the
+generator must be stepped from Koskari inside the search, or
+restructured out of the path between the choice point and the search.
+A capture failure against a foreign (non-search) delimiter also
 propagates untouched.
 
 **Examples:**

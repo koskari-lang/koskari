@@ -23,7 +23,7 @@ import sys
 
 import pytest
 
-from koskari.exceptions import KoskariPromptNotFound, KoskariPromptUnreachable
+from koskari.exceptions import KoskariPromptNotFound
 from koskari.lib import DelimitedContinuation, ParamRef, values
 from koskari.module import load_module_source_async, new_module
 from tests.dis.dis import dis
@@ -794,11 +794,11 @@ class TestShiftCaptureErrors(SpecialsTestCase):
         self.assertEqual(log, ["shifted"])
 
 
-    async def test_shift_across_generator_raises_prompt_unreachable(self):
+    async def test_shift_across_a_stepped_generator(self):
         """
-        A reset exists outside the generator, but the shift inside the
-        generator body cannot capture across the generator boundary:
-        KoskariPromptUnreachable, naming the boundary
+        A shift in the body of a generator that the reset's body is
+        stepping captures across the generator: the handler's value is
+        the reset's
         """
 
         src_str = """
@@ -810,11 +810,7 @@ class TestShiftCaptureErrors(SpecialsTestCase):
             (next g)))
         """
         expr, mod = self.compile_expr(src_str)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual(caught.exception.boundary, "generator")
-        self.assertEqual(caught.exception.operation, "shift")
-        self.assertIsNone(caught.exception.tag)
+        self.assertEqual(await expr(), 1)
 
 
 class TestTaggedResetShift(SpecialsTestCase):

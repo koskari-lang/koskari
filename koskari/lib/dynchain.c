@@ -2638,7 +2638,8 @@ int kos_dyn_settle(KosContext *ctx, KosDynNode *node) {
    that shares it would; a WIND or a WITH whose thunk is in flight
    takes what that call handles off the thread, and either gives up a
    goal's wait on it (KOS_DYNF_GOAL_WAIT), which ended as the node
-   came off the chain. Callers: kos_dyn_unlink_top_keep,
+   came off the chain; a GEN takes a reference to its owner, as its
+   copy holds one. Callers: kos_dyn_unlink_top_keep,
    kos_dyn_keep_top.
 
    :return: 0, or -1 with the error set when a frame's resume could not
@@ -2660,6 +2661,9 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosContext *ctx, KosDynNode *node) {
       return 0;
     case KOS_DYN_WITH:
       kos_dyn_with_keep(ctx, (KosDynWith *) node);
+      return 0;
+    case KOS_DYN_GEN:
+      kos_dyngen_keep((KosDynGen *) node);
       return 0;
     default:
       return 0;
@@ -2683,14 +2687,18 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosContext *ctx, KosDynNode *node) {
    completion, and the call is the continuation's from here on: a copy
    of the node takes the return of the thunk's copy. One a goal waits
    on is kept as a dud (KOS_DYNF_DUD), the goal being no part of the
-   continuation. A GEN never comes here: the seek for the shift's
-   prompt denied it. Then the parent becomes dyn_top and the node is
-   the caller's, also when the keep fails and the answer is
-   EVAL_RAISE.
+   continuation. Then the parent becomes dyn_top and the node is the
+   caller's, also when the keep fails and the answer is EVAL_RAISE.
+
+   A flattened GEN leaves with its generator finished, as it does
+   when it is freed: the work its leave hands back runs once the node
+   is off the chain and kept, holding its owner by then. The generator
+   stays finished until a copy of the GEN is entered (kos_dyn_enter).
 */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
+  KosAfterFree after = { NULL, NULL };
   int kept;
 
   if (! node) {
@@ -2699,7 +2707,7 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
   }
 
   if (! kos_dyn_extent_in_flight(node)) {
-    KosOpResult r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
+    KosOpResult r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, &after);
 
     if (r.kind != KOS_RES_NORMAL)
       return r;
@@ -2709,6 +2717,10 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
   KosDynNode_PARENT(node) = NULL;
   kept = kos_dyn_keep_node(ctx, node);
   *out_kept = node;
+  if (after.fn) {
+    after.fn(after.arg);
+    Py_DECREF(after.arg);
+  }
   return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
 }
 
@@ -3043,13 +3055,17 @@ static KosContinuation *kos_continuation_create(
 /**
    The nearest prompt carrying tag, for an abort or the abort a shift
    makes. One walk from dyn_top, for the two caps that decide it: a
-   generator's node denies (no abort crosses one), and a barrier, a
-   PROMPT, is the match when its tag agrees, crossed when it does not,
-   so the walk goes on to the parent. Every other node is crossed.
-   Reachability is implied by the walk itself. Returns NULL with an
-   exception set. Nothing is asked of the nodes it crosses, and both
-   deciding caps are skip bits' company (a barrier and a generator's
-   node each carry INTERCEPT), so the walk follows the skip links.
+   barrier, a PROMPT, is the match when its tag agrees, crossed when
+   it does not, so the walk goes on to the parent; and the root of a
+   generator's own context, a GEN with nothing beneath it, denies,
+   the prompt being beyond the Python caller that steps the
+   generator. A flattened GEN, with its consumer beneath it, is
+   crossed as every other node is: the abort leaves it, which
+   finishes its generator, and a shift keeps it. Reachability is
+   implied by the walk itself. Returns NULL with an exception set.
+   Nothing is asked of the nodes it crosses, and both deciding caps
+   are skip bits' company (a barrier and a generator's node each
+   carry INTERCEPT), so the walk follows the skip links.
 */
 static KosDynPrompt *kos_prompt_seek(
     KosContext *ctx,
@@ -3062,7 +3078,7 @@ static KosDynPrompt *kos_prompt_seek(
     if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_BARRIER)) {
       if (KosDynPrompt_TAG((KosDynPrompt *) node) == tag)
         return (KosDynPrompt *) node;
-    } else if (KosDynNode_IS_GEN(node)) {
+    } else if (KosDynNode_IS_GEN(node) && ! KosDynNode_PARENT(node)) {
       kos_raise_prompt_unreachable(
           tag, operation, "generator", "cannot abort across a %s boundary");
       return NULL;

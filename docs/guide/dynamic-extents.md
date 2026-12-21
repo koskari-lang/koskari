@@ -600,9 +600,37 @@ is raised inside the continuation, at the generator or lazy iterator
 that refused: a `dyn-wind` the continuation entered outside that point
 is left again, and one inside it is never entered.
 
-A `shift` in a generator whose `reset` is outside it, and an `abort`
-across a generator, raise `KoskariPromptUnreachable`. A `reset` and its
-`shift` between two yields of one generator are unaffected.
+A `shift` in a generator whose `reset` is outside it captures across the
+generator when Koskari code is stepping it: a `for-each`, `next`, a
+send, a throw, or a `yield-from` in another generator. The continuation
+holds the generator's body from the `shift` and the code that was
+stepping it, and the generator is finished until the continuation is
+called. Each call enters a copy of the body, and the step that was
+being made takes what the copy yields next:
+
+```koskari
+def numbered []:
+    var n (shift k k)
+    (yield #["first" n])
+    (yield #["second" n])
+
+def resumed []:
+    var out #[]
+    var k (reset (begin (for-each [x (numbered)] (out.append x)) "end"))
+    (k 1)
+    out
+
+(resumed)
+;; => #[#["first" 1] #["second" 1]]
+```
+
+An `abort` across a generator stepped that way leaves the generator's
+dynamic extents, so a `dyn-wind` there runs its `after` thunk, and
+finishes the generator.
+
+When Python is stepping the generator, the `reset` is beyond that step,
+and a `shift` or an `abort` raises `KoskariPromptUnreachable`. A `reset`
+and its `shift` between two yields of one generator are unaffected.
 
 ## The demand extent
 

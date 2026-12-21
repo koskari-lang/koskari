@@ -100,10 +100,11 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          the wait ends, never copied to a clone. A
                          goal's LEAVING that unlinks a node carrying it
                          voids the waiting goal (see xfer_goal.c)
-  KOS_DYNF_OWNER_HELD  - A GEN copy in a continuation's template, or
-                         in a transfer's target, holds a reference to
-                         its owner; the attach gives it up, and the
-                         node borrows from then on as an installed GEN
+  KOS_DYNF_OWNER_HELD  - A GEN in a continuation's template, a copy
+                         or the node a shift kept, or a copy in a
+                         transfer's target, holds a reference to its
+                         owner; the attach gives it up, and the node
+                         borrows from then on as an installed GEN
                          does (kos_dyn_enter)
   KOS_DYNF_DUD         - A template's node that cannot go back onto a
                          chain, and its applied copy: a WIND or WITH
@@ -512,9 +513,10 @@ typedef enum KosXferEvent {
 
 
 /**
-   What an unlink runs once the node is freed: fn(arg), with arg owned
-   and released after. A node's leave fills it when its kind has work
-   that must wait for the node to be gone; fn NULL is nothing.
+   What an unlink runs once the node is freed, or kept for a
+   continuation: fn(arg), with arg owned and released after. A node's
+   leave fills it when its kind has work that must wait for the node
+   to be off the chain; fn NULL is nothing.
 */
 typedef struct KosAfterFree {
   void (*fn)(PyObject *arg);
@@ -1998,7 +2000,10 @@ KosOpResult kos_dyn_unlink_top(
    resume a FOREACH's step left on the frame below, which is kept in
    its turn. A frame gives up a
    holder's cache slot it was to return to and has its namespace
-   revealed, as a frame's copy does.
+   revealed, as a frame's copy does. A flattened GEN takes a reference
+   to its owner (KOS_DYNF_OWNER_HELD), and its generator is finished
+   once the node is kept, as it is when the node is freed; a copy of
+   the GEN attached later opens a step of the generator again.
 
    :param ctx: execution context
    :param out_kept: receives the node, owned by the caller, with no

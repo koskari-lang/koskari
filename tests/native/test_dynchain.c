@@ -3309,6 +3309,59 @@ static int test_the_keep_of_a_wind_in_flight_holds_what_it_stored(void) {
 }
 
 
+/* A flattened GEN kept for a continuation is the template's node as it
+   stands, with its owner and its state record, and holds the owner it
+   borrowed on the chain until its free. */
+static int test_the_keep_of_a_gen_holds_its_owner(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    KosDynNode *kept = NULL;
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynGen *gen;
+    KosContext *ctx;
+    KosOpResult r;
+
+    TEST_ASSERT(owner && ns, "create the owner and the namespace");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(consumer, "create the consumer's frame");
+    KosDynFrame_PC(consumer) = FAKE_INSN(1);
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    kos_gen_state_init(&state, NULL);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+    kos_dynnode_link((KosDynNode *) gen, KosContext_DYN_TOP(ctx));
+    KosContext_DYN_TOP(ctx) = (KosDynNode *) gen;
+    TEST_ASSERT_REFCNT(owner, 1, "on the chain the GEN borrows its owner");
+
+    r = kos_dyn_unlink_top_keep(ctx, &kept);
+    TEST_ASSERT_EQ(r.kind, KOS_RES_NORMAL, "the GEN is kept");
+    TEST_ASSERT_SAME(kept, (KosDynNode *) gen, "the kept node is the GEN");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) consumer,
+        "the consumer's frame is dyn_top");
+    TEST_ASSERT_NULL(KosDynNode_PARENT(kept), "the kept node has no parent");
+    TEST_ASSERT_SAME(KosDynGen_OWNER(kept), owner, "it names its owner");
+    TEST_ASSERT(KosDynGen_STATE(kept) == &state, "and the state record");
+    TEST_ASSERT(
+        KosDynNode_FLAGS(kept) & KOS_DYNF_OWNER_HELD,
+        "it is marked as holding the owner");
+    TEST_ASSERT_REFCNT(owner, 2, "with a reference of its own");
+
+    kos_dynnode_free(kept);
+    TEST_ASSERT_REFCNT(owner, 1, "the freed node gave the owner up");
+    kos_gen_state_clear(&state);
+    Py_DECREF(owner);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
 /* === Handle by kind === */
 
 
@@ -3684,6 +3737,7 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_capture_and_apply_by_kind);
     RUN_TEST(test_a_node_in_flight_is_captured_whole_or_as_a_dud);
     RUN_TEST(test_the_keep_of_a_wind_in_flight_holds_what_it_stored);
+    RUN_TEST(test_the_keep_of_a_gen_holds_its_owner);
 
     /* Handle by kind */
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);

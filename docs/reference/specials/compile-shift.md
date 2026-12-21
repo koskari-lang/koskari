@@ -61,6 +61,15 @@ bare `raise` raises that exception, and when the copy's `try` ends the
 exception the caller of `K` was handling is the handled one again, as
 when a generator is resumed inside an `except` body.
 
+A `shift` in the body of a generator captures across the generator when
+the `reset` is in the code stepping it, by a `for-each`, `next`, a send,
+a throw or a `yield-from`. The continuation holds the generator's body
+from the `shift` together with the code that was stepping it. The
+generator is finished while the handler runs, and each call of `K`
+enters a copy of its body, which the step that was being made takes
+its value from (see
+[Continuations and generators](../../guide/dynamic-extents.md#continuations-and-generators)).
+
 `BODY` has only the loops written inside it. A `break` or `continue` there
 with no loop of its own raises `break outside loop` or `continue outside
 loop`, whatever loop surrounds the `shift` or the `reset`. A `return` in
@@ -174,9 +183,11 @@ own exception under the `KoskariContinuationError` category (see
 - `KoskariPromptNotFound` -- no matching prompt anywhere on the dynamic
   chain: `shift has no enclosing reset`. Establish a delimiter with
   [`reset`](compile-reset.md).
-- `KoskariPromptUnreachable` -- a matching prompt exists, but a generator
-  stands between the shift and the prompt: `cannot abort across a
-  generator boundary`. Adding a `reset` will not help; restructure so the
+- `KoskariPromptUnreachable` -- the shift is in a generator that Python
+  is stepping, and no matching prompt is inside that generator: `cannot
+  abort across a generator boundary`. A prompt outside the generator is
+  beyond that step, so adding a `reset` there will not help; step the
+  generator from Koskari inside the `reset`, or restructure so the
   capture does not cross the boundary. The exception's `boundary`
   attribute is `generator`. It is also a `RuntimeError`.
 

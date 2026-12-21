@@ -16,9 +16,10 @@
 
 /**
   Included by dynchain.c. The KOS_DYN_GEN node: the generator boundary
-  that intercepts yields and denies shifts, on the chain only while
-  the generator's span is installed, and the installs of a resting
-  span.
+  that intercepts yields, on the chain only while the generator's
+  span is installed, and the installs of a resting span. At the root
+  of a generator's own context it is the boundary no abort or shift
+  crosses.
 
   :author: Christopher O'Brien <obriencj@gmail.com>
   :license: GNU General Public License v3
@@ -1052,6 +1053,21 @@ static KosDynGen *kos_dyngen_apply(KosDynGen *gen) {
   KosDynGen_STATE(clone) = KosDynGen_STATE(gen);
   KosDynNode_FLAGS(clone) |= KOS_DYNF_OWNER_HELD;
   return clone;
+}
+
+
+/**
+   A flattened GEN off the chain becomes a node of a continuation's
+   template, in place: it keeps its owner, its state record and its
+   id, as its capture's copy would. The template can outlive every
+   record that steps the generator, so the node takes a reference to
+   the owner it borrowed on the chain (KOS_DYNF_OWNER_HELD) and holds
+   it until its free. Callers: kos_dyn_keep_node.
+*/
+static void kos_dyngen_keep(KosDynGen *gen) {
+
+  Py_INCREF(KosDynGen_OWNER(gen));
+  KosDynNode_FLAGS(gen) |= KOS_DYNF_OWNER_HELD;
 }
 
 

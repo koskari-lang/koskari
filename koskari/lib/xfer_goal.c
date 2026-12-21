@@ -831,8 +831,8 @@ KOS_OP_INLINE void goal_keep_node(KosXferGoal *goal, KosDynNode *node) {
    instead of freeing it (kos_dyn_unlink_top_keep). The nodes come off
    top first, so each goes under the one kept before it and onto the
    template's bottom, and the template is a whole chain after every
-   step. The capture checked every node down to the seam before the
-   transfer began.
+   step. A flattened GEN it keeps has its generator finished as one
+   it frees has.
 */
 static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
 

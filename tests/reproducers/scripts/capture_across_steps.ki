@@ -6,9 +6,11 @@
 ;; dyn-winds; a capture in a region handling an exception; and a
 ;; capture in a dyn-wind's after segment or a with's exit while that
 ;; call is in flight, applied inside the call and after it, where it
-;; finishes the call again unless a transfer made the call. pycall,
-;; resume_holder, step_then_aclose and step_suspend_close are injected
-;; by the test.
+;; finishes the call again unless a transfer made the call; and a
+;; shift in a generator whose reset is outside it, kept across the
+;; step a Koskari frame makes and refused across one Python makes.
+;; pycall, resume_holder, step_then_aclose and step_suspend_close are
+;; injected by the test.
 
 
 (import asyncio)
@@ -1473,3 +1475,63 @@ def applied-after-a-segment-an-application-ran []:
     var log #[]
     (log.append (attempt (lambda [] (after-of-an-application log))))
     log
+
+
+;; === a shift across a stepped generator ===
+
+
+def gen-shifts [log]:
+    ;; shifts to a reset outside it, in the step its consumer makes
+    (log.append "gen in")
+    var v (shift k k)
+    (log.append #["gen got" v])
+    yield #["first" v]
+    yield #["second" v]
+    (log.append "gen out")
+
+
+def for-each-shifting [log seen]:
+    ;; the continuation the generator's shift hands out, and then the
+    ;; end of the for-each in each application of it
+    reset:
+        for-each [x (gen-shifts log)]:
+            (seen.append x)
+        "end"
+
+
+def shift-across-a-stepped-generator []:
+    ;; the continuation holds the generator's body from the shift and
+    ;; the for-each that was stepping it: applied, the body goes on
+    ;; and the for-each takes what it yields
+    var log #[]
+    var seen #[]
+    var k (for-each-shifting log seen)
+    (log.append "shifted")
+    (log.append (k 1))
+    #[log seen]
+
+
+def shift-across-a-stepped-generator-twice []:
+    ;; each application enters a copy of the generator's body
+    var log #[]
+    var seen #[]
+    var k (for-each-shifting log seen)
+    (log.append (k 1))
+    (log.append (k 2))
+    #[log seen]
+
+
+def generator-finished-by-a-shift []:
+    ;; the shift left the generator, which is finished until the
+    ;; continuation is applied; the application's step ends at the
+    ;; first yield, and the generator goes on from there
+    var g (gen-shifts #[])
+    var k (reset (next g))
+    var rest (next g "finished")
+    #[rest (k 1) (next g "finished") (next g "finished")]
+
+
+def shift-across-a-python-stepped-generator []:
+    ;; list steps the generator from Python: the reset is beyond that
+    ;; step, and the shift is refused
+    (attempt (lambda [] (reset (list (gen-shifts #[])))))
