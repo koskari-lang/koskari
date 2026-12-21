@@ -46,11 +46,17 @@ while it runs, the body of `__enter__` or `__exit__` or a before or
 after thunk, succeeds, and the continuation can be called for as long as
 that call is running: the call goes on from the capture, and is neither
 left nor made again. Called once that call has returned, the
-continuation is refused: `KoskariPromptUnreachable`, with the `boundary`
-attribute naming the call (`enter`, `exit`, `before` or `after`) and
-`operation` set to `apply`. The error is raised inside the continuation,
-where the `with`, `dyn-with` or `dyn-wind` stood; the extent of the call
-has been left by then. The same applies to
+continuation finishes the call again and the form goes on with what it
+held: an `__enter__` or a before thunk enters the body, and an
+`__exit__` or an after thunk leaves the form with the body's value, or
+with the exception the body raised, which it handles again. A before or
+after thunk, or a `dyn-with`'s `__enter__` or `__exit__`, that a
+transfer ran returns to that transfer, and a continuation captured
+inside it is refused once the call is over: `KoskariPromptUnreachable`,
+with the `boundary` attribute naming the call (`enter`, `exit`, `before`
+or `after`) and `operation` set to `apply`. The error is raised inside
+the continuation, where the `dyn-with` or `dyn-wind` stood; the extent
+of the call has been left by then. The same applies to
 [`let/cc`](compile-let-cc.md) and [`capture/cc`](compile-capture-cc.md).
 A capture inside a generator, or inside the function of a lazy iterator
 such as `map`, succeeds. Calling such a continuation while that

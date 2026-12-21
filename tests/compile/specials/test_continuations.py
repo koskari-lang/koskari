@@ -25,8 +25,6 @@ import asyncio
 import gc
 import weakref
 
-from koskari.exceptions import KoskariPromptUnreachable
-
 from . import SpecialsTestCase
 
 
@@ -679,8 +677,9 @@ class TestCaptureIsNotRefused(SpecialsTestCase):
 
             __exit__ = exit_fn
 
-        # the shift is taken and abandons the __exit__ in flight; its
-        # continuation cannot put that call back
+        # the shift is taken with the __exit__ in flight; its
+        # continuation finishes that call, and the with gives the body
+        # value it held
         src = """
         (let [[captured nil]]
           (begin
@@ -690,12 +689,8 @@ class TestCaptureIsNotRefused(SpecialsTestCase):
         """
         log = []
         expr, mod = self.compile_expr(src, make_mgr=Mgr, log=log.append)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
+        self.assertEqual(await expr(), 5)
         self.assertEqual(log, ["shifted"])
-        self.assertEqual("exit", caught.exception.boundary)
-        self.assertEqual("apply", caught.exception.operation)
-        self.assertIsNone(caught.exception.tag)
 
 
 # The end.

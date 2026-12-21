@@ -521,13 +521,13 @@ class KoskariPromptUnreachable(KoskariContinuationError, RuntimeError):
     A boundary stands between a transfer and its target.
 
     A matching prompt exists but a generator stands before it, or a
-    continuation is applied that was captured inside a call of a with
-    or dyn-wind that is over. Adding a delimiter will not help; the
-    region must be restructured. boundary describes what denied the
-    transfer (a generator boundary, the enter or exit of a with, or
-    the before or after thunk of a dyn-wind), and operation is what
-    was refused: shift, abort or apply. Also a RuntimeError, as a
-    break outside a loop is
+    continuation is applied that was captured inside a call of a
+    dyn-with or dyn-wind that a transfer made and that is over. Adding
+    a delimiter will not help; the region must be restructured.
+    boundary describes what denied the transfer (a generator boundary,
+    the enter or exit of a dyn-with, or the before or after thunk of a
+    dyn-wind), and operation is what was refused: shift, abort or
+    apply. Also a RuntimeError, as a break outside a loop is
     """
 
     def __init__(self, message, tag=None, operation=None,

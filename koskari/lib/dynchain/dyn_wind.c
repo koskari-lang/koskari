@@ -51,16 +51,33 @@ KosDynWind *kos_dynwind_new(
 }
 
 
+/* Whether a WIND's before or after segment is in flight */
+static inline int kos_dynwind_in_flight(const KosDynWind *wind) {
+  return KosDynWind_PHASE(wind) == KOS_EXTENT_ENTERING
+      || KosDynWind_PHASE(wind) == KOS_EXTENT_LEAVING;
+}
+
+
 /**
    The copy of a live WIND that a continuation's template holds: the
-   code and the row, not entered, with nothing stored. A WIND whose
-   body runs is copied idle. One whose before or after segment is in
-   flight is copied in that phase as a dud (KOS_DYNF_DUD): the
-   segment's return belongs to the live node's one run, so the copy
-   cannot go back onto a chain, and its enter raises. Callers:
-   kos_dyn_capture.
+   code and the row. A WIND whose body runs is copied idle: not
+   entered, with nothing stored.
+
+   One whose before or after segment is in flight is copied whole: its
+   phase, whether it is entered, what it stored for after its leave by
+   references of the copy's own, and the exception its after segment
+   is handling, which the copy holds at rest (kos_exc_slot_capture),
+   handled giving the exception and taking what the segment displaced.
+   The segment's frame is copied above it, and returns into the copy.
+   A segment a transfer or a generator's winding runs, a goal waiting
+   on the node (KOS_DYNF_GOAL_WAIT), returns to that goal, which is no
+   part of the continuation: that copy is a dud (KOS_DYNF_DUD), and
+   its enter raises. Callers: kos_dyn_capture.
 */
-static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
+static KosDynWind *kos_dynwind_capture(
+    KosDynWind *wind,
+    KosExcState *handled) {
+
   if (! wind)
     return NULL;
 
@@ -72,26 +89,34 @@ static KosDynWind *kos_dynwind_capture(KosDynWind *wind) {
   KosDynWind_CODE(clone) = KosDynWind_CODE(wind);  /* owned */
   KosDynWind_ROW(clone) = KosDynWind_ROW(wind);
   KosDynWind_OB(clone)->kind = KOS_OB_NONE;
-  KosDynWind_ENTERED(clone) = 0;
-  if (KosDynWind_PHASE(wind) == KOS_EXTENT_ENTERING
-      || KosDynWind_PHASE(wind) == KOS_EXTENT_LEAVING) {
+
+  if (kos_dynwind_in_flight(wind)) {
+    KosDynWind_ENTERED(clone) = KosDynWind_ENTERED(wind);
     KosDynWind_PHASE(clone) = KosDynWind_PHASE(wind);
-    KosDynNode_FLAGS(clone) |= KOS_DYNF_DUD;
+    kos_dyn_ob_copy(KosDynWind_OB(clone), KosDynWind_OB(wind));
+    kos_exc_slot_copy(KosDynWind_EXC(clone), KosDynWind_EXC(wind));
+    kos_exc_slot_capture(KosDynWind_EXC(clone), handled);
+    if (KosDynNode_FLAGS(wind) & KOS_DYNF_GOAL_WAIT)
+      KosDynNode_FLAGS(clone) |= KOS_DYNF_DUD;
   } else {
+    KosDynWind_ENTERED(clone) = 0;
     KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+    kos_exc_slot_init(KosDynWind_EXC(clone));
   }
-  kos_exc_slot_init(KosDynWind_EXC(clone));
   return clone;
 }
 
 
 /**
    The copy of a template's WIND that an application attaches: the
-   code and the row, not entered, with nothing stored. An idle one is
-   copied idle, and the transfer runs its before segment as it enters
-   the copy (kos_dynwind_enter). A dud is copied in the phase it
-   holds, the flag with the node's others, and that enter raises.
-   Callers: kos_dyn_apply.
+   code and the row. An idle one, or one kept after it left, is copied
+   idle: not entered, with nothing stored, and the transfer runs its
+   before segment as it enters the copy (kos_dynwind_enter). One held
+   with a segment in flight is copied whole: its phase, whether it is
+   entered, what it stored by references of the copy's own, and the
+   exception at rest in its slot, which that enter puts back on the
+   thread. A dud's flag is copied with the node's others, and that
+   enter raises. Callers: kos_dyn_apply.
 */
 static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
   if (! wind)
@@ -105,11 +130,39 @@ static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
   KosDynWind_CODE(clone) = KosDynWind_CODE(wind);  /* owned */
   KosDynWind_ROW(clone) = KosDynWind_ROW(wind);
   KosDynWind_OB(clone)->kind = KOS_OB_NONE;
-  KosDynWind_ENTERED(clone) = 0;
-  KosDynWind_PHASE(clone) = (KosDynNode_FLAGS(wind) & KOS_DYNF_DUD)
-      ? KosDynWind_PHASE(wind) : KOS_EXTENT_IDLE;
-  kos_exc_slot_init(KosDynWind_EXC(clone));
+
+  if (kos_dynwind_in_flight(wind)) {
+    KosDynWind_ENTERED(clone) = KosDynWind_ENTERED(wind);
+    KosDynWind_PHASE(clone) = KosDynWind_PHASE(wind);
+    kos_dyn_ob_copy(KosDynWind_OB(clone), KosDynWind_OB(wind));
+    kos_exc_slot_copy(KosDynWind_EXC(clone), KosDynWind_EXC(wind));
+  } else {
+    KosDynWind_ENTERED(clone) = 0;
+    KosDynWind_PHASE(clone) = KOS_EXTENT_IDLE;
+    kos_exc_slot_init(KosDynWind_EXC(clone));
+  }
   return clone;
+}
+
+
+/**
+   A WIND off the chain becomes a node of a continuation's template.
+   One that left holds nothing more. One whose segment is in flight
+   was not left: the exception its after segment is handling comes off
+   the thread into its slot, the state it displaced going back
+   (kos_exc_slot_out), and it holds its phase and what it stored as
+   its capture's copy would. One a goal waits on is a dud. Either
+   way that goal's wait on the node (KOS_DYNF_GOAL_WAIT) is over.
+   Callers: kos_dyn_keep_node.
+*/
+static void kos_dynwind_keep(KosContext *ctx, KosDynWind *wind) {
+
+  if (kos_dynwind_in_flight(wind)) {
+    kos_exc_slot_out(ctx, KosDynWind_EXC(wind));
+    if (KosDynNode_FLAGS(wind) & KOS_DYNF_GOAL_WAIT)
+      KosDynNode_FLAGS(wind) |= KOS_DYNF_DUD;
+  }
+  KosDynNode_FLAGS(wind) &= ~KOS_DYNF_GOAL_WAIT;
 }
 
 
@@ -192,7 +245,8 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    done, or chains it under whatever the segment, or the attempt to
    run it, raised. The segment runs as that exception's handler, and
    the state it displaced is given back when the segment is done
-   (kos_dynwind_settle) or its call is dead (kos_dynwind_leave).
+   (kos_dynwind_settle) or its call is dead (kos_dynwind_leave), by
+   kos_dyn_ob_handled.
    A wind with no after segment runs nothing, and the exception stays
    pending.
 */
@@ -205,7 +259,8 @@ static KosOpResult kos_dyn_wind_call_leave(KosContext *ctx, KosDynWind *node) {
 
   if (kos_dyn_ob_take_raised((KosDynNode *) node) < 0)
     return EVAL_RAISE();
-  kos_dyn_ob_handle(KosDynWind_OB(node), KosDynWind_EXC(node));
+  kos_dyn_ob_handle((KosDynNode *) node, KosDynWind_OB(node),
+                    KosDynWind_EXC(node));
 
   KosDynWind_PHASE(node) = KOS_EXTENT_LEAVING;
   return kos_dyn_wind_fire(ctx, node, KosDynWind_AFTER(node));
@@ -237,17 +292,17 @@ static int kos_dyn_wind_call_done(KosContext *ctx) {
    Whether a live WIND is in the phase a template copy records. An
    idle copy is not entered, for the transfer that attaches a copy of
    it to enter, so the live one matches only while its body runs; one
-   that never ran a before segment matches no idle copy. A dud was
-   copied with a segment in flight, and matches the live node while
-   that same segment is: a continuation applied from inside the
-   segment it was captured in has its seam at or above the node, which
-   is then neither left nor entered. Whether the segment in flight is
-   that call or a later one is the seam search's to tell
+   that never ran a before segment matches no idle copy. A copy made
+   with a segment in flight matches the live node while that same
+   segment is: a continuation applied from inside the segment it was
+   captured in has its seam at or above the node, which is then
+   neither left nor entered. Whether the segment in flight is that
+   call or a later one is the seam search's to tell
    (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
 */
 static int kos_dynwind_same_phase(KosDynWind *live, KosDynWind *tmpl) {
 
-  if (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD)
+  if (kos_dynwind_in_flight(tmpl))
     return KosDynWind_PHASE(live) == KosDynWind_PHASE(tmpl);
 
   return KosDynWind_ENTERED(live)
@@ -258,9 +313,12 @@ static int kos_dynwind_same_phase(KosDynWind *live, KosDynWind *tmpl) {
 
 /**
    A WIND is entered: its before segment runs, once. One already
-   entered, or left, has nothing to run. One whose before segment is
-   in flight has that call's frame above it. A dud, the copy of a WIND
-   captured with a segment in flight, cannot go on: the continuation
+   entered, or left, has nothing to run. One a goal waits on has its
+   before segment's frame above it. A copy made with a segment in
+   flight runs nothing: the segment's frame goes on above it and
+   returns into it, and the exception an after segment was handling
+   goes back on the thread (kos_exc_slot_in). A dud, the copy of a
+   WIND whose segment a transfer ran, cannot go on: the continuation
    is refused here, by the segment. Callers: kos_dyn_enter.
 */
 static KosOpResult kos_dynwind_enter(KosContext *ctx, KosDynWind *node) {
@@ -272,6 +330,12 @@ static KosOpResult kos_dynwind_enter(KosContext *ctx, KosDynWind *node) {
         "cannot apply a continuation captured inside a dyn-wind whose"
         " %s segment was in flight");
     return EVAL_RAISE();
+  }
+
+  if (kos_dynwind_in_flight(node)
+      && ! (KosDynNode_FLAGS(node) & KOS_DYNF_GOAL_WAIT)) {
+    kos_exc_slot_in(ctx, KosDynWind_EXC(node));
+    return EVAL_NORMAL();
   }
 
   if (KosDynWind_PHASE(node) == KOS_EXTENT_LEFT || KosDynWind_ENTERED(node))
@@ -301,7 +365,7 @@ static KosOpResult kos_dynwind_leave(KosContext *ctx, KosDynWind *node) {
 
     case KOS_EXTENT_ENTERING:
     case KOS_EXTENT_LEAVING:
-      kos_exc_slot_leave(KosDynWind_EXC(node));
+      kos_dyn_ob_handled((KosDynNode *) node, KosDynWind_EXC(node));
       KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
       return EVAL_NORMAL();
 
@@ -338,7 +402,7 @@ static int kos_dynwind_settle(KosContext *ctx, KosDynWind *node) {
     case KOS_EXTENT_LEAVING:
       if (kos_dyn_wind_call_done(ctx) < 0)
         return -1;
-      kos_exc_slot_leave(KosDynWind_EXC(node));
+      kos_dyn_ob_handled((KosDynNode *) node, KosDynWind_EXC(node));
       KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
       return 0;
 

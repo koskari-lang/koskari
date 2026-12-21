@@ -68,7 +68,7 @@ static int kos_chain_seam_debug_check(
        live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
     if (kos_dynnode_id(live) != kos_dynnode_id(tmpl)
         || ! kos_dyn_node_same_phase(live, tmpl)
-        || (! seam && (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD))) {
+        || (! seam && kos_dyn_extent_in_flight(tmpl))) {
       seam = NULL;
       stop = NULL;
     } else if (! seam) {
@@ -382,12 +382,13 @@ static int seam_mirrors_below(
    Call/cc clones keep their source's id, so an attached clone of this
    template counts as the same extent.
 
-   A dud (KOS_DYNF_DUD), the copy of a node caught with its thunk in
-   flight, matches a live node in that phase, and the two are one call
-   only when the frames above them, the thunk's own, are a pair too.
-   So a dud is never the top of the run: there the live thunk is a
-   later call of the same node, which the transfer leaves, and the
-   dud's copy is refused where it would be entered.
+   A template node caught with its thunk in flight matches a live node
+   in that phase, and the two are one call only when the frames above
+   them, the thunk's own, are a pair too. So such a node is never the
+   top of the run: there the live thunk is a later call of the same
+   node, which the transfer leaves, and the template's copy goes on in
+   its place with what it stored for its own call, or is refused
+   where it would be entered when it is a dud (KOS_DYNF_DUD).
 
    The search rests on three facts. Every live frame's depth is the
    number of frames from it to its root, and a template frame keeps
@@ -501,8 +502,8 @@ void kos_chain_common_ancestor(
   /* The nodes above the pair, aligned on it: a mismatch clears the
      node in hand, a match records one when none is in hand, so what
      remains is the top of the run that ends on the pair. With none,
-     the seam is the pair itself. A dud with none in hand is a
-     mismatch: the frame above it did not pair. */
+     the seam is the pair itself. A template node in flight with none
+     in hand is a mismatch: the frame above it did not pair. */
   for (; live_above > tmpl_above; live_above--)
     live = KosDynNode_PARENT(live);
   for (; tmpl_above > live_above; tmpl_above--)
@@ -510,7 +511,7 @@ void kos_chain_common_ancestor(
   for (; live != live_frame;
        live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
     if (! seam_pair_matches(live, tmpl)
-        || (! seam && (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD))) {
+        || (! seam && kos_dyn_extent_in_flight(tmpl))) {
       seam = NULL;
       stop = NULL;
     } else if (! seam) {

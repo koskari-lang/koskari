@@ -189,10 +189,14 @@ translate them into its own vocabulary, as `koskari.solve` does with
 
 A `shift` made inside a running `__enter__`, `__exit__`, before thunk or
 after thunk of a `with`, `dyn-with` or `dyn-wind` in the region succeeds
-and abandons that call, as an `abort` made there does. Its continuation
-cannot put the call back: calling it raises `KoskariPromptUnreachable`,
-with `boundary` naming the call (`enter`, `exit`, `before` or `after`)
-and `operation` set to `apply`.
+and takes that call as part of the continuation. Each call of the
+continuation finishes it and the form goes on with what it held: an
+`__enter__` or a before thunk enters the body, and an `__exit__` or an
+after thunk leaves the form with the body's value, or with the exception
+the body raised, which it handles again. When a transfer made the call,
+the continuation cannot put it back: calling it raises
+`KoskariPromptUnreachable`, with `boundary` naming the call (`enter`,
+`exit`, `before` or `after`) and `operation` set to `apply`.
 
 **Examples:**
 

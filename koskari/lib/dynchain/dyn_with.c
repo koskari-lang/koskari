@@ -66,16 +66,32 @@ static KosDynWith *kos_dyn_with_allocate(
 }
 
 
+/* Whether a WITH's __enter__ or __exit__ is in flight */
+static inline int kos_dyn_with_in_flight(const KosDynWith *node) {
+  return KosDynWith_ENTER_PENDING(node) || KosDynWith_EXIT_PENDING(node);
+}
+
+
 /**
    The copy of a live WITH that a continuation's template holds: the
-   manager, its two methods, the name and the resume pc, with nothing
-   stored. A WITH whose body runs is copied idle. One whose __enter__
-   or __exit__ is in flight is copied in that phase as a dud
-   (KOS_DYNF_DUD): the call's return belongs to the live node's one
-   run, so the copy cannot go back onto a chain, and its enter raises.
-   Callers: kos_dyn_capture.
+   manager, its two methods, the name and the resume pc. A WITH whose
+   body runs is copied idle, with nothing stored.
+
+   One whose __enter__ or __exit__ is in flight is copied whole: its
+   phase, whether it is entered, what it stored for after its leave by
+   references of the copy's own, and the exception its __exit__ is
+   handling, which the copy holds at rest (kos_exc_slot_capture),
+   handled giving the exception and taking what the call displaced.
+   The call's frame is copied above it, and returns into the copy. A
+   call a transfer or a generator's winding makes, a goal waiting on
+   the node (KOS_DYNF_GOAL_WAIT), returns to that goal, which is no
+   part of the continuation: that copy is a dud (KOS_DYNF_DUD), and
+   its enter raises. Callers: kos_dyn_capture.
 */
-static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
+static KosDynWith *kos_dyn_with_capture(
+    KosDynWith *src,
+    KosExcState *handled) {
+
   if (! src)
     return NULL;
 
@@ -96,28 +112,37 @@ static KosDynWith *kos_dyn_with_capture(KosDynWith *src) {
      copy exits locally. */
   KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
       ? 0 : KosDynWith_ENTERED(src);
-  if (KosDynWith_ENTER_PENDING(src) || KosDynWith_EXIT_PENDING(src)) {
-    KosDynWith_PHASE(node) = KosDynWith_PHASE(src);
-    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
-  } else {
-    KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
-  }
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWith_NAME(node) = KosDynWith_NAME(src);
   if (KosDynWith_NAME(node))
     Py_INCREF(KosDynWith_NAME(node));
   KosDynWith_RESUME_PC(node) = KosDynWith_RESUME_PC(src);
   KosDynWith_OB(node)->kind = KOS_OB_NONE;
-  kos_exc_slot_init(KosDynWith_EXC(node));
+
+  if (kos_dyn_with_in_flight(src)) {
+    KosDynWith_ENTERED(node) = KosDynWith_ENTERED(src);
+    KosDynWith_PHASE(node) = KosDynWith_PHASE(src);
+    kos_dyn_ob_copy(KosDynWith_OB(node), KosDynWith_OB(src));
+    kos_exc_slot_copy(KosDynWith_EXC(node), KosDynWith_EXC(src));
+    kos_exc_slot_capture(KosDynWith_EXC(node), handled);
+    if (KosDynNode_FLAGS(src) & KOS_DYNF_GOAL_WAIT)
+      KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
+  } else {
+    kos_exc_slot_init(KosDynWith_EXC(node));
+  }
   return node;
 }
 
 
 /**
    The copy of a template's WITH that an application attaches: the
-   manager, its two methods, the name and the resume pc, with nothing
-   stored. An idle one is copied idle. A dud is copied in the phase it
-   holds, the flag with the node's others, and its enter raises.
-   Callers: kos_dyn_apply.
+   manager, its two methods, the name and the resume pc. An idle one,
+   or one kept after it left, is copied idle, with nothing stored. One
+   held with a call in flight is copied whole: its phase, whether it
+   is entered, what it stored by references of the copy's own, and the
+   exception at rest in its slot, which its enter puts back on the
+   thread. A dud's flag is copied with the node's others, and its
+   enter raises. Callers: kos_dyn_apply.
 */
 static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
   if (! src)
@@ -140,15 +165,43 @@ static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
      copy exits locally. */
   KosDynWith_ENTERED(node) = KosDynNode_HAS_CAP(src, KOS_DYN_CAP_WINDS)
       ? 0 : KosDynWith_ENTERED(src);
-  KosDynWith_PHASE(node) = (KosDynNode_FLAGS(src) & KOS_DYNF_DUD)
-      ? KosDynWith_PHASE(src) : KOS_EXTENT_IDLE;
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWith_NAME(node) = KosDynWith_NAME(src);
   if (KosDynWith_NAME(node))
     Py_INCREF(KosDynWith_NAME(node));
   KosDynWith_RESUME_PC(node) = KosDynWith_RESUME_PC(src);
   KosDynWith_OB(node)->kind = KOS_OB_NONE;
-  kos_exc_slot_init(KosDynWith_EXC(node));
+
+  if (kos_dyn_with_in_flight(src)) {
+    KosDynWith_ENTERED(node) = KosDynWith_ENTERED(src);
+    KosDynWith_PHASE(node) = KosDynWith_PHASE(src);
+    kos_dyn_ob_copy(KosDynWith_OB(node), KosDynWith_OB(src));
+    kos_exc_slot_copy(KosDynWith_EXC(node), KosDynWith_EXC(src));
+  } else {
+    kos_exc_slot_init(KosDynWith_EXC(node));
+  }
   return node;
+}
+
+
+/**
+   A WITH off the chain becomes a node of a continuation's template.
+   One that left holds nothing more. One whose __enter__ or __exit__
+   is in flight was not left: the exception its __exit__ is handling
+   comes off the thread into its slot, the state it displaced going
+   back (kos_exc_slot_out), and it holds its phase and what it stored
+   as its capture's copy would. One a goal waits on is a dud. Either
+   way that goal's wait on the node (KOS_DYNF_GOAL_WAIT) is over.
+   Callers: kos_dyn_keep_node.
+*/
+static void kos_dyn_with_keep(KosContext *ctx, KosDynWith *node) {
+
+  if (kos_dyn_with_in_flight(node)) {
+    kos_exc_slot_out(ctx, KosDynWith_EXC(node));
+    if (KosDynNode_FLAGS(node) & KOS_DYNF_GOAL_WAIT)
+      KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
+  }
+  KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
 }
 
 
@@ -299,15 +352,6 @@ static int kos_dyn_with_bind_entered(KosContext *ctx, KosDynWith *node) {
 
 
 /**
-   __exit__ is done, by any route: give back the handler-visible state
-   it displaced. A call that handled nothing displaced nothing.
-*/
-static void kos_dyn_with_exit_done_exc(KosDynWith *node) {
-  kos_exc_slot_leave(KosDynWith_EXC(node));
-}
-
-
-/**
    Classify __exit__'s result against the triple stored on the node. A
    truthy result against an exception swallows it: the triple is
    released and the node now owes None in its place. Any other outcome
@@ -325,7 +369,7 @@ static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
   int handling = (ob->kind == KOS_OB_EXCEPTION);
   int swallow = 0;
 
-  kos_dyn_with_exit_done_exc(node);
+  kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
 
   if (handling) {
     swallow = PyObject_IsTrue(result);
@@ -414,7 +458,7 @@ static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
      exit passes None three times. */
   if (kos_dyn_ob_take_raised((KosDynNode *) node) < 0)
     return EVAL_RAISE();
-  kos_dyn_ob_handle(ob, KosDynWith_EXC(node));
+  kos_dyn_ob_handle((KosDynNode *) node, ob, KosDynWith_EXC(node));
 
   /* The exception triple as a vector, with the manager in front when
      __exit__ is a plain function resolved on the type. */
@@ -516,16 +560,16 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
    Whether a live WITH is in the phase a template copy records. An
    idle copy matches the live one only while its body runs: entered,
    with no __enter__ or __exit__ in flight or awaited and nothing
-   stored. A dud was copied with a call in flight, and matches the
-   live node while that same call is: a continuation applied from
-   inside the call it was captured in has its seam at or above the
-   node, which is then neither left nor entered. Whether the call in
-   flight is that one or a later one is the seam search's to tell
+   stored. A copy made with a call in flight matches the live node
+   while that same call is: a continuation applied from inside the
+   call it was captured in has its seam at or above the node, which is
+   then neither left nor entered. Whether the call in flight is that
+   one or a later one is the seam search's to tell
    (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
 */
 static int kos_dyn_with_same_phase(KosDynWith *live, KosDynWith *tmpl) {
 
-  if (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD)
+  if (kos_dyn_with_in_flight(tmpl))
     return KosDynWith_PHASE(live) == KosDynWith_PHASE(tmpl);
 
   return KosDynWith_ENTERED(live)
@@ -536,20 +580,29 @@ static int kos_dyn_with_same_phase(KosDynWith *live, KosDynWith *tmpl) {
 
 /**
    A WITH is entered: __enter__ is called, once. One already entered,
-   as a plain with's copy is, or left, has nothing to run. One whose
-   __enter__ is in flight has that call's frame above it. A dud, the
-   copy of a WITH captured with a call in flight, cannot go on: the
-   continuation is refused here, by the call. Callers: kos_dyn_enter.
+   as a plain with's copy is, or left, has nothing to run. One a goal
+   waits on has its __enter__'s frame above it. A copy made with a
+   call in flight calls nothing: the call's frame goes on above it and
+   returns into it, and the exception an __exit__ was handling goes
+   back on the thread (kos_exc_slot_in). A dud, the copy of a WITH
+   whose call a transfer made, cannot go on: the continuation is
+   refused here, by the call. Callers: kos_dyn_enter.
 */
 static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
 
-  /* before the entered test: a plain with's dud is entered */
+  /* before the entered test: a copy in flight may be entered */
   if (unlikely(KosDynNode_FLAGS(node) & KOS_DYNF_DUD)) {
     kos_raise_prompt_unreachable(
         NULL, "apply", KosDynWith_ENTER_PENDING(node) ? "enter" : "exit",
         "cannot apply a continuation captured inside a with whose %s"
         " was in flight");
     return EVAL_RAISE();
+  }
+
+  if (kos_dyn_with_in_flight(node)
+      && ! (KosDynNode_FLAGS(node) & KOS_DYNF_GOAL_WAIT)) {
+    kos_exc_slot_in(ctx, KosDynWith_EXC(node));
+    return EVAL_NORMAL();
   }
 
   if (KosDynWith_PHASE(node) == KOS_EXTENT_LEFT || KosDynWith_ENTERED(node))
@@ -582,7 +635,7 @@ static KosOpResult kos_dyn_with_leave(
 
     case KOS_EXTENT_ENTERING:
     case KOS_EXTENT_LEAVING:
-      kos_exc_slot_leave(KosDynWith_EXC(node));
+      kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
       KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
       return EVAL_NORMAL();
 

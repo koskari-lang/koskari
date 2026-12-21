@@ -202,14 +202,19 @@ carries when that record's kind has the same `apply`.
 ### The node kind
 
 No node kind refuses a capture. A `dyn-wind` or a `with` with a segment
-in flight is copied in that phase as a dud (`KOS_DYNF_DUD`), by its own
-capture for a `call/cc` and by the keep for a shift
-(`kos_dyn_unlink_top_keep`), and its copy's enter raises
-`KoskariPromptUnreachable`. The seam search matches a dud against the
-live node in that phase only beneath the pair of frames the segment
-runs in, so a continuation applied inside the call it was captured in
-neither leaves nor enters the node, and one applied inside a later call
-of the same segment is refused. Three kinds have an apply:
+in flight is copied whole, by its own capture for a `call/cc` and by
+the keep for a shift (`kos_dyn_unlink_top_keep`): its phase, what it
+stored for after its leave, and the exception an after segment or an
+`__exit__` handles. Its copy's enter runs nothing, and the return of
+the segment's copy settles it. A segment a transfer or a generator's
+winding runs returns to that goal, so its node is copied as a dud
+(`KOS_DYNF_DUD`), whose enter raises `KoskariPromptUnreachable`. The
+seam search matches a node copied in flight against the live node in
+that phase only beneath the pair of frames the segment runs in, so a
+continuation applied inside the call it was captured in neither leaves
+nor enters the node, and one applied inside a later call of the same
+segment has that call left and its own put in its place. Three kinds
+have an apply:
 
 - a TRY or FINALLY captured while handling an exception:
   `kos_exc_slot_in`. The capture copies its slot frozen, holding the

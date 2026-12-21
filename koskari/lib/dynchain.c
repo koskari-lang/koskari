@@ -1085,9 +1085,14 @@ static int kos_dyn_ob_take_raised(KosDynNode *node) {
    finally block inside the except block: sys.exc_info(), a bare raise
    and logging.exception in it see the exception. The state displaced
    goes to slot, and is given back when the call is done, by any route
-   (kos_exc_slot_leave). A leave with no exception displaces nothing.
+   (kos_dyn_ob_handled). While it is displaced node holds an effect
+   outside itself (KOS_DYN_CAP_EFFECT), as a TRY that took a raise
+   does. A leave with no exception displaces nothing.
 */
-static void kos_dyn_ob_handle(KosObligation *ob, KosExcSlot *slot) {
+static void kos_dyn_ob_handle(
+    KosDynNode *node,
+    KosObligation *ob,
+    KosExcSlot *slot) {
 
   KosExcState handling;
 
@@ -1097,7 +1102,45 @@ static void kos_dyn_ob_handle(KosObligation *ob, KosExcSlot *slot) {
   KosExc_Init(&handling);
   KosExc_Copy(&handling, &ob->u.exc);
   kos_exc_slot_displace(slot);
+  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
   KosExc_Install(&handling);
+}
+
+
+/**
+   The call a leave made is done, by any route: the state it displaced
+   is given back (kos_exc_slot_leave) and node holds no effect outside
+   itself. A call that handled nothing displaced nothing.
+*/
+static inline void kos_dyn_ob_handled(KosDynNode *node, KosExcSlot *slot) {
+  if (slot->state != KOS_EXC_NONE) {
+    kos_exc_slot_leave(slot);
+    KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
+  }
+}
+
+
+/**
+   Copy what src holds into dst, which holds nothing, by references of
+   dst's own. The bytes the embedding record lends are not touched.
+*/
+static void kos_dyn_ob_copy(KosObligation *dst, const KosObligation *src) {
+
+  switch (src->kind) {
+    case KOS_OB_VALUE:
+      dst->u.value = Py_XNewRef(src->u.value);
+      break;
+    case KOS_OB_EXCEPTION:
+      KosExc_Copy(&dst->u.exc, &src->u.exc);
+      break;
+    case KOS_OB_RETURN:
+      dst->u.ret.value = Py_XNewRef(src->u.ret.value);
+      dst->u.ret.path = src->u.ret.path;
+      break;
+    default:
+      break;
+  }
+  dst->kind = src->kind;
 }
 
 
@@ -1396,7 +1439,7 @@ static inline KosExcSlot *kos_dyn_extent_slot(KosDynNode *node) {
 */
 static inline void kos_dyn_extent_aborted(KosDynNode *node, KosExtent *ext) {
 
-  kos_exc_slot_leave(kos_dyn_extent_slot(node));
+  kos_dyn_ob_handled(node, kos_dyn_extent_slot(node));
   KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
 }
 
@@ -2588,19 +2631,20 @@ int kos_dyn_settle(KosContext *ctx, KosDynNode *node) {
 
 
 /**
-   What a node kept for a continuation gives up once it is off the
-   chain, by kind: what its clone would not have carried. A goal's wait
-   on the node ended with its leave. A frame gives up a holder's
-   cache slot and the links below it; a node that introduces a
-   namespace has it revealed, as the clone that shares it would.
-   Callers: kos_dyn_unlink_top_keep, kos_dyn_keep_top.
+   A node off the chain becomes a node of a continuation's template,
+   in place: by kind, it is left as its capture would have made its
+   copy. A frame gives up a holder's cache slot and the links below
+   it; a node that introduces a namespace has it revealed, as the copy
+   that shares it would; a WIND or a WITH whose thunk is in flight
+   takes what that call handles off the thread, and either gives up a
+   goal's wait on it (KOS_DYNF_GOAL_WAIT), which ended as the node
+   came off the chain. Callers: kos_dyn_unlink_top_keep,
+   kos_dyn_keep_top.
 
    :return: 0, or -1 with the error set when a frame's resume could not
        be captured; the node is the caller's either way
 */
-KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
-
-  KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
+KOS_OP_INLINE int kos_dyn_keep_node(KosContext *ctx, KosDynNode *node) {
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_FRAME:
@@ -2610,6 +2654,12 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
       return 0;
     case KOS_DYN_COLLECT:
       kos_dyncollect_keep((KosDynCollect *) node);
+      return 0;
+    case KOS_DYN_WIND:
+      kos_dynwind_keep(ctx, (KosDynWind *) node);
+      return 0;
+    case KOS_DYN_WITH:
+      kos_dyn_with_keep(ctx, (KosDynWith *) node);
       return 0;
     default:
       return 0;
@@ -2621,67 +2671,44 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
    Unlink dyn_top and hand it to the caller. See dynchain.h. The node
    leaves as a transfer leaves it (kos_dyn_leave): one with a thunk of
    its own (KOS_DYN_CAP_WINDS) runs it and stays on the chain until it
-   is done; a local one (a plain with) discharges a call in flight;
-   either way what it stored for its completion is detached and, once
-   the node is off the chain, discarded, as a transfer discards it. A
-   PARAM puts the outer cells back, a FOREACH finishes the request of
-   a step in flight, and a TRY or FINALLY that is handling an
-   exception freezes as it does with a generator's span; a copy of the
-   region is handling that exception again once it is entered
-   (kos_dyn_enter). A wind or a with whose thunk is in flight has that
-   call abandoned, its frame already kept above it, as an abort from
-   there abandons it; the kept node holds the phase it was in as a
-   dud (KOS_DYNF_DUD), so a copy of it is refused where it would be
-   entered. A GEN never comes here: the seek for the shift's prompt
-   denied it. Then the parent becomes dyn_top and the node is the
-   caller's, also when the keep fails and the answer is EVAL_RAISE.
+   is done. A PARAM puts the outer cells back, a FOREACH finishes the
+   request of a step in flight, and a TRY or FINALLY that is handling
+   an exception freezes as it does with a generator's span; a copy of
+   the region is handling that exception again once it is entered
+   (kos_dyn_enter).
+
+   A wind or a with whose thunk is in flight is not left: the leave
+   would abort a call whose frame is already kept above it. The node
+   is kept as it stands, with its phase and what it stored for its
+   completion, and the call is the continuation's from here on: a copy
+   of the node takes the return of the thunk's copy. One a goal waits
+   on is kept as a dud (KOS_DYNF_DUD), the goal being no part of the
+   continuation. A GEN never comes here: the seek for the shift's
+   prompt denied it. Then the parent becomes dyn_top and the node is
+   the caller's, also when the keep fails and the answer is
+   EVAL_RAISE.
 */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
-  KosObligation ob;
-  KosExtent *flight = NULL;
-  uint8_t phase = 0;
   int kept;
-
-  ob.kind = KOS_OB_NONE;
 
   if (! node) {
     PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
     return EVAL_RAISE();
   }
 
-  if (kos_dyn_extent_in_flight(node)) {
-    flight = kos_dyn_node_extent(node);
-    phase = (uint8_t) KosExtent_PHASE(flight);
-  }
-
-  {
+  if (! kos_dyn_extent_in_flight(node)) {
     KosOpResult r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
 
     if (r.kind != KOS_RES_NORMAL)
       return r;
   }
 
-  /* the leave abandoned the call in flight; the kept node records
-     the phase the template caught it in */
-  if (flight) {
-    KosExtent_PHASE(flight) = phase;
-    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
-  }
-
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
-    KosObligation *slot = kos_dyn_node_ob(node);
-
-    ob = *slot;
-    slot->kind = KOS_OB_NONE;
-  }
-
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
-  kept = kos_dyn_keep_node(node);
+  kept = kos_dyn_keep_node(ctx, node);
   *out_kept = node;
-  kos_dyn_ob_clear(&ob);
   return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
 }
 
@@ -2821,7 +2848,8 @@ KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled) {
       copy = (KosDynNode *) kos_dynprompt_capture((KosDynPrompt *) node);
       break;
     case KOS_DYN_WIND:
-      copy = (KosDynNode *) kos_dynwind_capture((KosDynWind *) node);
+      copy = (KosDynNode *) kos_dynwind_capture(
+          (KosDynWind *) node, handled);
       break;
     case KOS_DYN_TRY:
       copy = (KosDynNode *) kos_dyntry_capture((KosDynTry *) node, handled);
@@ -2849,7 +2877,8 @@ KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled) {
       copy = (KosDynNode *) kos_dynparam_capture((KosDynParam *) node);
       break;
     case KOS_DYN_WITH:
-      copy = (KosDynNode *) kos_dyn_with_capture((KosDynWith *) node);
+      copy = (KosDynNode *) kos_dyn_with_capture(
+          (KosDynWith *) node, handled);
       break;
     case KOS_DYN_GEN:
       copy = (KosDynNode *) kos_dyngen_capture((KosDynGen *) node);

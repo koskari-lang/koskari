@@ -133,11 +133,17 @@ call of the continuation.
 A continuation captured inside an entering or leaving action while it
 runs can be called for as long as that call of the action lasts: the
 action is neither left nor entered again, and goes on from the capture.
-Once the call has returned, or a `shift` made inside it has abandoned
-it, the continuation would put back a call that is over, and calling it
-raises `KoskariPromptUnreachable`. The error is found while the
-continuation is being entered, as an error from a `before` thunk run
-for the call is.
+Called once the call has returned, or after a `shift` made inside it
+has taken it, the continuation finishes the action again and the form
+goes on with what it held: an entering action enters the body, and a
+leaving action leaves the form with its body's value, or with the
+exception the body raised, which it handles again.
+
+An action that a transfer ran returns to that transfer, which is no
+part of a continuation captured inside it. Calling such a continuation
+once the action is over raises `KoskariPromptUnreachable`. The error is
+found while the continuation is being entered, as an error from a
+`before` thunk run for the call is.
 
 A `yield` cannot be written in a `dyn-wind` segment.
 [`call/cc`](../reference/specials/compile-call-cc.md) and

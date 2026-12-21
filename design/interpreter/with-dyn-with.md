@@ -277,7 +277,8 @@ of it. A continuation transfer (delimited or undelimited) that LEAVES
 through an active `with` is not refused: the goal unlinks the node with
 `KOS_XFER_EVENT_TRANSFER`, which does not ask it to leave, so `exit` does
 not run (a call of its in flight is aborted). A shift's abort leaves a
-`with` in the region this way. A transfer that ATTACHES a segment
+`with` in the region this way, but keeps one whose `enter` or `exit` is
+in flight as it stands. A transfer that ATTACHES a segment
 containing a `with` does not run `enter`: the node is not a split point,
 so ENTERING never reaches it.
 
@@ -285,9 +286,12 @@ WITH nodes are cloneable and may be captured in a chain segment. A copy of
 a `with` is the extent its body already entered: it keeps the entered
 state, and runs `exit` when that copy's body leaves it locally (completes,
 raises, returns, breaks or continues). A `with` whose `enter` or `exit` is
-in flight is copied in that phase as a dud (`KOS_DYNF_DUD`): it matches
-the live node while that same call runs, and a copy of it that a transfer
-comes to enter raises `KoskariPromptUnreachable`.
+in flight is copied whole, in that phase with what it stored: it matches
+the live node while that same call runs, and a copy of it attached once
+the call is over takes the return of the call's copy and completes. A
+call a transfer made, a `dyn-with`'s, returns to that transfer: its copy
+is a dud (`KOS_DYNF_DUD`), which raises `KoskariPromptUnreachable` where
+a transfer comes to enter it.
 
 ### Rule 2: `dyn-with` participates in transfer goals
 

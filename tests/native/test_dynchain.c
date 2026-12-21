@@ -3054,67 +3054,126 @@ static int test_capture_and_apply_by_kind(void) {
 }
 
 
-/* A node caught with its thunk in flight is copied as a dud in the
-   phase it was in: the copy matches the live node while that phase
-   lasts, the applied copy is a dud in that phase too, and its enter
-   raises. */
-static int check_in_flight_copy_is_a_dud(
+/* A node caught with its thunk in flight is copied whole: its phase,
+   whether it is entered, and what it stored, by references of the
+   copy's own. The copy matches the live node while that phase lasts.
+   The applied copy holds the same, and its enter answers NORMAL. With
+   a goal waiting on the live node the two copies are duds, and the
+   enter raises. */
+static int check_in_flight_copy(
     KosContext *ctx,
     KosDynNode *node,
     KosExtent *ext,
-    uint8_t phase) {
+    uint8_t phase,
+    int waited) {
 
+    PyObject *stored = NULL;
+    KosExcState handled;
     KosDynNode *tmpl;
     KosDynNode *applied;
     KosExtent *copied;
     KosOpResult r;
 
-    /* entered, as a plain with whose __exit__ runs is */
+    /* entered, with a body value stored, as a node whose leave runs is */
     KosExtent_ENTERED(ext) = (phase == KOS_EXTENT_LEAVING);
     KosExtent_PHASE(ext) = phase;
-    tmpl = kos_dyn_capture(node, NULL);
+    if (phase == KOS_EXTENT_LEAVING) {
+        stored = PyList_New(0);
+        TEST_ASSERT_NOT_NULL(stored, "create the body value");
+        TEST_ASSERT_EQ(
+            kos_dyn_ob_store_value(node, Py_NewRef(stored)), 0,
+            "store the body value");
+    }
+    if (waited)
+        KosDynNode_FLAGS(node) |= KOS_DYNF_GOAL_WAIT;
+
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture(node, &handled);
+    KosExc_Clear(&handled);
     TEST_ASSERT_NOT_NULL(tmpl, "a node in flight is captured");
     copied = KosDynNode_KIND(tmpl) == KOS_DYN_WIND
         ? KosDynWind_EXTENT(tmpl) : KosDynWith_EXTENT(tmpl);
+    TEST_ASSERT_EQ(
+        (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD) != 0, waited,
+        "its capture is a dud only with a goal waiting");
     TEST_ASSERT(
-        KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD, "its capture is a dud");
+        ! (KosDynNode_FLAGS(tmpl) & KOS_DYNF_GOAL_WAIT),
+        "the capture carries no wait");
     TEST_ASSERT_EQ(
         KosExtent_PHASE(copied), phase, "the capture holds the phase");
     TEST_ASSERT_EQ(
+        KosExtent_ENTERED(copied), KosExtent_ENTERED(ext),
+        "the capture is entered as the node is");
+    if (stored) {
+        TEST_ASSERT_EQ(
+            copied->ob.kind, KOS_OB_VALUE, "the capture holds a value");
+        TEST_ASSERT_SAME(
+            copied->ob.u.value, stored, "the capture holds the body value");
+        TEST_ASSERT_REFCNT(stored, 3, "by a reference of its own");
+    } else {
+        TEST_ASSERT_EQ(
+            copied->ob.kind, KOS_OB_NONE, "the capture holds nothing");
+    }
+    TEST_ASSERT_EQ(
         kos_dyn_node_same_phase(node, tmpl), 1,
-        "the live node in that phase matches the dud");
+        "the live node in that phase matches the capture");
 
     KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
-    KosExtent_ENTERED(ext) = 0;
     TEST_ASSERT_EQ(
         kos_dyn_node_same_phase(node, tmpl), 0,
-        "the live node at rest does not match the dud");
+        "the live node at rest does not match the capture");
+    KosExtent_PHASE(ext) = phase;
 
     applied = kos_dyn_apply(tmpl);
-    TEST_ASSERT_NOT_NULL(applied, "a dud is applied");
+    TEST_ASSERT_NOT_NULL(applied, "the capture is applied");
     copied = KosDynNode_KIND(applied) == KOS_DYN_WIND
         ? KosDynWind_EXTENT(applied) : KosDynWith_EXTENT(applied);
-    TEST_ASSERT(
-        KosDynNode_FLAGS(applied) & KOS_DYNF_DUD,
-        "the applied copy is a dud");
+    TEST_ASSERT_EQ(
+        (KosDynNode_FLAGS(applied) & KOS_DYNF_DUD) != 0, waited,
+        "the applied copy is a dud as the capture is");
     TEST_ASSERT_EQ(
         KosExtent_PHASE(copied), phase, "the applied copy holds the phase");
+    TEST_ASSERT_EQ(
+        KosExtent_ENTERED(copied), KosExtent_ENTERED(ext),
+        "the applied copy is entered as the node is");
+    if (stored) {
+        TEST_ASSERT_SAME(
+            copied->ob.u.value, stored,
+            "the applied copy holds the body value");
+        TEST_ASSERT_REFCNT(stored, 4, "by a reference of its own");
+    }
 
     r = kos_dyn_enter(ctx, applied);
-    TEST_ASSERT_EQ(
-        r.kind, KOS_RES_RAISE, "the dud's enter raises, entered or not");
-    TEST_ASSERT(PyErr_Occurred(), "with an error set");
-    PyErr_Clear();
+    if (waited) {
+        TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the dud's enter raises");
+        TEST_ASSERT(PyErr_Occurred(), "with an error set");
+        PyErr_Clear();
+    } else {
+        TEST_ASSERT_EQ(
+            r.kind, KOS_RES_NORMAL, "the whole copy's enter runs nothing");
+        TEST_ASSERT(! PyErr_Occurred(), "with no error set");
+        TEST_ASSERT_EQ(
+            KosExtent_PHASE(copied), phase, "and it stays in flight");
+    }
 
     kos_dynnode_free(applied);
     kos_dynnode_free(tmpl);
+    if (stored) {
+        TEST_ASSERT_REFCNT(stored, 2, "the freed copies gave the value up");
+        kos_dyn_ob_clear(&ext->ob);
+        Py_DECREF(stored);
+    }
+    KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
+    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
+    KosExtent_ENTERED(ext) = 0;
     return 0;
 }
 
 
-static int test_a_node_in_flight_is_captured_as_a_dud(void) {
+static int test_a_node_in_flight_is_captured_whole_or_as_a_dud(void) {
 
     PyObject *ns = PyDict_New();
+    KosExcState handled;
     KosDynFrame *frame;
     KosDynNode *wind;
     KosDynNode *with;
@@ -3137,32 +3196,115 @@ static int test_a_node_in_flight_is_captured_as_a_dud(void) {
     TEST_ASSERT_NOT_NULL(with, "push the with");
 
     /* a node at rest is no dud */
-    tmpl = kos_dyn_capture(wind, NULL);
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture(wind, &handled);
+    KosExc_Clear(&handled);
     TEST_ASSERT_NOT_NULL(tmpl, "capture the wind at rest");
     TEST_ASSERT(
         ! (KosDynNode_FLAGS(tmpl) & KOS_DYNF_DUD),
         "a wind at rest is no dud");
     kos_dynnode_free(tmpl);
 
-    TEST_ASSERT_EQ(
-        check_in_flight_copy_is_a_dud(
-            ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_ENTERING), 0,
-        "a wind whose before segment is in flight");
-    TEST_ASSERT_EQ(
-        check_in_flight_copy_is_a_dud(
-            ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_LEAVING), 0,
-        "a wind whose after segment is in flight");
-    TEST_ASSERT_EQ(
-        check_in_flight_copy_is_a_dud(
-            ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_ENTERING), 0,
-        "a with whose enter is in flight");
-    TEST_ASSERT_EQ(
-        check_in_flight_copy_is_a_dud(
-            ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_LEAVING), 0,
-        "a with whose exit is in flight");
+    for (int waited = 0; waited < 2; waited++) {
+        TEST_ASSERT_EQ(
+            check_in_flight_copy(
+                ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_ENTERING,
+                waited), 0,
+            "a wind whose before segment is in flight");
+        TEST_ASSERT_EQ(
+            check_in_flight_copy(
+                ctx, wind, KosDynWind_EXTENT(wind), KOS_EXTENT_LEAVING,
+                waited), 0,
+            "a wind whose after segment is in flight");
+        TEST_ASSERT_EQ(
+            check_in_flight_copy(
+                ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_ENTERING,
+                waited), 0,
+            "a with whose enter is in flight");
+        TEST_ASSERT_EQ(
+            check_in_flight_copy(
+                ctx, with, KosDynWith_EXTENT(with), KOS_EXTENT_LEAVING,
+                waited), 0,
+            "a with whose exit is in flight");
+    }
 
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* A wind at dyn_top with its after segment in flight is kept for a
+   continuation as it stands: off the chain, in its phase, with what it
+   stored. With a goal waiting on it, it is kept as a dud. */
+static int check_keep_of_a_wind_in_flight(int waited) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *stored = PyList_New(0);
+    KosDynNode *kept = NULL;
+    KosDynFrame *frame;
+    KosDynNode *wind;
+    KosContext *ctx;
+    KosOpResult r;
+
+    TEST_ASSERT(ns && stored, "create the objects");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    KosDynFrame_PC(frame) = FAKE_INSN(1);
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, NULL);
+    TEST_ASSERT_NOT_NULL(wind, "push the wind");
+    KosDynWind_ENTERED(wind) = 1;
+    KosDynWind_PHASE(wind) = KOS_EXTENT_LEAVING;
+    TEST_ASSERT_EQ(
+        kos_dyn_ob_store_value(wind, Py_NewRef(stored)), 0,
+        "store the body value");
+    if (waited)
+        KosDynNode_FLAGS(wind) |= KOS_DYNF_GOAL_WAIT;
+
+    r = kos_dyn_unlink_top_keep(ctx, &kept);
+    TEST_ASSERT_EQ(r.kind, KOS_RES_NORMAL, "the wind is kept");
+    TEST_ASSERT_SAME(kept, wind, "the kept node is the wind");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the frame beneath it is dyn_top");
+    TEST_ASSERT_NULL(KosDynNode_PARENT(kept), "the kept node has no parent");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(kept), KOS_EXTENT_LEAVING,
+        "the kept wind holds its phase");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(kept), 1, "and is entered");
+    TEST_ASSERT_EQ(
+        KosDynWind_OB(kept)->kind, KOS_OB_VALUE, "it holds what it stored");
+    TEST_ASSERT_SAME(
+        KosDynWind_OB(kept)->u.value, stored, "the body value itself");
+    TEST_ASSERT_REFCNT(stored, 2, "by the reference it had");
+    TEST_ASSERT_EQ(
+        (KosDynNode_FLAGS(kept) & KOS_DYNF_DUD) != 0, waited,
+        "it is a dud only with a goal waiting");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(kept) & KOS_DYNF_GOAL_WAIT),
+        "the kept node carries no wait");
+
+    kos_dynnode_free(kept);
+    TEST_ASSERT_REFCNT(stored, 1, "the freed node gave the value up");
+    Py_DECREF(stored);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+static int test_the_keep_of_a_wind_in_flight_holds_what_it_stored(void) {
+
+    TEST_ASSERT_EQ(
+        check_keep_of_a_wind_in_flight(0), 0,
+        "a wind whose own instruction ran the segment");
+    TEST_ASSERT_EQ(
+        check_keep_of_a_wind_in_flight(1), 0,
+        "a wind a goal waits on");
     return 0;
 }
 
@@ -3540,7 +3682,8 @@ int run_dynchain_tests(void) {
 
     /* Capture and apply by kind */
     RUN_TEST(test_capture_and_apply_by_kind);
-    RUN_TEST(test_a_node_in_flight_is_captured_as_a_dud);
+    RUN_TEST(test_a_node_in_flight_is_captured_whole_or_as_a_dud);
+    RUN_TEST(test_the_keep_of_a_wind_in_flight_holds_what_it_stored);
 
     /* Handle by kind */
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);

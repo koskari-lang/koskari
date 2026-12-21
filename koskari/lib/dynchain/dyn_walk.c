@@ -202,7 +202,7 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
   (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
-  return kos_dyn_keep_node(node);
+  return kos_dyn_keep_node(ctx, node);
 }
 
 

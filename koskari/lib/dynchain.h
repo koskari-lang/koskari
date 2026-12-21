@@ -107,8 +107,9 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          does (kos_dyn_enter)
   KOS_DYNF_DUD         - A template's node that cannot go back onto a
                          chain, and its applied copy: a WIND or WITH
-                         captured or kept with its thunk in flight.
-                         The kind's enter raises for it
+                         captured or kept while a goal waited on its
+                         thunk in flight. The kind's enter raises for
+                         it
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
@@ -1989,7 +1990,11 @@ KosOpResult kos_dyn_unlink_top(
    that is handling an exception takes it off the thread into itself
    and puts back the one it displaced, as when a generator's span is
    frozen, so a copy of it attached later is handling that exception
-   again. What a clone would have recorded stays on the node: the
+   again. A WIND or WITH whose thunk is in flight is not left: it is
+   kept with its phase and what it stored, the exception its thunk is
+   handling off the thread in its slot, and a copy of it takes the
+   return of the thunk's copy; one a goal waits on is kept as a dud
+   (KOS_DYNF_DUD). What a clone would have recorded stays on the node: the
    resume a FOREACH's step left on the frame below, which is kept in
    its turn. A frame gives up a
    holder's cache slot it was to return to and has its namespace
@@ -2046,8 +2051,11 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
 
    A WIND runs its before thunk and a WITH pushed by dyn-with calls
    __enter__, once: a node already entered, or left, answers NORMAL,
-   and one whose call is in flight answers REPROLOGUE. A plain WITH
-   has nothing to run.
+   and one a goal waits on answers REPROLOGUE. A plain WITH has
+   nothing to run. A copy of either made with its thunk in flight
+   runs nothing: it puts the exception the thunk was handling back on
+   the thread and answers NORMAL, the thunk's frame going on above it.
+   A dud (KOS_DYNF_DUD) raises.
 
    A PARAM swaps its cells into the context's table.
 

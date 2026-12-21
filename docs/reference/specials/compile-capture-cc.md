@@ -25,6 +25,7 @@ continuation), `VAR_STORE K` (stores into the current namespace's slot for
 
 **Errors:** As for [`call/cc`](compile-call-cc.md): a continuation
 captured inside a running `__enter__`, `__exit__`, before thunk or after
-thunk can be called while that call runs, and raises
+thunk can be called while that call runs, and finishes the call again
+once it is over. When a transfer made the call, the continuation raises
 `KoskariPromptUnreachable` naming the boundary once it is over. A
 capture inside a generator succeeds.
