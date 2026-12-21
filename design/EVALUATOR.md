@@ -1023,10 +1023,12 @@ while node kinds specialize behavior.
 
 ### 5.4 handle(node, event)
 
-`kos_dyn_handle(ctx, node, event)` offers a control transit to each node. The node may:
-- **PASS** -- pass through unchanged
-- **CONSUMED** -- handle the event: an enabled TRY on RAISE; an enabled FINALLY on RAISE, RETURN, BREAK and CONTINUE; a GEN on RETURN and RAISE
-- **ERROR** -- reject with an exception set (no kind answers it; a GEN refuses an abort in the prompt seek, with `KoskariPromptUnreachable`, not here)
+`kos_dyn_handle(ctx, node, event, val, path, out)` offers a local signal to the node at `dyn_top`. It is one switch on the kind, calling `kos_dyntry_handle`, `kos_dynfinally_handle` or `kos_dyngen_handle`; any other kind passes. `val` and `path` are what a return, break or continue carries. The node may:
+- **PASS** -- pass through unchanged; the walk unwinds it and goes on
+- **CONSUMED** -- take the signal over: an enabled TRY on RAISE; an enabled FINALLY on RAISE, RETURN, BREAK and CONTINUE; a GEN that is the root of a generator's context on RAISE. The kind has done the whole take-over (operands, pc, its own state, the exception state), the walk ends and `*out` is its answer
+- **ERROR** -- fail taking it; the walk ends with `*out`, and `val` is consumed as for CONSUMED (a GEN refuses an abort in the prompt seek, with `KoskariPromptUnreachable`, not here)
+
+A flattened GEN passes a RAISE, converting an escaping stop first, and the walk's unlink leaves and frees it. A raise that reaches a frame standing on a GEN does not come here: `kos_dyngen_frame_raised` frees frame and GEN together.
 
 A TRANSFER is never offered. A goal's LEAVING unlinks each node with
 TRANSFER; a TRY or FINALLY is local to its frame, and the unlink restores
@@ -1131,9 +1133,10 @@ the find phase before unwind if no loop exists in-frame (§6.5).
 ### 5.10 Implementation map
 
 - **KosXferEvent** -- NONE, RETURN, RAISE, BREAK, CONTINUE, TRANSFER (unwind/handle).
-- **KosHandleResult** -- PASS, CONSUMED, ERROR (a denial raises and answers ERROR).
+- **KosHandleResult** -- PASS, CONSUMED, ERROR (for the last two the walk ends with the kind's answer).
 - **kos_dyn_handle()** -- Offer event before unwind on the RETURN, RAISE
-  (cap-gated) and BREAK / CONTINUE walks.
+  (cap-gated) and BREAK / CONTINUE walks; the kind that takes it does the
+  take-over.
 - **kos_dyn_unwind_raise() / kos_dyn_unwind_return() / kos_dyn_unwind_to_node()** -- the RAISE, RETURN and targeted walks; each takes the running context and tears nodes down with the matching event.
 - **kos_dyn_unwind_to_loop()** -- BREAK / CONTINUE targeting.
 - **KOS_DYN_GEN** -- Generator node; intercepts RETURN/RAISE; frozen by YIELD; denies ABORT.
@@ -1910,7 +1913,7 @@ exhaustion). That conversion is for a provider's source running out; a
 `StopIteration` or `StopAsyncIteration` escaping a generator body never
 reaches a consumer's resume as itself, because the raise walk converts it
 to `RuntimeError` with the original as cause where it crosses the
-generator's GEN node (`kos_dyn_gen_convert_escaping_stop`, PEP 479 and
+generator's GEN node (`kos_dyngen_convert_escaping_stop`, PEP 479 and
 PEP 525), ahead of the flattened consumer, the Python iterator adapter
 and the async-generator stepper alike; `coroutine_settle` does the same
 for a coroutine. A provider that must act on its source running out handles

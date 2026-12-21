@@ -2845,75 +2845,38 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
 
 
 /**
-   Offer a control transit to dyn_top without unlinking: PASS, CONSUMED,
-   or ERROR. Central dispatch for exception, return, break and
-   continue semantics (TRY/FINALLY except/finally PCs, GEN node).
-   Callers: the raise walk (kos_dyn_unwind_raise), and kos_dyn_walk for
-   a walk that offers its event.
-   An abort's seek for its prompt does not come here (kos_prompt_seek).
-
-   TRY: CONSUMED when RAISE, enabled, PyErr set, and extent has except_pc.
-   FINALLY: CONSUMED when RAISE, RETURN, BREAK or CONTINUE and finally
-   enabled. A transfer never comes here and never runs a finally body:
-   its LEAVING unlinks the region.
+   Offer a local signal to the node at dyn_top, without unlinking it:
+   a raise, a return, or a loop's break or continue. One switch on the
+   kind; a kind with no case passes every signal. val and path are
+   what a return, break or continue carries. PASS leaves val with the
+   caller and *out unwritten. On CONSUMED the kind has taken the
+   signal over and on ERROR it failed trying: either way the walk is
+   over, *out is its answer and val is consumed. Callers: the raise
+   walk (kos_dyn_unwind_raise), and kos_dyn_walk for a walk that
+   offers its event. An abort's seek for its prompt does not come
+   here (kos_prompt_seek).
 */
-KosHandleResult kos_dyn_handle(KosContext *ctx, KosDynNode *node,
-                               KosXferEvent event) {
+KosHandleResult kos_dyn_handle(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosPendingReturnKind path,
+    KosOpResult *out) {
 
   KOS_TRACE_EVENTS_INC(KOS_TE_DYN_HANDLE_ENTER);
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_TRY:
-      if (event == KOS_XFER_EVENT_RAISE) {
-        /* Node-authoritative: a live (enabled) TRY consumes; its
-           handler pc was fixed from the extent table at push time. */
-        int en = KosDynTry_ENABLED((KosDynTry *) node);
-        int py = PyErr_Occurred() ? 1 : 0;
-        KosDynFrame *frame = KosContext_FRAME(ctx);
-        if (! en || ! py || ! frame) {
-          SAYF("[xfer] kos_dyn_handle TRY RAISE skip enabled=%d pyerr=%d frame=%p\n",
-               en, py, (void *) frame);
-          return KOS_HANDLE_PASS;
-        }
-        return KOS_HANDLE_CONSUMED;
-      }
-      return KOS_HANDLE_PASS;
+      return kos_dyntry_handle(ctx, (KosDynTry *) node, event, out);
     case KOS_DYN_FINALLY:
-      /* Every control transit out of the body runs the finally block:
-         a raise, a return, and a loop's break or continue alike. */
-      if (KosDynFinally_ENABLED((KosDynFinally *) node)
-          && (event == KOS_XFER_EVENT_RAISE
-              || event == KOS_XFER_EVENT_RETURN
-              || event == KOS_XFER_EVENT_BREAK
-              || event == KOS_XFER_EVENT_CONTINUE))
-        return KOS_HANDLE_CONSUMED;
-      return KOS_HANDLE_PASS;
+      return kos_dynfinally_handle(
+          ctx, (KosDynFinally *) node, event, val, path, out);
     case KOS_DYN_GEN:
-      if (event == KOS_XFER_EVENT_RETURN
-          || event == KOS_XFER_EVENT_RAISE)
-        return KOS_HANDLE_CONSUMED;
-      return KOS_HANDLE_PASS;
+      return kos_dyngen_handle(ctx, (KosDynGen *) node, event, out);
     default:
       return KOS_HANDLE_PASS;
   }
-}
-
-
-/**
-   Handler PC for a TRY or FINALLY region, merged with extent table lookup on
-   the current frame. Callers: kos_dyn_unwind_raise when routing RAISE
-   into except/finally.
-*/
-KosOp *kos_dynnode_raise_handler_pc_for_try_finally(
-    KosContext *ctx,
-    KosDynNode *region) {
-
-  /* Node-authoritative: the handler pc was fixed from the extent table
-     at push time; no runtime extent lookup. */
-  (void) ctx;
-  if (KosDynNode_IS_TRY(region))
-    return KosDynTry_HANDLER_PC((KosDynTry *) region);
-  return KosDynFinally_HANDLER_PC((KosDynFinally *) region);
 }
 
 

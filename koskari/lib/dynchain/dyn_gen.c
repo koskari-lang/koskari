@@ -184,6 +184,95 @@ static KosOpResult kos_dyngen_leave(KosDynGen *gen, KosAfterFree *after) {
 }
 
 
+/**
+   PEP 479 and PEP 525 at a generator's boundary: a StopIteration or
+   StopAsyncIteration escaping the body is not the protocol's own end
+   signal, so it becomes a RuntimeError with the original as its
+   cause before any consumer -- the flattened consumer's step resume,
+   the Python iterator adapter, the async-generator stepper -- can read it
+   as exhaustion. Any other pending exception passes untouched.
+*/
+static void kos_dyngen_convert_escaping_stop(void) {
+
+  if (PyErr_ExceptionMatches(PyExc_StopIteration))
+    _PyErr_FormatFromCause(PyExc_RuntimeError,
+                           "generator raised StopIteration");
+  else if (PyErr_ExceptionMatches(PyExc_StopAsyncIteration))
+    _PyErr_FormatFromCause(PyExc_RuntimeError,
+                           "generator raised StopAsyncIteration");
+}
+
+
+/**
+   A local signal is offered to a GEN at dyn_top: the generator's
+   frame is already gone. A raise is the generator's end, and an
+   escaping stop is converted first. The root of a generator's own
+   context takes it: the raise leaves to the Python caller that steps
+   the generator, which translates it. A flattened GEN passes it: the
+   walk's unlink leaves and frees the GEN, which finishes the
+   generator, and the raise goes on into the consumer's regions, as a
+   Python generator's does. Any other signal passes. Callers:
+   kos_dyn_handle.
+*/
+static KosHandleResult kos_dyngen_handle(
+    KosContext *ctx,
+    KosDynGen *gen,
+    KosXferEvent event,
+    KosOpResult *out) {
+
+  if (event != KOS_XFER_EVENT_RAISE)
+    return KOS_HANDLE_PASS;
+
+  kos_dyngen_convert_escaping_stop();
+  if (KosDynNode_PARENT(gen))
+    return KOS_HANDLE_PASS;
+
+  kos_eval_prepare_boundary_raise(ctx);
+  *out = EVAL_RAISE();
+  return KOS_HANDLE_CONSUMED;
+}
+
+
+/**
+   The raise walk reached a frame that stands on a GEN, with nothing
+   of the frame's left above it: the raise ends the generator. An
+   escaping stop is converted before the frame's traceback entry is
+   made. Frame and GEN are freed together, which is the chain an
+   exhausted generator leaves (kos_dyn_teardown_gen_exhausted), so
+   this is not a handle after a pop.
+
+   0 for the root of a generator's own context: nothing is freed and
+   the raise leaves to the Python caller. 1 for a flattened GEN: the
+   frame is on the traceback, frame and GEN are gone, the generator
+   is finished, and the raise goes on into the consumer's regions. -1
+   when the teardown failed. Callers: kos_dyn_unwind_raise.
+*/
+static int kos_dyngen_frame_raised(KosContext *ctx, KosDynGen *gen) {
+
+  PyObject *owner;
+  PyObject *typ = NULL, *val = NULL, *tb = NULL;
+
+  kos_dyngen_convert_escaping_stop();
+  if (! KosDynNode_PARENT(gen))
+    return 0;
+
+  kos_eval_note_crossed_frame(ctx);
+  owner = Py_NewRef(KosDynGen_OWNER(gen));
+  PyErr_Fetch(&typ, &val, &tb);
+  if (kos_dyn_teardown_gen_exhausted(ctx) < 0) {
+    Py_XDECREF(typ);
+    Py_XDECREF(val);
+    Py_XDECREF(tb);
+    Py_DECREF(owner);
+    return -1;
+  }
+  PyErr_Restore(typ, val, tb);
+  kos_dyngen_finish_owner(owner);
+  Py_DECREF(owner);
+  return 1;
+}
+
+
 static int dynnode_to_dict_gen(KosDynNode *node, PyObject *data) {
 
 

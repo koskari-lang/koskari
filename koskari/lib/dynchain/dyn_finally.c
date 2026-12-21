@@ -136,6 +136,85 @@ static void kos_dynfinally_leave(KosContext *ctx, KosDynFinally *node) {
 
 
 /**
+   A local signal is offered to a FINALLY at dyn_top. An enabled
+   FINALLY takes every one, to run its body: a raise, a return, and a
+   loop's break or continue. It is disabled, the frame's operands are
+   cleared and the pc moves to the handler.
+
+   A raise is taken as a TRY takes one (kos_dyntry_handle), and the
+   FINALLY also keeps a reference of its own for the re-raise at
+   POP_FINALLY, which a region nested in the body must not disturb.
+
+   A return, break or continue leaves val on the stack for the body
+   and records path, so POP_FINALLY re-issues the signal once the body
+   is done. val is consumed.
+
+   A transfer never comes here and never runs a finally body: its
+   LEAVING unlinks the region. Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynfinally_handle(
+    KosContext *ctx,
+    KosDynFinally *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosPendingReturnKind path,
+    KosOpResult *out) {
+
+  if (! KosDynFinally_ENABLED(node))
+    return KOS_HANDLE_PASS;
+
+  switch (event) {
+    case KOS_XFER_EVENT_RAISE: {
+      KosExcState raised;
+
+      if (KosContext_StackClear(ctx) < 0) {
+        *out = EVAL_FATAL();
+        return KOS_HANDLE_ERROR;
+      }
+      SAYF("[try_local] CONSUMED region=FINALLY handler_pc=%u\n",
+           (unsigned) kos_insn_pc(KosDynFinally_HANDLER_PC(node)));
+      KosContext_SET_PC(ctx, KosDynFinally_HANDLER_PC(node));
+      KosDynFinally_ENABLED(node) = 0;
+
+      KosExc_Init(&raised);
+      kos_eval_note_crossed_frame(ctx);
+      KosExc_TakeRaised(&raised);
+      kos_exc_slot_displace(KosDynFinally_EXC(node));
+      KosExc_Clear(KosDynFinally_HANDLING(node));
+      KosExc_Copy(KosDynFinally_HANDLING(node), &raised);
+      KosExc_Install(&raised);
+      KosDynFinally_HANDLING_RAISE(node) = 1;
+
+      *out = EVAL_REPROLOGUE();
+      return KOS_HANDLE_CONSUMED;
+    }
+    case KOS_XFER_EVENT_RETURN:
+    case KOS_XFER_EVENT_BREAK:
+    case KOS_XFER_EVENT_CONTINUE:
+      if (KosContext_StackClear(ctx) < 0
+          || KosContext_StackPushRef(ctx, val) < 0) {
+        Py_DECREF(val);
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_ERROR;
+      }
+      Py_DECREF(val);
+      if (KosContext_FRAME(ctx))
+        KosContext_SET_PC(ctx, KosDynFinally_HANDLER_PC(node));
+      KosDynFinally_ENABLED(node) = 0;
+      KosDynFinally_HANDLING_CONTROL(node) = path;
+      if (KOS_XFER_TRACE)
+        SAYF("[xfer] handle: delivered to FINALLY, pc=%u",
+             (unsigned) kos_insn_pc(KosDynFinally_HANDLER_PC(node)));
+
+      *out = EVAL_REPROLOGUE();
+      return KOS_HANDLE_CONSUMED;
+    default:
+      return KOS_HANDLE_PASS;
+  }
+}
+
+
+/**
    Release both exception states; return node to freelist.
 */
 void kos_dynfinally_free(KosDynFinally *node) {

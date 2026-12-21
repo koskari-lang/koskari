@@ -3044,6 +3044,192 @@ static int test_capture_and_apply_by_kind(void) {
 }
 
 
+/* === Handle by kind === */
+
+
+/* Whether the pending exception is a RuntimeError raised from one of
+   cause_type. Clears it. */
+static int pending_is_runtime_error_from(PyObject *cause_type) {
+
+    PyObject *typ = NULL, *val = NULL, *tb = NULL;
+    PyObject *cause;
+    int ok;
+
+    if (! PyErr_ExceptionMatches(PyExc_RuntimeError)) {
+        PyErr_Clear();
+        return 0;
+    }
+    PyErr_Fetch(&typ, &val, &tb);
+    PyErr_NormalizeException(&typ, &val, &tb);
+    cause = PyException_GetCause(val);
+    ok = cause && PyObject_IsInstance(cause, cause_type) == 1;
+    Py_XDECREF(cause);
+    Py_XDECREF(typ);
+    Py_XDECREF(val);
+    Py_XDECREF(tb);
+    return ok;
+}
+
+
+/* A flattened GEN passes a raise offered to it, with an escaping stop
+   converted for the consumer; any other exception, and any other
+   signal, passes as it is. */
+static int test_handle_of_a_flattened_gen_passes_a_raise(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    KosOpResult out = EVAL_NORMAL();
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynNode *gen;
+
+    TEST_ASSERT(owner && ns, "create the owner and the namespace");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(consumer, "create the consumer's frame");
+    kos_gen_state_init(&state, NULL);
+    gen = (KosDynNode *) kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+    KosDynNode_PARENT(gen) = (KosDynNode *) consumer;
+
+    PyErr_SetNone(PyExc_StopIteration);
+    TEST_ASSERT(
+        kos_dyn_handle(NULL, gen, KOS_XFER_EVENT_RAISE, NULL,
+                       KOS_PENDING_RETURN_NONE, &out) == KOS_HANDLE_PASS,
+        "a flattened GEN passes a raise");
+    TEST_ASSERT(
+        pending_is_runtime_error_from(PyExc_StopIteration),
+        "with an escaping StopIteration converted");
+
+    PyErr_SetNone(PyExc_KeyError);
+    TEST_ASSERT(
+        kos_dyn_handle(NULL, gen, KOS_XFER_EVENT_RAISE, NULL,
+                       KOS_PENDING_RETURN_NONE, &out) == KOS_HANDLE_PASS,
+        "it passes any other raise");
+    TEST_ASSERT(
+        PyErr_ExceptionMatches(PyExc_KeyError), "as the exception it was");
+    PyErr_Clear();
+
+    PyErr_SetNone(PyExc_StopIteration);
+    TEST_ASSERT(
+        kos_dyn_handle(NULL, gen, KOS_XFER_EVENT_BREAK, NULL,
+                       KOS_PENDING_RETURN_NONE, &out) == KOS_HANDLE_PASS,
+        "it passes a signal that is no raise");
+    TEST_ASSERT(
+        PyErr_ExceptionMatches(PyExc_StopIteration),
+        "and converts nothing for it");
+    PyErr_Clear();
+
+    KosDynNode_PARENT(gen) = NULL;
+    kos_dyngen_rest((KosDynGen *) gen);
+    kos_gen_state_clear(&state);
+    kos_dynnode_free((KosDynNode *) consumer);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
+/* The root of a generator's own context takes a raise offered to it:
+   an escaping stop is converted, and the raise leaves the context. */
+static int test_handle_of_a_root_gen_takes_a_raise(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    KosOpResult out = EVAL_NORMAL();
+    KosGenState state;
+    KosDynNode *gen;
+    KosContext *ctx;
+
+    TEST_ASSERT(owner && ns, "create the owner and the namespace");
+    ctx = KosContext_New(NULL, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    TEST_ASSERT_NOT_NULL(
+        kos_dyn_push_frame(ctx, NULL, ns), "push a codeless frame");
+    kos_gen_state_init(&state, NULL);
+    gen = (KosDynNode *) kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+
+    PyErr_SetNone(PyExc_StopAsyncIteration);
+    TEST_ASSERT(
+        kos_dyn_handle(ctx, gen, KOS_XFER_EVENT_RAISE, NULL,
+                       KOS_PENDING_RETURN_NONE, &out)
+        == KOS_HANDLE_CONSUMED,
+        "a root GEN takes a raise");
+    TEST_ASSERT(out.kind == KOS_RES_RAISE, "which leaves the context");
+    TEST_ASSERT(
+        KosContext_FLAGS(ctx) & KOS_CTX_DEAD, "the context is finished");
+    TEST_ASSERT(
+        pending_is_runtime_error_from(PyExc_StopAsyncIteration),
+        "with an escaping StopAsyncIteration converted");
+
+    kos_dyngen_rest((KosDynGen *) gen);
+    kos_gen_state_clear(&state);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
+/* An enabled FINALLY takes a return offered to it: the value is on
+   the stack for its body, in place of the operands that were there,
+   the pc is at its handler, and it holds what POP_FINALLY re-issues.
+   Disabled, it passes and the value stays the caller's. */
+static int test_handle_of_a_finally_takes_a_return(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *val = PyList_New(0);
+    KosOpResult out = EVAL_NORMAL();
+    KosDynFinally *fin;
+    KosContext *ctx;
+    PyObject *top;
+
+    TEST_ASSERT(ns && val, "create the namespace and the value");
+    ctx = KosContext_New(NULL, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    TEST_ASSERT_NOT_NULL(
+        kos_dyn_push_frame(ctx, NULL, ns), "push a codeless frame");
+    fin = kos_dyn_push_finally(ctx, FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(fin, "push a finally");
+    TEST_ASSERT_EQ(
+        KosContext_StackPushRef(ctx, Py_None), 0, "an operand of the body");
+
+    TEST_ASSERT(
+        kos_dyn_handle(ctx, (KosDynNode *) fin, KOS_XFER_EVENT_RETURN,
+                       Py_NewRef(val), KOS_PENDING_RETURN_FRAME, &out)
+        == KOS_HANDLE_CONSUMED,
+        "an enabled finally takes a return");
+    TEST_ASSERT(out.kind == KOS_RES_REPROLOGUE, "and its body runs next");
+    TEST_ASSERT_SAME(
+        KosContext_PC(ctx), FAKE_INSN(2), "the pc is at the handler");
+    TEST_ASSERT_EQ(
+        KosContext_StackLen(ctx), 1, "the body's operands are gone");
+    top = KosContext_StackPopRef(ctx);
+    TEST_ASSERT_SAME(top, val, "the value is on the stack");
+    Py_XDECREF(top);
+    TEST_ASSERT_EQ(Py_REFCNT(val), 1, "which held the offered reference");
+    TEST_ASSERT(! KosDynFinally_ENABLED(fin), "the finally is disabled");
+    TEST_ASSERT_EQ(
+        KosDynFinally_HANDLING_CONTROL(fin), KOS_PENDING_RETURN_FRAME,
+        "and holds the return to re-issue");
+
+    TEST_ASSERT(
+        kos_dyn_handle(ctx, (KosDynNode *) fin, KOS_XFER_EVENT_RETURN,
+                       val, KOS_PENDING_RETURN_FRAME, &out)
+        == KOS_HANDLE_PASS,
+        "a disabled finally passes a return");
+    TEST_ASSERT_EQ(Py_REFCNT(val), 1, "and leaves the value the caller's");
+    TEST_ASSERT_EQ(KosContext_StackLen(ctx), 0, "and the stack as it was");
+
+    TEST_ASSERT_EQ(kos_dyn_pop_finally(ctx, fin), 0, "pop the finally");
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(val);
+    return 0;
+}
+
+
 /* === Test runner === */
 
 
@@ -3132,6 +3318,11 @@ int run_dynchain_tests(void) {
 
     /* Capture and apply by kind */
     RUN_TEST(test_capture_and_apply_by_kind);
+
+    /* Handle by kind */
+    RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);
+    RUN_TEST(test_handle_of_a_root_gen_takes_a_raise);
+    RUN_TEST(test_handle_of_a_finally_takes_a_return);
 
     return 0;
 }

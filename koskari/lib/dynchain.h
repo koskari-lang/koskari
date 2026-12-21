@@ -581,11 +581,11 @@ typedef struct KosExtent {
 
 
 /**
-   KosHandleResult indicates how a node responded to handle(node, event).
+   How a node answered a local signal offered to it (kos_dyn_handle).
 
-   KOS_HANDLE_PASS     - node passed through; continue walk
-   KOS_HANDLE_CONSUMED - node consumed; stop walk, caller delivers to handler
-   KOS_HANDLE_ERROR    - error; return -1
+   KOS_HANDLE_PASS     - the node passed; the walk unwinds it and goes on
+   KOS_HANDLE_CONSUMED - the node took the signal over; the walk is over
+   KOS_HANDLE_ERROR    - the node failed taking it; the walk is over
 */
 typedef enum KosHandleResult {
   KOS_HANDLE_PASS = 0,
@@ -2284,32 +2284,34 @@ int kos_dyn_ob_store_return(
 int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
 
 /**
-   Offer a control transit to a node.  Does not unlink; only decides
-   whether the node consumes, passes through, or errors.
+   Offer a local signal to the node at dyn_top: a raise, a return, or a
+   loop's break or continue. Does not unlink the node. A TRY takes a
+   raise; a FINALLY takes all four; a GEN that is the root of a
+   generator's context takes a raise. A node that takes the signal has
+   done the whole take-over when this returns: operands, pc, its own
+   state and the exception state.
 
    :param ctx: context
-   :param node: node to offer the event to
-   :param event: transfer event (RETURN, RAISE, etc.)
+   :param node: the node at dyn_top
+   :param event: RAISE, RETURN, BREAK or CONTINUE
+   :param val: the value a return, break or continue carries, a
+     reference the node consumes when it does not pass; NULL for a raise
+   :param path: what POP_FINALLY re-issues for a return, break or
+     continue once a FINALLY's body is done
+   :param out: the walk's answer, written when the node did not pass
 
-   :return: KOS_HANDLE_PASS (unwind then pop), KOS_HANDLE_CONSUMED
-     (deliver to node, stop walk), or KOS_HANDLE_ERROR (-1)
+   :return: KOS_HANDLE_PASS (the caller unwinds the node and goes on),
+     KOS_HANDLE_CONSUMED (the node took the signal over) or
+     KOS_HANDLE_ERROR (it failed trying); for the last two the walk
+     ends with *out
 */
-KosHandleResult kos_dyn_handle(KosContext *ctx, KosDynNode *node,
-                               KosXferEvent event);
-
-
-/**
-  The handler instruction to branch to after a TRY or FINALLY
-  consumed a RAISE via kos_dyn_handle: the node's handler_pc, fixed
-  from the extent table at push time.
-
-  :param region: TRY or FINALLY node (caller must not pass GEN)
-
-  :return: the handler instruction
-*/
-KosOp *kos_dynnode_raise_handler_pc_for_try_finally(
+KosHandleResult kos_dyn_handle(
     KosContext *ctx,
-    KosDynNode *region);
+    KosDynNode *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosPendingReturnKind path,
+    KosOpResult *out);
 
 
 /**

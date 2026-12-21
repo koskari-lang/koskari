@@ -118,6 +118,51 @@ static void kos_dyntry_leave(KosContext *ctx, KosDynTry *node) {
 
 
 /**
+   A local signal is offered to a TRY at dyn_top. An enabled TRY
+   takes a raise: the frame's operands are cleared, the pc moves to
+   the handler, fixed from the extent table at push, and the region is
+   disabled. The frame is added to the exception's traceback at the
+   raising pc, as the boundary does when an exception leaves to
+   Python, since the handler reads e.__traceback__. The slot takes
+   what the thread showed, to give back when the region leaves, and
+   the raise becomes the handled exception. Any other signal passes.
+   Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dyntry_handle(
+    KosContext *ctx,
+    KosDynTry *node,
+    KosXferEvent event,
+    KosOpResult *out) {
+
+  KosExcState raised;
+
+  if (event != KOS_XFER_EVENT_RAISE)
+    return KOS_HANDLE_PASS;
+  if (! KosDynTry_ENABLED(node) || ! PyErr_Occurred()
+      || ! KosContext_FRAME(ctx))
+    return KOS_HANDLE_PASS;
+
+  if (KosContext_StackClear(ctx) < 0) {
+    *out = EVAL_FATAL();
+    return KOS_HANDLE_ERROR;
+  }
+  SAYF("[try_local] CONSUMED region=TRY handler_pc=%u\n",
+       (unsigned) kos_insn_pc(KosDynTry_HANDLER_PC(node)));
+  KosContext_SET_PC(ctx, KosDynTry_HANDLER_PC(node));
+  KosDynTry_ENABLED(node) = 0;
+
+  KosExc_Init(&raised);
+  kos_eval_note_crossed_frame(ctx);
+  KosExc_TakeRaised(&raised);
+  kos_exc_slot_displace(KosDynTry_EXC(node));
+  KosExc_Install(&raised);
+
+  *out = EVAL_REPROLOGUE();
+  return KOS_HANDLE_CONSUMED;
+}
+
+
+/**
    Release the saved exception state; return TRY node to freelist.
 */
 void kos_dyntry_free(KosDynTry *node) {
