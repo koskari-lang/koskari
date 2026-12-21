@@ -187,20 +187,18 @@ static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
 /**
    A WITH off the chain becomes a node of a continuation's template.
    One that left holds nothing more. One whose __enter__ or __exit__
-   is in flight was not left: the exception its __exit__ is handling
-   comes off the thread into its slot, the state it displaced going
-   back (kos_exc_slot_out), and it holds its phase and what it stored
-   as its capture's copy would. One a goal waits on is a dud. Either
-   way that goal's wait on the node (KOS_DYNF_GOAL_WAIT) is over.
-   Callers: kos_dyn_keep_node.
+   is in flight holds its phase, what it stored and the exception its
+   __exit__ is handling, at rest in its slot since its leave
+   (kos_dyn_with_leave), as its capture's copy would. One a goal waits
+   on is a dud: the call returns to that goal, which is no part of the
+   continuation. Either way the goal's wait on the node
+   (KOS_DYNF_GOAL_WAIT) is over. Callers: kos_dyn_keep_node.
 */
-static void kos_dyn_with_keep(KosContext *ctx, KosDynWith *node) {
+static void kos_dyn_with_keep(KosDynWith *node) {
 
-  if (kos_dyn_with_in_flight(node)) {
-    kos_exc_slot_out(ctx, KosDynWith_EXC(node));
-    if (KosDynNode_FLAGS(node) & KOS_DYNF_GOAL_WAIT)
-      KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
-  }
+  if (kos_dyn_with_in_flight(node)
+      && (KosDynNode_FLAGS(node) & KOS_DYNF_GOAL_WAIT))
+    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
   KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
 }
 
@@ -375,7 +373,7 @@ static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
     if (swallow < 0) {
       /* the result's truth test raised: that exception supersedes the
          handled one, as a raising __exit__ does; the node keeps its
-         pending phase and stored triple for the raise walk */
+         pending phase and stored triple for the raise's unlink */
       Py_DECREF(result);
       return -1;
     }
@@ -490,8 +488,8 @@ static KosOpResult kos_dyn_with_call_leave(
 
   if (kr.kind == KOS_RES_RAISE) {
     /* __exit__ itself raised; its exception supersedes the one it was
-       handling, which the unlink chains in as context. Leave the pending
-       phase: the raise walk aborts it. */
+       handling, which the unlink chains in as context. The phase
+       stays pending: the raise takes the node off the chain. */
     return EVAL_RAISE();
   }
 
@@ -542,8 +540,8 @@ static int kos_dyn_with_finish_enter(KosContext *ctx, KosDynWith *node) {
    The __exit__ a WITH's leave started has returned, its result staged
    or the top of the live block: the result is classified and the WITH
    is left. An __exit__ whose result could not be classified stays in
-   flight for the raise walk to abort; one that was classified gave
-   its handled state back then.
+   flight for the raise that follows to take the node off the chain;
+   one that was classified gave its handled state back then.
 
    The frame the with is written in then goes on past the with's
    block, unless the exception __exit__ was handling is still to be
@@ -637,13 +635,20 @@ static KosOpResult kos_dyn_with_enter(KosContext *ctx, KosDynWith *node) {
 
 /**
    A WITH is left, as dyn_top: __exit__ is called. One already left
-   has nothing to run. A call in flight sat in a frame above the node;
-   the node is dyn_top, so that frame is gone and the call is dead: an
-   __enter__ never entered, and an __exit__ that raised has replaced
-   the exception it was handling and gives back the handler-visible
-   state it displaced. A transfer does not run a local extent, a WITH
+   has nothing to run. A transfer does not run a local extent, a WITH
    with no KOS_DYN_CAP_WINDS: nothing more of it runs. A WITH never
-   entered runs nothing. Callers: kos_dyn_leave.
+   entered runs nothing.
+
+   One with its __enter__ or __exit__ in flight calls nothing either:
+   the enter or the leave that call belongs to is the call's to finish
+   (kos_dyn_with_return_into). The exception an __exit__ is handling
+   comes off the thread into the node's slot and the state it
+   displaced goes back (kos_exc_slot_out), as a TRY's does, and the
+   node keeps its phase and what it stored. The same leave serves a
+   node that is then freed, the call's frame gone and what it stored
+   the unlink's to chain or discard, and one that is kept with the
+   call's frame kept above it, which a copy's enter puts back as it
+   was (kos_dyn_with_enter). Callers: kos_dyn_leave.
 */
 static KosOpResult kos_dyn_with_leave(
     KosContext *ctx,
@@ -656,8 +661,7 @@ static KosOpResult kos_dyn_with_leave(
 
     case KOS_EXTENT_ENTERING:
     case KOS_EXTENT_LEAVING:
-      kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
-      KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
+      kos_exc_slot_out(ctx, KosDynWith_EXC(node));
       return EVAL_NORMAL();
 
     default:
@@ -704,9 +708,11 @@ static int kos_dyn_with_return_into(
    A WITH a generator's step wound out stays on the span that rests:
    it stands as one never entered, so the next step's enter calls
    __enter__ and a span dropped while it rests calls nothing. A call
-   in flight is dead, its frame gone with the winding that failed, and
-   gives back the handler-visible state it displaced; what the node
-   stored stays. Callers: kos_dyn_wound_out.
+   in flight is dead, its frame gone with the winding that failed: the
+   handler-visible state it displaced goes back, or went back already
+   when the node was asked to leave, and the exception it was handling
+   is the node's no longer (kos_dyn_ob_handled). What the node stored
+   stays. Callers: kos_dyn_wound_out.
 */
 static void kos_dyn_with_wound_out(KosDynWith *node) {
 

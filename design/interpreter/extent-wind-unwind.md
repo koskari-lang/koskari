@@ -17,7 +17,7 @@ Four entry points on the node, dispatched by kind (`dyn_wind.c`,
 | `kos_dyn_enter(ctx, node)` | establish the extent: run the before thunk, call `__enter__` | NORMAL, REPROLOGUE, AWAIT, RAISE |
 | `kos_dyn_leave(ctx, node, ev, after)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
 | `kos_dyn_return_into(ctx, node, ev)` | the pending call returned; take its result off the live block and advance the phase. A WITH whose leave finished for its own frame (`ev` not a transfer) sets that frame's pc past its block, unless the exception is still to be raised | 1 when a leave finished, 0, -1 |
-| `kos_dyn_wound_out(node)` | a generator's step wound the node out, or its winding failed: the node stands as never entered, and a call in flight, which is dead, gives back the handled state it displaced | -- |
+| `kos_dyn_wound_out(node)` | a winding goal tells the node its step is out: it left at a yield, or the call the goal made for it did not complete. The node stands as never entered, and a call in flight, which is dead, gives back the handled state it displaced | -- |
 
 NORMAL means the obligation is discharged. REPROLOGUE means a thunk or
 `__enter__`/`__exit__` frame was installed above the node and the caller
@@ -26,17 +26,21 @@ awaitable. RAISE means the node's own code raised.
 
 The contract is **total and re-entrant**: asking again is always legal. A
 node in a pending phase (WIND `PRE_BEGIN` / `PRE_AFTER`, WITH
-`PENDING_ENTER_AWAIT` / `PENDING_EXIT_AWAIT`) is **in flight**; enter and
-leave answer REPROLOGUE while its thunk frame sits above it, and leave
-aborts it once the node is `dyn_top`, since nothing is above it and the
-thunk is gone (it raised, or a walk crossed it). The node never unlinks
-itself and never reads the transfer state.
+`PENDING_ENTER_AWAIT` / `PENDING_EXIT_AWAIT`) is **in flight**; enter
+answers REPROLOGUE while a goal waits on its thunk, whose frame sits
+above it. A leave of a node in flight runs nothing and answers NORMAL:
+the exception its thunk handles comes off the thread into the node's
+slot (`kos_exc_slot_out`), and the node keeps its phase and what it
+stored. The same leave serves a node whose thunk is gone (it raised, or
+a walk crossed it), which is then freed, and one kept for a
+continuation with the thunk's frame kept above it. The node never
+unlinks itself and never reads the transfer state.
 
 Phases: WIND `IDLE -> PRE_BEGIN -> POST_BEGIN -> PRE_AFTER -> POST_AFTER`;
 WITH `IDLE -> PENDING_ENTER_AWAIT? -> (body) -> PENDING_EXIT_AWAIT? ->
 LEFT`. A plain `with` is local to its body: it carries no
-`KOS_DYN_CAP_WINDS`, so a transfer unlinks it without asking it to leave
-(a call of its in flight is aborted) and never re-enters it. A `dyn-with`
+`KOS_DYN_CAP_WINDS`, so a transfer's leave runs nothing of it and a
+transfer never re-enters it. A `dyn-with`
 carries the cap: a transfer leaves it and re-enters it on every
 attachment.
 
@@ -56,8 +60,7 @@ Every node leaves through **`kos_dyn_unlink_top(es, ev, allow_barrier)`**:
 1. A `CONTROL_HOOK` node is asked to leave; any answer but NORMAL returns
    with the node still on the chain, and the caller waits and asks again.
    Under `KOS_XFER_EVENT_TRANSFER` a node without `KOS_DYN_CAP_WINDS` is
-   local and is not asked: a call of its in flight is aborted by the
-   node's own leave and nothing else of it runs.
+   local: its leave runs nothing.
 2. The synchronous per-kind teardown runs. A kind whose work must wait
    until the node is freed fills the unlink's after-free hook
    (`KosAfterFree`); a flattened GEN uses it to finish its generator once

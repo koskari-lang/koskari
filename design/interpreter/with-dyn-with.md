@@ -275,10 +275,10 @@ The VM always uses the Python convention:
 A `with` node carries no `KOS_DYN_CAP_WINDS`, and a transfer runs nothing
 of it. A continuation transfer (delimited or undelimited) that LEAVES
 through an active `with` is not refused: the goal unlinks the node with
-`KOS_XFER_EVENT_TRANSFER`, which does not ask it to leave, so `exit` does
-not run (a call of its in flight is aborted). A shift's abort leaves a
-`with` in the region this way, but keeps one whose `enter` or `exit` is
-in flight as it stands. A transfer that ATTACHES a segment
+`KOS_XFER_EVENT_TRANSFER`, under which its leave runs nothing, so `exit`
+does not run. A shift's abort leaves a `with` in the region this way; one
+whose `enter` or `exit` is in flight is kept in its phase with what it
+stored. A transfer that ATTACHES a segment
 containing a `with` does not run `enter`: the node is not a split point,
 so ENTERING never reaches it.
 

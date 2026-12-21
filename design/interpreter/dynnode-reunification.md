@@ -298,13 +298,12 @@ replace "Order of work", and "Positions" closes the four open points.
 | Above | The plan |
 | --- | --- |
 | a split point and an effect list entry are a test of `EFFECT` and `WINDS`, with `EFFECT` on every TRY and FINALLY | the test stands, and `EFFECT` is carried by state: PARAM and GEN for life; a TRY, FINALLY, WIND or WITH while its `KosExcSlot` holds a handled exception (HANDLING or FROZEN). Today a TRY is listed only while handling and splits only when frozen (`kos_dyn_effect_lists`, `kos_dyn_copy_splits`); `EFFECT` for life would list every TRY of a span at every yield |
-| a plain WITH's `leave` does nothing | `leave` takes the `KosXferEvent`. A plain WITH runs `__exit__` for a local signal and discharges a call in flight under a transfer, as `kos_dyn_unlink_top_take` does today |
+| a plain WITH's `leave` does nothing | `leave` takes the `KosXferEvent`. A plain WITH runs `__exit__` for a local signal and runs nothing under a transfer. A WIND or WITH whose thunk is in flight runs nothing under any event: its `leave` takes what the thunk handles to rest in the node (`kos_exc_slot_out`), which keeps its phase and its obligation |
 | a GEN freed with its span finishes the generator | the GEN's `leave` hands the finish back as work to run after the free (`KosAfterFree`, `kos_dyngen_finish_owner`). The free touches neither the owner, which is borrowed, nor the state record |
 | `kos_dyn_piece_linked` becomes part of `enter` | it stays, a switch with the GEN's one case. ENTERING runs a split point before the piece above it is linked, and the call writes two facts that exist only after the link: the span's bottom, and the demand marks on the piece's frames |
 | PROMPT's `handle` ends the prompt | PROMPT has no `handle`. Its end is `eval_prompt_return`, on the return path |
 | a yield leaves the span's nodes that carry a skip bit | it leaves the ones that carry `EFFECT` or `WINDS` |
 | FOREACH's `leave` takes the step's resume off the frame beneath | it ends the step and leaves the resume, which is the frame's. Every transformation that frees a FOREACH above a frame that stays clears that frame's resume itself |
-| a shift's keep is `leave`, then capture in place, for every node | a node whose thunk is in flight is not left: `kos_dyn_extent_leave` would abort a call whose frame is already kept above it. Its keep holds the phase and the obligation |
 | the `enter` of a copy in flight runs nothing | it puts the copy's handled exception back on the thread (`kos_exc_slot_in`) and answers NORMAL, with no wait. An after thunk and an `__exit__` run as handlers of the stored exception (`kos_dyn_ob_handle`), so the copy holds the slot as a TRY's copy does |
 | the seam search matches a WIND or WITH by phase | `kos_dyn_node_same_phase` also matches a live node in flight against a template in the same phase. Without it a continuation applied inside the thunk it was captured in has its seam below the node, and never pivots above it |
 
@@ -322,7 +321,7 @@ kind's file. A kind with no case does nothing for that verb.
 | leave | `kos_dyn_leave(ctx, node, ev, after)` | TRY, FINALLY, PARAM, FOREACH, WIND, WITH, GEN |
 | return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
 | wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
-| handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN |
+| handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN, LOOP, FOREACH |
 | same phase | `kos_dyn_node_same_phase(live, tmpl)` | TRY, FINALLY, WIND, WITH |
 | piece linked | `kos_dyn_piece_linked(ctx, node, bottom)` | GEN |
 | restore | `kos_dyn_restore(ctx, live, copy)`, then the operand segment for every kind | FRAME, FOREACH |
@@ -552,8 +551,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
     it, with boundary `before`, `after`, `enter` or `exit` and operation
     `apply`; their `same_phase` matches a template in flight against a
     live node of its id in the same phase.
-  - `kos_dyn_unlink_top_keep` sets the flag on a kept node whose thunk
-    was in flight.
+  - The keep of a WIND or WITH sets the flag on a kept node whose thunk
+    a goal waited on.
   - `kos_prompt_seek` loses `capturing` and its walk by parents: a shift
     and an abort both follow the skip links.
     `kos_raise_prompt_unreachable` takes the tag and operation.
@@ -734,8 +733,7 @@ not part of what is accepted.
 - The generator's freeze, splice and install, and the provider's claim
   at a step. A GEN's `enter` is the application's; an install does not
   call it.
-- `kos_dyn_unwind_to_loop`'s choice of pop, and the kind switch of
-  `kos_dyn_teardown_extents_to_frame`.
+- The kind switch of `kos_dyn_teardown_extents_to_frame`.
 - An exception class of its own for a failed application.
 
 ### Unsettled

@@ -111,6 +111,13 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          captured or kept while a goal waited on its
                          thunk in flight. The kind's enter raises for
                          it
+  KOS_DYNF_RESUME_HELD - A FRAME in a continuation's template, or a
+                         copy in a transfer's target, holds its resume
+                         as a capture; its enter applies the capture,
+                         so it is a split point of the target
+                         (kos_dyn_enter). The frame sets it where it
+                         stores a capture and clears it where the
+                         capture is applied or given up
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
@@ -118,6 +125,7 @@ typedef enum KosDynFlags {
   KOS_DYNF_GOAL_WAIT   = 0x02,
   KOS_DYNF_OWNER_HELD  = 0x04,
   KOS_DYNF_DUD         = 0x08,
+  KOS_DYNF_RESUME_HELD = 0x10,
 } KosDynFlags;
 
 
@@ -1979,10 +1987,11 @@ KosOpResult kos_dyn_unlink_top(
    that is handling an exception takes it off the thread into itself
    and puts back the one it displaced, as when a generator's span is
    frozen, so a copy of it attached later is handling that exception
-   again. A WIND or WITH whose thunk is in flight is not left: it is
-   kept with its phase and what it stored, the exception its thunk is
-   handling off the thread in its slot, and a copy of it takes the
-   return of the thunk's copy; one a goal waits on is kept as a dud
+   again. A WIND or WITH whose thunk is in flight runs nothing as it
+   leaves: it is kept with its phase and what it stored, the exception
+   its thunk is handling off the thread in its slot, and a copy of it
+   takes the return of the thunk's copy; one a goal waits on is kept
+   as a dud
    (KOS_DYNF_DUD). What a clone would have recorded stays on the node: the
    resume a FOREACH's step left on the frame below, which is kept in
    its turn. A frame gives up a
@@ -2089,9 +2098,13 @@ KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
 
    A WIND runs its after thunk and a WITH calls __exit__. A WITH with
    no KOS_DYN_CAP_WINDS is local: under KOS_XFER_EVENT_TRANSFER it is
-   not run, and a call of its in flight is discharged. A node whose
-   call is in flight has nothing above it, so that call is dead and is
-   discharged. A node never entered, or already left, runs nothing.
+   not run. A node never entered, or already left, runs nothing. A
+   node whose thunk, __enter__ or __exit__ is in flight runs nothing
+   either: the exception that call is handling comes off the
+   handler-visible state into the node and the state it displaced
+   goes back (kos_exc_slot_out), and the node keeps its phase and
+   what it stored, to be freed with the call's frame gone or kept
+   with that frame kept above it.
 
    A PARAM puts the cells it displaced back. A TRY or FINALLY that is
    handling an exception takes it off the handler-visible state into
@@ -2267,10 +2280,11 @@ KosOpResult kos_dyn_unwind_to_loop(
   installed, EVAL_AWAIT (payload in .val) when the call suspended on an
   awaitable, EVAL_RAISE when the node's own code raised. Each kind
   keeps its phase in a KosExtent. A node whose phase is ENTERING or
-  LEAVING is in flight: enter answers REPROLOGUE while its call's
-  frame sits above it, and leave aborts it once it is dyn_top, since
-  nothing is above it and the call is gone (it raised, or a walk
-  crossed it).
+  LEAVING is in flight: enter answers REPROLOGUE while a goal waits on
+  the call, whose frame sits above the node, and leave runs nothing
+  and takes what the call is handling to rest in the node, whether the
+  call's frame is gone (it raised, or a walk crossed it) or is kept
+  for a continuation.
 
   in_flight: true when node is a WIND or WITH whose enter or leave is
   in flight.

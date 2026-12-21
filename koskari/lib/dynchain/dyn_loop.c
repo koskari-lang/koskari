@@ -130,7 +130,7 @@ KosDynLoop *kos_dyn_push_loop(
 
 
 /**
-   Pop LOOP when top. Callers: opcode POP_LOOP, kos_dyn_unwind_to_loop.
+   Pop LOOP when top. Callers: opcode POP_LOOP, kos_dynloop_handle.
 */
 int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node) {
   if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
@@ -145,6 +145,55 @@ int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node) {
     kos_dynloop_free(node);
   }
   return 0;
+}
+
+
+/**
+   A break or a continue reaches the LOOP it is for, which is
+   dyn_top: every node above it has left. A continue keeps val as the
+   region's result, clears the frame's operands and sends the frame to
+   the continue pc; the node stays. A break ends the region: the node
+   is popped, val is pushed as the value of the loop, and the frame goes
+   on at the break pc. Any other signal passes. val is consumed.
+   Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynloop_handle(
+    KosContext *ctx,
+    KosDynLoop *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosOpResult *out) {
+
+  KosOp *break_pc;
+
+  switch (event) {
+    case KOS_XFER_EVENT_CONTINUE:
+      Py_XSETREF(KosDynLoop_RESULT(node), val);
+      if (KosContext_StackClear(ctx) < 0) {
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_ERROR;
+      }
+      KosContext_SET_PC(ctx, KosDynLoop_CONTINUE_PC(node));
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    case KOS_XFER_EVENT_BREAK:
+      /* read before the pop, which frees the node */
+      break_pc = KosDynLoop_BREAK_PC(node);
+      if (kos_dyn_pop_loop(ctx, node) < 0
+          || KosContext_StackPushRef(ctx, val) < 0) {
+        Py_DECREF(val);
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_ERROR;
+      }
+      Py_DECREF(val);
+      KosContext_SET_PC(ctx, break_pc);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    default:
+      return KOS_HANDLE_PASS;
+  }
 }
 
 

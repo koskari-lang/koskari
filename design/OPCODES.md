@@ -1166,7 +1166,7 @@ bottom to top matches push order).
 ### KOS_OP_BREAK
 
 - **Style**: COUNT. Arg = result count: 0 for None, 1 for one popped value, N for a tuple of N.
-- **Stack**: Pops the result per `arg`. `kos_dyn_unwind_to_loop` finds the nearest enabled LOOP or FOREACH from `dyn_top` (`kos_dyn_find_loop`), unwinds each node above it (an enabled FINALLY consumes the break and re-issues it), pops the region, pushes the result on the block beneath, and continues at the region's break pc.
+- **Stack**: Pops the result per `arg`. `kos_dyn_unwind_to_loop` finds the nearest enabled LOOP or FOREACH from `dyn_top` (`kos_dyn_find_loop`), unwinds each node above it (an enabled FINALLY consumes the break and re-issues it), and offers the break to the region (`kos_dyn_handle`), whose own handle pops it, pushes the result on the block beneath, and continues at the region's break pc.
 - **Invariants**: The region found must be in the running frame. A reset's body and a shift's or an abort's handler run in frames of their own, so they reach only loops opened inside them. With no such region: `RuntimeError("break outside loop")`.
 
 **Example:** Inside a loop; no result value, jump to the region's break_pc (instruction after the matching POP_LOOP or POP_FOREACH).
@@ -1182,7 +1182,7 @@ bottom to top matches push order).
 ### KOS_OP_CONTINUE
 
 - **Style**: COUNT. Arg = result count: 0 for None, 1 for one popped value, N for a tuple of N.
-- **Stack**: Pops the result per `arg`, stores it on the nearest enabled LOOP or FOREACH region, clears the region's segment, and continues at the region's continue pc. With the region at `dyn_top` that is the whole handler; nodes above the region take `kos_dyn_unwind_to_loop`.
+- **Stack**: Pops the result per `arg`, stores it on the nearest enabled LOOP or FOREACH region, clears the region's segment, and continues at the region's continue pc. With the region at `dyn_top` that is the whole handler; nodes above the region take `kos_dyn_unwind_to_loop`, which offers the continue to the region once it is `dyn_top` (`kos_dyn_handle`).
 - **Invariants**: The loop is found as BREAK finds it, and with no region in the running frame it raises `RuntimeError("continue outside loop")`. The back-edge of every compiled loop, and so a cooperation point (a matcher REPEAT's back-edge polls at `MATCH_APPEND`): the handler ends in **`RESULT_NEXT_POLL`**, which hands the trampoline the next step instead of threading when the eval breaker is up (EVALUATOR.md §1.6).
 
 **Example:** Inside a loop; pop 0 and jump to extent continue_pc (e.g. loop head).

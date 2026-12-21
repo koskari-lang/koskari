@@ -144,7 +144,8 @@ KosDynForeach *kos_dyn_push_foreach(
 
 
 /**
-   Pop FOREACH when top. Callers: opcode POP_FOREACH, kos_dyn_unwind_to_loop.
+   Pop FOREACH when top. Callers: opcode POP_FOREACH,
+   kos_dynforeach_handle.
 */
 int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
   if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
@@ -218,6 +219,55 @@ static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
 static void kos_dynforeach_restore(KosContext *ctx, KosDynForeach *node) {
 
   kos_dyn_foreach_end_step(node, KosContext_FRAME(ctx));
+}
+
+
+/**
+   A break or a continue reaches the FOREACH it is for, which is
+   dyn_top: every node above it has left. A continue keeps val as the
+   region's result, clears the frame's operands and sends the frame to
+   the continue pc; the node stays. A break ends the region: the node
+   is popped, val is pushed as the value of the for-each, and the frame goes
+   on at the break pc. Any other signal passes. val is consumed.
+   Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynforeach_handle(
+    KosContext *ctx,
+    KosDynForeach *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosOpResult *out) {
+
+  KosOp *break_pc;
+
+  switch (event) {
+    case KOS_XFER_EVENT_CONTINUE:
+      Py_XSETREF(KosDynForeach_RESULT(node), val);
+      if (KosContext_StackClear(ctx) < 0) {
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_ERROR;
+      }
+      KosContext_SET_PC(ctx, KosDynForeach_CONTINUE_PC(node));
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    case KOS_XFER_EVENT_BREAK:
+      /* read before the pop, which frees the node */
+      break_pc = KosDynForeach_BREAK_PC(node);
+      if (kos_dyn_pop_foreach(ctx, node) < 0
+          || KosContext_StackPushRef(ctx, val) < 0) {
+        Py_DECREF(val);
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_ERROR;
+      }
+      Py_DECREF(val);
+      KosContext_SET_PC(ctx, break_pc);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    default:
+      return KOS_HANDLE_PASS;
+  }
 }
 
 

@@ -324,6 +324,10 @@ static void goal_end_wait(KosXferGoal *goal);
    the error from it (goal_wind_in_failed). The goal is left holding
    nothing, for its caller to give up.
 
+   A winder the goal was waiting on did not finish its call: the call
+   raised, or its return into the winder did. The winder is told so
+   (kos_dyn_wound_out) before the span is made whole around it.
+
    When an effect refuses to go back the span cannot be made whole:
    what the goal held goes with it, and the refusal is raised with the
    failure as its context.
@@ -343,8 +347,10 @@ static KOS_NOINLINE int goal_wind_failed(KosContext *ctx, KosXferGoal *goal) {
 
   goal_wind_in_failed(goal);
   exc = PyErr_GetRaisedException();
-  if (goal->frontier)
+  if (goal->frontier) {
+    kos_dyn_wound_out(goal->frontier);
     goal_end_wait(goal);
+  }
 
   whole = kos_dyn_gen_wind_heal(ctx, goal);
   if (whole < 0) {
@@ -951,7 +957,9 @@ static KosOpResult goal_deliver(KosContext *ctx, KosXferGoal *goal) {
    WINDING_OUT: leave each winder of a yielding generator's span, with
    the span cut above it. When the last is left the goal retires and
    answers the yield itself, EVAL_YIELD with the value, for the yield
-   event to freeze the span and present it.
+   event to freeze the span and present it. A leave that fails outright
+   is a leave done: the winder is wound out as one that left is, and
+   the failure is the generator's (goal_wind_failed).
 */
 static KOS_NOINLINE KosOpResult goal_wind_out(
     KosContext *ctx,
@@ -967,8 +975,10 @@ static KOS_NOINLINE KosOpResult goal_wind_out(
       goal_wait(goal, node);
       return r;
     }
-    if (r.kind != KOS_RES_NORMAL)
+    if (r.kind != KOS_RES_NORMAL) {
+      kos_dyn_wound_out(node);
       return r;
+    }
     kos_dyn_gen_wind_left(ctx, goal, node);
   }
 
@@ -987,7 +997,11 @@ static KOS_NOINLINE KosOpResult goal_wind_out(
    resume takes the value as its delivery, any other takes it on its
    stack, and a throw is delivered at the yield as every throw is
    (KosContext_ThrowAtYield), chained to the generator's own handled
-   exception, if it has one, now that every effect is back in.
+   exception, if it has one, now that every effect is back in. An
+   enter that fails outright made no call that completed: the winder is
+   wound out, so it stands as one never entered. A winder whose enter
+   completed and whose rest then could not be attached made its call:
+   it stays entered, and the raise leaves it.
 */
 static KOS_NOINLINE KosOpResult goal_wind_in(
     KosContext *ctx,
@@ -1010,8 +1024,10 @@ static KOS_NOINLINE KosOpResult goal_wind_in(
       goal_wait(goal, node);
       return r;
     }
-    if (r.kind != KOS_RES_NORMAL)
+    if (r.kind != KOS_RES_NORMAL) {
+      kos_dyn_wound_out(node);
       return r;
+    }
     if (kos_dyn_gen_wind_attach(ctx, goal) < 0)
       return EVAL_RAISE();
   }

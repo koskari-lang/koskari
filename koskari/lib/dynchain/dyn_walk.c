@@ -202,7 +202,7 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
   (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
-  return kos_dyn_keep_node(ctx, node);
+  return kos_dyn_keep_node(node);
 }
 
 
@@ -378,7 +378,8 @@ KosDynNode *kos_dyn_find_loop(KosContext *ctx) {
 /**
    BREAK/CONTINUE unwind walk to the innermost loop. See dynchain.h for the
    contract. Finds the loop region in the current frame, unwinds to it, then
-   sets PC and stack per event. Callers: opcode/BREAK.c, opcode/CONTINUE.c.
+   hands it the event (kos_dyn_handle): what a break or a continue does at
+   its loop is the loop's own. Callers: opcode/BREAK.c, opcode/CONTINUE.c.
 */
 KosOpResult kos_dyn_unwind_to_loop(
     KosContext *ctx,
@@ -421,20 +422,22 @@ KosOpResult kos_dyn_unwind_to_loop(
      stack through the finally body; POP_FINALLY re-issues the transfer
      once the region is gone. The loop lies under the current frame,
      so every node between is the frame's own. */
+  static const KosTransit on_break = {
+    KOS_XFER_EVENT_BREAK, KOS_DYN_CAP_INTERCEPT,
+  };
+  static const KosTransit on_continue = {
+    KOS_XFER_EVENT_CONTINUE, KOS_DYN_CAP_INTERCEPT,
+  };
+  const KosPendingReturnKind path = (event == KOS_XFER_EVENT_BREAK)
+      ? KOS_PENDING_RETURN_BREAK : KOS_PENDING_RETURN_CONTINUE;
+  KosOpResult out;
+
   {
-    static const KosTransit on_break = {
-      KOS_XFER_EVENT_BREAK, KOS_DYN_CAP_INTERCEPT,
-    };
-    static const KosTransit on_continue = {
-      KOS_XFER_EVENT_CONTINUE, KOS_DYN_CAP_INTERCEPT,
-    };
-    uint8_t path = (event == KOS_XFER_EVENT_BREAK)
-        ? KOS_PENDING_RETURN_BREAK : KOS_PENDING_RETURN_CONTINUE;
     KosDynNode *at = NULL;
     int consumed;
     KosOpResult r = kos_dyn_walk(
         ctx, (event == KOS_XFER_EVENT_BREAK) ? &on_break : &on_continue,
-        region, result, (KosPendingReturnKind) path, &at, &consumed);
+        region, result, path, &at, &consumed);
 
     /* a FINALLY took the event over, result with it */
     if (consumed)
@@ -456,39 +459,15 @@ KosOpResult kos_dyn_unwind_to_loop(
     }
   }
 
-  if (event == KOS_XFER_EVENT_CONTINUE) {
-    /* Update region result with continue value */
-    Py_XSETREF(KosDynRegion_RESULT(region), result);
-
-    if (KosContext_StackClear(ctx) < 0)
-      return EVAL_RAISE();
-
-    KosContext_SET_PC(ctx, KosDynRegion_CONTINUE_PC(region));
-    return EVAL_NORMAL();
-  }
-
-  /* KOS_XFER_EVENT_BREAK: read break_pc before popping, then pop, drop block,
-     push result */
-  KosOp *break_pc = KosDynRegion_BREAK_PC(region);
-
-  if (KosDynNode_IS_LOOP(region)) {
-    if (kos_dyn_pop_loop(ctx, (KosDynLoop *) region) < 0) {
-      Py_DECREF(result);
-      return EVAL_RAISE();
-    }
-  } else if (kos_dyn_pop_foreach(ctx, (KosDynForeach *) region) < 0) {
+  /* the loop is dyn_top: the event is its own to take */
+  if (kos_dyn_handle(ctx, region, event, result, path, &out)
+      == KOS_HANDLE_PASS) {
     Py_DECREF(result);
+    PyErr_SetString(PyExc_SystemError,
+                    "a loop passed the break or continue it was found for");
     return EVAL_RAISE();
   }
-
-  if (KosContext_StackPushRef(ctx, result) < 0) {
-    Py_DECREF(result);
-    return EVAL_RAISE();
-  }
-  Py_DECREF(result);
-
-  KosContext_SET_PC(ctx, break_pc);
-  return EVAL_NORMAL();
+  return out;
 }
 
 
@@ -633,10 +612,10 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
       uint32_t waited_id = (KosDynNode_FLAGS(top) & KOS_DYNF_GOAL_WAIT)
           ? kos_dynnode_id(top) : 0;
       /* A leave that runs code takes the exception in flight onto its
-         node first and the unlink raises it again or chains it; one
-         whose call is dead is aborted by the unlink, with the
-         exception still pending for the unlink to chain what the node
-         was holding. A barrier is crossed here in one unlink: a raise
+         node first and the unlink raises it again or chains it; a
+         node whose call was in flight runs nothing as it leaves, with
+         the exception still pending for the unlink to chain what the
+         node was holding. A barrier is crossed here in one unlink: a raise
          walks through a prompt, which runs no leave and holds no
          obligation. */
       KosOpResult pop_res =
@@ -659,9 +638,9 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
           return EVAL_FATAL();
         }
         /* A leave raised: the superseding exception keeps walking. The
-           failing node is still in place, its call dead at dyn_top, so
-           the unlink aborts it without re-running anything and chains
-           what it was holding under the new exception. */
+           failing node is still in place with its call in flight, so
+           its leave runs nothing more and the unlink chains what it
+           was holding under the new exception. */
         if (KosContext_DYN_TOP(ctx) == top) {
           KosOpResult again = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, 1);
           if (again.kind != KOS_RES_NORMAL && again.kind != KOS_RES_RAISE) {

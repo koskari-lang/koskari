@@ -2362,6 +2362,9 @@ static int test_winding_attach_refused_takes_effects_out_again(void) {
     TEST_ASSERT_EQ(state.wound_count, 0, "and the list");
     TEST_ASSERT_EQ(Py_REFCNT(owner), owner_refs, "and the owner");
     TEST_ASSERT(kos_dyn_skips_hold(winds[0], NULL), "the skip links hold");
+    TEST_ASSERT_EQ(
+        KosDynWind_ENTERED(winds[0]), 1,
+        "the wind whose enter completed stays entered");
 
     TEST_ASSERT_EQ(wind_out_and_freeze(ctx, val), 0, "yield to tear down");
     kos_gen_state_clear(&state);
@@ -2370,6 +2373,122 @@ static int test_winding_attach_refused_takes_effects_out_again(void) {
     Py_DECREF(owner);
     Py_DECREF(val);
     Py_DECREF(type);
+    return 0;
+}
+
+
+/* a dyn-wind's row with both segments, neither of which is ever run:
+   the tests that use it refuse the segment's frame first */
+static KosExtra unrun_wind_row;
+
+
+/* A span of a root frame, a dyn-wind with both segments and a frame on
+   top, on a chain with no room for a segment's frame. The yield's
+   leave of the wind fails outright, and so does the next step's enter:
+   each time the goal that made the call tells the wind it did not
+   complete (kos_dyn_wound_out), so the wind has no segment in flight
+   when the failure is raised and stands as one never entered. */
+static int test_a_winding_tells_the_winder_whose_call_failed(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *val = PyLong_FromLong(7);
+    PyObject *ns = PyDict_New();
+    PyObject *gen_ns = PyDict_New();
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynFrame *root;
+    KosDynNode *wind;
+    KosDynNode *top;
+    KosDynGen *gen;
+    KosXferGoal *goal;
+    KosContext *ctx;
+    KosOpResult r;
+    unsigned depth;
+
+    TEST_ASSERT(owner && val && ns && gen_ns, "create the objects");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    root = kos_dynframe_new(NULL, NULL, gen_ns);
+    TEST_ASSERT(consumer && root, "create the frames");
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the consumer's context");
+
+    KosContext_EvalEnter(ctx, NULL);
+    kos_gen_state_init(&state, root);
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_install_bootstrap(ctx, owner, &state, (KosDynNode *) root),
+        0, "install the generator's frame");
+    state.active = NULL;
+
+    /* the segments are named and never read */
+    unrun_wind_row.f[0].obj = (PyObject *) fake_ops;
+    unrun_wind_row.f[1].obj = (PyObject *) fake_ops;
+    wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, &unrun_wind_row);
+    TEST_ASSERT_NOT_NULL(wind, "push the wind");
+    KosDynWind_ENTERED(wind) = 1;
+    top = (KosDynNode *) kos_dyn_push_frame_empty(ctx);
+    TEST_ASSERT_NOT_NULL(top, "push the top frame");
+
+    /* the yield: the leave cannot run the after segment */
+    gen = kos_dyn_find_gen(ctx);
+    TEST_ASSERT_NOT_NULL(gen, "the running frame is a generator's");
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_freeze(ctx, gen), 1, "a span with a winder is not frozen");
+    goal = kos_dyn_gen_wind_out_begin(ctx, gen, val);
+    TEST_ASSERT_NOT_NULL(goal, "record the winder");
+    depth = KosDynFrame_DEPTH(root);
+    KosDynFrame_DEPTH(root) = kos_frame_depth_limit;
+    r = kos_xfer_goal_run_kept(ctx, goal);
+    KosDynFrame_DEPTH(root) = depth;
+
+    TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the leave fails outright");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), wind, "the wind is the top");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(wind), KOS_EXTENT_IDLE,
+        "the goal told it: no segment is in flight");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "and it is not entered");
+
+    /* the raise ingress gives the goal up with the error in hand */
+    kos_xfer_goal_abandon_stepping(ctx, 1);
+    TEST_ASSERT_NOT_NULL(PyErr_Occurred(), "the failure stands");
+    PyErr_Clear();
+    TEST_ASSERT_NULL(KosContext_GOAL(ctx), "the goal is given up");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), top, "the span is whole");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(wind), KOS_EXTENT_IDLE, "the wind is as it was");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "never entered");
+
+    /* a yield that runs nothing, then the step: the enter cannot run
+       the before segment */
+    TEST_ASSERT_EQ(wind_out_and_freeze(ctx, val), 0, "yield");
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_install(ctx, owner, &state), 1,
+        "the install stops at the wind");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), wind, "which is the top");
+    TEST_ASSERT_SAME(KosContext_FRAME(ctx), root, "on the root frame");
+    depth = KosDynFrame_DEPTH(root);
+    KosDynFrame_DEPTH(root) = kos_frame_depth_limit;
+    r = kos_xfer_goal_drive(ctx);
+    KosDynFrame_DEPTH(root) = depth;
+
+    TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the enter fails outright");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(wind), KOS_EXTENT_IDLE,
+        "the goal told it: no segment is in flight");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "and it is not entered");
+
+    kos_xfer_goal_abandon_stepping(ctx, 1);
+    TEST_ASSERT_NOT_NULL(PyErr_Occurred(), "the failure stands");
+    PyErr_Clear();
+    TEST_ASSERT_NULL(KosContext_GOAL(ctx), "the goal is given up");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), top, "the span is whole");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "the wind never entered");
+
+    TEST_ASSERT_EQ(wind_out_and_freeze(ctx, val), 0, "yield to tear down");
+    kos_gen_state_clear(&state);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    Py_DECREF(val);
     return 0;
 }
 
@@ -2757,6 +2876,98 @@ static int test_leave_of_a_foreach_ends_the_step(void) {
 }
 
 
+/* === A break or a continue at its loop === */
+
+
+/* A LOOP or a FOREACH takes the break or continue found for it: a
+   continue sends the frame to the continue pc with the region still
+   on the chain, and a break ends the region and leaves its value on
+   the frame's operands. Any other signal passes. */
+static int check_handle_of_a_loop_region(int foreach) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *kept = PyList_New(0);
+    PyObject *broke = PyList_New(0);
+    PyObject *top;
+    KosDynFrame *frame;
+    KosDynNode *node;
+    KosContext *ctx;
+    KosOpResult out = EVAL_FATAL();
+
+    TEST_ASSERT(ns && kept && broke, "create the objects");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    KosContext_SET_PC(ctx, FAKE_INSN(0));
+
+    node = foreach
+        ? (KosDynNode *) kos_dyn_push_foreach(ctx, FAKE_INSN(3), FAKE_INSN(2))
+        : (KosDynNode *) kos_dyn_push_loop(ctx, FAKE_INSN(3), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "push the region");
+    TEST_ASSERT_EQ(
+        KosContext_StackPushRef(ctx, Py_True), 0, "an operand of the body");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_handle(ctx, node, KOS_XFER_EVENT_RAISE, NULL,
+                       KOS_PENDING_RETURN_NONE, &out),
+        KOS_HANDLE_PASS, "a raise passes");
+    TEST_ASSERT_SAME(KosContext_PC(ctx), FAKE_INSN(0), "and moves nothing");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_handle(ctx, node, KOS_XFER_EVENT_CONTINUE, Py_NewRef(kept),
+                       KOS_PENDING_RETURN_CONTINUE, &out),
+        KOS_HANDLE_CONSUMED, "a continue is taken");
+    TEST_ASSERT_EQ(out.kind, KOS_RES_NORMAL, "and answers normally");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), node, "the region is still dyn_top");
+    TEST_ASSERT_SAME(
+        KosDynRegion_RESULT(node), kept, "it keeps the continue's value");
+    TEST_ASSERT_EQ(KosContext_StackLen(ctx), 0, "the operands are cleared");
+    TEST_ASSERT_SAME(
+        KosContext_PC(ctx), FAKE_INSN(2), "the frame is at the continue pc");
+
+    /* found from above, with a region of the body still on the chain */
+    TEST_ASSERT_NOT_NULL(
+        kos_dyn_push_try(ctx, FAKE_INSN(1)), "a try in the body");
+    out = kos_dyn_unwind_to_loop(
+        ctx, KOS_XFER_EVENT_BREAK, Py_NewRef(broke));
+    TEST_ASSERT_EQ(out.kind, KOS_RES_NORMAL, "a break is taken");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the region is gone, the try with it");
+    TEST_ASSERT_SAME(
+        KosContext_PC(ctx), FAKE_INSN(3), "the frame is at the break pc");
+    TEST_ASSERT_EQ(KosContext_StackLen(ctx), 1, "one operand is left");
+    top = KosContext_StackPopRef(ctx);
+    TEST_ASSERT_SAME(top, broke, "the break's value");
+    Py_DECREF(top);
+    TEST_ASSERT_REFCNT(kept, 1, "the region gave the continue's value up");
+    TEST_ASSERT_REFCNT(broke, 1, "and the break's value is the caller's");
+
+    Py_DECREF(kept);
+    Py_DECREF(broke);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+static int test_handle_of_a_loop_takes_a_break_and_a_continue(void) {
+
+    TEST_ASSERT_EQ(check_handle_of_a_loop_region(0), 0, "a loop");
+    return 0;
+}
+
+
+static int test_handle_of_a_foreach_takes_a_break_and_a_continue(void) {
+
+    TEST_ASSERT_EQ(check_handle_of_a_loop_region(1), 0, "a for-each");
+    return 0;
+}
+
+
 /* === The restore of a node that stays through an application === */
 
 
@@ -2896,6 +3107,118 @@ static int test_restore_of_a_frame_takes_the_copys_state(void) {
     KosDynFrame_RESUME_KIND(live) = NULL;
     KosDynFrame_RESUME_STATE(live) = NULL;
     KosDynFrame_FLAGS(live) &= ~(KOS_FRAME_STEP_COPIED | KOS_FRAME_DEMAND);
+    KosDynFrame_PC(live) = NULL;
+    KosDynFrame_ACTING_PC(live) = NULL;
+    KosContext_SET_PC(ctx, NULL);
+    ctx->acting_pc = NULL;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* === A frame that holds its resume as a capture === */
+
+
+/* The live state a held capture is applied to */
+static int held_state = 0;
+
+static PyObject *held_capture(const KosResumeKind *kind, void *state) {
+
+    PyObject *capture = kos_resume_dud_capture(kind, state);
+
+    /* the capture names the kind that made it, whose apply it takes */
+    if (capture)
+        KosResumeCapture_KIND(capture) = kind;
+    return capture;
+}
+
+static void *held_apply(KosContext *ctx, PyObject *capture) {
+
+    (void) ctx;
+    (void) capture;
+    return &held_state;
+}
+
+/* A kind whose state a continuation holds as a capture */
+static const KosResumeKind held_kind = {
+    "test-held-resume", step_resume, NULL, NULL, NULL, 0, NULL, NULL, 0,
+    held_capture, held_apply };
+
+
+/* A frame says when it holds its resume as a capture
+   (KOS_DYNF_RESUME_HELD), which is what makes it a split point of a
+   transfer's target: its capture's copy and that copy's applied copy
+   say so, and a frame whose capture was applied, by its enter or by a
+   restore, no longer does. */
+static int test_a_frame_says_when_it_holds_a_capture(void) {
+
+    PyObject *ns = PyDict_New();
+    KosExcState handled;
+    KosDynFrame *live;
+    KosDynNode *tmpl;
+    KosDynNode *copy;
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    live = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(live, "create the frame");
+    ctx = KosContext_New(live, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    KosDynFrame_RESUME_KIND(live) = &held_kind;
+    KosDynFrame_RESUME_STATE(live) = &held_state;
+
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture((KosDynNode *) live, &handled);
+    KosExc_Clear(&handled);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the frame");
+    TEST_ASSERT_SAME(
+        KosDynFrame_RESUME_KIND(tmpl), &kos_capture_resume_kind,
+        "the capture's copy holds the resume as a capture");
+    TEST_ASSERT(
+        KosDynNode_FLAGS(tmpl) & KOS_DYNF_RESUME_HELD, "and says so");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(live) & KOS_DYNF_RESUME_HELD),
+        "the live frame holds its resume live");
+
+    copy = kos_dyn_apply(tmpl);
+    TEST_ASSERT_NOT_NULL(copy, "apply the template's frame");
+    TEST_ASSERT(
+        KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD,
+        "the applied copy says it holds a capture");
+    TEST_ASSERT_EQ(
+        kos_dyn_enter(ctx, copy).kind, KOS_RES_NORMAL, "enter the copy");
+    TEST_ASSERT_SAME(
+        KosDynFrame_RESUME_KIND(copy), &held_kind,
+        "its enter applied the capture");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD),
+        "and it holds a capture no longer");
+    TEST_ASSERT(
+        KosDynNode_FLAGS(tmpl) & KOS_DYNF_RESUME_HELD,
+        "the template's frame holds its own still");
+    kos_dynchain_free(copy, NULL);
+
+    copy = kos_dyn_apply(tmpl);
+    TEST_ASSERT_NOT_NULL(copy, "apply the template's frame again");
+    TEST_ASSERT_EQ(
+        kos_dyn_restore(ctx, (KosDynNode *) live, copy), 0, "the restore");
+    TEST_ASSERT_SAME(
+        KosDynFrame_RESUME_KIND(live), &held_kind,
+        "the live frame has the resume, applied");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(live) & KOS_DYNF_RESUME_HELD),
+        "and holds no capture");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD),
+        "the copy gave its capture up");
+    kos_dynchain_free(copy, NULL);
+
+    kos_dynchain_free(tmpl, NULL);
+    KosDynFrame_RESUME_KIND(live) = NULL;
+    KosDynFrame_RESUME_STATE(live) = NULL;
     KosDynFrame_PC(live) = NULL;
     KosDynFrame_ACTING_PC(live) = NULL;
     KosContext_SET_PC(ctx, NULL);
@@ -3265,6 +3588,216 @@ static int test_a_swallowed_raise_sends_the_frame_past_the_with(void) {
         "and the frame stays where the raise happened");
     kos_dyn_ob_clear(KosDynWith_OB(node));
     TEST_ASSERT_EQ(kos_dyn_pop_with(ctx, node), 0, "pop the with");
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* A context with a with whose __exit__ raised while it handled an
+   exception the body raised: the exit is in flight, its call dead,
+   and the thread shows the body's exception as the one handled.
+   Nothing is pending. The context is marked as one the evaluator
+   runs, which keeps its handled exception on the thread; the caller
+   takes the mark off before it exits the context. */
+static KosContext *context_with_an_exit_in_flight(KosDynWith **out) {
+
+    KosContext *ctx = context_with_a_with(&raising_exit_def, out);
+
+    if (! ctx)
+        return NULL;
+    KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
+    PyErr_SetString(PyExc_ValueError, "raised in the body");
+    if (kos_dyn_leave(
+            ctx, (KosDynNode *) *out, KOS_XFER_EVENT_RAISE, NULL).kind
+        != KOS_RES_RAISE)
+        return NULL;
+    PyErr_Clear();
+    return ctx;
+}
+
+
+/* A with asked to leave while its __exit__ is in flight calls nothing:
+   the exception the call is handling goes to rest in the node, the
+   state it displaced goes back, and the node keeps its phase and what
+   it stored. Its enter puts the exception back, as a copy's does. A
+   winder left that way and then wound out lets the exception go. */
+static int test_leave_of_a_with_mid_call_runs_nothing(void) {
+
+    PyObject *before = handled_value();
+    KosDynWith *node = NULL;
+    KosContext *ctx = context_with_an_exit_in_flight(&node);
+    KosDynNode *with = (KosDynNode *) node;
+    PyObject *body_exc;
+
+    TEST_ASSERT_NOT_NULL(ctx, "a with whose exit raised");
+    TEST_ASSERT_EQ(
+        KosDynWith_PHASE(node), KOS_EXTENT_LEAVING, "the exit is in flight");
+    TEST_ASSERT_EQ(
+        KosDynWith_EXC(node)->state, KOS_EXC_HANDLING,
+        "and is handling the body's exception");
+    body_exc = handled_value();
+    TEST_ASSERT(
+        body_exc && PyErr_GivenExceptionMatches(body_exc, PyExc_ValueError),
+        "which the thread shows");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        KOS_RES_NORMAL, "the leave completes");
+    TEST_ASSERT_EQ(
+        KosDynWith_PHASE(node), KOS_EXTENT_LEAVING, "the phase stands");
+    TEST_ASSERT_EQ(KosDynWith_ENTERED(node), 1, "the with is entered still");
+    TEST_ASSERT_EQ(
+        KosDynWith_OB(node)->kind, KOS_OB_EXCEPTION,
+        "it keeps what it stored");
+    TEST_ASSERT_EQ(
+        KosDynWith_EXC(node)->state, KOS_EXC_FROZEN,
+        "the exception is at rest in the node");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(with, KOS_DYN_CAP_EFFECT),
+        "which says it has one to put back");
+    TEST_ASSERT_SAME(
+        handled_value(), before, "the thread shows what was displaced");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        KOS_RES_NORMAL, "asking again is legal");
+    TEST_ASSERT_SAME(handled_value(), before, "and changes nothing");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_enter(ctx, with).kind, KOS_RES_NORMAL, "the enter completes");
+    TEST_ASSERT_EQ(
+        KosDynWith_EXC(node)->state, KOS_EXC_HANDLING,
+        "the exit is handling again");
+    TEST_ASSERT_SAME(
+        handled_value(), body_exc, "the thread shows the body's exception");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        KOS_RES_NORMAL, "leave once more");
+    kos_dyn_wound_out(with);
+    TEST_ASSERT_EQ(KosDynWith_PHASE(node), KOS_EXTENT_IDLE, "wound out");
+    TEST_ASSERT_EQ(KosDynWith_ENTERED(node), 0, "it is not entered");
+    TEST_ASSERT_EQ(
+        KosDynWith_EXC(node)->state, KOS_EXC_NONE, "its slot is empty");
+    TEST_ASSERT(
+        ! KosDynNode_HAS_CAP(with, KOS_DYN_CAP_EFFECT),
+        "it has nothing to put back");
+    TEST_ASSERT_SAME(
+        handled_value(), before,
+        "the exception at rest was let go, not shown");
+
+    kos_dyn_ob_clear(KosDynWith_OB(node));
+    TEST_ASSERT_EQ(kos_dyn_pop_with(ctx, node), 0, "pop the with");
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* The same leave, whatever follows. Freed by the raise that crossed
+   the call: the unlink chains what the node stored under the raise.
+   Kept for a continuation with the call's frame: the node is the
+   template's as it stands, the exception at rest in it. */
+static int test_a_with_left_mid_call_is_freed_or_kept(void) {
+
+    PyObject *before = handled_value();
+    KosDynWith *node = NULL;
+    KosContext *ctx = context_with_an_exit_in_flight(&node);
+    KosDynNode *frame;
+    KosDynNode *kept = NULL;
+    PyObject *raised;
+    PyObject *context;
+
+    TEST_ASSERT_NOT_NULL(ctx, "a with whose exit raised");
+    frame = (KosDynNode *) KosContext_FRAME(ctx);
+
+    PyErr_SetString(PyExc_RuntimeError, "the exit failed");
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, 0).kind,
+        KOS_RES_RAISE, "the raise goes on");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), frame, "the with is gone");
+    TEST_ASSERT_SAME(
+        handled_value(), before, "the thread shows what was displaced");
+    raised = PyErr_GetRaisedException();
+    TEST_ASSERT(
+        raised && PyErr_GivenExceptionMatches(raised, PyExc_RuntimeError),
+        "the exit's exception is raised");
+    context = PyException_GetContext(raised);
+    TEST_ASSERT(
+        context && PyErr_GivenExceptionMatches(context, PyExc_ValueError),
+        "with the body's as its context");
+    Py_DECREF(context);
+    Py_DECREF(raised);
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+
+    node = NULL;
+    ctx = context_with_an_exit_in_flight(&node);
+    TEST_ASSERT_NOT_NULL(ctx, "a second with whose exit raised");
+    frame = (KosDynNode *) KosContext_FRAME(ctx);
+
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top_keep(ctx, &kept).kind, KOS_RES_NORMAL,
+        "the with is kept");
+    TEST_ASSERT_SAME(kept, (KosDynNode *) node, "the kept node is the with");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), frame, "off the chain");
+    TEST_ASSERT_EQ(
+        KosDynWith_PHASE(node), KOS_EXTENT_LEAVING, "in its phase");
+    TEST_ASSERT_EQ(
+        KosDynWith_OB(node)->kind, KOS_OB_EXCEPTION, "with what it stored");
+    TEST_ASSERT_EQ(
+        KosDynWith_EXC(node)->state, KOS_EXC_FROZEN,
+        "and the exception its exit handles at rest in it");
+    TEST_ASSERT(
+        ! (KosDynNode_FLAGS(kept) & KOS_DYNF_DUD),
+        "no goal waited on it: it is no dud");
+    TEST_ASSERT_SAME(
+        handled_value(), before, "the thread shows what was displaced");
+
+    kos_dynnode_free(kept);
+    KosContext_FLAGS(ctx) &= ~KOS_CTX_RUNNING;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* A wind asked to leave while a segment is in flight runs nothing and
+   keeps its phase, and is then freed like any node that left. */
+static int test_leave_of_a_wind_mid_call_runs_nothing(void) {
+
+    PyObject *ns = PyDict_New();
+    KosDynFrame *frame;
+    KosDynNode *wind;
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, &unrun_wind_row);
+    TEST_ASSERT_NOT_NULL(wind, "push the wind");
+    KosDynWind_PHASE(wind) = KOS_EXTENT_ENTERING;
+
+    TEST_ASSERT_EQ(
+        kos_dyn_leave(ctx, wind, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        KOS_RES_NORMAL, "the leave completes");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(wind), KOS_EXTENT_ENTERING, "the phase stands");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "it is not entered");
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), wind, "and is dyn_top still");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER, 0).kind,
+        KOS_RES_NORMAL, "the unlink frees it, and runs nothing");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame, "the wind is gone");
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
     return 0;
@@ -4343,6 +4876,7 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_install_refused_takes_effects_out_again);
     RUN_TEST(test_winding_install_refused_takes_effects_out_again);
     RUN_TEST(test_winding_attach_refused_takes_effects_out_again);
+    RUN_TEST(test_a_winding_tells_the_winder_whose_call_failed);
 
     /* Clearing a resting span */
     RUN_TEST(test_state_clear_releases_resting_effects);
@@ -4351,13 +4885,19 @@ int run_dynchain_tests(void) {
     /* Leave and enter by kind */
     RUN_TEST(test_leave_and_enter_of_a_handling_try);
     RUN_TEST(test_leave_of_a_foreach_ends_the_step);
+    RUN_TEST(test_handle_of_a_loop_takes_a_break_and_a_continue);
+    RUN_TEST(test_handle_of_a_foreach_takes_a_break_and_a_continue);
     RUN_TEST(test_restore_of_a_foreach_ends_the_step);
     RUN_TEST(test_restore_of_a_frame_takes_the_copys_state);
+    RUN_TEST(test_a_frame_says_when_it_holds_a_capture);
     RUN_TEST(test_restore_puts_back_the_operands);
     RUN_TEST(test_leave_of_a_plain_with_by_event);
     RUN_TEST(test_return_into_a_wind_answers_when_a_leave_finished);
     RUN_TEST(test_return_into_a_with_says_where_its_frame_goes_on);
     RUN_TEST(test_a_swallowed_raise_sends_the_frame_past_the_with);
+    RUN_TEST(test_leave_of_a_with_mid_call_runs_nothing);
+    RUN_TEST(test_a_with_left_mid_call_is_freed_or_kept);
+    RUN_TEST(test_leave_of_a_wind_mid_call_runs_nothing);
     RUN_TEST(test_a_winder_wound_out_stands_as_never_entered);
     RUN_TEST(test_leave_of_a_gen);
 

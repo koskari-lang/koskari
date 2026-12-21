@@ -148,20 +148,18 @@ static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
 /**
    A WIND off the chain becomes a node of a continuation's template.
    One that left holds nothing more. One whose segment is in flight
-   was not left: the exception its after segment is handling comes off
-   the thread into its slot, the state it displaced going back
-   (kos_exc_slot_out), and it holds its phase and what it stored as
-   its capture's copy would. One a goal waits on is a dud. Either
-   way that goal's wait on the node (KOS_DYNF_GOAL_WAIT) is over.
-   Callers: kos_dyn_keep_node.
+   holds its phase, what it stored and the exception its after segment
+   is handling, at rest in its slot since its leave
+   (kos_dynwind_leave), as its capture's copy would. One a goal waits
+   on is a dud: the segment returns to that goal, which is no part of
+   the continuation. Either way the goal's wait on the node
+   (KOS_DYNF_GOAL_WAIT) is over. Callers: kos_dyn_keep_node.
 */
-static void kos_dynwind_keep(KosContext *ctx, KosDynWind *wind) {
+static void kos_dynwind_keep(KosDynWind *wind) {
 
-  if (kos_dynwind_in_flight(wind)) {
-    kos_exc_slot_out(ctx, KosDynWind_EXC(wind));
-    if (KosDynNode_FLAGS(wind) & KOS_DYNF_GOAL_WAIT)
-      KosDynNode_FLAGS(wind) |= KOS_DYNF_DUD;
-  }
+  if (kos_dynwind_in_flight(wind)
+      && (KosDynNode_FLAGS(wind) & KOS_DYNF_GOAL_WAIT))
+    KosDynNode_FLAGS(wind) |= KOS_DYNF_DUD;
   KosDynNode_FLAGS(wind) &= ~KOS_DYNF_GOAL_WAIT;
 }
 
@@ -245,8 +243,9 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    done, or chains it under whatever the segment, or the attempt to
    run it, raised. The segment runs as that exception's handler, and
    the state it displaced is given back when the segment is done
-   (kos_dynwind_return_into) or its call is dead (kos_dynwind_leave), by
-   kos_dyn_ob_handled.
+   (kos_dynwind_return_into, by kos_dyn_ob_handled), or goes back as
+   the node is asked to leave with the segment in flight
+   (kos_dynwind_leave).
    A wind with no after segment runs nothing, and the exception stays
    pending.
 */
@@ -350,12 +349,18 @@ static KosOpResult kos_dynwind_enter(KosContext *ctx, KosDynWind *node) {
 /**
    A WIND is left, as dyn_top: its after segment runs. One already
    left has nothing to run, and one never entered runs nothing: a copy
-   a transfer attached and has not yet entered arrives that way. A
-   segment in flight sat in a frame above the node; the node is
-   dyn_top, so that frame is gone (it raised, or a walk crossed it)
-   and the call is dead: an after segment gives back the
-   handler-visible state it displaced, and what the node stored stays
-   for the unlink to chain or discard. Callers: kos_dyn_leave.
+   a transfer attached and has not yet entered arrives that way.
+
+   One with a segment in flight runs nothing either: the enter or the
+   leave that segment belongs to is the segment's to finish
+   (kos_dynwind_return_into). The exception an after segment is
+   handling comes off the thread into the node's slot and the state it
+   displaced goes back (kos_exc_slot_out), as a TRY's does, and the
+   node keeps its phase and what it stored. The same leave serves a
+   node that is then freed, the segment's frame gone and what it
+   stored the unlink's to chain or discard, and one that is kept with
+   the segment's frame kept above it, which a copy's enter puts back
+   as it was (kos_dynwind_enter). Callers: kos_dyn_leave.
 */
 static KosOpResult kos_dynwind_leave(KosContext *ctx, KosDynWind *node) {
 
@@ -365,8 +370,7 @@ static KosOpResult kos_dynwind_leave(KosContext *ctx, KosDynWind *node) {
 
     case KOS_EXTENT_ENTERING:
     case KOS_EXTENT_LEAVING:
-      kos_dyn_ob_handled((KosDynNode *) node, KosDynWind_EXC(node));
-      KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
+      kos_exc_slot_out(ctx, KosDynWind_EXC(node));
       return EVAL_NORMAL();
 
     default:
@@ -441,7 +445,9 @@ static int kos_dynwind_return_into(KosContext *ctx, KosDynWind *node) {
    it stands as one never entered, so the next step's enter runs the
    before segment and a span dropped while it rests runs nothing. A
    segment in flight is dead, its frame gone with the winding that
-   failed, and gives back the handler-visible state it displaced; what
+   failed: the handler-visible state it displaced goes back, or went
+   back already when the node was asked to leave, and the exception
+   it was handling is the node's no longer (kos_dyn_ob_handled). What
    the node stored stays. Callers: kos_dyn_wound_out.
 */
 static void kos_dynwind_wound_out(KosDynWind *node) {

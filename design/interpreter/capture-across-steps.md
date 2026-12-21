@@ -200,8 +200,9 @@ kind's `apply` for the capture its own capture holds.
 ### The node kind
 
 No node kind refuses a capture. A `dyn-wind` or a `with` with a segment
-in flight is copied whole, by its own capture for a `call/cc` and by
-the keep for a shift (`kos_dyn_unlink_top_keep`): its phase, what it
+in flight is copied whole, by its own capture for a `call/cc`, and
+is kept whole by a shift, whose leave of it runs nothing
+(`kos_dyn_unlink_top_keep`): its phase, what it
 stored for after its leave, and the exception an after segment or an
 `__exit__` handles. Its copy's enter runs nothing, and the return of
 the segment's copy settles it. A segment a transfer or a generator's
@@ -221,8 +222,8 @@ have an apply:
   walk carries the handler-visible state down the chain, from what the
   thread shows; each handling region's copy takes it and gives the
   walk what the region displaced. The live slot is not touched;
-- a FRAME holding a capture: the `apply` of the kind the capture
-  names;
+- a FRAME holding a capture, which it says by a flag of its own
+  (`KOS_DYNF_RESUME_HELD`): the `apply` of the kind the capture names;
 - a GEN: below.
 
 A node with an apply is a split point of the copy made for an attach

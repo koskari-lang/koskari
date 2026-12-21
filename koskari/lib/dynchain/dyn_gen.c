@@ -753,13 +753,10 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
     return 0;
 
   /* The failing winder stays on the chain, since the body it holds may
-     go on and reach its end: a call in flight is dead, and a leave that
-     failed is a leave done. It stands as one never entered, like the
-     winders a yield left, so nothing runs for it again until a later
-     step enters it. An enter that failed outright left it so already,
-     and one whose attach failed is entered, and is left by the raise. */
-  if (out || kos_dyn_extent_in_flight(node))
-    kos_dyn_wound_out(node);
+     go on and reach its end. The goal that ran its call said how the
+     call ended (kos_dyn_wound_out): one that did not complete stands
+     as never entered, like the winders a yield left, and one whose
+     enter completed is entered, and is left by the raise. */
 
   /* every effect listed inside the winder is out, whichever way the
      winding was going: they go back, outermost first, while their
