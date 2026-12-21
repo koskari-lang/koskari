@@ -8,7 +8,7 @@ transfer-goal rules.
 **See also:** [OPCODES.md](../OPCODES.md) (opcode reference), [extent-wind-unwind.md](extent-wind-unwind.md)
 (extent contract and unlink), [execution-invariants.md](execution-invariants.md).
 
-WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_enter` / `kos_dyn_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `settle` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
+WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_enter` / `kos_dyn_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `return_into` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
 
 
 ## Goal
@@ -225,8 +225,8 @@ node to `KOS_WITH_PHASE_PENDING_EXIT_AWAIT` and calls `exit` through
 the node on the chain. The exit result must **not** become the
 with-expression value.
 
-- **Sync completion:** The exit result settled in one step and was pushed. The node's leave settles it at once
-  (`kos_dyn_settle` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
+- **Sync completion:** The exit result settled in one step and was pushed. The node's leave classifies it at once
+  (`kos_dyn_return_into` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
   (`kos_dyn_unlink_top`) drops the owned segment, pops the WITH node, sets
   the frame PC to `resume_pc`, and pushes the stored body value (`None`
   after a swallow).
@@ -235,7 +235,7 @@ with-expression value.
   in its obligation slot. The evaluator returns `KOS_RES_AWAIT`. The driver
   sends the await result and re-enters `koskari_eval`. On re-entry,
   **revive** runs before the next opcode: `revive_await` pushes the send
-  value, then `kos_dyn_settle_top` settles the node at `dyn_top` (pops that
+  value, then `kos_dyn_return_into_top` finishes the leave of the node at `dyn_top` (pops that
   value, applies swallow) and unlinks it, which drops the segment, pops the
   node, sets the PC, and pushes the body value, `None` after a swallow (or
   re-raises the stored exception when `__exit__` did not swallow).
@@ -304,7 +304,7 @@ entered, and the transfer enters it afresh.
 
 **Suspension:** `enter` / `exit` may suspend (auto-await). The leave or
 enter answers AWAIT, the goal waits on the node, the driver receives
-`KOS_RES_AWAIT`, and on the next `koskari_eval` the revive settles the node
+`KOS_RES_AWAIT`, and on the next `koskari_eval` the revive returns into the node
 and the prologue's goal drive continues from the node it waited on. See
 [extent-wind-unwind.md](extent-wind-unwind.md) for the contract and
 [EVALUATOR.md §6](../EVALUATOR.md) for the driver.

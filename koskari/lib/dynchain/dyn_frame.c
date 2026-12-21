@@ -340,6 +340,62 @@ static int kos_dynframe_enter(KosContext *ctx, KosDynFrame *frame) {
 }
 
 
+/**
+   A frame of the seam's run takes back what copy, its template's
+   apply, holds: its own demand mark, which a demand call it made in
+   tail position since may have set; its pc and acting pc; and its
+   resume. The resume the live frame held gets no delivery: it is
+   cleared first, which gives up a step it had open. A resume the copy
+   holds as a capture, under the capture kind, takes its live state
+   from the apply of the kind the capture's header names, which opens
+   its step. A resume that steps is a copied one on the live frame
+   (KOS_FRAME_STEP_COPIED). The live registers are the authority for
+   the current frame and are flushed back into it whenever the frame
+   changes, so its pcs go into them too. Callers: kos_dyn_restore.
+
+   :return: 0, or -1 with the kind's refusal set, the frame holding no
+       resume and its pcs as they were
+*/
+static int kos_dynframe_restore(
+    KosContext *ctx,
+    KosDynFrame *live,
+    KosDynFrame *copy) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(copy);
+  void *state = KosDynFrame_RESUME_STATE(copy);
+
+  KosDynFrame_FLAGS(live) = (KosDynFrame_FLAGS(live) & ~KOS_FRAME_DEMAND)
+      | (KosDynFrame_FLAGS(copy) & KOS_FRAME_DEMAND);
+  kos_dynframe_clear_resume(live);
+
+  if (kind == &kos_capture_resume_kind) {
+    PyObject *capture = (PyObject *) state;
+
+    kind = KosResumeCapture_KIND(capture);
+    state = kind->apply(ctx, capture);
+    if (! state)
+      return -1;
+    Py_DECREF(capture);
+  }
+
+  /* the copy's resume is handed over, so the copy no longer owns it */
+  KosDynFrame_RESUME_KIND(copy) = NULL;
+  KosDynFrame_RESUME_STATE(copy) = NULL;
+  KosDynFrame_RESUME_KIND(live) = kind;
+  KosDynFrame_RESUME_STATE(live) = state;
+  if (kind && kind->steps)
+    KosDynFrame_FLAGS(live) |= KOS_FRAME_STEP_COPIED;
+
+  KosDynFrame_PC(live) = KosDynFrame_PC(copy);
+  KosDynFrame_ACTING_PC(live) = KosDynFrame_ACTING_PC(copy);
+  if (live == KosContext_FRAME(ctx)) {
+    KosContext_SET_PC(ctx, KosDynFrame_PC(copy));
+    ctx->acting_pc = KosDynFrame_ACTING_PC(copy);
+  }
+  return 0;
+}
+
+
 void *kos_resume_clone_shared(void *state) {
   return state;
 }

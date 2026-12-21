@@ -55,7 +55,7 @@ awaited from Koskari succeeds.
 its iterator. Only a frame whose resume is of a step kind carries it.
 It is set by `kos_dynframe_capture` and `kos_dynframe_apply` on a copy
 whose resume went through the kind's `clone`, by `kos_dynframe_keep`
-for a frame kept by a shift, by `goal_apply_restore` on a live frame
+for a frame kept by a shift, by `kos_dynframe_restore` on a live frame
 whose resume a transfer put back, by `kos_dyngen_enter` on the frames
 of a resting span it frees, and by `kos_dyn_foreach_end_step`.
 `kos_dynframe_take_step` reads and clears it, on the delivery path
@@ -67,7 +67,8 @@ which finishes the provider as not exhausted
 
 An application restores the seam's run: the seam down to and including
 its frame gets back the operands, pc and resume it had at the capture
-(`kos_xfer_goal_capture_restore`). No frame beneath the seam's frame
+(`kos_dyn_restore`, each live node taking them from the copy
+`kos_xfer_goal_apply_run` made of its template node at the call). No frame beneath the seam's frame
 can have run since the capture, because each is halted in a call to a
 frame that is still on the chain. A frame matches its template copy by
 node id and caps (`kos_dyn_node_same_phase`). A called function's frame
@@ -160,7 +161,7 @@ does for a copied one.
   template holds in the state's place; `apply(ctx, capture)`
   returns the live state for a frame on `ctx`'s chain. With both NULL
   the clone copies the state as it is.
-- **The capture kind.** A frame or a restore record that holds a
+- **The capture kind.** A frame that holds a
   capture holds it under one resume kind, `kos_capture_resume_kind`:
   its `clone` is a new reference, its `clear` a release, its
   `traverse` a visit, and it steps nothing. Every capture object
@@ -192,9 +193,8 @@ does for a copied one.
 `apply` is called in three places, and each call opens a step: a
 provider with a step open elsewhere refuses with its own error.
 `kos_dynframe_enter` calls it for a copy of the frame just linked.
-`goal_apply_restore` calls it for a restore record that holds a
-capture, once the step the live frame held is given up
-(`goal_restore_end_steps`). `iter_pending_apply` calls the waiting
+`kos_dynframe_restore` calls it for the copy of the seam's frame when
+that holds a capture, once the step the live frame held is given up. `iter_pending_apply` calls the waiting
 kind's `apply` for the capture its own capture holds.
 
 ### The node kind
@@ -256,12 +256,14 @@ ATTACHING links the piece; ENTERING runs the split point's enter with
 only the nodes outside it on the chain; the next piece goes on above
 it.
 
-1. **The seam's run is put back,** before the first piece goes on.
-   The steps its frames hold are given up (`goal_restore_end_steps`):
-   giving a step up finishes the provider as not exhausted, which
-   takes off the mark an apply is about to set. The restore then puts
-   back operands, pcs and resumes (`goal_apply_restore`), and applies
-   a resume held as a capture. The seam's frame is the live one, so
+1. **The seam's run is restored,** before the first piece goes on:
+   each live node of the run takes back what its copy holds
+   (`kos_dyn_restore`), the seam first. A FOREACH ends a step in
+   flight and the frame gives up the resume it held: giving a step up
+   finishes the provider as not exhausted, which takes off the mark an
+   apply is about to set. The frame then takes the copy's pcs and
+   resume, applying one held as a capture, and every node takes its
+   operands. The seam's frame is the live one, so
    its pcs go into the live registers, and the first piece's register
    load flushes them back into it.
 2. **A piece is linked and its registers loaded.** The node it went
@@ -566,8 +568,8 @@ captured in that context are dead.
   registers from the chain. `goal_winding_died` empties the lists of
   a winding goal an application voided. A GEN off the chain holds its
   owner (`KOS_DYNF_OWNER_HELD`).
-- **The restore.** The seam's run, and a restore record that holds a
-  capture.
+- **The restore.** The seam's run, and the copy of its frame when
+  that holds a capture.
 - **Transforms.** `KosTransformCapture` and the transforms' capture
   and apply. A step's resumes finish a source through
   `kos_transform_fetched`.

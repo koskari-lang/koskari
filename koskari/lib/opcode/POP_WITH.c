@@ -57,8 +57,8 @@ KOS_OP_HANDLER(POP_WITH) {
   if (kr.kind == KOS_RES_RAISE)
     RESULT_RAISE();
 
-  /* __exit__ suspended on an awaitable; the revive settles and unlinks
-     the node and continues past this opcode. */
+  /* __exit__ suspended on an awaitable; the revive finishes the leave,
+     unlinks the node and continues past this opcode. */
   if (kr.kind == KOS_RES_AWAIT) {
     KosContext_SET_PC(ctx, insn);
     return kr;
@@ -67,7 +67,8 @@ KOS_OP_HANDLER(POP_WITH) {
   /* __exit__ is a KosCallable whose frame is installed and has yet to
      run. The node stays on the chain and the pc alone (the current frame
      is the callee's, so threading on runs it): the callee's return
-     settles and unlinks the node and sets the pc past this opcode. A
+     finishes the leave, unlinks the node and sets the pc past this
+     opcode. A
      goal pushed by the install is the prologue's to drain. */
   if (kr.kind == KOS_RES_REPROLOGUE) {
     if (KosContext_FRAME(ctx) != caller && ! KosContext_GOAL(ctx))

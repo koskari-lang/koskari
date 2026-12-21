@@ -162,7 +162,16 @@ int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
 }
 
 
-void kos_dyn_foreach_end_step(KosDynForeach *node, KosDynFrame *frame) {
+/**
+   End the step of node's iterator that frame waits on, with no
+   delivery coming. The resume stays on the frame, marked as a copied
+   wait, so nothing after this tells the iterator again. A no-op when
+   the frame waits on anything else. Callers: kos_dynforeach_leave,
+   kos_dynforeach_restore.
+*/
+static void kos_dyn_foreach_end_step(
+    KosDynForeach *node,
+    KosDynFrame *frame) {
 
   const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
 
@@ -195,6 +204,20 @@ static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
 
   if (frame)
     kos_dyn_foreach_end_step(node, frame);
+}
+
+
+/**
+   A FOREACH of the seam's run stays on the chain through an
+   application: a step still in flight is the one the run's frame, the
+   live frame at this point, waits on, and it ends here with no
+   delivery, before that frame gives its resume up for the copy's. The
+   iterator is not restored: it streams on from where it is. Callers:
+   kos_dyn_restore.
+*/
+static void kos_dynforeach_restore(KosContext *ctx, KosDynForeach *node) {
+
+  kos_dyn_foreach_end_step(node, KosContext_FRAME(ctx));
 }
 
 

@@ -81,8 +81,8 @@ where it cannot be applied, and that is found in the transfer.
 - **A thunk in flight.** A WIND or a WITH captured while its before,
   after, `__enter__` or `__exit__` runs is copied with its phase and
   the obligation it holds.
-  - Entered by its own instruction, the node settles the thunk's return
-    itself (`kos_dyn_settle_top`), so the copy is whole: its `enter`
+  - Entered by its own instruction, the thunk's return goes into the node
+    itself (`kos_dyn_return_into_top`), so the copy is whole: its `enter`
     runs nothing, and the copied thunk frame above it returns into it.
   - Entered or left by a transfer or a generator's winding, the thunk's
     return belongs to a goal, which no template holds
@@ -246,7 +246,7 @@ the parents of a matched pair are one node.
 | --- | --- |
 | `kos_dynframe_capturable`, `kos_dynwind_capturable`, `kos_dyn_with_capturable`, `kos_dyn_node_capturable` | gone; a dud |
 | the `capturing` walk and the GEN denial in `kos_prompt_seek`; the three `kos_capture_note` calls | gone |
-| the uncloneable arm of `kos_xfer_goal_capture_restore`; the refusal in `iter_pending_capture` | gone; a dud pair on the kind |
+| the uncloneable arm of the seam's run copy (`kos_xfer_goal_apply_run`); the refusal in `iter_pending_capture` | gone; a dud pair on the kind |
 | `kos_dyn_apply`, `kos_dyn_extent_enter` with its PARAM test, `kos_dyn_effect_in`, `kos_dyn_piece_linked` | one `enter` |
 | `kos_dyn_uninstall_handler`, `kos_dyn_extent_leave`, `kos_dyn_effect_out`, `kos_dyn_keep_leave` | one `leave` |
 | `kos_dyn_keep_node` | capture in place |
@@ -320,10 +320,12 @@ kind's file. A kind with no case does nothing for that verb.
 | capture in place | `kos_dyn_keep_node(node)` | FRAME, NS, COLLECT, WIND, WITH, GEN |
 | enter | `kos_dyn_enter(ctx, node)` | FRAME, TRY, FINALLY, PARAM, WIND, WITH, GEN |
 | leave | `kos_dyn_leave(ctx, node, ev, after)` | TRY, FINALLY, PARAM, FOREACH, WIND, WITH, GEN |
-| settle | `kos_dyn_settle(ctx, node)`, today's `kos_dyn_extent_settle` | WIND, WITH |
+| return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
+| wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
 | handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN |
 | same phase | `kos_dyn_node_same_phase(live, tmpl)` | TRY, FINALLY, WIND, WITH |
 | piece linked | `kos_dyn_piece_linked(ctx, node, bottom)` | GEN |
+| restore | `kos_dyn_restore(ctx, live, copy)`, then the operand segment for every kind | FRAME, FOREACH |
 | free, traverse | as today | as today |
 
 - `kos_dyn_enter` answers a `KosOpResult`: NORMAL, the node is entered;
@@ -348,9 +350,14 @@ copy. The kind's `enter` raises for it.
   the record learns it at the attach through `kos_dyn_piece_linked`.
 - **The for-each step.** Its state stays in the FOREACH node.
   `kos_dynforeach_leave` is `kos_dyn_foreach_end_step` on the live
-  frame. The search for the FOREACH of the seam's run in
-  `goal_restore_end_steps` stays: neither the frame nor the FOREACH
-  leaves in a restore, so no verb reaches it.
+  frame, and so is `kos_dynforeach_restore`: a FOREACH of the seam's
+  run ends its step through `restore`, before the run's frame gives
+  its resume up.
+- **The restore.** The template's nodes for the seam's run are copied
+  by `apply` at the call (`kos_xfer_goal_apply_run`), and at the first
+  ATTACHING each live node of the run takes back what its copy holds
+  (`kos_dyn_restore`), top first. The goal holds the copies and tests
+  no kind but to find the run's frame.
 - **The GEN tests on the return and raise paths.**
   - Return (`kos_return_is_region`, `kos_return_is_region_resume`,
     `eval_event_return_at_frame`): they stay. They choose where a
@@ -390,7 +397,7 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
 ### Stage 1. One `enter` and one `leave`
 
 - **Changes.**
-  - Add `kos_dyn_enter`, `kos_dyn_leave`, `kos_dyn_settle`.
+  - Add `kos_dyn_enter`, `kos_dyn_leave`, `kos_dyn_return_into`.
   - Remove `kos_dyn_apply` as it stands, `kos_dyn_extent_enter`,
     `kos_dyn_extent_leave`, `kos_dyn_effect_in`, `kos_dyn_effect_out`,
     `kos_dyn_uninstall_handler`, `kos_dyn_keep_leave`,
@@ -400,11 +407,11 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
   - `kos_dynframe_apply`, `kos_dyntry_apply`, `kos_dynfinally_apply` and
     `kos_dyngen_apply` become the kinds' `..._enter`.
     `kos_dynparam_restore` becomes `kos_dynparam_leave`.
-  - New statics: the WIND and WITH `enter`, `leave` and `settle`; the
+  - New statics: the WIND and WITH `enter`, `leave` and `return_into`; the
     TRY and FINALLY `leave` (`kos_exc_slot_out`); `kos_dynforeach_leave`;
     `kos_dyngen_leave`.
   - Callers: `kos_dyn_unlink_top_take`, `kos_dyn_unlink_top_keep`,
-    `kos_dyn_release_top`, `kos_dyn_keep_top`, `kos_dyn_settle_top`,
+    `kos_dyn_release_top`, `kos_dyn_keep_top`, `kos_dyn_return_into_top`,
     `goal_enter`, `goal_wind_out`, `goal_wind_in`, the generator's
     effect lists.
 - **Behaviour.** None. Three points have their own check:
@@ -517,7 +524,7 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
     transform step kind has a `capture`, so nothing in the tree reaches
     it.
   - Remove `kos_dynframe_capturable`.
-  - The uncloneable arm of `kos_xfer_goal_capture_restore` stays, as the
+  - The uncloneable arm of the seam's run copy stays, as the
     check of an invariant, and its test with it.
 - **Behaviour.** A capture across a frame whose resume kind has neither
   a `capture` nor a `clone` succeeds. Applying it raises, from the
@@ -657,7 +664,7 @@ Taken on a ruling (Unsettled). No other stage reads it.
   - `seam_mirrors_below` loses its GEN branch and its count;
     `kos_chain_common_ancestor` loses `out_gens`;
     `kos_chain_seam_debug_check` loses its GEN branch.
-  - `kos_xfer_goal_capture_restore` records the seam's run alone.
+  - The restore covers the seam's run alone.
 - **Behaviour.** A continuation applied from inside a generator, in a
   later step than its capture, with the generator stepped from the same
   place, leaves the live span and applies the template's. The span's

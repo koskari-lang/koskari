@@ -625,7 +625,6 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
       /* Everything the code after the pop needs from the node is read
          here: a pop that completes unlinks and frees it. */
       int top_may_swallow = (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_CATCH));
-      KosOp *catch_resume_pc = kos_dynnode_catch_resume_pc(top);
       int top_is_barrier =
           (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_BARRIER));
       /* A goal waits on this node for a thunk that sat above it: the
@@ -680,12 +679,10 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
         }
         continue;
       }
-      if (top_may_swallow && ! PyErr_Occurred()) {
-        if (catch_resume_pc && KosContext_FRAME(ctx)) {
-          KosContext_SET_PC(ctx, catch_resume_pc);
-        }
+      /* the node's leave swallowed the raise, and said where its
+         frame goes on */
+      if (top_may_swallow && ! PyErr_Occurred())
         return EVAL_REPROLOGUE();
-      }
     }
   }
 

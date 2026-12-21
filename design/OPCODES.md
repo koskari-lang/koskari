@@ -4487,7 +4487,7 @@ Full design: [interpreter/with-dyn-with.md](interpreter/with-dyn-with.md). Summa
 ### KOS_OP_POP_WITH {#kos_op_pop_with}
 
 - **Style**: NOARG (or COUNT per existing opcodes.incl; design assumes no arg).
-- **Behaviour:** Store the body value on the node as the pop's value; call exit (no-exception form); auto-await if needed; pop the owned segment; pop dyn node; push the stored body value. The pop is `kos_dyn_unlink_top`: the node's leave sets the phase to `KOS_EXTENT_LEAVING` and calls exit; when exit returns an awaitable the leave answers AWAIT and the node stays in that phase; on resume, revive settles it (`kos_dyn_settle_top`) and the unlink finishes by pushing the body value (exit return is never left on stack). On exception unwind: the leave takes the exception onto the node as its obligation and calls exit(exc_info); a truthy result makes the obligation `KOS_OB_SWALLOWED`, for which the unlink pushes `None` and the frame goes on at `KosDynWith_RESUME_PC(node)` (the instruction after POP_WITH); otherwise the unlink re-raises.
+- **Behaviour:** Store the body value on the node as the pop's value; call exit (no-exception form); auto-await if needed; pop the owned segment; pop dyn node; push the stored body value. The pop is `kos_dyn_unlink_top`: the node's leave sets the phase to `KOS_EXTENT_LEAVING` and calls exit; when exit returns an awaitable the leave answers AWAIT and the node stays in that phase; on resume, revive returns into it (`kos_dyn_return_into_top`), which finishes the leave, and the unlink finishes by pushing the body value (exit return is never left on stack). On exception unwind: the leave takes the exception onto the node as its obligation and calls exit(exc_info); a truthy result makes the obligation `KOS_OB_SWALLOWED`, for which the unlink pushes `None` and the frame goes on at `KosDynWith_RESUME_PC(node)` (the instruction after POP_WITH); otherwise the unlink re-raises.
 - **Invariants:** Top of chain must be KOS_DYN_WITH. With-expression value is the body's value, or `None` when exit swallowed an exception; exit return is used only for swallow logic and is never the value seen by RETURN.
 - **Covered by:** `tests/lib/opcode/test_with.py`, `tests/compile/specials/test_with.py` (sync and async).
 
@@ -5419,7 +5419,7 @@ holds the code object the PUSH_WIND is in (owned) and its EXTRA row
 `KosDynWind_AFTER` read the row's two ASIDE fields. The node's
 `KosDynNode_NS` is the namespace live at the push. A segment fires by
 `kos_dyn_push_aside` over its aside and that namespace: its frame is pushed
-above the node, and its return settles the node (`kos_dyn_settle_top`),
+above the node, and its return goes into the node (`kos_dyn_return_into_top`),
 which drops the segment's value. A segment's frame is an ordinary frame,
 so a call, an await or a raise in it needs nothing from the node. A
 clone reveals the namespace (`KosNamespace_Reveal`) and takes its own
@@ -5428,7 +5428,7 @@ reference to the code; the row is shared.
 ### KOS_OP_PUSH_WIND
 
 - **Style**: EXTRA (`ASIDE`, `ASIDE`, `NOARG`, `NOARG`). Instruction arg = index into the code object's extra table; that row holds `a0` = the before aside, or `None`, and `a1` = the after aside, or `None`. Hardened, `None` is NULL. These are the only ASIDE fields that accept `None`.
-- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_wind_call_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return settles the node and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
+- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_wind_call_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return finishes the enter and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
 - **Pushes:** KOS_DYN_WIND (static extent KOS_EXT_WIND).
 - **Invariants**: An entered node runs its after aside once when it is left: by POP_WIND, a raise, return, break or continue across it, an abort, or a transfer out. A transfer back in runs the before aside again. A node whose before aside raised was never entered and does not run its after aside.
 - **Errors**: Refused when the code is built: an aside whose NamespaceSpec does not lay a namespace out as the scope of the PUSH_WIND does (`ValueError`).
@@ -5439,7 +5439,7 @@ reference to the code; the row is shared.
 ### KOS_OP_POP_WIND
 
 - **Style**: NOARG.
-- **Stack**: Stores TOS (the body result) on the wind node as a VALUE obligation (`kos_dyn_ob_store_value`) and unlinks it (`kos_dyn_unlink_top`): an entered node with an after aside fires it, and the unlink delivers the body result to the revealed segment once that frame has returned and settled the node; otherwise at once. Answers REPROLOGUE while the after aside's frame is current.
+- **Stack**: Stores TOS (the body result) on the wind node as a VALUE obligation (`kos_dyn_ob_store_value`) and unlinks it (`kos_dyn_unlink_top`): an entered node with an after aside fires it, and the unlink delivers the body result to the revealed segment once that frame has returned into the node and finished the leave; otherwise at once. Answers REPROLOGUE while the after aside's frame is current.
 - **Invariants**: Dyn top must be KOS_DYN_WIND; otherwise RuntimeError.
 
 

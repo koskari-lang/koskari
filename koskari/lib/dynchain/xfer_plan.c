@@ -155,7 +155,7 @@ static int kos_invoke_prepare(
      each invoke instantiates the template anew (multi-shot, e.g.
      (sum (k 0) (k 1))); the template itself is never attached. A
      delimited copy's nodes are new instances; an undelimited one's
-     keep the ids the seam and the restore records match by. The
+     keep the ids the seam and the restore's copies match by. The
      clone's one pass also numbers the copy's frames as they stand once
      attached, links their back links, and records the split points
      ATTACHING needs with the registers live at each. */
@@ -232,7 +232,7 @@ int kos_invoke_continuation(
   }
   goal->shape = shape;
   if (tmpl_stop
-      && kos_xfer_goal_capture_restore(goal, seam, tmpl_stop) < 0) {
+      && kos_xfer_goal_apply_run(goal, seam, tmpl_stop) < 0) {
     kos_xfer_goal_free(goal);
     return -1;
   }

@@ -102,27 +102,6 @@ typedef enum KosXferGoalPhase {
 } KosXferGoalPhase;
 
 
-/**
-   A node from the seam down to the seam's frame whose captured operand
-   segment (and, for the frame, registers) ATTACHING puts back. The node
-   itself keeps its identity and extent state: it is the same extent at
-   the capture point and the invoke point, only the operands it held
-   differ.
-*/
-typedef struct KosXferRestore {
-  KosDynNode *node;            /* borrowed live node */
-  uint32_t node_id;
-  KosSegment *stack;           /* owned copy of the captured segment (NULL:
-                                  none) */
-  KosOp *pc;                   /* frame only */
-  KosOp *acting_pc;
-  uint32_t demand;             /* frame only: its KOS_FRAME_DEMAND */
-  const KosResumeKind *resume_kind;
-  void *resume_state;          /* the kind's clone of the template's
-                                  state, owned until applied */
-} KosXferRestore;
-
-
 struct KosXferGoal {
   KosXferGoal *outer;          /* waiting enclosing goal, or NULL */
 
@@ -157,8 +136,10 @@ struct KosXferGoal {
   PyObject *payload;
   PyObject *continuation_ref;  /* owned, or NULL: keeps the wrapper alive */
   KosOp *resume_pc;            /* NULL when unset */
-  KosXferRestore *restore;     /* owned array, or NULL */
-  size_t restore_count;
+  /* owned: the copies of the template's nodes for the seam's run, the
+     seam's first, which ATTACHING restores the live run from
+     (kos_dyn_restore); NULL when there is no run to restore */
+  KosDynNode *restore;
 
   uint8_t phase;               /* KosXferGoalPhase */
   uint8_t is_cc_unwind;        /* delivery is a boundary raise of payload */
@@ -235,25 +216,25 @@ KosXferGoal *kos_xfer_goal_new(
 
 /**
    Release a goal's own resources: the target still unattached, the
-   payload, the continuation reference, the restore records, the split
+   payload, the continuation reference, the restore's copies, the split
    points, and its storage unless it is run in place. Does not touch
    outer.
 */
 void kos_xfer_goal_free(KosXferGoal *goal);
 
 /**
-   Record what ATTACHING puts back below the seam: for each node from the
-   live seam down to and including the nearest frame, paired in step
-   with its template counterpart from tmpl_seam down, a copy of the
-   counterpart's operand segment and, for the frame, its registers.
-   The two runs must match by node id. The step the run's frame holds
-   is given up at the restore. A GEN is never the seam: the frame on
-   it is its generator's, whose code makes no tail call, so the frame
-   pairs whenever the GEN does.
+   Copy what ATTACHING restores below the seam: each node of the
+   template from tmpl_seam down, paired in step with the live node
+   from the live seam down to and including the nearest frame, is
+   copied by kos_dyn_apply, and the goal holds the copies. The two
+   runs must match by node id. ATTACHING has each live node take back
+   what its copy holds (kos_dyn_restore). A GEN is never the seam: the
+   frame on it is its generator's, whose code makes no tail call, so
+   the frame pairs whenever the GEN does.
 
-   :return: 0, or -1 with PyErr set
+   :return: 0, or -1 with PyErr set and no copy held
 */
-int kos_xfer_goal_capture_restore(
+int kos_xfer_goal_apply_run(
     KosXferGoal *goal,
     KosDynNode *live_seam,
     KosDynNode *tmpl_seam);

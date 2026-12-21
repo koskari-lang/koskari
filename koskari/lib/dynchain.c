@@ -789,7 +789,7 @@ static int kos_dyn_pop_transparent_deliver(
 
 
 /**
-   The result of the call a node is settling, when its delivery was
+   The result of the call returning into a node, when its delivery was
    staged: the frame under the node carried a resume, so the return put
    the value in the pending slot and not on the live block. Returns the
    value, a new reference, with the slot emptied, or NULL when nothing
@@ -1422,28 +1422,6 @@ static KosOpResult kos_dyn_ob_resume_exception(KosObligation *ob) {
 /* === The extent contract === */
 
 
-/**
-   The handled-exception slot of an extent's node: where the call its
-   leave makes keeps the state it displaced.
-*/
-static inline KosExcSlot *kos_dyn_extent_slot(KosDynNode *node) {
-  return KosDynNode_KIND(node) == KOS_DYN_WITH
-      ? KosDynWith_EXC(node) : KosDynWind_EXC(node);
-}
-
-
-/**
-   The call in flight is gone and left nothing to take. An __exit__ or
-   an after segment gives back the handler-visible state it displaced;
-   what the node stored stays for the unlink to chain or discard.
-*/
-static inline void kos_dyn_extent_aborted(KosDynNode *node, KosExtent *ext) {
-
-  kos_dyn_ob_handled(node, kos_dyn_extent_slot(node));
-  KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
-}
-
-
 int kos_dyn_span_handles(const KosDynNode *top) {
 
   const uint32_t region = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT;
@@ -1458,16 +1436,6 @@ int kos_dyn_span_handles(const KosDynNode *top) {
 }
 
 
-void kos_dyn_extent_abort(KosDynNode *node) {
-
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  if (ext && (KosExtent_PHASE(ext) == KOS_EXTENT_ENTERING
-              || KosExtent_PHASE(ext) == KOS_EXTENT_LEAVING))
-    kos_dyn_extent_aborted(node, ext);
-}
-
-
 int kos_dyn_extent_in_flight(const KosDynNode *node) {
 
   const KosExtent *ext = kos_dyn_node_extent(node);
@@ -1477,9 +1445,12 @@ int kos_dyn_extent_in_flight(const KosDynNode *node) {
 }
 
 
-KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return) {
+KosOpResult kos_dyn_return_into_top(
+    KosContext *ctx,
+    KosObligation *stored_return) {
+
   KosDynNode *top = KosContext_DYN_TOP(ctx);
-  int was_leave;
+  int left;
 
   if (! top || ! KosDynNode_HAS_CAP(top, KOS_DYN_CAP_LEAVES))
     return EVAL_NORMAL();
@@ -1488,20 +1459,15 @@ KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return) {
   if (kos_xfer_goal_waits_on(ctx, top))
     return EVAL_NORMAL();
 
-  was_leave =
-      KosExtent_PHASE(kos_dyn_node_extent(top)) == KOS_EXTENT_LEAVING;
-
-  if (kos_dyn_settle(ctx, top) < 0)
+  /* the enter or leave was the running frame's own, not a transfer's */
+  left = kos_dyn_return_into(ctx, top, KOS_XFER_EVENT_NONE);
+  if (left < 0)
     return EVAL_RAISE();
-  if (! was_leave)
+  if (! left)
     return EVAL_NORMAL();
 
-  /* the leave was the running frame's own, not a transfer's: a with
-     says where that frame goes on */
-  if (KosDynNode_IS_WITH(top))
-    kos_dyn_with_exit_resume(ctx, (KosDynWith *) top);
-
-  return kos_dyn_unlink_top_take(ctx, KOS_XFER_EVENT_NONE, 0, out_return);
+  return kos_dyn_unlink_top_take(
+      ctx, KOS_XFER_EVENT_NONE, 0, stored_return);
 }
 
 
@@ -2405,8 +2371,9 @@ void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top) {
 
 /**
    kos_dyn_unlink_top with a slot for a detached RETURN obligation: the
-   hook passes one, so a return stored on the node it settled resumes
-   through the caller; every other caller passes NULL and a RETURN
+   return into dyn_top passes one (kos_dyn_return_into_top), so a
+   return stored on the node whose leave finished resumes through the
+   caller; every other caller passes NULL and a RETURN
    under KOS_XFER_EVENT_NONE is a fault.
 */
 static KosOpResult kos_dyn_unlink_top_take(
@@ -2540,7 +2507,7 @@ KosOpResult kos_dyn_unlink_top(
 /* === Generic dispatch: switch-based per-kind handlers === */
 
 
-/* kos_dyn_enter, kos_dyn_leave and kos_dyn_settle fold into their
+/* kos_dyn_enter, kos_dyn_leave and kos_dyn_return_into fold into their
    callers, so a caller pays the switch and no call. dynchain.h
    declares each without inline, which makes these the external
    definitions as well. */
@@ -2613,16 +2580,35 @@ KosOpResult kos_dyn_leave(
 
 
 inline __attribute__((always_inline))
-int kos_dyn_settle(KosContext *ctx, KosDynNode *node) {
+int kos_dyn_return_into(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent ev) {
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_WIND:
-      return kos_dynwind_settle(ctx, (KosDynWind *) node);
+      return kos_dynwind_return_into(ctx, (KosDynWind *) node);
     case KOS_DYN_WITH:
-      return kos_dyn_with_settle(ctx, (KosDynWith *) node);
+      return kos_dyn_with_return_into(ctx, (KosDynWith *) node, ev);
     default:
-      /* no other kind has a call to settle */
+      /* no other kind has a call that returns into it */
       return 0;
+  }
+}
+
+
+void kos_dyn_wound_out(KosDynNode *node) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      kos_dynwind_wound_out((KosDynWind *) node);
+      break;
+    case KOS_DYN_WITH:
+      kos_dyn_with_wound_out((KosDynWith *) node);
+      break;
+    default:
+      /* no other kind is a winder */
+      break;
   }
 }
 
@@ -2798,21 +2784,6 @@ KosHandleResult kos_dyn_handle(
 }
 
 
-/**
-   The resume instruction for nodes that may swallow exceptions (WITH).
-   Used when a pop cleared PyErr and execution should continue at a
-   catch label.
-*/
-KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node) {
-
-  if (! node || ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_CATCH))
-    return NULL;
-  if (KosDynNode_IS_WITH(node))
-    return KosDynWith_RESUME_PC((KosDynWith *) node);
-  return NULL;
-}
-
-
 #include "dynchain/dyn_walk.c"
 
 
@@ -2961,6 +2932,55 @@ KosDynNode *kos_dyn_apply(KosDynNode *node) {
   }
 
   return kos_dyn_copy_fill(copy, node);
+}
+
+
+int kos_dyn_restore(KosContext *ctx, KosDynNode *live, KosDynNode *copy) {
+
+  KosSegment *seg;
+  KosSegment *old;
+
+  switch (KosDynNode_KIND(live)) {
+    case KOS_DYN_FRAME:
+      if (kos_dynframe_restore(
+              ctx, (KosDynFrame *) live, (KosDynFrame *) copy) < 0)
+        return -1;
+      break;
+    case KOS_DYN_FOREACH:
+      kos_dynforeach_restore(ctx, (KosDynForeach *) live);
+      break;
+    default:
+      /* a node of any other kind is the extent it was at the capture:
+         only the operands it held differ */
+      break;
+  }
+
+  /* The operands the copy holds go back on the live node. The node's
+     segment slot keeps its address, so every unwind cache aimed at it
+     stays valid, and the segment put there inherits the displaced
+     one's back link. An embedded segment cannot leave its node: the
+     copy's is copied out, and the live node's is emptied and left
+     dormant, as a spill leaves it. */
+  seg = KosDynNode_STACK(copy);
+  if (! seg)
+    return 0;
+  if (KosSegment_IS_INLINE(seg)) {
+    seg = KosStack_DeepCopy(seg);
+    if (! seg)
+      return -1;
+  } else {
+    KosDynNode_STACK(copy) = NULL;
+  }
+
+  old = KosDynNode_STACK(live);
+  KosSegment_BACK(seg) = old ? KosSegment_BACK(old) : NULL;
+  if (old) {
+    KosStack_Clear(&KosDynNode_STACK(live));
+    if (! KosSegment_IS_INLINE(old))
+      KosStack_Release(old);
+  }
+  KosDynNode_STACK(live) = seg;
+  return 0;
 }
 
 

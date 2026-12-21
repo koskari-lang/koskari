@@ -87,7 +87,7 @@ A useful summary of that intent:
 | Layer | Owns |
 | ----- | ---- |
 | **Eval** (`eval.c`) | **Orchestration**: when to run post-opcode handling, how `KosOpResult` and suspension line up, ordering between unwind/pop/freeze and consumer delivery, `process_raise` / exception routing, transfer goal interaction with the loop. |
-| **DynNodes** (`dynchain*.c`, kind helpers) | **Reactions**: what a particular node kind does when walked, unwound, or notified (e.g. `kos_dyn_settle_top` for WIND/WITH, NEXT/FOREACH/YIELD_FROM delivery primitives). |
+| **DynNodes** (`dynchain*.c`, kind helpers) | **Reactions**: what a particular node kind does when walked, unwound, or notified (e.g. `kos_dyn_return_into_top` for WIND/WITH, NEXT/FOREACH/YIELD_FROM delivery primitives). |
 | **Opcodes** (`opcode/*.c`) | **Local stack and unwind steps**: pop/push operands, run chain unwinds by calling the **`kos_dyn_unwind_*`** walks directly (they return **`KosOpResult`**), and end in a **`RESULT_*`** macro: the continuing forms tail-call the next handler, the others tail-call the event's thread function, and a helper's **`KosOpResult`** answer is relayed into the same tail calls. Opcode sources go through the **`KosContext_*`** live-register accessors and helpers declared in **`eval.h`**; they do not use the remaining **`KosContext_*`** field macros (Python bridge, inject, flags) directly. |
 
 The goal is **compartmentalization**: new behavior should touch the layers it
@@ -101,7 +101,7 @@ receiving node and no finder. The FOREACH region owns the loop's
 iterator (`dynchain/dyn_iter_node.c` sets and finishes its request),
 the next instruction's resume owns its iterator, and yield-from's
 delegate is its resume's state. WIND/WITH keep
-the deliberately separate `kos_dyn_settle_top` hook.
+the deliberately separate `kos_dyn_return_into_top` hook.
 
 **Where we are not there yet (honest gaps):**
 
@@ -141,7 +141,7 @@ Eval and opcodes share the running **`KosContext *ctx`**; the eval-facing operat
 
 - **`kos_dyn_unwind_*` walks** -- the eval loop calls the dynamic-chain unwind walks directly (no dispatcher): **`kos_dyn_unwind_return`** (RETURN), **`kos_dyn_unwind_to_node`** (targeted unwind), **`kos_dyn_unwind_to_loop`** (BREAK/CONTINUE), and **`kos_dyn_unwind_raise`** (local raise). All return **`KosOpResult`**. Declared in **`dynchain.h`**, implemented in **`dynchain/dyn_walk.c`**. A yield is not an unwind: **`kos_dyn_yield_gen`** locates the GEN the running frame's yield suspends and **`kos_dyn_gen_freeze`** detaches the span above it with its open extents intact, after a span holding a dyn-wind or a dyn-with (a `KOS_DYN_CAP_WINDS` node that is not an `EFFECT`) has had each of them left (§5.7, §6.6).
 - **Transfer goals** -- **`kos_xfer_goal_push`**, **`kos_xfer_goal_abandon_all`**, **`kos_xfer_goal_drive`**, **`kos_xfer_goal_waits_on`** (`xfer_goal.h`); the active goal is **`KosContext_GOAL(ctx)`**.
-- **Settling a pending extent** -- **`kos_dyn_settle_top`** (a returning thunk, `__enter__`, or `__exit__` settles the WIND or WITH at dyn_top and unlinks it after a leave) and **`KosEval_ResumeReturn`** (resumes a return the unlink handed back).
+- **A return into a pending extent** -- **`kos_dyn_return_into_top`** (a returning thunk, `__enter__`, or `__exit__` returns into the WIND or WITH at dyn_top, which finishes its enter or leave and is unlinked after a leave) and **`KosEval_ResumeReturn`** (resumes a return the unlink handed back).
 - **Opcode-visible flags** -- **`KosContext_MarkSuspendedNotRunning`**, **`MarkDeadAfterYield`**, **`MarkDeadAfterReturn`**.
 - **Globals / throw / iteration** -- **`KosContext_GlobalsNamespace`**, **`KosContext_ThrowAtYield`** (a throw delivered at a generator's yield: a frame whose resume kind names a throw kind gets that kind set and the exception staged, unchained, as its delivery for the delegate, a GeneratorExit included, with which the throw kind closes the delegate; any other frame gets it raised at the yield by **`KosContext_RaiseThrownAtYield`**: chained through `KosExc_RaiseChained` when the generator's span holds a handled exception of its own (`kos_dyn_span_handles`: a TRY or FINALLY handling, between dyn_top and the span's GEN), and raised unchained otherwise, since a flattened generator shares the thread's handled exception with its consumer and CPython chains a throw to the generator's own only), **`kos_iter_fetch(ctx, req, keep, &out)`** (the next element of a request's iterator by its kind: `tp_iternext`, the provider suite, or the eager `__anext__` step; `keep` asks for the value of a sync end), **`KosContext_SendResumeRequest`** / **`KosContext_ThrowResumeRequest`** / **`KosContext_CloseResumeRequest`** (a send, a throw and a close into a request's iterator of any kind, routed to a resume as a next request is), **`KosContext_EagerStepAwaitable`** (first eager **`__await__`/`send(None)`** step for awaitables; used from AWAIT plumbing and **`YIELD_FROM`**).
 - **Suspension / Python bridge** (`eval.h`) -- **`KosContext_SetSuspensionEvent`**, **`KosContext_ClearSuspensionEvent`**, **`KosContext_SuspensionEvent`**; **`KosContext_PythonAwaitClearIter` / `PythonAwaitIter`** (the iterator is stored by `KosContext_EagerStepAwaitable`); **`KosContext_PythonResumeSet`**, and `KosContext_PythonResumeTake` (static in `eval/eval_chain.c`).
@@ -255,7 +255,7 @@ flowchart TD
     send_check{"send/throw<br/>all NULL?"}
     raise_xyz["by suspension tag: NONE → NORMAL;<br/>AWAIT → NORMAL when an await iterator is stored,<br/>else revive_await(Py_None);<br/>YIELD → revive_yield(Py_None)"]
     revive_xyz["YIELD → revive_yield;<br/>WIND → the winding goal takes the send or the throw<br/>(kos_xfer_goal_take_entry);<br/>AWAIT or NONE → revive_await<br/>→ EXCEPTION or NORMAL"]
-    settle["revive_await: value on the block,<br/>kos_dyn_settle_top when a WIND/WITH<br/>call was the awaiter"]
+    settle["revive_await: value on the block,<br/>kos_dyn_return_into_top when a WIND/WITH<br/>call was the awaiter"]
 
     entry --> send_check
     send_check -->|yes| raise_xyz
@@ -264,7 +264,7 @@ flowchart TD
 ```
 
 **Revive paths:**
-- **Settle at revive**: when the awaited call belonged to a WIND thunk or a WITH `__enter__`/`__exit__`, `revive_await` leaves the value on the block and calls **`kos_dyn_settle_top`**; a settled leave unlinks the node, and a return the node was holding comes back as a `KOS_OB_RETURN` obligation that `eval_phase_entry` resumes through **`KosEval_ResumeReturn`** once the mode is chosen.
+- **Return into a node at revive**: when the awaited call belonged to a WIND thunk or a WITH `__enter__`/`__exit__`, `revive_await` leaves the value on the block and calls **`kos_dyn_return_into_top`**; a finished leave unlinks the node, and a return the node was holding comes back as a `KOS_OB_RETURN` obligation that `eval_phase_entry` resumes through **`KosEval_ResumeReturn`** once the mode is chosen.
 - **revive_await / revive_yield**: If `throw_exc` and `revive_yield`: a frame waiting on a resume whose kind names a throw kind takes the exception, unchained, as that throw kind's delivery, a GeneratorExit included (`KosContext_ThrowAtYield`, `KOS_MODE_NORMAL`); otherwise the same call raises it at the yield chained to the generator's own handled exception when its span holds one (`KosContext_RaiseThrownAtYield`), unchained otherwise, `KOS_MODE_EXCEPTION`. The flattened throw (`agen_iter_throw`) primes the exception unchained and `agen_iter_drive` delivers it through the same call once the span is installed. A delegated throw whose delegate raises comes back through the yield-from throw kinds, which raise the failure again at the delegating generator's yield by the same rule (`yf_thrown_back`), as CPython resumes the delegating generator with it; a delegated send that fails propagates as raised. If `throw_exc` and `revive_await` with **`KosContext_PythonAwaitIter(ctx)`** set → the normalized exception is thrown into the iterator first (`kos_iter_throw(iter, exc, &result)`; same idea as `coroutine_throw` when waiting on a Python await iterator): on `StopIteration`, the await completes and the normal inject/send path runs; on non-NULL `throw` result, `revive_await` returns `EVAL_AWAIT(val)` and `eval_phase_entry` re-suspends; if there is no iterator, or `throw` leaves another error, `KOS_MODE_EXCEPTION`. If no `throw_exc`, `revive_await` consumes **`KosContext_PythonResumeTake`** (or **`send_val`**) and pushes it onto the stack when non-NULL, or stages it in the pending slot when the frame is waiting on a resume, then returns `EVAL_NORMAL()`. `revive_yield` does the same for a sent value: a frame waiting on a resume took no install placeholder and takes the value through the slot. YIELD_FROM uses these same revive paths (the resume set on it is the send or the await one); there is no separate `revive_yield_from` or `KOS_SUSP_YIELD_FROM`.
   - From the caller's perspective, both plain `YIELD` and `YIELD_FROM` suspensions surface as the same receiver kinds (`KOS_RES_YIELD` or `KOS_RES_AWAIT`), so resume routing is identical.
 
@@ -357,7 +357,7 @@ serialized; soften emits only `(op, arg)`.
 
 Opcode handlers have the **`KosThreadFn`** prototype: `op_NAME(KosContext *ctx, void *insn, PyObject *kos_op_delivery_)`, declared through **`KOS_OP_HANDLER`**; `insn` is the handler's own instruction (read through `KosOp_ARG` / `KosOp_SLOT`) and the third parameter is unused by an opcode. **`ctx`** carries the live **`frame`**, operand-stack **`block`**, **`namespace`**, and **`pc`** / **`acting_pc`** registers, kept aligned with the chain via **`kos_dyn_resync_after_push`** / **`kos_dyn_commit_dyn_top`** / **`kos_dyn_resync_chain`** as summarized in section 1.5 above.
 
-`POP_WITH` sets `pc` back to its own record when `__exit__` suspends on an awaitable; the revive's settle (`kos_dyn_settle_top`) sets `pc` to the node's `resume_pc`, past the opcode, and unlinks the node. A leave a transfer or a yield runs never moves the pc: the goal's own settle does not, so a frame kept for a continuation stays where it stood.
+`POP_WITH` sets `pc` back to its own record when `__exit__` suspends on an awaitable; at the revive's return into the node (`kos_dyn_return_into_top`) the WITH sets `pc` to its `resume_pc`, past the opcode, and the node is unlinked. A leave a transfer or a yield runs never moves the pc: the goal's return into the node passes `KOS_XFER_EVENT_TRANSFER`, for which the WITH leaves the pc alone, so a frame kept for a continuation stays where it stood.
 
 #### 2.4.1 Provider stepping (NEXT / ITER_NEXT / YIELD_FROM)
 
@@ -599,7 +599,7 @@ flowchart TD
     raise["RAISE<br/>→ process_raise"]
     await["AWAIT(v)<br/>eval_event_await<br/>demand check → suspend or STOP"]
     ret["RETURN(v)<br/>eval_event_return<br/>unwind/pop/deliver<br/>(frame fast path, resume above GEN, parent deliver)"]
-    ctrl["CONTROL_RETURNED<br/>kos_eval_post_opcode_control_returned_after_hook<br/>→ kos_dyn_settle_top → DISPATCH or REPROLOGUE"]
+    ctrl["CONTROL_RETURNED<br/>kos_eval_post_opcode_control_returned_after_hook<br/>→ kos_dyn_return_into_top → DISPATCH or REPROLOGUE"]
     stage["RESUME<br/>stage the delivery → prologue"]
     fatal["FATAL<br/>returned as KOS_RES_FATAL"]
 
@@ -658,7 +658,7 @@ the resume with the value, §8.2); a **region** over a plain parent
 frame, a GEN or a PROMPT, beneath a frame with no resume waiting,
 retargeted from the same cached facts; the value is pushed onto the
 region's segment, and a region that carries `KOS_DYN_CAP_LEAVES`
-(WITH, WIND) reacts through `kos_dyn_settle_top` before
+(WITH, WIND) reacts through `kos_dyn_return_into_top` before
 `kos_eval_delivery_done`, the rest dispatch directly); and a region with
 no such hook over a **frame waiting on a resume**
 (`kos_return_is_region_resume` → `eval_region_resume_return`: a
@@ -699,7 +699,7 @@ sit above the frame, **`eval_event_return_unwind`** runs
   dyn_top takes the value as a RESUME answer, threaded into
   `kos_eval_resume_live`; one under a WIND or WITH node has it staged
   in the pending slot; a plain parent takes it on its stack, then
-  `kos_dyn_settle_top`), then
+  `kos_dyn_return_into_top`), then
   **`kos_eval_delivery_done`**: `EVAL_DISPATCH()` when a plain bytecode
   frame is current with nothing staged, else `EVAL_REPROLOGUE()`.
 - **No parent:** root frame -- returns `EVAL_RETURN(val)`.
@@ -707,7 +707,7 @@ sit above the frame, **`eval_event_return_unwind`** runs
 **CONTROL_RETURNED path** (`kos_eval_post_opcode_control_returned_after_hook`):
 reached through `kos_eval_control_returned`: when the current node is a
 WIND or WITH (its installed callee has popped), runs
-`kos_dyn_settle_top`; a RAISE from it goes to `process_raise`, and a
+`kos_dyn_return_into_top`; a RAISE from it goes to `process_raise`, and a
 return the unlink hands back resumes through `KosEval_ResumeReturn`. A
 frame-topped chain has no hook work: a frame sitting on a
 pending WITH is that WITH's `__enter__` or `__exit__` callee itself, and a
@@ -774,7 +774,7 @@ state)`** ends a resume with a CPS entry's outcome (§8.2).
 - **`EVAL_REPROLOGUE()`**: Used after pushing a transfer goal or leaving a code-less frame current, so the prologue can drain or deliver before the next instruction.
 - **`EVAL_YIELD(v)` / `EVAL_AWAIT(v)`**: Emitted from YIELD, YIELD_FROM, AWAIT, and auto-await after CALL. A flattened generator's yield, whose consumer frame carries a resume, answers `EVAL_RESUME(v)` instead and no boundary is visible to the caller.
 - **`EVAL_RETURN(v)`**: RETURN threads its own plain, extent, and resume-parent shapes (§2.6); it signals only when a walk or another parent kind is involved, and `eval_event_return` then owns unwind, frame pop, and delivery.
-- **`EVAL_CONTROL_RETURNED()`**: a plain-Python tail call's completion; the hook runs `kos_dyn_settle_top` when a WIND or WITH is at dyn_top.
+- **`EVAL_CONTROL_RETURNED()`**: a plain-Python tail call's completion; the hook runs `kos_dyn_return_into_top` when a WIND or WITH is at dyn_top.
 - **`EVAL_DISPATCH()`**: loop-internal. **`kos_eval_delivery_done`** produces it when an in-eval delivery (`eval_region_return`, or the control-returned hook) leaves a plain bytecode frame current with nothing staged, no error, and no goal active; the thread function that ran the event threads from `ctx->pc` directly. Anything else yields `EVAL_REPROLOGUE()`, and the thread function tails into the prologue to deliver.
 - **`EVAL_RAISE()`** (`RESULT_RAISE`): Any error path with `PyErr` set; a handler tails into `kos_eval_raise`, a helper returns it for the relay to do the same.
 
@@ -802,7 +802,7 @@ parent (§2.6); otherwise it signals **`EVAL_RETURN(val)`** and
 **`eval_event_return`** pops the frame and delivers -- the consumer
 frame's resume above a GEN via **`iter_deliver_to_resume`**, or
 **`eval_parent_return_deliver`** for other parents (a RESUME answer for a resume-carrying parent at dyn_top, the pending slot for one under a WIND or WITH node, or a push onto
-the caller's stack, then **`kos_dyn_settle_top`**, then
+the caller's stack, then **`kos_dyn_return_into_top`**, then
 **`kos_eval_delivery_done`**). The caller does **not** get a
 `KOS_RES_RETURN` for that step; the evaluator keeps running in the caller.
 
@@ -923,10 +923,10 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
      (dyn-wind after-thunk, dyn-with `__aexit__`): the in-flight
      exception is **stored as the node's obligation** (§4.4) -- the
      leave call of a WIND or a WITH takes it onto its node
-     (`kos_dyn_ob_take_raised`) -- and the settle's unlink re-raises it when the
+     (`kos_dyn_ob_take_raised`) -- and the unlink after its return re-raises it when the
      teardown completes.
-   - node may-swallow (CATCH cap) and PyErr cleared → set PC to
-     `catch_resume_pc` → `EVAL_REPROLOGUE()`.
+   - node may-swallow (CATCH cap) and PyErr cleared → the node's leave
+     set the PC past its block → `EVAL_REPROLOGUE()`.
    - **Failed-pop taxonomy** (two classes):
      - `KOS_RES_FATAL` -- evaluator-internal fault; abends the loop.
      - **User teardown failure** -- the teardown's exception supersedes
@@ -1205,7 +1205,7 @@ flowchart LR
 
 1. **Wait.** A leave or enter answering REPROLOGUE or AWAIT makes the goal wait on that node (`frontier`, marked `KOS_DYNF_GOAL_WAIT`); the goal step returns and the thunk runs as an ordinary frame directly above the node.
 2. **Resume.** The goal step acts again only when `dyn_top` is the frontier: the thunk's frame came and went. Everything above the frontier belongs to the thunk, including any nested goal it pushes.
-3. **ATTACHING is a relink.** The clone already numbered its frames for the frame depth limit (§7.7), linked its back links, and recorded each split point -- the next node with an enter of its own (`KOS_DYN_CAP_WINDS` or `KOS_DYN_CAP_EFFECT`, or a frame whose resume is held as a capture) -- with the registers live there. The first ATTACHING completes the clone from the registers at the seam (`kos_dyn_settle_clone`), sets the skip links of the copy's tail from the seam (`kos_dyn_repair_tail`: the nodes from the bottom up to its lowest skip-bit node) and puts back the restore records; each ATTACHING then links the next piece, from the target's bottom up to and including the next split point, and loads its registers. No other walk. The piece that uses the target up sets the resume pc. Every outer goal whose frontier LEAVING unlinked is freed (all of them when the seam is NULL).
+3. **ATTACHING is a relink.** The clone already numbered its frames for the frame depth limit (§7.7), linked its back links, and recorded each split point -- the next node with an enter of its own (`KOS_DYN_CAP_WINDS` or `KOS_DYN_CAP_EFFECT`, or a frame whose resume is held as a capture) -- with the registers live there. The first ATTACHING completes the clone from the registers at the seam (`kos_dyn_settle_clone`), sets the skip links of the copy's tail from the seam (`kos_dyn_repair_tail`: the nodes from the bottom up to its lowest skip-bit node) and restores the seam's run (`kos_dyn_restore`); each ATTACHING then links the next piece, from the target's bottom up to and including the next split point, and loads its registers. No other walk. The piece that uses the target up sets the resume pc. Every outer goal whose frontier LEAVING unlinked is freed (all of them when the seam is NULL).
 4. **Outermost first.** ATTACHING and ENTERING alternate until the target is used up: each split point's enter (a before thunk, `__enter__`, a parameter binding) runs with only the extents outside it on the chain, as dynamic-wind runs a before thunk.
 5. **Raise.** A raise frees every goal not waiting on a live thunk, from the active one down to the first that waits on one (`kos_xfer_goal_abandon_stepping`). A goal whose thunk is still above its node stays: a raise the thunk catches itself leaves the transfer going, and one that leaves the thunk frees the goal when the walk unlinks the node it waits on (`kos_xfer_goal_thunk_died`). The chain a walk left behind is a chain to raise through.
 
@@ -1228,7 +1228,7 @@ Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, e
 |---|---|---|---|
 | VALUE | pushed onto the revealed block | dropped | dropped |
 | EXCEPTION | re-raised | chained as `__context__` of the exception in flight | dropped |
-| RETURN | caller error; only `kos_dyn_settle_top` receives one, handing it back for `KosEval_ResumeReturn` | dropped | dropped |
+| RETURN | caller error; only `kos_dyn_return_into_top` receives one, handing it back for `KosEval_ResumeReturn` | dropped | dropped |
 | SWALLOWED | None pushed (a with's `__exit__` consumed the raise) | None pushed | None pushed |
 
 **Keeping.** A shift's abort does not free what it leaves: its LEAVING (`goal_leave`, with `keep` set) takes each node with a skip bit through **`kos_dyn_unlink_top_keep(ctx, &node)`** and each node without one through `kos_dyn_keep_top`, and links it into the continuation's template (`goal_keep_node`), under the node kept before it and onto the template's bottom, a clone of the prompt. A kept node keeps its links; one whose `skip` is the live PROMPT is re-pointed at the template's clone of it. `kos_dyn_unlink_top_keep` shares no code with `kos_dyn_unlink_top`, so no other leave pays for it. A kept node leaves as a transfer has it leave, and a stored obligation is discarded; what a clone taken before the leave would have recorded stays on the node, since each call of the continuation clones the template and a kept node never runs again:
@@ -1246,7 +1246,7 @@ Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, e
 
 The prompt seek asks nothing of the nodes it crosses, and denies at the root GEN of a generator's own context before the first node leaves. A flattened GEN is kept as it stands with a reference to its owner (`kos_dyngen_keep`), and its generator is finished once the node is kept, by the work its leave hands back; each application enters a copy of the GEN, which opens a step of the generator again. A WIND or WITH with its thunk in flight is not left: it is kept in its phase with what it stored, the exception its thunk handles off the thread in its slot (`kos_dyn_unlink_top_keep`, `kos_dynwind_keep`, `kos_dyn_with_keep`), and a copy of it takes the return of the thunk's copy. One a goal waits on is kept as a dud (`KOS_DYNF_DUD`): a copy of it that a transfer comes to enter raises `KoskariPromptUnreachable`. A frame kept whose resume kind has a `capture` is captured in place as it is kept (`kos_dynframe_keep`): the capture takes the state's place under the capture kind, and the kind's `clear` ends the step the frame held. A leave that raises abandons the transfer, and the goal drops its payload, the continuation, with the partial template; one that waits leaves the partial template on the goal.
 
-The **extent contract** for WIND and WITH is `kos_dyn_enter`, `kos_dyn_leave` and `kos_dyn_settle`, each a switch on the node kind to that kind's own function (`kos_dynwind_enter`, `kos_dyn_with_enter` and their like), with `kos_dyn_extent_abort` and `kos_dyn_extent_in_flight`, over the `KosExtent` each payload embeds (phases `KOS_EXTENT_IDLE`, `_ENTERING`, `_LEAVING`, `_LEFT`). Each kind makes its own two calls: a WIND runs its before or after aside, a WITH calls `__enter__` or `__exit__`. The contract is total and re-entrant: `enter` / `leave` answer NORMAL when discharged, REPROLOGUE when a thunk or `__enter__`/`__exit__` frame was installed, AWAIT when the call suspended, RAISE when the node's own code raised; a node in a pending phase is in flight, answers REPROLOGUE while a goal waits on its thunk, and is aborted by a leave once it is `dyn_top` with the thunk gone. A copy made in flight answers NORMAL to its `enter`, which puts the exception its thunk handles back on the thread: the thunk's copy goes on above it and its return settles the copy. `settle` takes the returned call result off the block and advances the phase; `abort` advances without one. The node never unlinks itself and never reads the transfer state.
+The **extent contract** for WIND and WITH is `kos_dyn_enter`, `kos_dyn_leave`, `kos_dyn_return_into` and `kos_dyn_wound_out`, each a switch on the node kind to that kind's own function (`kos_dynwind_enter`, `kos_dyn_with_enter` and their like), with the query `kos_dyn_extent_in_flight`, over the `KosExtent` each payload embeds (phases `KOS_EXTENT_IDLE`, `_ENTERING`, `_LEAVING`, `_LEFT`). Each kind makes its own two calls: a WIND runs its before or after aside, a WITH calls `__enter__` or `__exit__`. The contract is total and re-entrant: `enter` / `leave` answer NORMAL when discharged, REPROLOGUE when a thunk or `__enter__`/`__exit__` frame was installed, AWAIT when the call suspended, RAISE when the node's own code raised; a node in a pending phase is in flight, answers REPROLOGUE while a goal waits on its thunk, and is aborted by a leave once it is `dyn_top` with the thunk gone. A copy made in flight answers NORMAL to its `enter`, which puts the exception its thunk handles back on the thread: the thunk's copy goes on above it and its return finishes the copy's enter or leave. `return_into` takes the returned call result off the block, advances the phase and answers whether a leave finished; a leave of a node whose call died advances without one. The node never unlinks itself and never reads the transfer state.
 
 ### 6.4 Continuation capture and application
 
@@ -1262,7 +1262,7 @@ The **extent contract** for WIND and WITH is `kos_dyn_enter`, `kos_dyn_leave` an
 
 **call/cc capture** (`kos_capture_cc`). The captured chain is a copy of the whole chain from the CC node's parent to the root, made node by node with `kos_dyn_capture`. The copies keep their source node ids. `kos_dyn_capture` copies each node by its kind's clone, but for a frame whose resume kind has a `capture`: the copy holds what `capture` returns in the state's place, under the capture kind (`kos_capture_resume_kind`), and the capture's header (`KosResumeCapture`) names the kind that made it. A TRY or FINALLY handling an exception is copied with its slot frozen, holding the region's own exception: the capture walk carries the handler-visible state down from what the thread shows, and each handling region's copy takes it and gives the walk what the region displaced (`kos_exc_slot_capture`). A GEN is copied as a marker: its generator, which the copy holds a reference to (`KOS_DYNF_OWNER_HELD`), and the generator's state record.
 
-**Application of an undelimited continuation.** `kos_chain_common_ancestor` finds the lowest common ancestor of the live chain and the captured chain by node id and phase (clones keep their source's id, so an attached clone of this captured chain counts as the same extent). The search pairs the frames of the two chains by depth from the top down and takes the first pair of one id and phase beneath which the chains mirror each other; beneath a pair it compares only the skip-bit nodes, reached by their skip links. The seam is that pair, or the top of the matching run of nodes above it. It rests on three facts: a live frame's depth counts the frames from it to its root and a template frame keeps its source's; a live node and a template node of one id have parents of one id or none, but for the root frame of a generator's span, whose parent is its GEN, a skip-bit node the search compares; a node without a skip bit changes its phase only as `dyn_top`. A pair that does not match has the seam at or below each of its nodes, and the pairing goes on from it. The search passes the live nodes the transfer leaves, the template nodes it copies, and the skip-bit nodes below the seam; under `KOS_DEBUG_PATCH_DYN_CACHES` its answer is compared with a walk of both chains to their roots. The ancestor is the seam; `kos_dyn_clone_segment` clones only the captured chain above the ancestor's counterpart, and the clone's bottom is unlinked from the captured chain. LEAVING runs the leaves of the `KOS_DYN_CAP_WINDS` nodes above the seam, ATTACHING restores the captured operand stacks of the shared nodes from the seam down to its frame (`kos_xfer_goal_capture_restore` records them at the call, `goal_apply_restore` puts them back), and ENTERING runs their enters above the seam, outermost first. Before the first piece is linked, the seam's frame gets back its own demand mark as captured (`goal_restore_demand`), since a demand call it made in tail position may have marked it; the frames attached above it are then settled as a delimited copy's are. The chains share no node when a tail call has replaced the root frame since the capture; then the seam is NULL, the whole chain is replaced, and the copy's root inherits demand as the live root did (`kos_invoke_prepare`).
+**Application of an undelimited continuation.** `kos_chain_common_ancestor` finds the lowest common ancestor of the live chain and the captured chain by node id and phase (clones keep their source's id, so an attached clone of this captured chain counts as the same extent). The search pairs the frames of the two chains by depth from the top down and takes the first pair of one id and phase beneath which the chains mirror each other; beneath a pair it compares only the skip-bit nodes, reached by their skip links. The seam is that pair, or the top of the matching run of nodes above it. It rests on three facts: a live frame's depth counts the frames from it to its root and a template frame keeps its source's; a live node and a template node of one id have parents of one id or none, but for the root frame of a generator's span, whose parent is its GEN, a skip-bit node the search compares; a node without a skip bit changes its phase only as `dyn_top`. A pair that does not match has the seam at or below each of its nodes, and the pairing goes on from it. The search passes the live nodes the transfer leaves, the template nodes it copies, and the skip-bit nodes below the seam; under `KOS_DEBUG_PATCH_DYN_CACHES` its answer is compared with a walk of both chains to their roots. The ancestor is the seam; `kos_dyn_clone_segment` clones only the captured chain above the ancestor's counterpart, and the clone's bottom is unlinked from the captured chain. LEAVING runs the leaves of the `KOS_DYN_CAP_WINDS` nodes above the seam, ATTACHING restores the captured operand stacks of the shared nodes from the seam down to its frame (`kos_xfer_goal_apply_run` copies the template's nodes for the run at the call with `kos_dyn_apply`, and each live node takes back what its copy holds through `kos_dyn_restore`, a switch on the node kind to that kind's own function), and ENTERING runs their enters above the seam, outermost first. Before the first piece is linked, the seam's frame gets back its own demand mark as captured (`kos_dynframe_restore`), since a demand call it made in tail position may have marked it; the frames attached above it are then settled as a delimited copy's are. The chains share no node when a tail call has replaced the root frame since the capture; then the seam is NULL, the whole chain is replaced, and the copy's root inherits demand as the live root did (`kos_invoke_prepare`).
 
 **A step in flight under capture and application.** A template is three things for a step: the stepping frame's resume, the nodes the provider put above that frame (a GEN and its span, a transform's step frame), and nothing of the provider object itself. Two verbs act on a node, and both copy. Capture creates a copy from a live node for a template: `kos_dyn_capture`. Apply creates a copy from a template's node and sets it up as a live node, in two calls: `kos_dyn_apply` makes the copy an application attaches, at `kos_invoke_prepare`, before anything leaves, copying each frame's resume by its kind's `clone`, which for the capture kind shares the capture by reference; `kos_dyn_enter` runs on a node as ENTERING reaches it, a split point at `dyn_top` with nothing above it linked, after the first ATTACHING has put the seam's run back. Each of the three functions is a switch on the node kind to a static in that kind's own file. A FRAME's enter hands its capture to the `apply` of the kind the capture names, which opens a step of the provider for the frame and answers with the live state. A GEN's enter (`kos_dyngen_enter`) asks the generator through `ki_busy`, opens its step through `ki_open`, frees a span resting in the state record with nothing of it run (its step frames marked `KOS_FRAME_STEP_COPIED` first); the record takes the root of the generator's span as the next piece is linked onto the GEN (`kos_dyn_piece_linked`, which ATTACHING calls on the node each piece goes onto, and which acts for a GEN alone: `kos_dyngen_piece_linked`). Either clears `KOS_FRAME_STEP_COPIED` on the frame beneath it, which then holds the step and finishes it at its delivery. A provider with a step open elsewhere refuses with its own error; a transform also refuses when it no longer holds the sources its capture recorded. A refusal is the failure of that node's enter, as a `before` thunk that raises is: the node comes off the chain as a copy that never went on (`goal_drop_refused`), nothing above it was linked, and the raise goes on from beneath it. A capture the restore puts back on a frame of the seam's run can refuse too, before any piece is linked, and the raise goes on from the seam.
 
@@ -1291,7 +1291,7 @@ A yield leaves the `KOS_DYN_CAP_WINDS` and `KOS_DYN_CAP_EFFECT` nodes of the gen
 A leave or an enter may install a frame or suspend, so both run as a transfer goal with no seam, whose target is only the part of the span cut off (below), in two phases of its own, `KOS_GOAL_WINDING_OUT` and `KOS_GOAL_WINDING_IN`. Neither runs `goal_leave` or `goal_attach`.
 
 - **The list is mixed.** The freeze's collect lists the winders among the effects, in chain order, and answers 1 with nothing changed (`kos_dyn_gen_freeze`). `eval_yield_unfrozen` then starts the winding out (`kos_dyn_gen_wind_out_begin`).
-- **Out.** `goal_wind_out` walks the list from its start (`kos_dyn_gen_wind_out_next`). Effects go out as it passes them. At a winder the span is cut just above it, so its leave runs with the chain as it stood outside the nodes it encloses and every inner effect out; the cut part is the goal's `target` while the cut exists, and one cut exists at a time. The goal records each winder's piece: the node resting on it and the registers live with it at dyn_top (`KosXferPiece`, in `KosGenState.pieces`). A leave that installs a frame makes the goal wait on the winder, as a transfer's does. `kos_dyn_gen_wind_left` puts a left extent back to IDLE with `entered` clear, so a later enter is the ordinary one and a generator dropped while it rests frees the node without a second leave. When the last winder is left the span freezes (`kos_dyn_gen_freeze_wound`) and `eval_yield_wound` presents the value.
+- **Out.** `goal_wind_out` walks the list from its start (`kos_dyn_gen_wind_out_next`). Effects go out as it passes them. At a winder the span is cut just above it, so its leave runs with the chain as it stood outside the nodes it encloses and every inner effect out; the cut part is the goal's `target` while the cut exists, and one cut exists at a time. The goal records each winder's piece: the node resting on it and the registers live with it at dyn_top (`KosXferPiece`, in `KosGenState.pieces`). A leave that installs a frame makes the goal wait on the winder, as a transfer's does. `kos_dyn_gen_wind_left` tells the node it was wound out (`kos_dyn_wound_out`), and the node stands as one never entered, so a later enter is the ordinary one and a generator dropped while it rests frees the node without a second leave. When the last winder is left the span freezes (`kos_dyn_gen_freeze_wound`) and `eval_yield_wound` presents the value.
 - **In.** A wound span rests with `effects.count` 0 (the list's length is in `wound_count`) and `frozen.top` NULL, so the install's existing tests send it to `kos_dyn_gen_install_winding` and a plain install tests nothing for it. The install attaches the span up to and including the outermost winder and pushes the goal. `goal_wind_in` runs the winder's enter, then `kos_dyn_gen_wind_attach` puts back the effects up to the next winder and attaches the next piece, until the list is used up; `kos_dyn_gen_wind_load` loads the registers recorded with the outermost winder at dyn_top, for a goal that starts with no frame live.
 - **Delivery after the last enter.** The goal carries the sent value or the thrown exception instance as it was handed, unchained and with the error indicator untouched (`kos_xfer_goal_hand`, `kos_xfer_goal_take_entry`). A frame waiting on a resume takes a value as its delivery, any other frame on its stack. A throw goes through `KosContext_ThrowAtYield` once every effect is back in, as every throw into a generator does: a delegation in flight takes it as it is, any other frame gets it raised at the yield chained to the generator's own handled exception, if it has one (`KosContext_RaiseThrownAtYield`). No placeholder is pushed for a wound span.
 - **A wind error on a throw.** An error that ends the winding in of a step that carried a throw is raised from the thrown exception (`goal_wind_in_failed`: `__cause__` the thrown exception, `__suppress_context__` set), unless it is that exception or already names a cause or suppresses its context. It is linked where the goal is given up with the error in hand: `kos_xfer_goal_abandon_stepping`, whose `failure` argument `process_raise` clears for a continuation signal, and `kos_xfer_goal_thunk_died`. A send step links nothing.
@@ -1388,7 +1388,7 @@ and refills it, as `KosContext_InstallNativeFrame` does. A KosCallable
 that completes in hand keeps the caller's frame, and the RETURN after
 TAIL_CALL retires it.
 
-A plain-Python tail call completes with `EVAL_CONTROL_RETURNED()`; the handler's relay tails into `kos_eval_control_returned`, which runs `kos_eval_post_opcode_control_returned_after_hook`, which invokes `kos_dyn_settle_top` when a WIND or WITH is current and ends in `kos_eval_delivery_done`.
+A plain-Python tail call completes with `EVAL_CONTROL_RETURNED()`; the handler's relay tails into `kos_eval_control_returned`, which runs `kos_eval_post_opcode_control_returned_after_hook`, which invokes `kos_dyn_return_into_top` when a WIND or WITH is current and ends in `kos_eval_delivery_done`.
 
 **Tail calls of Python callables** pop the caller frame before the
 Python call when the frame is `dyn_top` and its parent is a plain frame
@@ -1994,7 +1994,7 @@ Source shape: `(+ 1 (reset (* 2 (shift k (+ (k 3) (k 4))))))`.
 1. A goal is waiting on a wind whose after thunk is running (the wind is its frontier, marked `KOS_DYNF_GOAL_WAIT`).
 2. The thunk calls a second continuation. `kos_invoke_continuation` pushes an inner goal; the outer keeps waiting.
 3. The inner goal proceeds to delivery on the chain above the frontier; a delimited inner call returns its region's value to the thunk, which then returns.
-4. The thunk's return settles the wind (`kos_dyn_settle`); `dyn_top` is the frontier again, and the goal step resumes the outer goal where it left off.
+4. The thunk's return finishes the wind's enter or leave (`kos_dyn_return_into`); `dyn_top` is the frontier again, and the goal step resumes the outer goal where it left off.
 5. Had the inner LEAVING unlinked the wind the outer was waiting on (an undelimited inner whose common ancestor lies below it), ATTACHING would have freed the outer goal along with the extent it was moving through.
 
 Tests: `TestDelimitedTransferNested` in `tests/compile/specials/test_continuations.py` and `TestDynWindContinuations` in `tests/compile/specials/test_dyn_wind.py`.
@@ -2005,7 +2005,7 @@ Tests: `TestDelimitedTransferNested` in `tests/compile/specials/test_continuatio
 2. The caller (e.g. KosCoroutine.send) awaits the awaitable, gets result.
 3. The caller calls `koskari_eval(ctx, NULL, result, NULL, NULL)`.
 4. Entry: `SUSPENSION_EVENT == AWAIT`, `send_val != NULL` → `revive_await(result, ...)`.
-6. `revive_await` pushes result onto stack and calls `kos_dyn_settle_top`, which completes a pending WITH exit.
+6. `revive_await` pushes result onto stack and calls `kos_dyn_return_into_top`, which completes a pending WITH exit.
 7. Mode = NORMAL. Loop continues; next instruction consumes the awaited value.
 
 **Throw resume (`throw_typ` / `throw_exc` non-NULL):** When **`KosContext_PythonAwaitIter(ctx)`** is set, `revive_await` calls `throw` on that iterator before installing `PyErr` for the VM. If the iterator completes (`StopIteration`), the completion value is staged like a normal send resume (**`KosContext_PythonResumeSet`** / stack push). If `throw` returns a new object, `revive_await` returns `EVAL_AWAIT(val)` and eval stops again (second suspend). If `throw` fails or leaves an exception, `KOS_MODE_EXCEPTION` runs `process_raise`. With no stored await iterator, the revive sets the exception (`PyErr_SetObject`) and takes the same path.
@@ -2023,14 +2023,14 @@ Tests: `TestDelimitedTransferNested` in `tests/compile/specials/test_continuatio
 
 1. A TAIL_CALL handler calls the call core with `KOS_CALL_TAIL`. For an exact non-yielding KosFunction the core binds the arguments from the still-intact window, resets the frame in place (code, ns, stack, pc = 0), and returns NORMAL; a self-tail at simple arity with a private namespace rebinds the live namespace without even a reset.
 2. The handler's `RESULT_RELAY` tail-calls the new function's first instruction in the same frame.
-3. A plain-Python tail call instead pops the caller frame, calls, and completes with `EVAL_CONTROL_RETURNED()`; the relay tails into `kos_eval_control_returned` → `kos_eval_post_opcode_control_returned_after_hook` → `kos_dyn_settle_top` runs when a WIND or WITH is current, then `kos_eval_delivery_done` (`EVAL_DISPATCH()` for a plain frame, else `EVAL_REPROLOGUE()`).
+3. A plain-Python tail call instead pops the caller frame, calls, and completes with `EVAL_CONTROL_RETURNED()`; the relay tails into `kos_eval_control_returned` → `kos_eval_post_opcode_control_returned_after_hook` → `kos_dyn_return_into_top` runs when a WIND or WITH is current, then `kos_eval_delivery_done` (`EVAL_DISPATCH()` for a plain frame, else `EVAL_REPROLOGUE()`).
 
 ### 9.8 Scenario: Transfer Goal Step Fails
 
 1. A goal is being processed. A leave or enter answers RAISE (a thunk raised synchronously, `__exit__` refused, the seam went missing).
 2. **Foreign cc-unwind delivery:** from the context's root the delivery prepares the boundary raise, which sets `ctx->terminal`; `kos_eval_drain_goal` and `kos_eval_goal_thread` return a RAISE with `terminal` set as it stands; no second `process_raise`.
 3. **Ordinary failure:** `process_raise` frees the goals not waiting on a live thunk and runs `kos_dyn_unwind_raise`. `EVAL_REPROLOGUE()` continues the loop when a handler applies; `EVAL_RAISE()` propagates when unhandled.
-4. **Async unwind during abandonment:** when the raise walk pops an extent whose exit is async, `process_raise` tags `KOS_SUSP_AWAIT` and the `EVAL_AWAIT` reaches the caller; the revive settles the node and the walk continues.
+4. **Async unwind during abandonment:** when the raise walk pops an extent whose exit is async, `process_raise` tags `KOS_SUSP_AWAIT` and the `EVAL_AWAIT` reaches the caller; the revive returns into the node, which finishes its leave, and the walk continues.
 5. **Thunk bytecode raise** under a waiting goal: the goal stays while the thunk's frame is above its node. A raise the thunk catches leaves the transfer going; one that leaves the thunk frees the goal when the raise walk unlinks the node it waits on (`kos_xfer_goal_thunk_died`).
 6. The chain is left wherever the goal step got to; no rollback to the call site.
 
@@ -2212,7 +2212,7 @@ continuation's caller continues as after any call: the copy's body frame
 returns to it, so no context slot holds a return pc.
 Async **WITH** enter/exit suspension does **not** use separate `KosContext`
 slots: state lives on the `KosDynWith` node (its `extent`: the phase and the obligation);
-see `kos_dyn_settle_top` in `dynchain.c` and `revive_await` in `eval.c`.
+see `kos_dyn_return_into_top` in `dynchain.c` and `revive_await` in `eval.c`.
 
 ```c
 /* Abbreviated; see eval.h for full struct KosContext */
@@ -2361,8 +2361,8 @@ struct KosXferGoal {
                                   shift's abort carries the continuation */
   PyObject *continuation_ref;  /* owned, or NULL */
   KosOp *resume_pc;            /* NULL when unset */
-  KosXferRestore *restore;     /* owned array, or NULL */
-  size_t restore_count;
+  KosDynNode *restore;         /* owned: the copies of the template's
+                                  nodes for the seam's run, or NULL */
   uint8_t phase;               /* LEAVING, ATTACHING, ENTERING,
                                   DELIVERING, WINDING_OUT, WINDING_IN */
   uint8_t is_cc_unwind;
@@ -2403,7 +2403,7 @@ unlinked (every outer when the seam is NULL);
 `goal_enter` asks `kos_dyn_enter` of the split point the piece ended
 at, and the goal step goes back to ATTACHING while target remains; `goal_deliver` pushes the payload,
 clearing any resume the frame delivered to carries, or stages it in the
-pending slot for a resume a restore record put back on that frame, or
+pending slot for a resume the restore put back on that frame, or
 raises a cc-unwind's signal from the context's root, its
 seam, as the boundary raise (`goal_deliver_signal`: every goal freed,
 `ctx->terminal` set). `goal_wait` records the
@@ -2468,7 +2468,7 @@ To avoid recursive C calls and keep a single state machine:
 
 1. **CALL (Koskari callables)**: The CALL opcode's class dispatch (`kos_call_invoke_impl`) installs an exact `KosFunction` directly (`KosFunction_InstallCall`) and routes every other KosCallable through `kos_call_push`, which resolves the call suite and dispatches the install slot; the slot installs its own frame (TAIL_CALL reuses the current one). The evaluator does **not** call Python or recurse into `koskari_eval`; it continues the dispatch loop. The install slot is `kc_vinstall` in the call suite (`evaluated.h`, `callable.h`).
 
-2. **RETURN (frame has parent, normal call return)**: When the callee's parent is a plain bytecode frame, a discardable extent over one, or a frame waiting on a resume, `kos_return_deliver` frees the callee, delivers (push onto the parent's stack, or hand the value to the resume), and threads on (§2.6). Otherwise `kos_return_deliver` runs **`eval_event_return`**, which runs the unwind walk if extents sit above the frame, pops it, and delivers through the consumer frame's resume or **`eval_parent_return_deliver`** (a RESUME answer for a resume-carrying parent at dyn_top, the pending slot for one under a WIND or WITH node, or the parent stack, then **`kos_dyn_settle_top`** for WIND/WITH). The outer `koskari_eval` caller still does not observe a completion event for this path unless the evaluator eventually stops for another reason.
+2. **RETURN (frame has parent, normal call return)**: When the callee's parent is a plain bytecode frame, a discardable extent over one, or a frame waiting on a resume, `kos_return_deliver` frees the callee, delivers (push onto the parent's stack, or hand the value to the resume), and threads on (§2.6). Otherwise `kos_return_deliver` runs **`eval_event_return`**, which runs the unwind walk if extents sit above the frame, pops it, and delivers through the consumer frame's resume or **`eval_parent_return_deliver`** (a RESUME answer for a resume-carrying parent at dyn_top, the pending slot for one under a WIND or WITH node, or the parent stack, then **`kos_dyn_return_into_top`** for WIND/WITH). The outer `koskari_eval` caller still does not observe a completion event for this path unless the evaluator eventually stops for another reason.
 
 3. **NEXT/ITER_NEXT (KosIter providers)**: the NEXT opcodes (**`OBJECT_NEXT`**, **`VAR_NEXT`**, **`FAST_NEXT`**, through **`KosContext_NextResumeRequest`** and **`KosContext_NextResumeSite`**) step the provider with a next resume set on the frame, owning the iterator as its state; **`ITER_NEXT`** and its fused twins step the innermost **`KOS_DYN_FOREACH`** region's iterator through **`KOS_ITER_STEP`** (the fetch `kos_iter_fetch` by the request's kind) with the step resume set; both with the live **`KosContext *ctx`** from the opcode. A generator provider's `ki_step` attaches its frozen chain via **`kos_dyn_gen_install(ctx, owner, state)`** so **`kos_dyn_resync_chain`** updates the same **`ctx`** the dispatch loop uses. The installed frames run until YIELD or RETURN, delivered to the consumer frame's resume via **`iter_deliver_to_resume`**, and the loop continues with the consumer as `frame`. No recursive `koskari_eval(agen->ctx, ...)`.
 
@@ -2497,12 +2497,12 @@ When `koskari_eval` returns `KOS_RES_AWAIT`, the caller (e.g. KosCoroutine.send 
 the sync adapter) sends the await result and calls `koskari_eval` again. On
 re-entry, **revive** runs before the next opcode is dispatched. **`revive_await`**
 (in `eval.c`) pushes the await result (from `py_resume_inject` or the send value)
-onto the current block, then calls **`kos_dyn_settle_top`**. An awaitable
+onto the current block, then calls **`kos_dyn_return_into_top`**. An awaitable
 protocol call installs no frame and the pending phase is set only on
 dyn_top, so the check is a dyn_top test: a WIND or WITH in a pending phase
-is settled (`kos_dyn_settle` takes the value off the block and
-advances the phase: a with's `__enter__` result binds the `as` name, its
-`__exit__` result that swallowed a raise leaves a SWALLOWED obligation), and when what settled was a leave the
+is returned into (`kos_dyn_return_into` takes the value off the block and
+finishes the enter or the leave: a with's `__enter__` result binds the `as` name, its
+`__exit__` result that swallowed a raise leaves a SWALLOWED obligation), and when what finished was a leave the
 node is unlinked through `kos_dyn_unlink_top_take`, the unlink behind `kos_dyn_unlink_top` with a slot for a stored return, which delivers the body value
 or `None` on swallow, re-raises a stored exception, or hands a stored return
 back for `KosEval_ResumeReturn`. The `__aexit__` return is never left on the
@@ -2555,17 +2555,20 @@ KosDynNode *kos_dyn_find_loop(KosContext *ctx);
 /* The GEN a yield in the running frame suspends; raises with no GEN */
 KosDynGen *kos_dyn_yield_gen(KosContext *ctx);
 
-/* Enter, leave and settle: each a switch on the node kind to the
+/* Enter, leave and return into: each a switch on the node kind to the
    kind's own function (dyn_wind.c, dyn_with.c and the others) */
 KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
 KosOpResult kos_dyn_leave(KosContext *ctx, KosDynNode *node,
                           KosXferEvent ev, KosAfterFree *after);
-int kos_dyn_settle(KosContext *ctx, KosDynNode *node);
-void kos_dyn_extent_abort(KosDynNode *node);
+int kos_dyn_return_into(KosContext *ctx, KosDynNode *node,
+                        KosXferEvent ev);
+void kos_dyn_wound_out(KosDynNode *node);
 
-/* The one unlink site, and the settle a returning thunk / __exit__ fires */
+/* The one unlink site, and the return of a thunk / __exit__ into dyn_top */
 KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev, int allow_barrier);
-KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return);
+KosOpResult kos_dyn_return_into_top(
+    KosContext *ctx,
+    KosObligation *stored_return);
 
 /* Obligations on WIND / WITH */
 KosObligation *kos_dyn_node_ob(KosDynNode *node);
@@ -2749,7 +2752,7 @@ unified RAISE ingress; see §4.1): called from
 goal step failures.
 
 **CONTROL_RETURNED path:** `kos_eval_post_opcode_control_returned_after_hook`
-runs `kos_dyn_settle_top` when a WIND or WITH is current, hands a
+runs `kos_dyn_return_into_top` when a WIND or WITH is current, hands a
 RAISE to `process_raise`, and otherwise ends in `kos_eval_delivery_done`
 (DISPATCH or REPROLOGUE). All paths use `KosOpResult` directly.
 

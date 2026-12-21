@@ -358,10 +358,9 @@ static int kos_dyn_with_bind_entered(KosContext *ctx, KosDynWith *node) {
    leaves the triple where it is for the unlink to re-raise. Returns -1
    with the error set when the result's truth test raises.
 
-   The pc is not touched: whoever had the node leave owns it. A
-   transfer keeps or frees the frame where it stood, a walk sets its
-   own, and an exit that completed later for the frame it was written
-   in goes on through kos_dyn_with_exit_resume.
+   The pc is not touched here: the leave that called __exit__ says
+   where the frame goes on (kos_dyn_with_call_leave,
+   kos_dyn_with_finish_leave).
 */
 static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
 
@@ -393,23 +392,6 @@ static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
 
 
 /**
-   An __exit__ that did not complete where it was called has returned,
-   and the frame the with is written in carries on: past the with's
-   block, unless the exception __exit__ was handling is still to be
-   raised. POP_WITH left the pc on itself when __exit__ suspended, and
-   a swallowed raise left it where the raise happened. Callers:
-   kos_dyn_settle_top, never a transfer's settle.
-*/
-static void kos_dyn_with_exit_resume(KosContext *ctx, KosDynWith *node) {
-
-  if (KosDynWith_OB(node)->kind == KOS_OB_EXCEPTION)
-    return;
-  if (KosContext_FRAME(ctx))
-    KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
-}
-
-
-/**
    The enter call: __enter__. See kos_dyn_with_enter.
 */
 KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
@@ -435,7 +417,7 @@ KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
     return EVAL_RAISE();
 
   /* An installed callee has not run, and an awaitable has not settled:
-     the completion runs at the settle. */
+     the enter is finished when the call returns into the node. */
   KosDynWith_PHASE(node) = KOS_EXTENT_ENTERING;
   if (kr.kind == KOS_RES_RESUME)
     return KosContext_StageResume(ctx, kr.val);
@@ -447,8 +429,18 @@ KosOpResult kos_dyn_with_call_enter(KosContext *ctx, KosDynWith *node) {
    The leave call: __exit__. See kos_dyn_with_leave. The body value
    and a re-raise are not delivered here; the unlink does that after
    the node is gone.
+
+   An __exit__ that completes here and swallows the raise it was
+   handling sends the frame the with is written in on past the with's
+   block: the pc stood where the raise happened. A transfer's leave
+   moves no pc, as the frame it leaves is kept or freed where it
+   stood.
 */
-static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
+static KosOpResult kos_dyn_with_call_leave(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent ev) {
+
 
   PyObject *exit_fn = KosDynWith_EXIT(node);
   KosObligation *ob = KosDynWith_OB(node);
@@ -489,6 +481,9 @@ static KosOpResult kos_dyn_with_call_leave(KosContext *ctx, KosDynWith *node) {
     if (kr.kind == KOS_RES_NORMAL) {
       if (kos_dyn_with_classify_exit(node, result) < 0)
         return EVAL_RAISE();
+      if (ob->kind == KOS_OB_SWALLOWED && ev != KOS_XFER_EVENT_TRANSFER
+          && KosContext_FRAME(ctx))
+        KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
       return EVAL_NORMAL();
     }
   }
@@ -517,7 +512,7 @@ static int kos_dyn_with_result_frame(KosContext *ctx) {
 
   if (! KosContext_FRAME(ctx)) {
     PyErr_SetString(PyExc_SystemError,
-                    "with settle: pending node with no live frame");
+                    "return into a with: pending node with no live frame");
     return -1;
   }
   return 0;
@@ -525,22 +520,43 @@ static int kos_dyn_with_result_frame(KosContext *ctx) {
 
 
 /**
-   The pending __enter__ returned; its result is staged or is the top
-   of the live block.
-*/
-static int kos_dyn_with_enter_done(KosContext *ctx, KosDynWith *node) {
+   The __enter__ a WITH's enter started has returned, its result
+   staged or the top of the live block: the result is bound and the
+   WITH is entered.
 
-  if (kos_dyn_with_result_frame(ctx) < 0)
+   :return: 0, or -1 with the error set
+*/
+static int kos_dyn_with_finish_enter(KosContext *ctx, KosDynWith *node) {
+
+  if (kos_dyn_with_result_frame(ctx) < 0
+      || kos_dyn_with_bind_entered(ctx, node) < 0)
     return -1;
-  return kos_dyn_with_bind_entered(ctx, node);
+
+  KosDynWith_ENTERED(node) = 1;
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  return 0;
 }
 
 
 /**
-   The pending __exit__ returned; its result is staged or is the top
-   of the live block.
+   The __exit__ a WITH's leave started has returned, its result staged
+   or the top of the live block: the result is classified and the WITH
+   is left. An __exit__ whose result could not be classified stays in
+   flight for the raise walk to abort; one that was classified gave
+   its handled state back then.
+
+   The frame the with is written in then goes on past the with's
+   block, unless the exception __exit__ was handling is still to be
+   raised: POP_WITH left the pc on itself when __exit__ suspended, and
+   a raise left it where it happened. A transfer's leave moves no pc,
+   as the frame it leaves is kept or freed where it stood.
+
+   :return: 1, or -1 with the error set
 */
-static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
+static int kos_dyn_with_finish_leave(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent ev) {
 
   PyObject *result;
 
@@ -550,9 +566,14 @@ static int kos_dyn_with_leave_done(KosContext *ctx, KosDynWith *node) {
   result = kos_dyn_take_staged_result(ctx);
   if (! result)
     result = KosContext_StackPopRef(ctx);
-  if (! result)
+  if (! result || kos_dyn_with_classify_exit(node, result) < 0)
     return -1;
-  return kos_dyn_with_classify_exit(node, result);
+
+  KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
+  if (ev != KOS_XFER_EVENT_TRANSFER
+      && KosDynWith_OB(node)->kind != KOS_OB_EXCEPTION)
+    KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
+  return 1;
 }
 
 
@@ -652,38 +673,47 @@ static KosOpResult kos_dyn_with_leave(
     return EVAL_NORMAL();
   }
 
-  return kos_dyn_with_call_leave(ctx, node);
+  return kos_dyn_with_call_leave(ctx, node, ev);
 }
 
 
 /**
-   The __enter__ or __exit__ a WITH's enter or leave started has
-   returned: the phase advances. An __exit__ whose result could not be
-   classified stays in flight for the raise walk to abort; one that
-   was classified gave its handled state back then. Callers:
-   kos_dyn_settle.
+   The __enter__ or __exit__ a WITH's enter or leave started returns
+   into the node: the enter or the leave it belongs to is finished.
+   Callers: kos_dyn_return_into.
 
-   :return: 0, or -1 with the error set
+   :return: 1 when a leave finished, else 0; -1 with the error set
 */
-static int kos_dyn_with_settle(KosContext *ctx, KosDynWith *node) {
+static int kos_dyn_with_return_into(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent ev) {
 
   switch (KosDynWith_PHASE(node)) {
     case KOS_EXTENT_ENTERING:
-      if (kos_dyn_with_enter_done(ctx, node) < 0)
-        return -1;
-      KosDynWith_ENTERED(node) = 1;
-      KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
-      return 0;
-
+      return kos_dyn_with_finish_enter(ctx, node);
     case KOS_EXTENT_LEAVING:
-      if (kos_dyn_with_leave_done(ctx, node) < 0)
-        return -1;
-      KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
-      return 0;
-
+      return kos_dyn_with_finish_leave(ctx, node, ev);
     default:
       return 0;
   }
+}
+
+
+/**
+   A WITH a generator's step wound out stays on the span that rests:
+   it stands as one never entered, so the next step's enter calls
+   __enter__ and a span dropped while it rests calls nothing. A call
+   in flight is dead, its frame gone with the winding that failed, and
+   gives back the handler-visible state it displaced; what the node
+   stored stays. Callers: kos_dyn_wound_out.
+*/
+static void kos_dyn_with_wound_out(KosDynWith *node) {
+
+  if (kos_dyn_with_in_flight(node))
+    kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
+  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
+  KosDynWith_ENTERED(node) = 0;
 }
 
 

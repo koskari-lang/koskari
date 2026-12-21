@@ -602,7 +602,7 @@ KOS_PRESERVE_NONE KosOpResult kos_await_python(
    Resume a return stored on a node whose leave went asynchronous,
    now that the node has left the chain: re-enter the return path the
    obligation names with its value. ob is a KOS_OB_RETURN obligation
-   handed back by kos_dyn_settle_top; it is consumed. The answer has
+   handed back by kos_dyn_return_into_top; it is consumed. The answer has
    been through the raise ingress or the await tag as a walk's would.
 */
 KosOpResult KosEval_ResumeReturn(KosContext *ctx, KosObligation *ob);

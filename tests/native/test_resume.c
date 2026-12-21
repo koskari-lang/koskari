@@ -818,7 +818,7 @@ static int test_capture_restore_clones_and_clears_unapplied(void) {
                                         0, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
 
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
   TEST_ASSERT_EQ(recorded_clone_calls, 1, "the kind's clone ran once");
@@ -872,7 +872,7 @@ static int test_capture_restore_apply_hands_over_the_clone(void) {
   KosXferGoal *goal = kos_xfer_goal_new(NULL, (KosDynNode *) live, exc,
                                         NULL, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
 
@@ -1030,7 +1030,7 @@ static int test_capture_restore_apply_unnames_prior_before_clear(void) {
   KosXferGoal *goal = kos_xfer_goal_new(NULL, (KosDynNode *) live, exc,
                                         NULL, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
 
@@ -1092,7 +1092,7 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
                                         0, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
 
-  int r = kos_xfer_goal_capture_restore(
+  int r = kos_xfer_goal_apply_run(
       goal, (KosDynNode *) live, (KosDynNode *) tmpl);
   TEST_ASSERT_EQ(r, -1, "a template resume without a clone is refused");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_SystemError),

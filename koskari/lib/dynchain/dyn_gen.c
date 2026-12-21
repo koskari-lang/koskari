@@ -331,8 +331,6 @@ void kos_live_regs_apply(KosContext *ctx, const KosLiveRegs *regs) {
 /* === the installs === */
 
 
-static inline KosExtent *kos_dyn_node_extent(const KosDynNode *node);
-
 static int kos_dyn_gen_install_winding(
     KosContext *ctx,
     KosGenState *state,
@@ -656,10 +654,7 @@ void kos_dyn_gen_wind_left(
     KosXferGoal *goal,
     KosDynNode *node) {
 
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
-  KosExtent_ENTERED(ext) = 0;
+  kos_dyn_wound_out(node);
   goal->piece_entered++;
   goal->piece_next++;
 }
@@ -740,7 +735,6 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
   const int out = (goal->phase == KOS_GOAL_WINDING_OUT);
   KosXferPiece *piece;
   KosDynNode *node;
-  KosExtent *ext;
   KosDynFrame *below;
   uint32_t demand;
   size_t at;
@@ -764,15 +758,8 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
      winders a yield left, so nothing runs for it again until a later
      step enters it. An enter that failed outright left it so already,
      and one whose attach failed is entered, and is left by the raise. */
-  ext = kos_dyn_node_extent(node);
-  if (kos_dyn_extent_in_flight(node)) {
-    kos_dyn_extent_abort(node);
-    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
-    KosExtent_ENTERED(ext) = 0;
-  } else if (out) {
-    KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
-    KosExtent_ENTERED(ext) = 0;
-  }
+  if (out || kos_dyn_extent_in_flight(node))
+    kos_dyn_wound_out(node);
 
   /* every effect listed inside the winder is out, whichever way the
      winding was going: they go back, outermost first, while their

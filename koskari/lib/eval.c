@@ -377,7 +377,7 @@ static KosOpResult revive_await(
   {
     /* the awaited value may complete a node's pending leave; a return
        stored on that node is handed back for the entry phase to resume */
-    KosOpResult sr = kos_dyn_settle_top(ctx, out_return);
+    KosOpResult sr = kos_dyn_return_into_top(ctx, out_return);
     if (sr.kind != KOS_RES_NORMAL)
       return sr;
   }
@@ -867,7 +867,8 @@ own_fail:
    PyErr / KOS_RES_RAISE converges on: post-opcode results
    (apply_kos_op_result), the prologue's pending PyErr
    (kos_eval_prologue), revive-throw (eval_phase_entry
-   KOS_MODE_EXCEPTION), the settle hook, and transfer goal step
+   KOS_MODE_EXCEPTION), a return into a WIND or WITH, and transfer goal
+   step
    failures (kos_eval_drain_goal, kos_eval_goal_thread).
    eval_event_await raises its refusal under demand through here. An
    AWAIT answered here is raw, and those two apply it; nothing else
@@ -3491,7 +3492,7 @@ static KosOpResult eval_event_yield(
    await iterator the eager step stored on ctx (kos_demand_refuse_await).
    A value it answers completes the await where it stood
    and evaluation goes on: *recovered is set and the answer is
-   REPROLOGUE, or what resuming a return stored on a settled leave
+   REPROLOGUE, or what resuming a return stored on a finished leave
    answered, which has been through its event. An error it raises, the
    violation left uncaught included, is set for the raise ingress. Out
    of line: a refusal is never on a hot path.
@@ -4104,7 +4105,8 @@ KosOpResult KosEval_ResumeReturn(KosContext *ctx, KosObligation *ob) {
 
 
 /**
-   Run the WIND/WITH settle hook after a CONTROL_RETURNED delivery.
+   Return into the WIND or WITH at dyn_top after a CONTROL_RETURNED
+   delivery.
 
    Inline early exit: a frame-topped chain has no hook work. The hook
    belongs to the WITH or WIND node that is current once its installed
@@ -4124,12 +4126,13 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
 
   resume_return.kind = KOS_OB_NONE;
   KOS_TRACE_POST_OP_WRAP(control_returned,
-      r = kos_dyn_settle_top(ctx, &resume_return));
+      r = kos_dyn_return_into_top(ctx, &resume_return));
   if (r.kind == KOS_RES_RAISE)
     return eval_event_raise(ctx);
 
-  /* The unlink handed back a return that was stored on the node it
-     settled: the node is gone, so the return continues from there. */
+  /* The unlink handed back a return that was stored on the node whose
+     leave finished: the node is gone, so the return continues from
+     there. */
   if (resume_return.kind == KOS_OB_RETURN)
     return KosEval_ResumeReturn(ctx, &resume_return);
 
@@ -4143,7 +4146,7 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
    thread function hands to kos_eval_resume_live, or through the
    pending slot when a WIND or WITH node above it has hook work, which
    the next prologue pass delivers; a bytecode parent takes it on its
-   stack. Then kos_dyn_settle_top (WIND/WITH). val is a new ref;
+   stack. Then kos_dyn_return_into_top (WIND/WITH). val is a new ref;
    ownership is consumed by this function.
 */
 static inline KosOpResult eval_parent_return_deliver_impl(
@@ -4556,8 +4559,9 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
        meant for. Only ahead of a drive: while the goal waits on a
        running thunk the slot belongs to the thunk's code. A goal whose
        thunk has just returned may find the thunk's result there, staged
-       because the frame under its node carries a resume: the settle
-       takes it, and the drive drops whatever the settle leaves. */
+       because the frame under its node carries a resume: the return
+       into the node takes it, and the drive drops whatever that
+       leaves. */
     if (will_drive) {
       KosOpResult xfer;
 
