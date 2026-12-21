@@ -3362,6 +3362,127 @@ static int test_the_keep_of_a_gen_holds_its_owner(void) {
 }
 
 
+/* === The seam search across a generator's steps === */
+
+
+/* A GEN rests with no id: at its next install it is another extent. */
+static int test_a_gen_has_a_new_id_after_it_rests(void) {
+
+    PyObject *owner = PyList_New(0);
+    KosGenState state;
+    KosDynGen *gen;
+    KosDynGen *again;
+    uint32_t first;
+
+    TEST_ASSERT_NOT_NULL(owner, "create a stand-in owner");
+    kos_gen_state_init(&state, NULL);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+    first = kos_dynnode_id((KosDynNode *) gen);
+
+    kos_dyngen_rest(gen);
+    TEST_ASSERT_EQ(
+        KosDynNode_NODE_ID(gen), 0u, "the resting node has no id");
+
+    again = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_SAME(again, gen, "the next install takes the same node");
+    TEST_ASSERT(
+        kos_dynnode_id((KosDynNode *) again) != first,
+        "under an id of its own");
+
+    kos_dyngen_rest(again);
+    kos_gen_state_clear(&state);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
+/* The seam of a continuation captured inside a generator's span, the
+   chain a consumer's frame, a region of it, the GEN and the span's
+   root frame. Applied in the step it was captured in, the seam is the
+   span's frame. In a later step the GEN is another extent, and the
+   seam is the consumer's region beneath it. */
+static int test_the_seam_across_a_generators_steps(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    KosDynNode *seam = NULL;
+    KosDynNode *stop = NULL;
+    KosDynNode *tmpl[4];
+    KosDynNode *live[4];
+    KosDynNode *below = NULL;
+    KosExcState handled;
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynGen *gen;
+    KosContext *ctx;
+    unsigned frames = 0;
+
+    TEST_ASSERT(owner && ns, "create the owner and the namespace");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(consumer, "create the consumer's frame");
+    KosDynFrame_PC(consumer) = FAKE_INSN(1);
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+
+    live[0] = (KosDynNode *) consumer;
+    live[1] = skip_node(live[0]);
+    TEST_ASSERT_NOT_NULL(live[1], "create the consumer's region");
+    kos_gen_state_init(&state, NULL);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
+    kos_dynnode_link((KosDynNode *) gen, live[1]);
+    live[2] = (KosDynNode *) gen;
+    live[3] = plain_node(live[2]);
+    TEST_ASSERT_NOT_NULL(live[3], "create the span's root frame");
+    KosDynFrame_PC(live[3]) = FAKE_INSN(2);
+    KosDynFrame_DEPTH(live[3]) = 2;
+    KosContext_DYN_TOP(ctx) = live[3];
+
+    /* the template: the capture of each node, linked as they stand */
+    KosExc_Init(&handled);
+    for (size_t i = 0; i < 4; i++) {
+        tmpl[i] = kos_dyn_capture(live[i], &handled);
+        TEST_ASSERT_NOT_NULL(tmpl[i], "capture each node");
+        kos_dynnode_link(tmpl[i], below);
+        below = tmpl[i];
+    }
+    KosExc_Clear(&handled);
+
+    kos_chain_common_ancestor(ctx, tmpl[3], &seam, &stop, &frames);
+    TEST_ASSERT_SAME(seam, live[3], "in the same step: the span's frame");
+    TEST_ASSERT_SAME(stop, tmpl[3], "and its copy");
+    TEST_ASSERT_EQ(frames, 0u, "with no frame to attach");
+
+    /* a later step: the GEN rests and is installed again */
+    KosDynNode_PARENT(live[3]) = NULL;
+    kos_dyngen_rest(gen);
+    gen = kos_dyngen_new(owner, &state);
+    TEST_ASSERT_SAME((KosDynNode *) gen, live[2], "the same node");
+    kos_dynnode_link((KosDynNode *) gen, live[1]);
+    kos_dynnode_link(live[3], (KosDynNode *) gen);
+
+    kos_chain_common_ancestor(ctx, tmpl[3], &seam, &stop, &frames);
+    TEST_ASSERT_SAME(
+        seam, live[1], "in a later step: the consumer's region");
+    TEST_ASSERT_SAME(stop, tmpl[1], "and its copy");
+    TEST_ASSERT_EQ(frames, 1u, "with the template's span frame to attach");
+
+    /* the same again once the live GEN has an id */
+    (void) kos_dynnode_id((KosDynNode *) gen);
+    kos_chain_common_ancestor(ctx, tmpl[3], &seam, &stop, &frames);
+    TEST_ASSERT_SAME(seam, live[1], "whether or not the GEN has an id");
+
+    kos_dynchain_free(tmpl[3], NULL);
+    KosContext_DYN_TOP(ctx) = live[1];
+    kos_dynchain_free(live[3], live[1]);
+    kos_gen_state_clear(&state);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
 /* === Handle by kind === */
 
 
@@ -3738,6 +3859,8 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_a_node_in_flight_is_captured_whole_or_as_a_dud);
     RUN_TEST(test_the_keep_of_a_wind_in_flight_holds_what_it_stored);
     RUN_TEST(test_the_keep_of_a_gen_holds_its_owner);
+    RUN_TEST(test_a_gen_has_a_new_id_after_it_rests);
+    RUN_TEST(test_the_seam_across_a_generators_steps);
 
     /* Handle by kind */
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);

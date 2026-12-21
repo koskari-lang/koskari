@@ -2,7 +2,8 @@
 ;; generator, a yield-from delegate, the function or a source of a
 ;; transform, the __iter__ a transform's first request of a source
 ;; runs, or a defer awaited from Koskari -- and the application of that
-;; continuation from each place it can be applied; a refusal among
+;; continuation from each place it can be applied; an application in
+;; a later step of a generator inside a dyn-wind; a refusal among
 ;; dyn-winds; a capture in a region handling an exception; and a
 ;; capture in a dyn-wind's after segment or a with's exit while that
 ;; call is in flight, applied inside the call and after it, where it
@@ -715,11 +716,11 @@ def is-b [x]:
     (== (x.__getitem__ 0) "b")
 
 
-def filter-step-kept-beneath []:
+def filter-step-restored-beneath []:
     ;; the filter rejects the generator's first element and steps it
     ;; again in the same step; that second step applies the first
-    ;; one's continuation, and the step frame beneath the GEN goes back
-    ;; to the capture with its step open
+    ;; one's continuation, and the filter's step frame beneath the
+    ;; generator goes back to the capture, its step opened again
     var box #[]
     var log #[]
     var out #[]
@@ -739,7 +740,7 @@ def gen-three-steps [box log]:
     yield "z"
 
 
-def zip-row-kept-beneath []:
+def zip-row-restored-beneath []:
     ;; one zip step steps the generator once for each position; the
     ;; third applies the continuation of the second, and the row goes
     ;; back to the one element filed at the capture
@@ -913,6 +914,49 @@ def iter-method-after-a-close []:
     except [e ValueError]:
         (out.append (str e))
     #[out calls]
+
+
+;; === a later step inside a dyn-wind ===
+
+
+def gen-wound-later [box log]:
+    ;; applies, in its second step, the continuation of its first, the
+    ;; two yields inside one dyn-wind
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["first" n])
+          (yield #["a" n])
+          (when (< n 1)
+            (log.append "applying")
+            ((box.__getitem__ 0) (+ n 1)))
+          (yield #["b" n])))
+      (after: (log.append "out")))
+
+
+def wound-later-step []:
+    ;; both steps are made from one frame: the application leaves the
+    ;; dyn-wind of the second step and enters the copy of the first's
+    var box #[]
+    var log #[]
+    var g (gen-wound-later box log)
+    var a (next g)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def wound-later-step-other-frame []:
+    ;; the second step is made from another frame than the first
+    var box #[]
+    var log #[]
+    var g (gen-wound-later box log)
+    def step-it []:
+        (next g)
+    var a (step-it)
+    var b (next g)
+    #[a b log (list g)]
 
 
 ;; === a refusal among dyn-winds ===

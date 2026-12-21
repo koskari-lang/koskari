@@ -93,10 +93,7 @@ static PyObject *batched_step_capture(
 /* The apply of a batched step: a batch of the transform's own holding
    the captured elements, the rest for the step to fill. The batch is
    made before the step is opened, so a failure opens nothing. */
-static void *batched_step_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+static void *batched_step_apply(KosContext *ctx, PyObject *capture) {
 
   KosTransformCapture *c = (KosTransformCapture *) capture;
   KosBatched *b = (KosBatched *) c->transform;
@@ -108,7 +105,7 @@ static void *batched_step_apply(
       return NULL;
   }
 
-  if (! kos_transform_capture_open(ctx, capture, live)) {
+  if (! kos_transform_capture_open(ctx, capture)) {
     Py_XDECREF(batch);
     return NULL;
   }

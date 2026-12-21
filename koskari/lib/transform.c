@@ -477,8 +477,7 @@ static int transform_sources_are(KosTransform *t, PyObject *sources) {
 
 KosTransform *kos_transform_capture_open(
     KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+    PyObject *capture) {
 
   KosTransformCapture *c = (KosTransformCapture *) capture;
   KosTransform *t = (KosTransform *) c->transform;
@@ -493,13 +492,10 @@ KosTransform *kos_transform_capture_open(
     return NULL;
   }
 
-  /* a frame that holds t has t's step open: nothing is opened */
-  if (live != (void *) t) {
-    if (kos_transform_busy((PyObject *) t, NULL))
-      return NULL;
-    t->busy = KOS_TF_STEPPING;
-    kos_transform_staged(ctx, t);
-  }
+  if (kos_transform_busy((PyObject *) t, NULL))
+    return NULL;
+  t->busy = KOS_TF_STEPPING;
+  kos_transform_staged(ctx, t);
 
   t->idx = c->idx;
   return t;
@@ -514,12 +510,9 @@ PyObject *kos_transform_step_capture(const KosResumeKind *kind, void *state) {
 }
 
 
-void *kos_transform_step_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+void *kos_transform_step_apply(KosContext *ctx, PyObject *capture) {
 
-  KosTransform *t = kos_transform_capture_open(ctx, capture, live);
+  KosTransform *t = kos_transform_capture_open(ctx, capture);
 
   if (! t)
     return NULL;
@@ -558,10 +551,7 @@ PyObject *kos_transform_row_capture(const KosResumeKind *kind, void *state) {
 }
 
 
-void *kos_transform_row_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+void *kos_transform_row_apply(KosContext *ctx, PyObject *capture) {
 
   PyObject *filed = ((KosTransformCapture *) capture)->pending;
   PyObject *row = NULL;
@@ -578,7 +568,7 @@ void *kos_transform_row_apply(
       return NULL;
   }
 
-  t = kos_transform_capture_open(ctx, capture, live);
+  t = kos_transform_capture_open(ctx, capture);
   if (! t) {
     Py_XDECREF(row);
     return NULL;

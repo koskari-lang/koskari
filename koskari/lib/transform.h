@@ -512,40 +512,31 @@ PyObject *kos_transform_capture_new(
 /**
    The first act of a step kind's apply: the transform a capture names,
    with base.idx as the step held it and the transform's step open.
-   When live is that transform, a frame holds it with its step open
-   still, and nothing is opened. Otherwise the step is opened for a
-   frame on ctx's chain, as kos_transform_step and kos_transform_stage
-   open one: a transform with a step open elsewhere refuses as it
-   refuses a second step. A transform whose sources are not the ones
-   the capture recorded refuses either way. The value in flight is
-   left for the caller to put back.
+   The step is opened for a frame on ctx's chain, as
+   kos_transform_step and kos_transform_stage open one: a transform
+   with a step open elsewhere refuses as it refuses a second step,
+   and so does one whose sources are not the ones the capture
+   recorded. The value in flight is left for the caller to put back.
 
    :return: the transform, borrowed from the capture, or NULL with the
        refusal set
 */
 KosTransform *kos_transform_capture_open(
     KosContext *ctx,
-    PyObject *capture,
-    void *live);
+    PyObject *capture);
 
 
 /* The capture and apply of a step kind whose step holds no more than
    base.pending, by reference, and base.idx. */
 PyObject *kos_transform_step_capture(const KosResumeKind *kind, void *state);
-void *kos_transform_step_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live);
+void *kos_transform_step_apply(KosContext *ctx, PyObject *capture);
 
 /* The capture and apply of a step kind whose step fills a row of one
    element per source in base.pending, up to base.idx (zip,
    zip-longest): the capture takes the elements filed so far, and each
    apply gives the transform a row of its own holding them. */
 PyObject *kos_transform_row_capture(const KosResumeKind *kind, void *state);
-void *kos_transform_row_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live);
+void *kos_transform_row_apply(KosContext *ctx, PyObject *capture);
 
 
 /**

@@ -233,6 +233,27 @@ class TestGeneratorCapture(CaptureAcrossSteps):
             [[["a", 0], ["b", 0]], ["start"]])
 
 
+    async def test_a_later_step_leaves_and_enters_its_dyn_wind(self):
+        # each yield leaves the dyn-wind and each step enters it; the
+        # application in the second step leaves it and enters the copy
+        ns = await self.load()
+        self.assertEqual(
+            await ns['wound-later-step'](),
+            [["a", 1], ["b", 1],
+             ["in", ["first", 0], "out",
+              "in", "applying", "out", "in", ["first", 1], "out",
+              "in", "out",
+              "in", "out"],
+             []])
+
+
+    async def test_a_later_step_from_another_frame_does_the_same(self):
+        ns = await self.load()
+        self.assertEqual(
+            await ns['wound-later-step-other-frame'](),
+            await ns['wound-later-step']())
+
+
     async def test_a_collecting_form_keeps_its_partial_list(self):
         ns = await self.load()
         self.assertEqual(
@@ -488,17 +509,17 @@ class TestTransformCapture(CaptureAcrossSteps):
             [["ValueError", "filter is already being iterated"]])
 
 
-    async def test_filter_step_kept_open_beneath_the_generator(self):
+    async def test_filter_step_restored_beneath_the_generator(self):
         ns = await self.load()
         self.assertEqual(
-            await ns['filter-step-kept-beneath'](),
+            await ns['filter-step-restored-beneath'](),
             [[["first", 0], ["first", 1]], [["b", 1]]])
 
 
-    async def test_zip_row_kept_open_beneath_the_generator(self):
+    async def test_zip_row_restored_beneath_the_generator(self):
         ns = await self.load()
         self.assertEqual(
-            await ns['zip-row-kept-beneath'](),
+            await ns['zip-row-restored-beneath'](),
             [[0, 1], [["x", ["y", 1], "z"]]])
 
 

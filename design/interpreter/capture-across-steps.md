@@ -100,8 +100,10 @@ caller, makes a new token at each.
    second `next`. For a generator this is its invariant: one span,
    resting in the state record or installed under one GEN.
 3. **An application puts every frame that has run since the capture
-   back at the capture point.** Beneath the seam those are the seam's
-   frame and the frame beneath each GEN.
+   back at the capture point.** Beneath the seam that is the seam's
+   frame alone. The frame beneath a GEN has run since the capture
+   only in a later step, where the GEN is another extent and the seam
+   is at that frame or below it.
 4. **A refusal names what refused.** A kind whose state no
    continuation can hold is captured as a dud, whose apply refuses by
    the kind's name. A provider refuses with its own error.
@@ -155,7 +157,7 @@ does for a copied one.
   state handed on, a new reference to one object, a copy of a record.
 - **capture and apply.** Two optional fields, for a kind whose state a
   copy cannot stand for. `capture(kind, state)` returns an object the
-  template holds in the state's place; `apply(ctx, capture, live)`
+  template holds in the state's place; `apply(ctx, capture)`
   returns the live state for a frame on `ctx`'s chain. With both NULL
   the clone copies the state as it is.
 - **The capture kind.** A frame or a restore record that holds a
@@ -185,19 +187,15 @@ does for a copied one.
   the record's request and async kind with the capture the waiting
   kind makes of its state, which names that kind; its `apply` applies
   that capture through the waiting kind, which opens the step, and
-  makes the record again. A record the frame holds hands the waiting
-  kind the state it holds.
+  makes the record again.
 
-`apply` is called in three places. `kos_dynframe_enter` calls it with
-`live` NULL for a copy of the frame just linked: the step is opened,
-and a provider with a step open elsewhere refuses with its own error.
+`apply` is called in three places, and each call opens a step: a
+provider with a step open elsewhere refuses with its own error.
+`kos_dynframe_enter` calls it for a copy of the frame just linked.
 `goal_apply_restore` calls it for a restore record that holds a
-capture, with the state the live frame holds when that frame kept its
-step open under a kind with the same `apply`: an `apply` that answers
-with that state has put the capture on it, and the frame's resume is
-not cleared. `iter_pending_apply` calls the waiting kind's `apply` for
-the capture its own capture holds, with the state a held record
-carries when that record's kind has the same `apply`.
+capture, once the step the live frame held is given up
+(`goal_restore_end_steps`). `iter_pending_apply` calls the waiting
+kind's `apply` for the capture its own capture holds.
 
 ### The node kind
 
@@ -287,27 +285,21 @@ raise goes on from the seam's run as far as the restore left it.
 A GEN has its span's root only once the piece above it is linked, so
 a refusal never leaves a generator naming nodes that did not go on.
 
-### The restore beneath a GEN
+### A later step of a generator
 
 A generator's span stays on the chain from one step to the next, and
-the frame beneath its GEN runs in between. With the seam inside a span
-that frame has run since the capture and is not in the seam's run.
+the frame beneath its GEN runs in between. A GEN rests with no id
+(`kos_dyngen_rest`), so the GEN of a later step is another extent
+than the copy a continuation holds, and the seam is at the frame
+beneath the live GEN or below it. That frame is in the seam's run, and
+the restore puts it back at the capture point, or it is above the
+seam, and the transfer leaves it and attaches its copy. The live span
+and its GEN are left, and the template's span is attached on a copy
+of the GEN.
 
-`kos_xfer_goal_capture_restore` goes on past the seam's frame: for
-each GEN beneath the seam, down to the root, it records the run from
-the GEN's parent down to and including its frame. A frame beneath a GEN
-both chains hold has its step open at the GEN above it, so for those
-runs the restore gives no step up, drops the live resume's references,
-puts the template's clone in its place, and leaves
-`KOS_FRAME_STEP_COPIED` clear. A record whose template frame holds a
-capture takes a reference to the capture, and hands the live state to
-the kind's `apply` as above. The regions of such a run are the live
-ones, in the phase the template has them in, or the seam would be
-beneath them.
-
-`KosLiveRegs` holds no pc and a node's segment slot keeps its address
-through a restore, so the registers a generator's state record holds
-for the frame beneath it (`host`) stay good.
+A GEN is never the seam. The frame on a GEN is its generator's, and
+code that yields makes no tail call, so that frame keeps its id while
+the GEN is installed and pairs whenever the GEN does.
 
 ## Generators
 
@@ -316,10 +308,10 @@ While a generator is installed and no winding is in progress, its state
 record holds only `host`, `bottom`, `base_depth` and the busy mark, all
 of which the attach records again, so the template needs nothing from
 the record. The clone keeps its source's node id. A GEN rests in the
-state record between installs and is reused (`kos_dyngen_new`), so a
-generator has one GEN id for as long as it has a span, and
+state record between installs and is reused (`kos_dyngen_new`), with
+no id while it rests (`kos_dyngen_rest`), so
 `kos_chain_common_ancestor` takes a live GEN and its copy as the same
-extent.
+extent only in the step the capture was made in.
 
 **Winding.** While a step enters the winders a yield left, or a yield
 leaves them, the record also holds the winding lists and the goal. No
@@ -333,9 +325,7 @@ lists (`goal_winding_died`, through `kos_dyn_gen_wind_reset`).
 A template can outlive every record that steps the generator, so a GEN
 in a template, and a copy of one until it is applied, holds a
 reference to its generator (`KOS_DYNF_OWNER_HELD`), which the node's
-traverse visits and its free releases. An application's seam search
-(`kos_chain_common_ancestor`) counts the GENs both chains hold below
-the seam, which is what makes it record the runs beneath each GEN.
+traverse visits and its free releases.
 
 **Applying a GEN copy** (`kos_dyngen_enter`). It is the splice of
 `kos_dyn_gen_splice`, with the span above the GEN coming from the
@@ -368,8 +358,7 @@ A node a piece is linked onto is told so (`kos_dyn_piece_linked`, a
 switch on the node kind as the verbs are), and only a GEN has anything
 to do (`kos_dyngen_piece_linked`): the record takes that piece's
 bottom as `bottom`, and the piece's frames are marked as running in
-demand when the generator does. A seam that is a GEN takes the first
-piece the same way.
+demand when the generator does.
 
 Nothing of the copy's own effects comes from the state record. A TRY
 handling an exception is installed as a frozen region and a
@@ -389,8 +378,7 @@ generator. A generator that has a span installed is not closed.
 | Applied | Seam | What happens |
 | --- | --- | --- |
 | in the step that captured it | inside the span | the frames above the seam are left and their copies attached; the GEN is shared |
-| in a later step, the GEN linked onto the node it was on at the capture, the regions beneath it in the phase they were captured in | inside the span | the same, and the frame beneath the GEN goes back to the capture point with its step open |
-| in a later step, the GEN linked onto another node (another frame, or a block the same frame entered for that step), or a region beneath it in another phase | below the GEN | the live GEN is left and the generator finished; the copy is attached and the generator has a span again |
+| in a later step | below the GEN | the live span is left, its `dyn-wind` and `dyn-with` extents running their leave, then the live GEN, and the generator is finished; the copy is attached, its extents entered, and the generator has a span again |
 | from the consumer, the generator resting | below the GEN | the copy is attached and the resting span freed |
 | from the consumer, the generator finished or closed | below the GEN | the copy is attached and `closed` cleared |
 | from another context | -- | `KoskariContinuationApply` reaches the capturing context, each context it crosses is left to its root, and the capturing context applies it as above |
@@ -457,9 +445,7 @@ cover the providers:
 **The apply** opens the transform's step for the frame, as
 `kos_transform_step` and `kos_transform_stage` open one
 (`kos_transform_capture_open`): a transform with a step open elsewhere
-refuses with `ValueError`, "... is already being iterated". Handed the
-live state of a frame that holds the same transform with its step open
-still, it opens nothing and puts the capture on it.
+refuses with `ValueError`, "... is already being iterated".
 
 **The sources.** A step's resumes finish a source through the
 transform's own request for it (`kos_transform_fetched`), so a capture
@@ -493,8 +479,7 @@ carries `KOS_FRAME_STEP_COPIED` and never gives a source's step up on
 its own.
 
 A step frame is a new instance at each step, so an application in a
-later step finds its seam at the consumer frame, unless the frame is
-beneath a GEN both chains hold.
+later step finds its seam at the consumer frame.
 
 A shift across a step frame keeps the frame and captures its resume in
 place (`kos_dynframe_keep`); the kind's `clear` then ends the step the
@@ -581,8 +566,8 @@ captured in that context are dead.
   registers from the chain. `goal_winding_died` empties the lists of
   a winding goal an application voided. A GEN off the chain holds its
   owner (`KOS_DYNF_OWNER_HELD`).
-- **The restore.** The seam's run, the runs beneath each GEN, and a
-  restore record that holds a capture.
+- **The restore.** The seam's run, and a restore record that holds a
+  capture.
 - **Transforms.** `KosTransformCapture` and the transforms' capture
   and apply. A step's resumes finish a source through
   `kos_transform_fetched`.

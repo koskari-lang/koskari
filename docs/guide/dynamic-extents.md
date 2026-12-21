@@ -558,6 +558,14 @@ The continuation is called after the generator has finished. The
 `for-each` is back at its first step, and the generator yields both of
 its values again with `n` as `1`.
 
+A dynamic extent the body is inside is entered again at each step. A
+continuation called in a later step than the one that captured it,
+from inside the generator or outside it, leaves the extents of that
+step and enters the body's own at the capture point: an `after` thunk
+and a `before` thunk run for the call. Called in the step that captured
+it, it leaves and enters only the extents between the call and the
+capture point.
+
 The same holds for a generator that delegates with `yield-from`, for a
 capture inside the delegate, and for a capture inside the function of a
 `map`, `filter` or another lazy iterator, or inside a generator that

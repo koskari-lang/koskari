@@ -2561,36 +2561,23 @@ static PyObject *iter_pending_capture(
 
 /* The kind's apply: the waiting request's capture is applied through
    its own kind, which opens its step, and the request waits in a
-   record again. A record the frame holds hands the waiting kind the
-   state it holds; when that state takes the capture, the record does
-   too. */
-static void *iter_pending_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+   record again. */
+static void *iter_pending_apply(KosContext *ctx, PyObject *capture) {
 
   KosIterPendingCapture *c = (KosIterPendingCapture *) capture;
   const KosResumeKind *resume = KosResumeCapture_KIND(c->capture);
-  KosIterPending *held = (KosIterPending *) live;
   KosIterPending *rec = PyMem_Malloc(sizeof(KosIterPending));
-  void *held_state = NULL;
   void *state;
 
   if (! rec) {
     PyErr_NoMemory();
     return NULL;
   }
-  if (held && held->resume->apply == resume->apply)
-    held_state = held->state;
 
-  state = resume->apply(ctx, c->capture, held_state);
+  state = resume->apply(ctx, c->capture);
   if (! state) {
     PyMem_Free(rec);
     return NULL;
-  }
-  if (held_state && state == held_state) {
-    PyMem_Free(rec);
-    rec = held;
   }
 
   rec->req = c->req;

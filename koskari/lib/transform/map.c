@@ -112,17 +112,14 @@ static PyObject *map_step_capture(const KosResumeKind *kind, void *state) {
 /* The apply of a map step: the captured elements filed in the
    argument vector again, the rest of it emptied for the step to
    fill. */
-static void *map_step_apply(
-    KosContext *ctx,
-    PyObject *capture,
-    void *live) {
+static void *map_step_apply(KosContext *ctx, PyObject *capture) {
 
   KosTransformCapture *c = (KosTransformCapture *) capture;
   KosTransformMulti *z = (KosTransformMulti *) c->transform;
   Py_ssize_t count = c->pending ? PyTuple_GET_SIZE(c->pending) : 0;
   Py_ssize_t i;
 
-  if (! kos_transform_capture_open(ctx, capture, live))
+  if (! kos_transform_capture_open(ctx, capture))
     return NULL;
 
   if (z->row) {

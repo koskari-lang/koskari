@@ -38,14 +38,12 @@ static int kos_chain_seam_debug_check(
     KosDynNode *tmpl,
     KosDynNode *expect_live,
     KosDynNode *expect_tmpl,
-    unsigned expect_frames,
-    unsigned expect_gens) {
+    unsigned expect_frames) {
 
   size_t n_live = 0;
   size_t n_tmpl = 0;
   unsigned frames = 0;
   unsigned above = 0;
-  unsigned gens = 0;
   KosDynNode *live = KosContext_DYN_TOP(ctx);
   KosDynNode *seam = NULL;
   KosDynNode *stop = NULL;
@@ -75,17 +73,13 @@ static int kos_chain_seam_debug_check(
       seam = live;
       stop = tmpl;
       above = frames;
-      gens = 0;
-    } else if (KosDynNode_IS_GEN(live)) {
-      gens++;
     }
     if (KosDynNode_IS_FRAME(tmpl))
       frames++;
   }
 
   if (seam != expect_live || stop != expect_tmpl
-      || (stop ? above : frames) != expect_frames
-      || (stop ? gens : 0u) != expect_gens) {
+      || (stop ? above : frames) != expect_frames) {
     PyErr_SetString(PyExc_SystemError, "seam drift vs reference search");
     return -1;
   }
@@ -99,9 +93,8 @@ static int kos_chain_seam_debug_check(
 
 /**
    What a transfer to k needs before its goal is made: the seam, the
-   template node the copy stops at, the number of GENs both chains hold
-   below the seam, and a fresh clone of the template with the shape
-   its clone recorded. For a delimited k the caller
+   template node the copy stops at, and a fresh clone of the template
+   with the shape its clone recorded. For a delimited k the caller
    stays on the chain and the clone is attached on its dyn_top, every
    time; for an undelimited k the chain above the seam is replaced.
    Returns 0, or -1 with PyErr set and nothing to release.
@@ -112,7 +105,6 @@ static int kos_invoke_prepare(
     KosDynNode **out_target,
     KosDynNode **out_seam,
     KosDynNode **out_tmpl_stop,
-    unsigned *out_gens,
     KosCloneShape *out_shape) {
 
   if (! k) {
@@ -133,16 +125,14 @@ static int kos_invoke_prepare(
   KosDynNode *seam = NULL;
   KosDynNode *tmpl_stop = NULL;
   unsigned frames = KosContinuation_FRAMES(k);
-  unsigned gens = 0;
   unsigned top_depth;
 
   if (! is_delimited) {
     kos_chain_common_ancestor(
-        ctx, KosContinuation_CAPTURED_CHAIN(k), &seam, &tmpl_stop, &frames,
-        &gens);
+        ctx, KosContinuation_CAPTURED_CHAIN(k), &seam, &tmpl_stop, &frames);
     if (KOS_DYN_DEBUG_CHECK_SEAM(
-            ctx, KosContinuation_CAPTURED_CHAIN(k), seam, tmpl_stop, frames,
-            gens) < 0)
+            ctx, KosContinuation_CAPTURED_CHAIN(k), seam, tmpl_stop,
+            frames) < 0)
       return -1;
   }
 
@@ -208,7 +198,6 @@ static int kos_invoke_prepare(
   *out_target = target;
   *out_seam = seam;
   *out_tmpl_stop = tmpl_stop;
-  *out_gens = gens;
   return 0;
 }
 
@@ -227,12 +216,10 @@ int kos_invoke_continuation(
   KosDynNode *target;
   KosDynNode *seam;
   KosDynNode *tmpl_stop;
-  unsigned gens;
   KosCloneShape shape;
   KosXferGoal *goal;
 
-  if (kos_invoke_prepare(
-          ctx, k, &target, &seam, &tmpl_stop, &gens, &shape) < 0)
+  if (kos_invoke_prepare(ctx, k, &target, &seam, &tmpl_stop, &shape) < 0)
     return -1;
 
   goal = kos_xfer_goal_new(
@@ -245,8 +232,7 @@ int kos_invoke_continuation(
   }
   goal->shape = shape;
   if (tmpl_stop
-      && kos_xfer_goal_capture_restore(
-             goal, seam, tmpl_stop, gens != 0) < 0) {
+      && kos_xfer_goal_capture_restore(goal, seam, tmpl_stop) < 0) {
     kos_xfer_goal_free(goal);
     return -1;
   }
@@ -268,7 +254,6 @@ KosOpResult kos_call_continuation(
   KosDynNode *target;
   KosDynNode *seam;
   KosDynNode *tmpl_stop;
-  unsigned gens;
   KosXferGoal goal;
 
   /* An undelimited k may take the calling frame off the chain, and the
@@ -285,7 +270,7 @@ KosOpResult kos_call_continuation(
      is no template node to stop at and so nothing to restore. The
      clone records its shape in the goal directly. */
   if (kos_invoke_prepare(
-          ctx, k, &target, &seam, &tmpl_stop, &gens, &goal.shape) < 0)
+          ctx, k, &target, &seam, &tmpl_stop, &goal.shape) < 0)
     return EVAL_RAISE();
 
   kos_xfer_goal_init(
@@ -325,41 +310,26 @@ static inline int seam_pair_matches(KosDynNode *live, KosDynNode *tmpl) {
 
 /**
    Whether the chains below a matched pair mirror each other down to
-   both roots. Only a skip-bit node or the parent of a GEN can differ
-   below a match (see kos_chain_common_ancestor), so the two are walked
-   by their skip links, and from a GEN to its parent. Returns 1 with
-   the number of GENs below the pair in *gens, or 0 with the highest
-   pair the seam can still be at in *resume_live and *resume_tmpl: a
-   pair that does not match, or the parents of the last pair when one
-   chain ends there and the other goes on. A step of the seam search.
+   both roots. Only a skip-bit node can differ below a match (see
+   kos_chain_common_ancestor), so the two are walked by their skip
+   links. Returns 1, or 0 with the highest pair the seam can still be
+   at in *resume_live and *resume_tmpl: a pair that does not match, or
+   the parents of the last pair when one chain ends there and the
+   other goes on. A step of the seam search.
 */
 static int seam_mirrors_below(
     KosDynNode *live,
     KosDynNode *tmpl,
-    unsigned *gens,
     KosDynNode **resume_live,
     KosDynNode **resume_tmpl) {
 
-  unsigned count = 0;
-
   for (;;) {
-    KosDynNode *next_live;
-    KosDynNode *next_tmpl;
-
-    if (KosDynNode_IS_GEN(live)) {
-      count++;
-      next_live = KosDynNode_PARENT(live);
-      next_tmpl = KosDynNode_PARENT(tmpl);
-    } else {
-      next_live = KosDynNode_SKIP(live);
-      next_tmpl = KosDynNode_SKIP(tmpl);
-    }
+    KosDynNode *next_live = KosDynNode_SKIP(live);
+    KosDynNode *next_tmpl = KosDynNode_SKIP(tmpl);
 
     if (! next_live || ! next_tmpl) {
-      if (! next_live && ! next_tmpl) {
-        *gens = count;
+      if (! next_live && ! next_tmpl)
         return 1;
-      }
       *resume_live = KosDynNode_PARENT(live);
       *resume_tmpl = KosDynNode_PARENT(tmpl);
       return 0;
@@ -392,39 +362,42 @@ static int seam_mirrors_below(
 
    The search rests on three facts. Every live frame's depth is the
    number of frames from it to its root, and a template frame keeps
-   its source's. A live node and a template node of one id that is
-   not a GEN have parents of one id, or none: a node's parent is set
-   once, when it is linked, and a copy is linked where its template
-   stood, while a GEN goes onto whatever node is dyn_top when its
-   generator is stepped. A node without a skip bit changes its phase
-   only as dyn_top.
+   its source's. A live node and a template node of one id have
+   parents of one id, or none: a node's parent is set once, when it is
+   linked, and a copy is linked where its template stood. The root
+   frame of a generator's span is the exception. It is linked onto its
+   GEN at every step, and a GEN rests with no id (kos_dyngen_rest), so
+   the GEN of one step and the GEN of another are two extents. A GEN
+   carries a skip bit, so that parent is a node the search compares. A
+   node without a skip bit changes its phase only as dyn_top.
 
    So the frames are paired by depth, topmost first, and the first
    pair of one id and phase whose chains mirror each other below it
    holds the seam: at the pair, or at the top of the matching run of
    nodes above it, aligned on it. Below the pair only the skip-bit
-   nodes and the parents of each GEN are compared. Two nodes reached
-   by skip links stand at one place on their chains; the parents of a
-   GEN need not, since each GEN went onto its own dyn_top. Either way,
-   when a pair does not match, the seam is at or below each of its two
-   nodes, and the pairing goes on from that pair; when the chains
-   below a pair end at different places, it goes on from beneath the
-   pair. The live nodes the search passes are the ones the transfer
-   leaves, the template's the ones it copies, and below the seam it
-   visits the skip-bit nodes alone.
+   nodes are compared, and two nodes reached by skip links stand at
+   one place on their chains. When a pair does not match, the seam is
+   at or below each of its two nodes, and the pairing goes on from
+   that pair; when the chains below a pair end at different places, it
+   goes on from beneath the pair. The live nodes the search passes are
+   the ones the transfer leaves, the template's the ones it copies,
+   and below the seam it visits the skip-bit nodes alone.
+
+   A continuation captured in one step of a generator and applied in a
+   later one finds the two GENs unmatched: the seam is beneath the
+   live GEN, the transfer leaves the live span and attaches the
+   template's, and the GEN's copy opens the generator's step again
+   (kos_dyngen_enter).
 
    The template's frames above the seam's counterpart, or in the whole
-   template when there is none, are reported in *out_frames. The GENs
-   below the seam are reported in *out_gens, 0 when there is no seam:
-   the restore records the run beneath each.
+   template when there is none, are reported in *out_frames.
 */
 void kos_chain_common_ancestor(
     KosContext *ctx,
     KosDynNode *tmpl,
     KosDynNode **out_live,
     KosDynNode **out_tmpl,
-    unsigned *out_frames,
-    unsigned *out_gens) {
+    unsigned *out_frames) {
 
   KosDynNode *live = KosContext_DYN_TOP(ctx);
   KosDynNode *live_frame;
@@ -434,8 +407,6 @@ void kos_chain_common_ancestor(
   size_t live_above;
   size_t tmpl_above;
   unsigned frames = 0;
-  unsigned below = 0;
-  unsigned gens = 0;
 
   live_frame = seam_frame_below(live, &live_above);
   tmpl_frame = seam_frame_below(tmpl, &tmpl_above);
@@ -464,8 +435,7 @@ void kos_chain_common_ancestor(
       resume_live = KosDynNode_PARENT(live_frame);
       resume_tmpl = KosDynNode_PARENT(tmpl_frame);
     } else if (seam_mirrors_below(
-                   live_frame, tmpl_frame, &below, &resume_live,
-                   &resume_tmpl)) {
+                   live_frame, tmpl_frame, &resume_live, &resume_tmpl)) {
       break;
     }
 
@@ -487,7 +457,6 @@ void kos_chain_common_ancestor(
      of each side are matched against each other, and every frame of
      the template is above whatever matches there. */
   if (! live_frame || ! tmpl_frame) {
-    below = 0;
     while (tmpl_frame) {
       frames++;
       tmpl = KosDynNode_PARENT(tmpl_frame);
@@ -517,21 +486,16 @@ void kos_chain_common_ancestor(
     } else if (! seam) {
       seam = live;
       stop = tmpl;
-      gens = 0;
-    } else if (KosDynNode_IS_GEN(live)) {
-      gens++;
     }
   }
   if (! seam) {
     seam = live_frame;
     stop = tmpl_frame;
-    gens = 0;
   }
 
   *out_live = seam;
   *out_tmpl = stop;
   *out_frames = frames;
-  *out_gens = seam ? gens + below : 0;
 }
 
 

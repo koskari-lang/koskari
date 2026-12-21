@@ -328,7 +328,7 @@ static int kos_dynframe_enter(KosContext *ctx, KosDynFrame *frame) {
 
   capture = (PyObject *) KosDynFrame_RESUME_STATE(frame);
   kind = KosResumeCapture_KIND(capture);
-  state = kind->apply(ctx, capture, NULL);
+  state = kind->apply(ctx, capture);
   if (! state)
     return -1;
 
@@ -437,12 +437,11 @@ PyObject *kos_resume_dud_capture(const KosResumeKind *kind, void *state) {
 
 /* The dud kind's apply: the refusal, by the name of the kind the dud
    stands for. No live state is ever made. */
-static void *dud_apply(KosContext *ctx, PyObject *capture, void *live) {
+static void *dud_apply(KosContext *ctx, PyObject *capture) {
 
   const KosResumeKind *kind = ((KosResumeDud *) capture)->stands_for;
 
   (void) ctx;
-  (void) live;
   PyErr_Format(PyExc_RuntimeError,
                "cannot apply a continuation across native frame '%s'",
                kind->name ? kind->name : "?");

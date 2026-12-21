@@ -693,15 +693,10 @@ typedef struct KosResumeKind {
      is left as it is */
   PyObject *(*capture)(const struct KosResumeKind *kind, void *state);
   /* the live state a capture makes, for a frame on ctx's chain, or
-     NULL with the error set. live is NULL for a copy of the frame
-     just linked: the step is opened, and a provider with a step open
-     elsewhere refuses with its own error. Otherwise live is the state
-     a frame holds under a kind with this apply, its step still open:
-     when it is the state the capture names, the capture is put on it
-     and live is the answer, the frame's resume then left uncleared;
-     when it is not, a step is opened as for NULL. The capture stays
-     the caller's */
-  void *(*apply)(struct KosContext *ctx, PyObject *capture, void *live);
+     NULL with the error set. The step is opened, and a provider with
+     a step open elsewhere refuses with its own error. The capture
+     stays the caller's */
+  void *(*apply)(struct KosContext *ctx, PyObject *capture);
 } KosResumeKind;
 
 /* A kind that takes a call's result: the delivery is settled first. */
@@ -1506,8 +1501,9 @@ KosDynGen *kos_dyngen_new(PyObject *owner, KosGenState *state);
 
 /**
    Rest a GEN node in its state once the span has left the chain: the
-   node waits there for the next install. The freeze and a refused
-   install call it.
+   node waits there for the next install, with no id, so each install
+   is an extent of its own to the seam search. The freeze and a
+   refused install call it.
 */
 void kos_dyngen_rest(KosDynGen *gen);
 
@@ -2605,19 +2601,18 @@ void kos_continuation_free(KosContinuation *k);
   reaches both roots. *out_live on the chain, *out_tmpl its
   counterpart; both NULL when the roots differ. The frames of the two
   chains are paired by depth, and below a pair only the skip-bit nodes
-  and the parent of each GEN are compared. *out_frames is the
-  number of template frames above *out_tmpl, or in the whole template
-  when there is none: the frames a transfer attaches. *out_gens is
-  the number of GENs both chains hold below *out_live, 0 when there
-  is none: the restore records the run beneath each.
+  are compared. A GEN is one extent for one step of its generator, so
+  a template captured in an earlier step has its seam beneath the live
+  GEN. *out_frames is the number of template frames above *out_tmpl,
+  or in the whole template when there is none: the frames a transfer
+  attaches.
 */
 void kos_chain_common_ancestor(
     KosContext *ctx,
     KosDynNode *tmpl,
     KosDynNode **out_live,
     KosDynNode **out_tmpl,
-    unsigned *out_frames,
-    unsigned *out_gens);
+    unsigned *out_frames);
 
 /**
   Invoke a captured continuation.
@@ -2746,9 +2741,10 @@ uint32_t kos_dynnode_mint_id(void);
   snapshots); a node that is never captured, matched or snapshotted
   never pays for one. Zero is the unminted state: kos_dynnode_init
   leaves it so, a clone copies its source's id through this accessor,
-  and a reused cached frame is reset to it. The seam search relies on
-  two nodes of one id, neither a GEN, having parents of one id, or
-  none.
+  and a reused cached frame is reset to it, as a GEN is when it rests.
+  The seam search relies on two nodes of one id having parents of one
+  id, or none, the root frame of a generator's span excepted (see
+  kos_chain_common_ancestor).
 */
 static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
   uint32_t id = KosDynNode_NODE_ID(node);

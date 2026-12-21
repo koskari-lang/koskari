@@ -69,6 +69,9 @@ void kos_dyngen_rest(KosDynGen *gen) {
   KosDynGen_OWNER(gen) = NULL;
   KosDynNode_PARENT(gen) = NULL;
   KosDynNode_SKIP(gen) = NULL;
+  /* the next install is another extent: a continuation of this one
+     does not match it (kos_chain_common_ancestor) */
+  KosDynNode_NODE_ID(gen) = 0;
   KosDynGen_STATE(gen)->node = (KosDynNode *) gen;
 }
 
@@ -1015,7 +1018,8 @@ int kos_dyn_teardown_gen_exhausted(KosContext *ctx) {
 /**
    The copy of a live GEN that a continuation's template holds: the
    owner and its state record, and the source's id, so a live GEN and
-   its copy are one extent to kos_chain_common_ancestor. The copy can
+   its copy are one extent to kos_chain_common_ancestor for as long as
+   the step the capture was made in lasts. The copy can
    outlive every record that steps the generator, so off the chain it
    holds its owner (KOS_DYNF_OWNER_HELD) until its free. Callers:
    kos_dyn_capture.
@@ -1136,7 +1140,7 @@ static int kos_dyngen_enter(KosContext *ctx, KosDynGen *gen) {
 
 /**
    What a GEN on a chain does as a piece is linked onto it, a copy
-   applied before the piece or the seam: the record takes bottom, the
+   applied before the piece: the record takes bottom, the
    root of the generator's span from here on, and the frames of the
    piece run in demand when the generator does. Callers:
    kos_dyn_piece_linked.
