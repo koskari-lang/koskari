@@ -1108,20 +1108,43 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
 }
 
 
-/* A frame whose resume kind has neither a clone nor a capture cannot
-   go into a continuation: the capture refuses it by the kind's name. */
-static int test_capture_refuses_uncapturable_frame(void) {
+/* A kind whose state no continuation can hold: its capture is a dud. */
+static const KosResumeKind resume_dud_probe_kind = {
+  "test-dud-resume", resume_probe, NULL, NULL, NULL, 1, NULL, NULL, 0,
+  kos_resume_dud_capture, NULL };
+
+
+/* A frame whose resume kind answers a dud for its capture goes into a
+   continuation: the template's frame holds the dud under the capture
+   kind, and so does the copy an application makes. The refusal is the
+   enter of that copy, by the kind's name. */
+static int test_capture_across_dud_resume_refuses_at_enter(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
 
   KosDynFrame *frame = kos_dynframe_new(NULL, NULL, ns);
   TEST_ASSERT_NOT_NULL(frame, "create frame");
 
-  KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
+  KosDynFrame_RESUME_KIND(frame) = &resume_dud_probe_kind;
   KosDynFrame_RESUME_STATE(frame) = (void *) frame;
 
-  KosDynNode *copy = kos_dyn_capture((KosDynNode *) frame, NULL);
-  TEST_ASSERT_NULL(copy, "capture refuses a frame it cannot capture");
+  KosDynNode *tmpl = kos_dyn_capture((KosDynNode *) frame, NULL);
+  TEST_ASSERT_NOT_NULL(tmpl, "the capture takes the frame");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(tmpl) == &kos_capture_resume_kind,
+              "the template's frame holds a capture");
+  TEST_ASSERT(KosResumeCapture_KIND(KosDynFrame_RESUME_STATE(tmpl))
+              == &kos_dud_resume_kind,
+              "which is a dud");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(frame) == &resume_dud_probe_kind,
+              "the live frame's resume is as it was");
+
+  KosDynNode *copy = kos_dyn_apply(tmpl);
+  TEST_ASSERT_NOT_NULL(copy, "the apply copies the template's frame");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(copy) == &kos_capture_resume_kind,
+              "the copy holds the capture");
+
+  KosOpResult r = kos_dyn_enter(NULL, copy);
+  TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the enter of the copy refuses");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_RuntimeError),
               "refusal raises RuntimeError");
 
@@ -1132,14 +1155,20 @@ static int test_capture_refuses_uncapturable_frame(void) {
     PyObject *msg = PyObject_Str(val);
     TEST_ASSERT_NOT_NULL(msg, "stringify the error");
     TEST_ASSERT(PyUnicode_Check(msg) &&
-                strstr(PyUnicode_AsUTF8(msg), "native frame 'test-resume'"),
+                strstr(PyUnicode_AsUTF8(msg),
+                       "cannot apply a continuation across native frame"
+                       " 'test-dud-resume'"),
                 "message names the resume's installer, like a native program's");
     Py_DECREF(msg);
     Py_XDECREF(typ);
     Py_XDECREF(val);
     Py_XDECREF(tb);
   }
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(copy) == &kos_capture_resume_kind,
+              "the refused copy holds its capture still");
 
+  kos_dynnode_free(copy);
+  kos_dynnode_free(tmpl);
   kos_dynframe_free(frame);
   return 0;
 }
@@ -1569,7 +1598,7 @@ int run_resume_tests(void) {
   RUN_TEST(test_free_unnames_resume_before_clear);
   RUN_TEST(test_capture_restore_apply_unnames_prior_before_clear);
   RUN_TEST(test_capture_restore_refuses_uncloneable_kind);
-  RUN_TEST(test_capture_refuses_uncapturable_frame);
+  RUN_TEST(test_capture_across_dud_resume_refuses_at_enter);
   RUN_TEST(test_clone_refuses_uncloneable_template_frame);
   RUN_TEST(test_cache_inert_clears_resume_triple);
   RUN_TEST(test_reset_for_tail_clears_resume_triple);

@@ -1195,8 +1195,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
   RESULT_ENTRY(ctx, r, kind, provider);
 }
 
-KOS_RESUME_KIND_AS_IS(stepper_await_kind, "await step",
-                      stepper_await_resume, NULL, NULL);
+KOS_RESUME_KIND_AS_IS_DUD(stepper_await_kind, "await step",
+                          stepper_await_resume);
 
 
 /* === The stepper's methods called by name ===

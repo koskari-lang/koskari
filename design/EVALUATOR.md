@@ -1243,7 +1243,7 @@ Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, e
 | WIND, dyn-with | the after thunk or `__exit__` runs |
 | plain WITH | a call in flight is discharged |
 
-What a capture would refuse (`kos_dyn_node_capturable`: a WIND or WITH with a call in flight or an obligation stored, a frame whose resume kind has neither a `capture` nor a `clone`) is refused by the prompt seek, before the first node leaves, as is a GEN, which the seek denies by a test of its own. A frame kept whose resume kind has a `capture` is captured in place as it is kept (`kos_dynframe_keep`): the capture takes the state's place under the capture kind, and the kind's `clear` ends the step the frame held. A leave that raises abandons the transfer, and the goal drops its payload, the continuation, with the partial template; one that waits leaves the partial template on the goal.
+What a capture would refuse (`kos_dyn_node_capturable`: a WIND or WITH with a call in flight or an obligation stored) is refused by the prompt seek, before the first node leaves, as is a GEN, which the seek denies by a test of its own. A frame kept whose resume kind has a `capture` is captured in place as it is kept (`kos_dynframe_keep`): the capture takes the state's place under the capture kind, and the kind's `clear` ends the step the frame held. A leave that raises abandons the transfer, and the goal drops its payload, the continuation, with the partial template; one that waits leaves the partial template on the goal.
 
 The **extent contract** for WIND and WITH is `kos_dyn_enter`, `kos_dyn_leave` and `kos_dyn_settle`, each a switch on the node kind to that kind's own function (`kos_dynwind_enter`, `kos_dyn_with_enter` and their like), with `kos_dyn_extent_abort` and `kos_dyn_extent_in_flight`, over the `KosExtent` each payload embeds (phases `KOS_EXTENT_IDLE`, `_ENTERING`, `_LEAVING`, `_LEFT`). Each kind makes its own two calls: a WIND runs its before or after aside, a WITH calls `__enter__` or `__exit__`. The contract is total and re-entrant: `enter` / `leave` answer NORMAL when discharged, REPROLOGUE when a thunk or `__enter__`/`__exit__` frame was installed, AWAIT when the call suspended, RAISE when the node's own code raised; a node in a pending phase is in flight, answers REPROLOGUE while its thunk frame sits above it, and is aborted by a leave once it is `dyn_top` with the thunk gone. `settle` takes the returned call result off the block and advances the phase; `abort` advances without one. The node never unlinks itself and never reads the transfer state.
 
@@ -1793,10 +1793,11 @@ The state pointer is borrowed when the kind's `clear` is NULL (the
 for-each step, procedure and demand kinds). A kind whose state owns a
 reference (the next kinds' iterator, a yield-from delegate, a staged
 transform step's hold on its transform) releases
-it in `clear`. A continuation capture refuses, by the kind's name, a frame
-whose resume kind has neither a `capture` nor a `clone`
-(`kos_dynframe_capturable`, asked by the frame's capture and by a shift's
-seek).
+it in `clear`. A continuation capture refuses no frame. A kind whose
+state no continuation can hold, an await's, answers a dud for its
+`capture` (`kos_resume_dud_capture`), and applying the continuation
+raises by the kind's name, at the frame's enter or at the restore of the
+seam's frame. Every kind has a `capture` or a `clone`.
 
 #### The entries
 

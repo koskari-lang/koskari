@@ -102,9 +102,9 @@ caller, makes a new token at each.
 3. **An application puts every frame that has run since the capture
    back at the capture point.** Beneath the seam those are the seam's
    frame and the frame beneath each GEN.
-4. **A refusal names what refused.** A kind with neither a `capture`
-   nor a `clone` refuses by its name. A provider refuses with its own
-   error.
+4. **A refusal names what refused.** A kind whose state no
+   continuation can hold is captured as a dud, whose apply refuses by
+   the kind's name. A provider refuses with its own error.
 5. **A continuation resumes flow, not an iterator's state.** What a
    step holds between its resumes comes back; how far a generator or a
    source has run does not.
@@ -143,10 +143,7 @@ A frame has three functions for this in `dyn_frame.c`:
 | --- | --- | --- |
 | `kos_dynframe_copy` | the frame without its resume | nothing |
 | `kos_dynframe_apply` | the copy of a template's frame for an attach, with the resume as it stands: a held capture shared, any other state through the kind's `clone` | nothing; a template's resume of a kind with neither is a `SystemError` |
-| `kos_dynframe_capture` | the copy of a live frame for a template: for a kind with a `capture` the copy holding what `capture` answers, else the state through the kind's `clone` | whether the frame can go into a template (`kos_dynframe_capturable`), before anything is made |
-
-A shift's seek asks `kos_dynframe_capturable` too, of every frame it
-will keep, while each is still on the chain.
+| `kos_dynframe_capture` | the copy of a live frame for a template: for a kind with a `capture` the copy holding what `capture` answers, else the state through the kind's `clone` | nothing; a kind with neither a `capture` nor a `clone` is a `SystemError` |
 
 A shift keeps live nodes into its template without copying them
 (`kos_dyn_keep_node`), and does for a kept frame what `kos_dyn_capture`
@@ -178,7 +175,10 @@ does for a copied one.
   `kos_frame_step_over` read. The `yield-from` kinds that hold a
   delegate are step kinds; the one that holds the frame until the
   operand's iterator is in hand (`yf_acquired_kind`) is not.
-- A kind with neither a `capture` nor a `clone` refuses by its name.
+- A kind whose state no continuation can hold, an await's, takes
+  `kos_resume_dud_capture` as its `capture`: the dud's apply
+  (`kos_dud_resume_kind`) refuses by the kind's name. Every kind has a
+  `capture` or a `clone`.
 - **A request waiting on its source's iterator.** `iter_pending_kind`
   holds a request while a Koskari `__iter__` runs for it, in a record
   that wraps the waiting request's kind and state. Its `capture` holds
@@ -201,9 +201,9 @@ carries when that record's kind has the same `apply`.
 
 ### The node kind
 
-A node kind refuses a `call/cc` capture in its own capture: a frame
-whose resume cannot go into a template (`kos_dynframe_capturable`), a
-`dyn-wind` or `dyn-with` with a segment in flight.
+A node kind refuses a `call/cc` capture in its own capture: a
+`dyn-wind` or `dyn-with` with a segment in flight. A frame is never
+refused.
 `kos_dyn_node_capturable` asks the same of each node a shift's seek
 will keep. Three kinds have an apply:
 

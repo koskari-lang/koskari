@@ -97,30 +97,6 @@ KosDynFrame *kos_dynframe_new(
 
 
 /**
-   Whether a live frame can go into a continuation's template: one
-   whose resume is of a kind with neither a capture nor a clone cannot,
-   and is refused naming the frame's resume. Callers:
-   kos_dynframe_capture, and kos_dyn_node_capturable for a shift's
-   seek.
-
-   :return: 0, or -1 with RuntimeError set
-*/
-static int kos_dynframe_capturable(KosDynFrame *frame) {
-
-  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
-
-  if (! kind || kind->capture || kind->clone)
-    return 0;
-
-  PyErr_Format(PyExc_RuntimeError,
-               "cannot capture a continuation across native"
-               " frame '%s'",
-               kind->name ? kind->name : "?");
-  return -1;
-}
-
-
-/**
    What a frame kept for a continuation gives up as it leaves the
    chain: a holder's cache slot it was to return to, which may be gone
    by the time the template is freed, and the links to the frame and
@@ -228,12 +204,14 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame) {
 /**
    The copy of a live frame that a continuation's template holds: the
    frame with its operand segment (kos_dynframe_copy) and its resume.
-   A frame whose resume cannot go into a template is refused before
-   anything is made (kos_dynframe_capturable). A resume whose kind has
-   a capture is copied by it, and the copy holds the capture under the
-   capture kind; any other resume is copied by its kind's clone, and
-   one that steps leaves the copy with no step open
-   (KOS_FRAME_STEP_COPIED). Callers: kos_dyn_capture.
+   A resume whose kind has a capture is copied by it, and the copy
+   holds the capture under the capture kind; any other resume is
+   copied by its kind's clone, and one that steps leaves the copy with
+   no step open (KOS_FRAME_STEP_COPIED). No resume is refused: a kind
+   whose state no continuation can hold answers a dud for its capture
+   (kos_resume_dud_capture), and the refusal is the dud's apply. A
+   kind with neither a capture nor a clone is an error in every build
+   (SystemError), never called through. Callers: kos_dyn_capture.
 
    :return: the copy, or NULL with the error set
 */
@@ -242,8 +220,13 @@ static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
   const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
   KosDynFrame *copy;
 
-  if (kos_dynframe_capturable(frame) < 0)
+  if (unlikely(kind && ! kind->capture && ! kind->clone)) {
+    PyErr_Format(PyExc_SystemError,
+                 "kos_dynframe_capture: a resume '%s' with neither a"
+                 " capture nor a clone",
+                 kind->name ? kind->name : "?");
     return NULL;
+  }
 
   copy = kos_dynframe_copy(frame);
   if (! copy || ! kind)
@@ -275,11 +258,10 @@ static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
    frame with its operand segment (kos_dynframe_copy) and the frame's
    resume as it stands, copied by its kind's clone. A capture, held
    under the capture kind, is shared. A resume that steps leaves the
-   copy with no step open (KOS_FRAME_STEP_COPIED). A frame whose kind
-   has neither a capture nor a clone is refused by capture
-   (kos_dynframe_capturable) and never reaches a template; one
-   reaching here is an error in every build (SystemError), never
-   called through. Callers: kos_dyn_apply.
+   copy with no step open (KOS_FRAME_STEP_COPIED). A resume of a kind
+   with a capture is held in a template as that capture, so a
+   template's resume that cannot be cloned is an error in every build
+   (SystemError), never called through. Callers: kos_dyn_apply.
 
    :return: the copy, or NULL with the error set
 */
@@ -411,6 +393,84 @@ static int capture_traverse(void *state, visitproc visit, void *arg) {
 const KosResumeKind kos_capture_resume_kind = {
   "capture", capture_resume, capture_clear, kos_resume_clone_object,
   NULL, 0, capture_traverse, NULL, 0, NULL, NULL };
+
+
+/* === The dud kind === */
+
+
+/**
+   What a continuation holds of a resume whose state it cannot hold:
+   the kind the resume was of, by whose name the apply refuses.
+*/
+typedef struct KosResumeDud {
+  KosResumeCapture head;  /* kos_dud_resume_kind, whose apply raises */
+  const KosResumeKind *stands_for;
+} KosResumeDud;
+
+
+/* Readied in koskari_dynchain_init and bound to no name: a
+   continuation's template is the one holder of an instance. */
+static PyTypeObject KosResumeDudType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.ResumeDud",
+  .tp_basicsize = sizeof(KosResumeDud),
+  .tp_itemsize = 0,
+  .tp_flags = Py_TPFLAGS_DEFAULT,
+  .tp_doc = "what a continuation holds of a resume it cannot apply",
+};
+
+
+PyObject *kos_resume_dud_capture(const KosResumeKind *kind, void *state) {
+
+  KosResumeDud *dud = PyObject_New(KosResumeDud, &KosResumeDudType);
+
+  (void) state;
+  if (! dud)
+    return NULL;
+
+  dud->head.kind = &kos_dud_resume_kind;
+  dud->stands_for = kind;
+  return (PyObject *) dud;
+}
+
+
+/* The dud kind's apply: the refusal, by the name of the kind the dud
+   stands for. No live state is ever made. */
+static void *dud_apply(KosContext *ctx, PyObject *capture, void *live) {
+
+  const KosResumeKind *kind = ((KosResumeDud *) capture)->stands_for;
+
+  (void) ctx;
+  (void) live;
+  PyErr_Format(PyExc_RuntimeError,
+               "cannot apply a continuation across native frame '%s'",
+               kind->name ? kind->name : "?");
+  return NULL;
+}
+
+
+/**
+   The dud kind's resume. No frame holds a state under the dud kind,
+   since its apply makes none, so nothing is delivered here; a
+   delivery releases the value and raises SystemError.
+*/
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult dud_resume(
+    KosContext *ctx,
+    void *state,
+    PyObject *value) {
+
+  (void) ctx;
+  (void) state;
+  Py_XDECREF(value);
+  PyErr_SetString(PyExc_SystemError, "a delivery to a dud resume");
+  return EVAL_RAISE();
+}
+
+
+const KosResumeKind kos_dud_resume_kind = {
+  "dud", dud_resume, NULL, NULL, NULL, 0, NULL, NULL, 0, NULL,
+  dud_apply };
 
 
 void kos_dynframe_clear_resume(KosDynFrame *frame) {

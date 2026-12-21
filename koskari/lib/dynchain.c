@@ -2716,8 +2716,6 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 int kos_dyn_node_capturable(KosDynNode *node) {
 
   switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_FRAME:
-      return kos_dynframe_capturable((KosDynFrame *) node);
     case KOS_DYN_WIND:
       return kos_dynwind_capturable((KosDynWind *) node);
     case KOS_DYN_WITH:
@@ -3517,7 +3515,8 @@ int kos_continuation_traverse(
 
 
 /**
-   Module init: param sentinel singleton for parameterize unset markers.
+   Module init: param sentinel singleton for parameterize unset markers,
+   and the dud capture's type.
 */
 int koskari_dynchain_init(PyObject *mod) {
   (void) mod;
@@ -3525,6 +3524,9 @@ int koskari_dynchain_init(PyObject *mod) {
   Py_CLEAR(_param_sentinel_unset);
   _param_sentinel_unset = Py_BuildValue("(s)", "<param was unset>");
   if (! _param_sentinel_unset)
+    return -1;
+
+  if (PyType_Ready(&KosResumeDudType) < 0)
     return -1;
   return 0;
 }

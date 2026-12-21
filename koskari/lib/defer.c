@@ -397,8 +397,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult defer_await_resume(
   TAILCALL(slots->ka_install->fn, ctx, state, inner);
 }
 
-KOS_RESUME_KIND_AS_IS(defer_await_kind, "await defer",
-                      defer_await_resume, NULL, NULL);
+KOS_RESUME_KIND_AS_IS_DUD(defer_await_kind, "await defer",
+                          defer_await_resume);
 
 
 /* === Coroutine protocol ===

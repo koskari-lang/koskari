@@ -2527,7 +2527,8 @@ static PyTypeObject KosIterPendingCaptureType = {
 
 
 /* The kind's capture: the waiting request's state is captured through
-   its own kind. A waiting kind with no capture refuses by its name. */
+   its own kind. A waiting kind with no capture answers a dud standing
+   for it, whose apply refuses by its name. */
 static PyObject *iter_pending_capture(
     const KosResumeKind *kind,
     void *state) {
@@ -2536,13 +2537,8 @@ static PyObject *iter_pending_capture(
   KosIterPendingCapture *c;
   PyObject *capture;
 
-  if (unlikely(! rec->resume->capture)) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "cannot capture a continuation across native"
-                 " frame '%s'",
-                 rec->resume->name);
-    return NULL;
-  }
+  if (unlikely(! rec->resume->capture))
+    return kos_resume_dud_capture(rec->resume, rec->state);
 
   capture = rec->resume->capture(rec->resume, rec->state);
   if (! capture)

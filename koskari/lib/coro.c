@@ -1032,8 +1032,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult coroutine_await_resume(
   TAILCALL(kos_await_python, ctx, state, value);
 }
 
-KOS_RESUME_KIND_AS_IS(coroutine_await_kind, "await coroutine",
-                      coroutine_await_resume, NULL, NULL);
+KOS_RESUME_KIND_AS_IS_DUD(coroutine_await_kind, "await coroutine",
+                          coroutine_await_resume);
 
 
 KosEvaluatedTypeObject KosCoroutineType = {

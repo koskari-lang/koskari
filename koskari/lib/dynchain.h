@@ -706,6 +706,14 @@ typedef struct KosResumeKind {
   static const KosResumeKind ident = {                                  \
     (label), (fnp), (clearp), (clonep), NULL, 0, NULL, NULL, 0 }
 
+/* An as-is kind whose state no continuation can hold, an await's: its
+   capture is a dud (kos_resume_dud_capture), so a continuation is
+   captured across the frame and refused where it is applied. */
+#define KOS_RESUME_KIND_AS_IS_DUD(ident, label, fnp)                    \
+  static const KosResumeKind ident = {                                  \
+    (label), (fnp), NULL, NULL, NULL, 0, NULL, NULL, 0,                 \
+    kos_resume_dud_capture, NULL }
+
 /* An as-is kind with a throw kind: a throw into the halt runs throwp
    with the exception object as its value. */
 #define KOS_RESUME_KIND_AS_IS_THROWABLE(ident, label, fnp, clearp,      \
@@ -791,6 +799,25 @@ typedef struct KosResumeCapture {
    capture's header names.
 */
 extern const KosResumeKind kos_capture_resume_kind;
+
+
+/**
+   The dud kind: the kind a dud capture's header names. A dud is what
+   a continuation holds of a resume whose state it cannot hold. Its
+   apply makes no live state and raises RuntimeError by the name of
+   the kind the dud stands for, so the continuation is refused where
+   it is applied: at the frame's enter, or at the restore of the
+   seam's frame.
+*/
+extern const KosResumeKind kos_dud_resume_kind;
+
+/**
+   A KosResumeKind.capture for a kind whose state no continuation can
+   hold: a new dud standing for kind. state is not read.
+
+   :return: a new reference, or NULL with MemoryError set
+*/
+PyObject *kos_resume_dud_capture(const KosResumeKind *kind, void *state);
 
 
 /* The record a LOOP and a FOREACH region share: the instructions
@@ -2136,8 +2163,7 @@ int kos_dyn_span_handles(const KosDynNode *top);
    kos_dyn_capture refuses of it, kos_dyn_unlink_top_keep's caller
    refuses here, before any node leaves. A wind or a with whose thunk
    is in flight, or that holds something stored for its completion,
-   cannot; nor can a frame whose resume is of a kind with neither a
-   capture nor a clone.
+   cannot. A frame always can.
 
    :return: 0, or -1 with the refusal set
 */
