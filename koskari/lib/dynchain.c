@@ -1904,7 +1904,8 @@ static void kos_dyn_resync_apply(
    Walks parent links from start toward older nodes. Stops when all three
    pointers are resolved or the chain ends. Any output pointer may be NULL to
    skip that result. Used by kos_dyn_resync_after_pop when a popped node
-   owned one or more live slots, and by the same walk logic as rebuild.
+   owned one or more live slots, and by the full rebuild
+   (kos_dyn_resync_chain).
 */
 static void kos_dyn_resync_from(
     KosDynNode *start,
@@ -2311,41 +2312,18 @@ void kos_dyn_resync_chain(KosContext *ctx) {
 
   KOS_TRACE_EVENTS_INC(KOS_TE_LIVE_REBUILD);
 
-  KosDynFrame *ft = NULL;
-  KosSegment **bl = NULL;
-  PyObject *ns = NULL;
-  KosDynNode *node;
+  KosDynFrame *ft;
+  KosSegment **bl;
+  PyObject *ns;
 
   KOS_TRACE_EVAL_SYNC_BEGIN();
 
   if (! ctx)
     goto done;
 
-  node = KosContext_DYN_TOP(ctx);
-  while (node) {
-    if (! bl && KosDynNode_STACK(node))
-      bl = &KosDynNode_STACK(node);
-
-    /* under the owned fill, any carried ns is the live value */
-    if (! ns && KosDynNode_NS(node))
-      ns = KosDynNode_NS(node);
-
-    if (! ft && KosDynNode_IS_FRAME(node)) {
-      ft = (KosDynFrame *) node;
-      SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=%p (%s)\n",
-           (void *) KosContext_DYN_TOP(ctx), (void *) node,
-           kos_dynnode_kind_name(KosDynNode_KIND(node)));
-    }
-
-    if (ft && bl && ns)
-      break;
-
-    node = KosDynNode_PARENT(node);
-  }
-
-  if (! ft)
-    SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=NULL (no frame)\n",
-         (void *) KosContext_DYN_TOP(ctx));
+  kos_dyn_resync_from(KosContext_DYN_TOP(ctx), &ft, &bl, &ns);
+  SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=%p\n",
+       (void *) KosContext_DYN_TOP(ctx), (void *) ft);
 
   kos_dyn_resync_apply(ctx, ft, bl, ns, 1);
 
