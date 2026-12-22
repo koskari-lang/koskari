@@ -380,9 +380,9 @@ copy. The kind's `enter` raises for it.
   kind's `apply` runs: the frame's `enter`, or the restore of the seam's
   frame.
 - **A seek from a generator's own context.** The root GEN is the chain's
-  root, so the seek runs off the chain there and no transfer starts. A
-  seek that ends at a node carrying `KOS_DYN_CAP_GEN` raises
-  `KoskariPromptUnreachable` with boundary `generator`, as today.
+  root. A seek that reaches it raises `KoskariPromptUnreachable` with
+  boundary `generator`, and no transfer starts. A flattened GEN, with
+  its consumer beneath it, is crossed as any other node is.
 
 ### Gates
 

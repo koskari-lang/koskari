@@ -60,8 +60,9 @@
   KOS_DYN_PARAM    - Parameter bindings (parameterize extent)
   KOS_DYN_WITH     - Context manager (with / dyn-with); a dyn-with carries
                      KOS_DYN_CAP_WINDS, not a second kind
-  KOS_DYN_GEN      - Generator node; its root takes a raise (kos_dyn_handle);
-                     no abort's prompt seek crosses it
+  KOS_DYN_GEN      - Generator node; its root takes a raise (kos_dyn_handle)
+                     and ends an abort's prompt seek, which crosses a
+                     flattened one
   KOS_DYN_UNKNOWN  - Sentinel value for unknown node kind
 */
 typedef enum KosDynKind {
@@ -167,9 +168,11 @@ typedef enum KosDynFlags {
    it when its span rests and goes back when a copy of it is entered:
    the parameter cells a PARAM swapped in, a GEN's open step of its
    generator, the handled exception a TRY or FINALLY installed on the
-   thread. PARAM and GEN carry it for life; a TRY or FINALLY takes it
-   when it takes a raise (kos_dyn_handle) and keeps it, as its copies
-   do */
+   thread, the handled exception a WIND's after segment or a WITH's
+   __exit__ runs under. PARAM and GEN carry it for life; a TRY or
+   FINALLY takes it when it takes a raise (kos_dyn_handle) and keeps
+   it, as its copies do; a WIND or a WITH carries it from the start of
+   such a call to its return (kos_dyn_ob_handle, kos_dyn_ob_handled) */
 #define KOS_DYN_CAP_EFFECT                   (1u << 3)
 
 /**
@@ -698,8 +701,8 @@ typedef struct KosResumeKind {
      a call's result, 0 for a kind whose delivery is data -- a for-each
      element, a next's element, a delegate's yielded value, a transform
      source's element -- which reaches fn as it is. A for-each step's
-     region clears its kind from the frame when the region leaves the
-     chain with the step in flight. */
+     region ends the step when the region leaves the chain with it in
+     flight, and the kind stays on the frame (kos_dynforeach_leave). */
   int settle;
   /* GC traverse of the state, for a kind whose state owns a Python
      object (a yield-from phase owns its delegate); NULL when the state
@@ -2108,7 +2111,9 @@ KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
 
 /**
    Control is going away from node's extent: what the node does
-   outside itself as it leaves, by kind, run while it is dyn_top.
+   outside itself as it leaves, by kind. A pop, a walk and a transfer
+   ask it of dyn_top; a generator's yield and its winding ask it of
+   each node the span lists, where the node stands in the span.
    Generic dispatch over the node kinds. What follows is the caller's:
    the node is freed (a pop, a walk, a transfer's LEAVING), kept as a
    node of a continuation's template (kos_dyn_keep_node), or rests
@@ -2133,7 +2138,7 @@ KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
    root of a generator's own context is the boundary no transfer
    leaves, and refuses.
 
-   :param ctx: the context whose chain holds node at dyn_top
+   :param ctx: the context whose chain holds node
    :param node: the node leaving
    :param ev: why it leaves
    :param after: takes work to run once the node is freed, or NULL
@@ -2283,27 +2288,6 @@ KosOpResult kos_dyn_unwind_to_loop(
     KosContext *ctx,
     KosXferEvent event,
     PyObject *result);
-
-
-/**
-  The extent contract for KOS_DYN_CAP_LEAVES nodes (WIND, WITH): the
-  enter, leave and return into of the two kinds (kos_dyn_enter,
-  kos_dyn_leave, kos_dyn_return_into). Total and re-entrant: asking
-  again is
-  always legal, the node never unlinks itself, and the node never reads
-  the transfer state.
-
-  enter / leave answer EVAL_NORMAL when the obligation is discharged,
-  EVAL_REPROLOGUE when a thunk or __enter__/__exit__ frame was
-  installed, EVAL_AWAIT (payload in .val) when the call suspended on an
-  awaitable, EVAL_RAISE when the node's own code raised. Each kind
-  keeps its phase in a KosExtent. A node whose phase is ENTERING or
-  LEAVING is in flight: enter answers REPROLOGUE while a goal waits on
-  the call, whose frame sits above the node, and leave runs nothing
-  and takes what the call is handling to rest in the node, whether the
-  call's frame is gone (it raised, or a walk crossed it) or is kept
-  for a continuation.
-*/
 
 
 /**

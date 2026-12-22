@@ -452,8 +452,9 @@ void kos_xfer_goal_thunk_died(
    No two goals wait on one node. A LEAVING waits on the node at
    dyn_top whose leave fired its thunk; a later goal's LEAVING that
    reaches the same node has already unlinked the thunk's frame above
-   it, so the wind or with is aborted without firing again and that
-   goal unlinks the node rather than waiting on it. An ENTERING waits
+   it, so the wind or with, asked to leave with its call in flight,
+   runs nothing and that goal unlinks the node rather than waiting on
+   it. An ENTERING waits
    on a node of its own attached target, a fresh clone no other goal's
    ENTERING runs, since each ENTERING runs only the nodes its own
    ATTACHING put on the chain. The clear when the wait ends therefore

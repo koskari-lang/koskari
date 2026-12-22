@@ -210,8 +210,8 @@ int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
    Walk from dyn_top down to stop, every node above stop leaving the
    chain. A node with no skip bit costs one test and its release. A
    node with one is offered the event when its caps meet t->offer,
-   then unlinked under the event (kos_dyn_unlink_top), which runs,
-   aborts or restores it as the event says.
+   then unlinked under the event (kos_dyn_unlink_top), which asks the
+   node to leave as the event says (kos_dyn_leave).
 
    val and path are what the event carries to a node that is offered
    it (kos_dyn_handle); a walk that offers nothing passes neither.

@@ -627,8 +627,7 @@ class TestCaptureIsNotRefused(SpecialsTestCase):
     A capture is taken wherever it is made: inside a generator, and
     inside a with or dyn-wind whose call is in flight, where it can be
     applied for as long as that call lasts. A continuation that cannot
-    be applied raises KoskariPromptUnreachable at the application,
-    naming what stood in the way. Never a bare RuntimeError
+    be applied is refused at the application
     """
 
     async def test_let_cc_inside_a_generator_is_captured(self):
