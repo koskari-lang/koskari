@@ -579,21 +579,28 @@ static int kos_dyn_with_finish_leave(
    Whether a live WITH is in the phase a template copy records. An
    idle copy matches the live one only while its body runs: entered,
    with no __enter__ or __exit__ in flight or awaited and nothing
-   stored. A copy made with a call in flight matches the live node
-   while that same call is: a continuation applied from inside the
-   call it was captured in has its seam at or above the node, which is
-   then neither left nor entered. Whether the call in flight is that
-   one or a later one is the seam search's to tell
-   (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
+   stored. A copy made with a call in flight is of one call of
+   __enter__ or __exit__, and the live node may have that call or a
+   later one in flight. The node records the phase and not the call,
+   whose frames stand above it: in one phase the two are one call
+   where the pair above them matches
+   (KOS_SAME_PHASE_IF_ABOVE_MATCHES). A continuation applied from
+   inside the call it was captured in then has its seam above the
+   node, which is neither left nor entered. Callers:
+   kos_dyn_node_same_phase.
 */
-static int kos_dyn_with_same_phase(KosDynWith *live, KosDynWith *tmpl) {
+static KosSamePhase kos_dyn_with_same_phase(
+    KosDynWith *live,
+    KosDynWith *tmpl) {
 
   if (kos_dyn_with_in_flight(tmpl))
-    return KosDynWith_PHASE(live) == KosDynWith_PHASE(tmpl);
+    return KosDynWith_PHASE(live) == KosDynWith_PHASE(tmpl)
+        ? KOS_SAME_PHASE_IF_ABOVE_MATCHES : KOS_SAME_PHASE_NO;
 
   return KosDynWith_ENTERED(live)
       && KosDynWith_PHASE(live) == KOS_EXTENT_IDLE
-      && KosDynWith_OB(live)->kind == KOS_OB_NONE;
+      && KosDynWith_OB(live)->kind == KOS_OB_NONE
+      ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
 }
 
 

@@ -617,6 +617,24 @@ typedef enum KosHandleResult {
 } KosHandleResult;
 
 
+/**
+   Whether a live node is in the phase its template copy recorded
+   (kos_dyn_node_same_phase).
+
+   KOS_SAME_PHASE_NO  - the live node has moved on
+   KOS_SAME_PHASE_YES - it is where the copy was made
+   KOS_SAME_PHASE_IF_ABOVE_MATCHES - both have a call of the node's in
+     flight above them, in one phase: the two are one call where the
+     pair above them matches, and two calls of the node where it does
+     not
+*/
+typedef enum KosSamePhase {
+  KOS_SAME_PHASE_NO = 0,
+  KOS_SAME_PHASE_YES,
+  KOS_SAME_PHASE_IF_ABOVE_MATCHES,
+} KosSamePhase;
+
+
 /* === KosDynNode: tagged union for all chain node kinds === */
 
 
@@ -2285,11 +2303,7 @@ KosOpResult kos_dyn_unwind_to_loop(
   and takes what the call is handling to rest in the node, whether the
   call's frame is gone (it raised, or a walk crossed it) or is kept
   for a continuation.
-
-  in_flight: true when node is a WIND or WITH whose enter or leave is
-  in flight.
 */
-int kos_dyn_extent_in_flight(const KosDynNode *node);
 
 
 /**
@@ -2346,11 +2360,16 @@ int kos_dyn_ob_store_return(
 
 
 /**
-  Whether a live node is still in the phase its template clone recorded
-  at capture; the seam of an undelimited invoke stops below a node that
-  has moved on. Kinds without a phase match on identity.
+  Whether a live node is still in the phase its template copy recorded
+  at capture, asked of two nodes of one id; the seam of an invoke stops
+  below a node that has moved on. One switch on the kind. A kind with
+  no case has no phase and answers yes. A WIND or a WITH whose copy
+  was made with a call in flight answers that the two are one only
+  where the pair above them matches (KOS_SAME_PHASE_IF_ABOVE_MATCHES):
+  the call's frames stand above the node, and they alone tell that
+  call from a later one.
 */
-int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
+KosSamePhase kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
 
 /**
    Offer a local signal to the node at dyn_top: a raise, a return, or a

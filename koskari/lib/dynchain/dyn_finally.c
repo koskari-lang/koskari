@@ -100,7 +100,7 @@ static KosDynFinally *kos_dynfinally_apply(KosDynFinally *node) {
    exception is in the caps the caller compared (KOS_DYN_CAP_EFFECT).
    Callers: kos_dyn_node_same_phase.
 */
-static int kos_dynfinally_same_phase(
+static KosSamePhase kos_dynfinally_same_phase(
     KosDynFinally *live,
     KosDynFinally *tmpl) {
 
@@ -108,7 +108,8 @@ static int kos_dynfinally_same_phase(
       && KosDynFinally_HANDLING_RAISE(live)
          == KosDynFinally_HANDLING_RAISE(tmpl)
       && KosDynFinally_HANDLING_CONTROL(live)
-         == KosDynFinally_HANDLING_CONTROL(tmpl);
+         == KosDynFinally_HANDLING_CONTROL(tmpl)
+      ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
 }
 
 

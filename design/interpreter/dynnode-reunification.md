@@ -305,7 +305,7 @@ replace "Order of work", and "Positions" closes the four open points.
 | a yield leaves the span's nodes that carry a skip bit | it leaves the ones that carry `EFFECT` or `WINDS` |
 | FOREACH's `leave` takes the step's resume off the frame beneath | it ends the step and leaves the resume, which is the frame's. Every transformation that frees a FOREACH above a frame that stays clears that frame's resume itself |
 | the `enter` of a copy in flight runs nothing | it puts the copy's handled exception back on the thread (`kos_exc_slot_in`) and answers NORMAL, with no wait. An after thunk and an `__exit__` run as handlers of the stored exception (`kos_dyn_ob_handle`), so the copy holds the slot as a TRY's copy does |
-| the seam search matches a WIND or WITH by phase | `kos_dyn_node_same_phase` also matches a live node in flight against a template in the same phase. Without it a continuation applied inside the thunk it was captured in has its seam below the node, and never pivots above it |
+| the seam search matches a WIND or WITH by phase | `kos_dyn_node_same_phase` answers a `KosSamePhase`: no, yes, or yes where the pair above the two matches (`KOS_SAME_PHASE_IF_ABOVE_MATCHES`). A WIND or WITH whose template was made with a thunk in flight gives the third for a live node in that phase: the node records the phase and not the call, whose frames stand above it. The search takes it as a match beneath a matched pair and as a mismatch at the top of a run, so a continuation applied inside the thunk it was captured in has its seam above the node, and one applied inside a later call of that thunk has it below. The search reads no phase |
 
 ### The verbs as built
 
@@ -322,7 +322,7 @@ kind's file. A kind with no case does nothing for that verb.
 | return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
 | wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
 | handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN, LOOP, FOREACH |
-| same phase | `kos_dyn_node_same_phase(live, tmpl)` | TRY, FINALLY, WIND, WITH |
+| same phase | `kos_dyn_node_same_phase(live, tmpl)`; answers a `KosSamePhase` | TRY, FINALLY, WIND, WITH |
 | piece linked | `kos_dyn_piece_linked(ctx, node, bottom)` | GEN |
 | restore | `kos_dyn_restore(ctx, live, copy)`, then the operand segment for every kind | FRAME, FOREACH |
 | free, traverse | as today | as today |
@@ -550,7 +550,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
     set the flag; their `enter` raises `KoskariPromptUnreachable` for
     it, with boundary `before`, `after`, `enter` or `exit` and operation
     `apply`; their `same_phase` matches a template in flight against a
-    live node of its id in the same phase.
+    live node of its id in the same phase, where the pair above the two
+    matches (`KOS_SAME_PHASE_IF_ABOVE_MATCHES`).
   - The keep of a WIND or WITH sets the flag on a kept node whose thunk
     a goal waited on.
   - `kos_prompt_seek` loses `capturing` and its walk by parents: a shift

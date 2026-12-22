@@ -1441,15 +1441,6 @@ int kos_dyn_span_handles(const KosDynNode *top) {
 }
 
 
-int kos_dyn_extent_in_flight(const KosDynNode *node) {
-
-  const KosExtent *ext = kos_dyn_node_extent(node);
-
-  return ext && (KosExtent_PHASE(ext) == KOS_EXTENT_ENTERING
-                 || KosExtent_PHASE(ext) == KOS_EXTENT_LEAVING);
-}
-
-
 KosOpResult kos_dyn_return_into_top(
     KosContext *ctx,
     KosObligation *stored_return) {
@@ -2713,22 +2704,28 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
 
 /**
-   Whether a live node is still in the phase its template clone
+   Whether a live node is still in the phase its template copy
    recorded at capture. Identity says the two are one region; phase
    says the region is still where the capture left it. A TRY running
    its handler, a FINALLY handling a raise, a WIND inside a thunk, a
-   loop or a for-each whose else clause has started
-   (KOS_DYN_CAP_LOOP_REGION, compared with the caps word), or a WITH
-   past its body is not the state the continuation describes, so an
-   invoke leaves it and attaches the template's copy instead. Kinds
-   with no phase match on identity.
+   loop or a for-each whose else clause has started, or a WITH past
+   its body is not the state the continuation describes, so an invoke
+   leaves it and attaches the template's copy instead. What a node
+   carries in its caps is part of its phase for every kind, and is
+   compared here: an exception being handled (KOS_DYN_CAP_EFFECT), a
+   loop region still open (KOS_DYN_CAP_LOOP_REGION). The rest is the
+   kind's own answer, and a kind with no case has no more to compare.
+   A WIND or a WITH whose copy was made with a call in flight answers
+   KOS_SAME_PHASE_IF_ABOVE_MATCHES for a live node with such a call
+   in flight: the caller knows whether the pair above the two
+   matched, the node does not.
    Callers: the seam search (seam_pair_matches), and its reference
    under KOS_DEBUG_PATCH_DYN_CACHES.
 */
-int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
+KosSamePhase kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
 
   if (KosDynNode_CAPS(live) != KosDynNode_CAPS(tmpl))
-    return 0;
+    return KOS_SAME_PHASE_NO;
 
   switch (KosDynNode_KIND(live)) {
     case KOS_DYN_TRY:
@@ -2743,8 +2740,7 @@ int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
       return kos_dyn_with_same_phase(
           (KosDynWith *) live, (KosDynWith *) tmpl);
     default:
-      /* a loop region's enabled state is a capability, compared above */
-      return 1;
+      return KOS_SAME_PHASE_YES;
   }
 }
 

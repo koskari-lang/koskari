@@ -86,8 +86,9 @@ static KosDynTry *kos_dyntry_apply(KosDynTry *node) {
    exception is in the caps the caller compared (KOS_DYN_CAP_EFFECT).
    Callers: kos_dyn_node_same_phase.
 */
-static int kos_dyntry_same_phase(KosDynTry *live, KosDynTry *tmpl) {
-  return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl);
+static KosSamePhase kos_dyntry_same_phase(KosDynTry *live, KosDynTry *tmpl) {
+  return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl)
+      ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
 }
 
 

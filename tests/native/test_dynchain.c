@@ -4148,12 +4148,14 @@ static int check_in_flight_copy(
             copied->ob.kind, KOS_OB_NONE, "the capture holds nothing");
     }
     TEST_ASSERT_EQ(
-        kos_dyn_node_same_phase(node, tmpl), 1,
-        "the live node in that phase matches the capture");
+        kos_dyn_node_same_phase(node, tmpl),
+        KOS_SAME_PHASE_IF_ABOVE_MATCHES,
+        "the live node in that phase matches the capture where the"
+        " pair above them does");
 
     KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
     TEST_ASSERT_EQ(
-        kos_dyn_node_same_phase(node, tmpl), 0,
+        kos_dyn_node_same_phase(node, tmpl), KOS_SAME_PHASE_NO,
         "the live node at rest does not match the capture");
     KosExtent_PHASE(ext) = phase;
 
@@ -4512,6 +4514,85 @@ static int test_the_seam_across_a_generators_steps(void) {
     kos_gen_state_clear(&state);
     Py_DECREF(ctx);
     Py_DECREF(owner);
+    return 0;
+}
+
+
+/* The seam of a continuation captured inside a wind's before segment,
+   the chain a frame, the wind and the segment's frame. Applied inside
+   that call, the seam is the segment's frame and the wind beneath it
+   matches. With a later call of the segment in flight the wind is in
+   the copy's phase and the pair above the two does not match: the
+   wind does not match either, and the seam is the frame beneath it. */
+static int test_the_seam_at_a_wind_with_a_segment_in_flight(void) {
+
+    PyObject *ns = PyDict_New();
+    KosDynNode *seam = NULL;
+    KosDynNode *stop = NULL;
+    KosDynNode *tmpl[3];
+    KosDynNode *live[3];
+    KosDynNode *below = NULL;
+    KosDynNode *later;
+    KosExcState handled;
+    KosDynFrame *frame;
+    KosContext *ctx;
+    unsigned frames = 0;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    KosDynFrame_PC(frame) = FAKE_INSN(1);
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+
+    live[0] = (KosDynNode *) frame;
+    live[1] = (KosDynNode *) kos_dynwind_new(live[0], NULL, NULL);
+    TEST_ASSERT_NOT_NULL(live[1], "create the wind");
+    KosDynWind_PHASE(live[1]) = KOS_EXTENT_ENTERING;
+    live[2] = plain_node(live[1]);
+    TEST_ASSERT_NOT_NULL(live[2], "create the segment's frame");
+    KosDynFrame_PC(live[2]) = FAKE_INSN(2);
+    KosDynFrame_DEPTH(live[2]) = 2;
+    KosContext_DYN_TOP(ctx) = live[2];
+
+    /* the template: the capture of each node, linked as they stand */
+    KosExc_Init(&handled);
+    for (size_t i = 0; i < 3; i++) {
+        tmpl[i] = kos_dyn_capture(live[i], &handled);
+        TEST_ASSERT_NOT_NULL(tmpl[i], "capture each node");
+        kos_dynnode_link(tmpl[i], below);
+        below = tmpl[i];
+    }
+    KosExc_Clear(&handled);
+    TEST_ASSERT_EQ(
+        kos_dyn_node_same_phase(live[1], tmpl[1]),
+        KOS_SAME_PHASE_IF_ABOVE_MATCHES,
+        "the wind matches its copy where the pair above them does");
+
+    kos_chain_common_ancestor(ctx, tmpl[2], &seam, &stop, &frames);
+    TEST_ASSERT_SAME(seam, live[2], "in the same call: the segment's frame");
+    TEST_ASSERT_SAME(stop, tmpl[2], "and its copy");
+    TEST_ASSERT_EQ(frames, 0u, "with no frame to attach");
+
+    /* a later call of the segment: another frame on the wind */
+    later = plain_node(live[1]);
+    TEST_ASSERT_NOT_NULL(later, "create the later call's frame");
+    KosDynFrame_PC(later) = FAKE_INSN(2);
+    KosDynFrame_DEPTH(later) = 2;
+    KosContext_DYN_TOP(ctx) = later;
+
+    kos_chain_common_ancestor(ctx, tmpl[2], &seam, &stop, &frames);
+    TEST_ASSERT_SAME(
+        seam, live[0], "in a later call: the frame beneath the wind");
+    TEST_ASSERT_SAME(stop, tmpl[0], "and its copy");
+    TEST_ASSERT_EQ(
+        frames, 1u, "with the template's segment frame to attach");
+
+    kos_dynchain_free(tmpl[2], NULL);
+    KosContext_DYN_TOP(ctx) = live[1];
+    kos_dynchain_free(later, live[1]);
+    kos_dynchain_free(live[2], live[1]);
+    Py_DECREF(ctx);
     return 0;
 }
 
@@ -4908,6 +4989,7 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_the_keep_of_a_gen_holds_its_owner);
     RUN_TEST(test_a_gen_has_a_new_id_after_it_rests);
     RUN_TEST(test_the_seam_across_a_generators_steps);
+    RUN_TEST(test_the_seam_at_a_wind_with_a_segment_in_flight);
 
     /* Handle by kind */
     RUN_TEST(test_handle_of_a_flattened_gen_passes_a_raise);

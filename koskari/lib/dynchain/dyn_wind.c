@@ -292,21 +292,27 @@ static int kos_dyn_wind_call_done(KosContext *ctx) {
    idle copy is not entered, for the transfer that attaches a copy of
    it to enter, so the live one matches only while its body runs; one
    that never ran a before segment matches no idle copy. A copy made
-   with a segment in flight matches the live node while that same
-   segment is: a continuation applied from inside the segment it was
-   captured in has its seam at or above the node, which is then
-   neither left nor entered. Whether the segment in flight is that
-   call or a later one is the seam search's to tell
-   (kos_chain_common_ancestor). Callers: kos_dyn_node_same_phase.
+   with a segment in flight is of one call of that segment, and the
+   live node may have that call or a later one in flight. The node
+   records the phase and not the call, whose frames stand above it:
+   in one phase the two are one call where the pair above them
+   matches (KOS_SAME_PHASE_IF_ABOVE_MATCHES). A continuation applied
+   from inside the segment it was captured in then has its seam above
+   the node, which is neither left nor entered. Callers:
+   kos_dyn_node_same_phase.
 */
-static int kos_dynwind_same_phase(KosDynWind *live, KosDynWind *tmpl) {
+static KosSamePhase kos_dynwind_same_phase(
+    KosDynWind *live,
+    KosDynWind *tmpl) {
 
   if (kos_dynwind_in_flight(tmpl))
-    return KosDynWind_PHASE(live) == KosDynWind_PHASE(tmpl);
+    return KosDynWind_PHASE(live) == KosDynWind_PHASE(tmpl)
+        ? KOS_SAME_PHASE_IF_ABOVE_MATCHES : KOS_SAME_PHASE_NO;
 
   return KosDynWind_ENTERED(live)
       && KosDynWind_PHASE(live) == KOS_EXTENT_IDLE
-      && KosDynWind_BEFORE(live);
+      && KosDynWind_BEFORE(live)
+      ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
 }
 
 

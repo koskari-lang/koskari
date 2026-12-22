@@ -64,9 +64,13 @@ static int kos_chain_seam_debug_check(
 
   for (; live;
        live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
-    if (kos_dynnode_id(live) != kos_dynnode_id(tmpl)
-        || ! kos_dyn_node_same_phase(live, tmpl)
-        || (! seam && kos_dyn_extent_in_flight(tmpl))) {
+    KosSamePhase same = KOS_SAME_PHASE_NO;
+
+    if (kos_dynnode_id(live) == kos_dynnode_id(tmpl))
+      same = kos_dyn_node_same_phase(live, tmpl);
+
+    if (same == KOS_SAME_PHASE_NO
+        || (same == KOS_SAME_PHASE_IF_ABOVE_MATCHES && ! seam)) {
       seam = NULL;
       stop = NULL;
     } else if (! seam) {
@@ -297,14 +301,20 @@ static KosDynNode *seam_frame_below(KosDynNode *node, size_t *above) {
 
 /**
    Whether a live node and a template node are one extent in one
-   phase. A live node whose id is not minted yet is no template's, and
-   is not given one. A step of the seam search.
+   phase: no for two ids, and for one id the node's own answer
+   (kos_dyn_node_same_phase), which may hold only where the pair above
+   the two matches. A live node whose id is not minted yet is no
+   template's, and is not given one. A step of the seam search.
 */
-static inline int seam_pair_matches(KosDynNode *live, KosDynNode *tmpl) {
+static inline KosSamePhase seam_pair_matches(
+    KosDynNode *live,
+    KosDynNode *tmpl) {
 
-  return KosDynNode_NODE_ID(live)
-      && KosDynNode_NODE_ID(live) == KosDynNode_NODE_ID(tmpl)
-      && kos_dyn_node_same_phase(live, tmpl);
+  if (! KosDynNode_NODE_ID(live)
+      || KosDynNode_NODE_ID(live) != KosDynNode_NODE_ID(tmpl))
+    return KOS_SAME_PHASE_NO;
+
+  return kos_dyn_node_same_phase(live, tmpl);
 }
 
 
@@ -312,7 +322,8 @@ static inline int seam_pair_matches(KosDynNode *live, KosDynNode *tmpl) {
    Whether the chains below a matched pair mirror each other down to
    both roots. Only a skip-bit node can differ below a match (see
    kos_chain_common_ancestor), so the two are walked by their skip
-   links. Returns 1, or 0 with the highest pair the seam can still be
+   links. Every pair above a pair compared here matches, so an answer
+   that holds where the pair above matches holds. Returns 1, or 0 with the highest pair the seam can still be
    at in *resume_live and *resume_tmpl: a pair that does not match, or
    the parents of the last pair when one chain ends there and the
    other goes on. A step of the seam search.
@@ -334,7 +345,7 @@ static int seam_mirrors_below(
       *resume_tmpl = KosDynNode_PARENT(tmpl);
       return 0;
     }
-    if (! seam_pair_matches(next_live, next_tmpl)) {
+    if (seam_pair_matches(next_live, next_tmpl) == KOS_SAME_PHASE_NO) {
       *resume_live = next_live;
       *resume_tmpl = next_tmpl;
       return 0;
@@ -352,13 +363,14 @@ static int seam_mirrors_below(
    Call/cc clones keep their source's id, so an attached clone of this
    template counts as the same extent.
 
-   A template node caught with its thunk in flight matches a live node
-   in that phase, and the two are one call only when the frames above
-   them, the thunk's own, are a pair too. So such a node is never the
-   top of the run: there the live thunk is a later call of the same
-   node, which the transfer leaves, and the template's copy goes on in
-   its place with what it stored for its own call, or is refused
-   where it would be entered when it is a dud (KOS_DYNF_DUD).
+   A node may answer that it matches where the pair above it does
+   (KOS_SAME_PHASE_IF_ABOVE_MATCHES), as a template node caught with a
+   call of its own in flight does: the call's frames stand above it.
+   Such a pair is never the top of the run. There the live node has a
+   later call in flight, which the transfer leaves, and the template's
+   copy goes on in its place with what it stored for its own call, or
+   is refused where it would be entered when it is a dud
+   (KOS_DYNF_DUD).
 
    The search rests on three facts. Every live frame's depth is the
    number of frames from it to its root, and a template frame keeps
@@ -431,7 +443,7 @@ void kos_chain_common_ancestor(
     if (! live_frame || ! tmpl_frame)
       break;
 
-    if (! seam_pair_matches(live_frame, tmpl_frame)) {
+    if (seam_pair_matches(live_frame, tmpl_frame) == KOS_SAME_PHASE_NO) {
       resume_live = KosDynNode_PARENT(live_frame);
       resume_tmpl = KosDynNode_PARENT(tmpl_frame);
     } else if (seam_mirrors_below(
@@ -471,16 +483,18 @@ void kos_chain_common_ancestor(
   /* The nodes above the pair, aligned on it: a mismatch clears the
      node in hand, a match records one when none is in hand, so what
      remains is the top of the run that ends on the pair. With none,
-     the seam is the pair itself. A template node in flight with none
-     in hand is a mismatch: the frame above it did not pair. */
+     the seam is the pair itself. A match that holds where the pair
+     above matches is a mismatch with none in hand. */
   for (; live_above > tmpl_above; live_above--)
     live = KosDynNode_PARENT(live);
   for (; tmpl_above > live_above; tmpl_above--)
     tmpl = KosDynNode_PARENT(tmpl);
   for (; live != live_frame;
        live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
-    if (! seam_pair_matches(live, tmpl)
-        || (! seam && kos_dyn_extent_in_flight(tmpl))) {
+    KosSamePhase same = seam_pair_matches(live, tmpl);
+
+    if (same == KOS_SAME_PHASE_NO
+        || (same == KOS_SAME_PHASE_IF_ABOVE_MATCHES && ! seam)) {
       seam = NULL;
       stop = NULL;
     } else if (! seam) {
