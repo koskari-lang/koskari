@@ -78,9 +78,6 @@ static KosDynWind *kos_dynwind_capture(
     KosDynWind *wind,
     KosExcState *handled) {
 
-  if (! wind)
-    return NULL;
-
   KosDynWind *clone = kos_dynnode_clone_base(wind);
   if (! clone)
     return NULL;
@@ -119,8 +116,6 @@ static KosDynWind *kos_dynwind_capture(
    enter raises. Callers: kos_dyn_apply.
 */
 static KosDynWind *kos_dynwind_apply(KosDynWind *wind) {
-  if (! wind)
-    return NULL;
 
   KosDynWind *clone = kos_dynnode_clone_base(wind);
   if (! clone)

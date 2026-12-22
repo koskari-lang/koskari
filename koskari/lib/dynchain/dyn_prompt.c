@@ -49,8 +49,6 @@ KosDynPrompt *kos_dynprompt_new(KosDynNode *parent, PyObject *tag) {
    same tag, by a reference of its own. Callers: kos_dyn_capture.
 */
 static KosDynPrompt *kos_dynprompt_capture(KosDynPrompt *prompt) {
-  if (! prompt)
-    return NULL;
 
   KosDynPrompt *clone = kos_dynnode_clone_base_minor(prompt);
   if (! clone)
@@ -66,8 +64,6 @@ static KosDynPrompt *kos_dynprompt_capture(KosDynPrompt *prompt) {
    same tag, by a reference of its own. Callers: kos_dyn_apply.
 */
 static KosDynPrompt *kos_dynprompt_apply(KosDynPrompt *prompt) {
-  if (! prompt)
-    return NULL;
 
   KosDynPrompt *clone = kos_dynnode_clone_base_minor(prompt);
   if (! clone)

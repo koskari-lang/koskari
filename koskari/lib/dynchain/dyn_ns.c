@@ -51,8 +51,6 @@ static KosDynNs *kos_dynns_new(
    and the collector tracks it itself. Callers: kos_dyn_capture.
 */
 static KosDynNs *kos_dynns_capture(KosDynNs *ns_node) {
-  if (! ns_node)
-    return NULL;
 
   PyObject *ns = KosNamespace_Reveal(KosDynNode_NS(ns_node));
   KosDynNs *clone = kos_dynnode_clone_base(ns_node);
@@ -71,8 +69,6 @@ static KosDynNs *kos_dynns_capture(KosDynNs *ns_node) {
    reveals it. Callers: kos_dyn_apply.
 */
 static KosDynNs *kos_dynns_apply(KosDynNs *ns_node) {
-  if (! ns_node)
-    return NULL;
 
   PyObject *ns = KosNamespace_Reveal(KosDynNode_NS(ns_node));
   KosDynNs *clone = kos_dynnode_clone_base(ns_node);

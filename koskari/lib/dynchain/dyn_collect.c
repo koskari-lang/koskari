@@ -57,8 +57,6 @@ static KosDynCollect *kos_dyncollect_new(
    kos_dynns_capture). Callers: kos_dyn_capture.
 */
 static KosDynCollect *kos_dyncollect_capture(KosDynCollect *col_node) {
-  if (! col_node)
-    return NULL;
 
   PyObject *ns = KosNamespace_Reveal(KosDynNode_NS((KosDynNode *) col_node));
   KosDynCollect *clone = (KosDynCollect *) kos_dynnode_clone_base(
@@ -78,8 +76,6 @@ static KosDynCollect *kos_dyncollect_capture(KosDynCollect *col_node) {
    reveals it. Callers: kos_dyn_apply.
 */
 static KosDynCollect *kos_dyncollect_apply(KosDynCollect *col_node) {
-  if (! col_node)
-    return NULL;
 
   PyObject *ns = KosNamespace_Reveal(KosDynNode_NS((KosDynNode *) col_node));
   KosDynCollect *clone = (KosDynCollect *) kos_dynnode_clone_base(

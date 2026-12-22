@@ -91,9 +91,6 @@ static KosDynParam *kos_dynparam_new_from_bindings(
 */
 static KosDynParam *kos_dynparam_capture(KosDynParam *node) {
 
-  if (! node)
-    return NULL;
-
   PyObject *bindings = KosDynParam_BINDINGS(node);
   PyObject *copy = PyDict_Copy(bindings);
   if (! copy)
@@ -120,9 +117,6 @@ static KosDynParam *kos_dynparam_capture(KosDynParam *node) {
    (kos_dynparam_enter). Callers: kos_dyn_apply.
 */
 static KosDynParam *kos_dynparam_apply(KosDynParam *node) {
-
-  if (! node)
-    return NULL;
 
   PyObject *bindings = KosDynParam_BINDINGS(node);
   PyObject *copy = PyDict_Copy(bindings);

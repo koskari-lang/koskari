@@ -46,8 +46,6 @@ static KosDynCC *kos_dyncc_new(KosDynNode *parent, KosOp *resume_pc) {
    the same resume_pc. Callers: kos_dyn_capture.
 */
 static KosDynCC *kos_dyncc_capture(KosDynCC *cc) {
-  if (! cc)
-    return NULL;
 
   KosDynCC *clone = kos_dynnode_clone_base_minor(cc);
   if (! clone)
@@ -63,8 +61,6 @@ static KosDynCC *kos_dyncc_capture(KosDynCC *cc) {
    same resume_pc. Callers: kos_dyn_apply.
 */
 static KosDynCC *kos_dyncc_apply(KosDynCC *cc) {
-  if (! cc)
-    return NULL;
 
   KosDynCC *clone = kos_dynnode_clone_base_minor(cc);
   if (! clone)

@@ -92,9 +92,6 @@ static KosDynWith *kos_dyn_with_capture(
     KosDynWith *src,
     KosExcState *handled) {
 
-  if (! src)
-    return NULL;
-
   KosDynWith *node = (KosDynWith *) kos_dynnode_clone_base(
       (KosDynNode *) src);
   if (! node)
@@ -145,8 +142,6 @@ static KosDynWith *kos_dyn_with_capture(
    enter raises. Callers: kos_dyn_apply.
 */
 static KosDynWith *kos_dyn_with_apply(KosDynWith *src) {
-  if (! src)
-    return NULL;
 
   KosDynWith *node = (KosDynWith *) kos_dynnode_clone_base(
       (KosDynNode *) src);
