@@ -1612,38 +1612,110 @@ static void kos_clone_fill_ns(
 
 
 /**
-   Deep-clone a chain suffix from top down to (but not including) stop,
-   top down in one pass, recording what the pass meets in shape. See
-   dynchain.h. On failure, frees the partial clone. A node is copied
-   by kos_dyn_apply for an attach and by kos_dyn_capture for a
-   template.
+   Capture a chain suffix from top down to (but not including) stop,
+   as a continuation's template: each live node is copied by
+   kos_dyn_capture, top down in one pass, and shape records what the
+   pass met. See dynchain.h. On failure, frees the partial copy.
 
-   For an attach, each node is completed while the pass holds it. The
-   frames are met topmost first, so each takes its depth from the
-   count met so far. A frame's back link is the next frame below it,
-   and a segment's back the slot of the next segment below it, so the
-   frame or segment met last waits open for the next one, and the
-   lowest stays open for the seam. Split points wait for their
-   registers the same way: each frame, block or namespace met is the
-   one live at every split point recorded since the last such. A run
-   of nodes with no namespace waits for the next namespace met.
-
-   For a template, handled is the handler-visible state above the node
-   the pass is at: each region handling an exception takes it into its
-   copy and gives it what the region displaced (kos_dyn_capture).
+   handled is the handler-visible state above the node the pass is
+   at: each region handling an exception takes it into its copy and
+   gives it what the region displaced (kos_dyn_capture).
 */
-KosDynNode *kos_dyn_clone_segment(
+KosDynNode *kos_dyn_capture_segment(
     KosDynNode *top,
     KosDynNode *stop,
-    int fresh_ids,
-    int for_attach,
-    unsigned top_depth,
     KosExcState *handled,
     KosCloneShape *shape) {
 
   KosDynNode *prev = NULL;
-  /* the topmost clone with no skip-bit clone below it yet: it and the
-     clones under it, down to prev, wait for one */
+  /* the topmost copy with no skip-bit copy below it yet: it and the
+     copies under it, down to prev, wait for one */
+  KosDynNode *run = NULL;
+
+  memset(shape, 0, sizeof(*shape));
+
+  for (KosDynNode *node = top; node && node != stop;
+       node = KosDynNode_PARENT(node)) {
+    KosDynNode *copy = kos_dyn_capture(node, handled);
+
+    if (! copy) {
+      SAYF("[xfer] capture_segment failed node=%p kind=%u",
+           (void *) node, (unsigned) KosDynNode_KIND(node));
+      goto fail;
+    }
+    if (prev) {
+      KosDynNode_PARENT(prev) = copy;
+      kos_dynnode_note_parent(prev);
+    } else {
+      shape->top.top = copy;
+    }
+
+    /* a copy is made with no skip link, and one that never meets a
+       skip-bit copy below it keeps none */
+    if (KosDynNode_CAPS(copy) & KOS_DYN_CAP_SKIP) {
+      for (KosDynNode *n = run; n && n != copy; n = KosDynNode_PARENT(n))
+        KosDynNode_SKIP(n) = copy;
+      run = copy;
+      shape->tail = copy;
+    } else if (! run) {
+      run = copy;
+    }
+
+    if (KosDynNode_IS_FRAME(copy)) {
+      if (! shape->top.frame)
+        shape->top.frame = copy;
+      shape->frames++;
+    }
+    if (KosDynNode_STACK(copy) && ! shape->top.block)
+      shape->top.block = &KosDynNode_STACK(copy);
+    if (KosDynNode_NS(copy) && ! shape->top.ns)
+      shape->top.ns = KosDynNode_NS(copy);
+
+    prev = copy;
+  }
+
+  if (prev) {
+    KosDynNode_PARENT(prev) = stop;
+    kos_dynnode_note_parent(prev);
+  }
+  shape->bottom = prev;
+  if (! shape->tail)
+    shape->tail = shape->top.top;
+  return shape->top.top;
+
+fail:
+  kos_dynchain_free(shape->top.top, NULL);
+  memset(shape, 0, sizeof(*shape));
+  return NULL;
+}
+
+
+/**
+   Apply a template's suffix from top down to (but not including)
+   stop, as the copy an invoke attaches: each template node is copied
+   by kos_dyn_apply, top down in one pass, and shape records what the
+   pass met. See dynchain.h. On failure, frees the partial copy.
+
+   Each node is completed while the pass holds it. The frames are met
+   topmost first, so each takes its depth from the count met so far. A
+   frame's back link is the next frame below it, and a segment's back
+   the slot of the next segment below it, so the frame or segment met
+   last waits open for the next one, and the lowest stays open for the
+   seam. Split points wait for their registers the same way: each
+   frame, block or namespace met is the one live at every split point
+   recorded since the last such. A run of nodes with no namespace
+   waits for the next namespace met.
+*/
+KosDynNode *kos_dyn_apply_segment(
+    KosDynNode *top,
+    KosDynNode *stop,
+    int fresh_ids,
+    unsigned top_depth,
+    KosCloneShape *shape) {
+
+  KosDynNode *prev = NULL;
+  /* the topmost copy with no skip-bit copy below it yet: it and the
+     copies under it, down to prev, wait for one */
   KosDynNode *run = NULL;
   size_t cap = 0;
   size_t open_frame = 0;
@@ -1654,96 +1726,81 @@ KosDynNode *kos_dyn_clone_segment(
 
   for (KosDynNode *node = top; node && node != stop;
        node = KosDynNode_PARENT(node)) {
-    /* a template's node is copied by apply for an attach; a live node
-       is copied by capture for a template */
-    KosDynNode *cloned = for_attach
-        ? kos_dyn_apply(node) : kos_dyn_capture(node, handled);
+    KosDynNode *copy = kos_dyn_apply(node);
 
-    if (! cloned) {
-      SAYF("[xfer] clone_segment failed node=%p kind=%u",
+    if (! copy) {
+      SAYF("[xfer] apply_segment failed node=%p kind=%u",
            (void *) node, (unsigned) KosDynNode_KIND(node));
       goto fail;
     }
-    /* a new instance: the clone base took the source's id */
+    /* a new instance: the copy took the template node's id */
     if (fresh_ids)
-      KosDynNode_NODE_ID(cloned) = 0;
+      KosDynNode_NODE_ID(copy) = 0;
     if (prev) {
-      KosDynNode_PARENT(prev) = cloned;
+      KosDynNode_PARENT(prev) = copy;
       kos_dynnode_note_parent(prev);
     } else {
-      shape->top.top = cloned;
+      shape->top.top = copy;
     }
 
-    /* a clone is made with no skip link, and one that never meets a
-       skip-bit clone below it keeps none: the attach repairs those */
-    if (KosDynNode_CAPS(cloned) & KOS_DYN_CAP_SKIP) {
-      for (KosDynNode *n = run; n && n != cloned; n = KosDynNode_PARENT(n))
-        KosDynNode_SKIP(n) = cloned;
-      run = cloned;
-      shape->tail = cloned;
+    /* a copy is made with no skip link, and one that never meets a
+       skip-bit copy below it keeps none: the attach repairs those */
+    if (KosDynNode_CAPS(copy) & KOS_DYN_CAP_SKIP) {
+      for (KosDynNode *n = run; n && n != copy; n = KosDynNode_PARENT(n))
+        KosDynNode_SKIP(n) = copy;
+      run = copy;
+      shape->tail = copy;
     } else if (! run) {
-      run = cloned;
+      run = copy;
     }
 
-    /* a split point of a copy made for an attach: a node with an
-       enter of its own, which a transfer runs with only the nodes
-       outside it on the chain. One that winds runs its thunk; one
-       that holds an effect, and one that says it holds its resume as
-       a capture, is applied (kos_dyn_enter). A dud is one too: its
-       enter is where the continuation is refused. Each node says so
-       itself, by a cap or a flag. */
-    if (for_attach
-        && ((KosDynNode_CAPS(cloned)
-             & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
-            || (KosDynNode_FLAGS(cloned)
-                & (KOS_DYNF_DUD | KOS_DYNF_RESUME_HELD)))
-        && kos_clone_add_piece(shape, &cap, cloned, prev) < 0)
+    /* a split point: a node with an enter of its own, which a
+       transfer runs with only the nodes outside it on the chain. The
+       node says so itself (kos_dyn_node_has_enter). */
+    if (kos_dyn_node_has_enter(copy)
+        && kos_clone_add_piece(shape, &cap, copy, prev) < 0)
       goto fail;
 
-    if (KosDynNode_IS_FRAME(cloned)) {
-      if (for_attach) {
-        KosDynFrame_DEPTH(cloned) = (uint16_t) (top_depth - shape->frames);
-        if (shape->open_frame)
-          KosDynFrame_BACK_FRAME(shape->open_frame) = cloned;
-        shape->open_frame = cloned;
-        for (; open_frame < shape->piece_count; open_frame++)
-          shape->pieces[open_frame].regs.frame = cloned;
-      }
+    if (KosDynNode_IS_FRAME(copy)) {
+      KosDynFrame_DEPTH(copy) = (uint16_t) (top_depth - shape->frames);
+      if (shape->open_frame)
+        KosDynFrame_BACK_FRAME(shape->open_frame) = copy;
+      shape->open_frame = copy;
+      for (; open_frame < shape->piece_count; open_frame++)
+        shape->pieces[open_frame].regs.frame = copy;
       if (! shape->top.frame)
-        shape->top.frame = cloned;
+        shape->top.frame = copy;
       shape->frames++;
     }
 
-    if (KosDynNode_STACK(cloned)) {
-      KosSegment **slot = &KosDynNode_STACK(cloned);
+    if (KosDynNode_STACK(copy)) {
+      KosSegment **slot = &KosDynNode_STACK(copy);
 
-      if (for_attach) {
-        if (shape->open_segment)
-          KosSegment_BACK(shape->open_segment) = slot;
-        shape->open_segment = *slot;
-        for (; open_block < shape->piece_count; open_block++)
-          shape->pieces[open_block].regs.block = slot;
-      }
+      if (shape->open_segment)
+        KosSegment_BACK(shape->open_segment) = slot;
+      shape->open_segment = *slot;
+      for (; open_block < shape->piece_count; open_block++)
+        shape->pieces[open_block].regs.block = slot;
       if (! shape->top.block)
         shape->top.block = slot;
     }
 
-    if (KosDynNode_NS(cloned)) {
-      PyObject *ns = KosDynNode_NS(cloned);
+    if (KosDynNode_NS(copy)) {
+      PyObject *ns = KosDynNode_NS(copy);
 
       if (shape->ns_open) {
-        kos_clone_fill_ns(shape->ns_open, cloned, ns);
+        kos_clone_fill_ns(shape->ns_open, copy, ns);
         shape->ns_open = NULL;
       }
       for (; open_ns < shape->piece_count; open_ns++)
         shape->pieces[open_ns].regs.ns = ns;
       if (! shape->top.ns)
         shape->top.ns = ns;
-    } else if (for_attach && ! shape->ns_open) {
-      shape->ns_open = cloned;
+    } else if (! shape->ns_open) {
+      shape->ns_open = copy;
     }
 
-    prev = cloned;
+    prev = copy;
   }
 
   if (prev) {
@@ -1752,8 +1809,8 @@ KosDynNode *kos_dyn_clone_segment(
   }
   shape->bottom = prev;
 
-  /* the clones still waiting reach below the clone: the attach repairs
-     them, from the lowest skip-bit clone or from the top */
+  /* the copies still waiting reach below the copy: the attach repairs
+     them, from the lowest skip-bit copy or from the top */
   if (! shape->tail)
     shape->tail = shape->top.top;
 
@@ -1772,6 +1829,7 @@ fail:
   memset(shape, 0, sizeof(*shape));
   return NULL;
 }
+
 
 
 /**
@@ -2506,6 +2564,30 @@ KosOpResult kos_dyn_unlink_top(
    definitions as well. */
 
 
+int kos_dyn_node_has_enter(KosDynNode *node) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      return kos_dynframe_has_enter((KosDynFrame *) node);
+    case KOS_DYN_TRY:
+      return kos_dyntry_has_enter((KosDynTry *) node);
+    case KOS_DYN_FINALLY:
+      return kos_dynfinally_has_enter((KosDynFinally *) node);
+    case KOS_DYN_PARAM:
+      return kos_dynparam_has_enter((KosDynParam *) node);
+    case KOS_DYN_WIND:
+      return kos_dynwind_has_enter((KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_has_enter((KosDynWith *) node);
+    case KOS_DYN_GEN:
+      return kos_dyngen_has_enter((KosDynGen *) node);
+    default:
+      /* a node of any other kind is whole as it stands */
+      return 0;
+  }
+}
+
+
 inline __attribute__((always_inline))
 KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node) {
 
@@ -3216,8 +3298,8 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
     KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
 
   /* the template's nodes keep their source's id */
-  captured_chain = kos_dyn_clone_segment(
-      segment_top, NULL, 0, 0, 0, &handled, &shape);
+  captured_chain = kos_dyn_capture_segment(
+      segment_top, NULL, &handled, &shape);
   KosExc_Clear(&handled);
   if (! captured_chain)
     return -1;

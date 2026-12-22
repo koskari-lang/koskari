@@ -112,7 +112,8 @@ where it cannot be applied, and that is found in the transfer.
 
 `EFFECT` and `WINDS` are the caps that give a node work when a span
 rests and when a copy is entered. A node of a copy is a split point when
-it carries either, or is a frame whose resume holds a capture.
+it says its enter has something to do (`kos_dyn_node_has_enter`): each
+kind answers from its own state, those caps among it.
 
 Against the present table: PARAM gives up `WINDS`, and GEN takes
 `EFFECT`.
@@ -297,7 +298,7 @@ replace "Order of work", and "Positions" closes the four open points.
 
 | Above | The plan |
 | --- | --- |
-| a split point and an effect list entry are a test of `EFFECT` and `WINDS`, with `EFFECT` on every TRY and FINALLY | the test stands, and `EFFECT` is carried by state: PARAM and GEN for life; a TRY, FINALLY, WIND or WITH while its `KosExcSlot` holds a handled exception (HANDLING or FROZEN). Today a TRY is listed only while handling and splits only when frozen (`kos_dyn_effect_lists`, `kos_dyn_copy_splits`); `EFFECT` for life would list every TRY of a span at every yield |
+| a split point and an effect list entry are a test of `EFFECT` and `WINDS`, with `EFFECT` on every TRY and FINALLY | the effect list's test stands, a split point is the node's own answer (`kos_dyn_node_has_enter`), and `EFFECT` is carried by state: PARAM and GEN for life; a TRY, FINALLY, WIND or WITH while its `KosExcSlot` holds a handled exception (HANDLING or FROZEN). Today a TRY is listed only while handling and splits only when frozen (`kos_dyn_effect_lists`, `kos_dyn_copy_splits`); `EFFECT` for life would list every TRY of a span at every yield |
 | a plain WITH's `leave` does nothing | `leave` takes the `KosXferEvent`. A plain WITH runs `__exit__` for a local signal and runs nothing under a transfer. A WIND or WITH whose thunk is in flight runs nothing under any event: its `leave` takes what the thunk handles to rest in the node (`kos_exc_slot_out`), which keeps its phase and its obligation |
 | a GEN freed with its span finishes the generator | the GEN's `leave` hands the finish back as work to run after the free (`KosAfterFree`, `kos_dyngen_finish_owner`). The free touches neither the owner, which is borrowed, nor the state record |
 | `kos_dyn_piece_linked` becomes part of `enter` | it stays, a switch with the GEN's one case. ENTERING runs a split point before the piece above it is linked, and the call writes two facts that exist only after the link: the span's bottom, and the demand marks on the piece's frames |
@@ -318,6 +319,7 @@ kind's file. A kind with no case does nothing for that verb.
 | apply | `kos_dyn_apply(node)`, today's `kos_dyn_apply_copy` | all thirteen, `kos_dyn<kind>_apply` |
 | capture in place | `kos_dyn_keep_node(node)` | FRAME, NS, COLLECT, WIND, WITH, GEN |
 | enter | `kos_dyn_enter(ctx, node)` | FRAME, TRY, FINALLY, PARAM, WIND, WITH, GEN |
+| has enter | `kos_dyn_node_has_enter(node)`; answers whether the enter has something to do | FRAME, TRY, FINALLY, PARAM, WIND, WITH, GEN |
 | leave | `kos_dyn_leave(ctx, node, ev, after)` | TRY, FINALLY, PARAM, FOREACH, WIND, WITH, GEN |
 | return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
 | wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
@@ -490,7 +492,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
   - Remove `kos_dyn_effect_lists`, `kos_dyn_node_winder`,
     `kos_dyn_copy_splits`, `kos_dyn_region_frozen`,
     `kos_dyn_region_slot`. `kos_dyn_effects_collect_winds`,
-    `kos_dyn_clone_segment` and `kos_dyn_span_handles` test the caps.
+    `kos_dyn_span_handles` tests the caps; the copy's pass asks
+    `kos_dyn_node_has_enter`.
 - **Behaviour.** None. A PARAM whose `enter` fails in a transfer is
   dropped where it was left on the chain for the raise walk; its enter
   rolls its own swap back and its leave does nothing with no saved

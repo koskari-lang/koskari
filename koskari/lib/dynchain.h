@@ -112,10 +112,6 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          captured or kept while a goal waited on its
                          thunk in flight. The kind's enter raises for
                          it
-  KOS_DYNF_RESUME_HELD - A FRAME in a continuation's template, or a
-                         copy in a transfer's target, holds its resume
-                         as a capture; its enter applies the capture,
-                         so it is a split point of the target
                          (kos_dyn_enter). The frame sets it where it
                          stores a capture and clears it where the
                          capture is applied or given up
@@ -126,7 +122,6 @@ typedef enum KosDynFlags {
   KOS_DYNF_GOAL_WAIT   = 0x02,
   KOS_DYNF_OWNER_HELD  = 0x04,
   KOS_DYNF_DUD         = 0x08,
-  KOS_DYNF_RESUME_HELD = 0x10,
 } KosDynFlags;
 
 
@@ -285,12 +280,13 @@ typedef struct KosXferPiece {
 
 
 /**
-   What one pass of kos_dyn_clone_segment met, so no caller walks the
-   clone again: its bottom, how many frames it holds, and the registers
-   live with its top at dyn_top (top.top is the clone's top). Borrowed
-   pointers into the clone, but for pieces.
+   What one pass of kos_dyn_capture_segment or kos_dyn_apply_segment
+   met, so no caller walks the copy again: its bottom, how many frames
+   it holds, and the registers live with its top at dyn_top (top.top
+   is the copy's top). Borrowed pointers into the copy, but for
+   pieces.
 
-   A copy cloned for an attach also carries what attaching it needs:
+   A copy applied for an attach also carries what attaching it needs:
    every frame back link and segment back inside the copy is set, the
    lowest frame and the lowest segment are left open for the facts
    below the copy, and the split points come with their registers. A
@@ -1260,41 +1256,60 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
 
 
 /**
-   Clone a chain segment from top down to (but not including) stop.
+   Capture a chain segment from top down to (but not including) stop,
+   as a continuation's template: each live node is copied by
+   kos_dyn_capture and the copies are linked, in one pass from top
+   down. The copies keep their source's id, so an attached copy of the
+   template counts as the same extent as the node it was captured
+   from, and their frames keep their source's depths. The bottom
+   copy's parent is set to stop (or NULL if stop is NULL); a caller
+   that keeps the template off the chain unlinks it through
+   shape->bottom.
 
-   Each node in the segment is cloned and linked, in one pass from top
-   down. The clone's bottom node's parent is set to stop (or NULL if
-   stop is NULL); a caller that keeps the clone off the chain unlinks
-   it through shape->bottom.
-
-   :param top: top of segment to clone
-   :param stop: stop at this node (not cloned), or NULL to clone all
-   :param fresh_ids: non-zero for a delimited continuation's template
-      and for each copy attached from it: every clone is a new instance,
-      its id minted on first read. Zero for call/cc, whose clones keep
-      their source's id so an attached clone counts as the same extent as
-      the node it was captured from
-   :param for_attach: non-zero for a copy an invoke attaches: the pass
-      also numbers its frames, the topmost at top_depth and each one
-      below it one less, as they stand once attached. Zero for a
-      template, whose frames keep their source's depths
-   :param top_depth: the depth the copy's topmost frame takes
-   :param handled: for a template, the handler-visible exception state
-      above top, owned by the caller, which clears it after the pass
-      whatever its answer: the pass exchanges it with the copy of each
-      region handling an exception (kos_dyn_capture). NULL for a copy
-      an invoke attaches, whose nodes are copied by kos_dyn_apply
+   :param top: top of the segment to capture
+   :param stop: stop at this node (not copied), or NULL to copy all
+   :param handled: the handler-visible exception state above top,
+      owned by the caller, which clears it after the pass whatever its
+      answer: the pass exchanges it with the copy of each region
+      handling an exception (kos_dyn_capture)
    :param shape: filled with what the pass met; see KosCloneShape
 
-   :return: cloned chain top, or NULL on error (shape is then empty)
+   :return: the template's top, or NULL on error (shape is then empty)
 */
-KosDynNode *kos_dyn_clone_segment(
+KosDynNode *kos_dyn_capture_segment(
+    KosDynNode *top,
+    KosDynNode *stop,
+    KosExcState *handled,
+    KosCloneShape *shape);
+
+
+/**
+   Apply a template's segment from top down to (but not including)
+   stop, as the copy an invoke attaches: each template node is copied
+   by kos_dyn_apply and the copies are linked, in one pass from top
+   down. The pass numbers the copy's frames as they stand once
+   attached, links their back links, and records each node with an
+   enter of its own as a split point (kos_dyn_node_has_enter). The
+   bottom copy's parent is set to stop (or NULL if stop is NULL); the
+   caller unlinks it through shape->bottom before the attach.
+
+   :param top: top of the template's segment
+   :param stop: stop at this node (not copied), or NULL to copy all
+   :param fresh_ids: non-zero for a delimited continuation, whose
+      copies are new instances, each id minted on first read. Zero for
+      call/cc, whose copies keep the template's ids, the ones the seam
+      and the restore's copies match by
+   :param top_depth: the depth the copy's topmost frame takes, each
+      frame below it one less
+   :param shape: filled with what the pass met; see KosCloneShape
+
+   :return: the copy's top, or NULL on error (shape is then empty)
+*/
+KosDynNode *kos_dyn_apply_segment(
     KosDynNode *top,
     KosDynNode *stop,
     int fresh_ids,
-    int for_attach,
     unsigned top_depth,
-    KosExcState *handled,
     KosCloneShape *shape);
 
 
@@ -2071,7 +2086,7 @@ void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev);
    onto a chain, or back onto one, by kind. Generic dispatch over the
    node kinds, as kos_dyn_capture is. Three callers: a transfer's
    ENTERING, for a split point of a continuation's copy
-   (kos_dyn_clone_segment), at dyn_top with nothing above it linked; a
+   (kos_dyn_apply_segment), at dyn_top with nothing above it linked; a
    generator's step, for each node its yield left; and a generator's
    winding in.
 
@@ -2111,6 +2126,21 @@ void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev);
        the node; EVAL_RAISE with the refusal set and node as it was
 */
 KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
+
+
+/**
+   Whether node's enter has anything to do (kos_dyn_enter), asked of a
+   copy made for an attach before it goes onto a chain. A node with an
+   enter is a split point of the copy: the transfer links what is
+   outside it, runs its enter with the node at dyn_top, and only then
+   links what rests on it. Generic dispatch over the node kinds; a
+   kind with no case has no enter. A PARAM, a WIND and a GEN always
+   have one; a TRY or a FINALLY has one while it holds a handled
+   exception; a WITH has one when it is a dyn-with's, holds the
+   exception a call in flight handles, or is a dud; a FRAME has one
+   while it holds its resume as a capture.
+*/
+int kos_dyn_node_has_enter(KosDynNode *node);
 
 
 /**
@@ -2193,7 +2223,9 @@ int kos_dyn_return_into(
    while it rests runs nothing of it. A call in flight is dead, and
    gives back the handler-visible state it displaced. Runs no code.
    Generic dispatch over the node kinds, as kos_dyn_enter is. Callers:
-   kos_dyn_gen_wind_left, kos_dyn_gen_wind_heal.
+   kos_dyn_gen_wind_left for a winder that left, and the winding goal
+   for one whose leave failed outright or whose call did not complete
+   (goal_wind_out, goal_wind_failed).
 */
 void kos_dyn_wound_out(KosDynNode *node);
 
@@ -2983,7 +3015,8 @@ static inline KosDynNode *kos_dynnode_skip_under(KosDynNode *parent) {
    cache, whose next link sets both; a cut, a parent set to NULL to
    take a segment off a chain, which leaves the skip links for the
    attach to repair; and a segment's own interior, linked as it is
-   built (kos_dyn_clone_segment, a continuation's kept nodes).
+   built (kos_dyn_capture_segment, kos_dyn_apply_segment, a
+   continuation's kept nodes).
 */
 static inline void kos_dynnode_link(KosDynNode *node, KosDynNode *parent) {
   KosDynNode_PARENT(node) = parent;

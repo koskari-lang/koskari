@@ -276,14 +276,13 @@ static int test_chain_clone_segment(void) {
     TEST_ASSERT_NOT_NULL(p2, "create prompt 2");
     TEST_ASSERT_NOT_NULL(p3, "create prompt 3");
 
-    /* Clone from p3 down to (but not including) p1, keeping ids as a
+    /* Capture from p3 down to (but not including) p1, keeping ids as a
        call/cc capture does */
     KosCloneShape shape;
     KosExcState handled;
     KosExc_Init(&handled);
-    KosDynNode *cloned = kos_dyn_clone_segment((KosDynNode *) p3,
-                                                 (KosDynNode *) p1, 0,
-                                                 0, 0, &handled, &shape);
+    KosDynNode *cloned = kos_dyn_capture_segment(
+        (KosDynNode *) p3, (KosDynNode *) p1, &handled, &shape);
     TEST_ASSERT_NOT_NULL(cloned, "clone segment");
     TEST_ASSERT_EQ(kos_dynnode_id(cloned), kos_dynnode_id((KosDynNode *) p3),
                    "a clone that keeps ids has its source's");
@@ -313,27 +312,25 @@ static int test_chain_clone_segment(void) {
 
 static int test_chain_clone_segment_fresh_ids(void) {
     /*
-      A delimited continuation's template, and each copy attached from
-      it, clone with fresh ids: every clone is a new instance, told
-      from its source and from every other copy.
+      Each copy attached from a delimited continuation's template is
+      applied with fresh ids: every copy is a new instance, told from
+      its source and from every other copy.
     */
     KosDynPrompt *p1 = kos_dynprompt_new(NULL, NULL);
     KosDynPrompt *p2 = kos_dynprompt_new((KosDynNode *) p1, Py_True);
     KosCloneShape shape;
-    KosExcState handled;
     KosDynNode *first;
     KosDynNode *second;
     uint32_t source;
 
-    KosExc_Init(&handled);
     TEST_ASSERT_NOT_NULL(p1, "create prompt 1");
     TEST_ASSERT_NOT_NULL(p2, "create prompt 2");
     source = kos_dynnode_id((KosDynNode *) p2);
 
-    first = kos_dyn_clone_segment((KosDynNode *) p2, (KosDynNode *) p1, 1,
-                                  0, 0, &handled, &shape);
-    second = kos_dyn_clone_segment((KosDynNode *) p2, (KosDynNode *) p1, 1,
-                                   0, 0, &handled, &shape);
+    first = kos_dyn_apply_segment(
+        (KosDynNode *) p2, (KosDynNode *) p1, 1, 0, &shape);
+    second = kos_dyn_apply_segment(
+        (KosDynNode *) p2, (KosDynNode *) p1, 1, 0, &shape);
     TEST_ASSERT_NOT_NULL(first, "clone once");
     TEST_ASSERT_NOT_NULL(second, "clone twice");
 
@@ -868,17 +865,16 @@ static int clone_segment_skip_links(int where) {
     KosDynNode *b = where == 1 ? skip_node(a) : plain_node(a);
     KosDynNode *c = where == 0 ? skip_node(b) : plain_node(b);
     KosCloneShape shape;
-    KosExcState handled;
     KosDynNode *top;
     KosDynNode *mid;
     KosDynNode *bottom;
 
-    KosExc_Init(&handled);
     TEST_ASSERT_NOT_NULL(c, "build the segment");
     TEST_ASSERT_NOT_NULL(onto, "build the node to attach onto");
 
-    top = kos_dyn_clone_segment(c, stop, 1, 0, 0, &handled, &shape);
+    top = kos_dyn_apply_segment(c, stop, 1, 0, &shape);
     TEST_ASSERT_NOT_NULL(top, "clone the segment");
+    TEST_ASSERT_EQ(shape.piece_count, 0, "no node of it has an enter");
     mid = KosDynNode_PARENT(top);
     bottom = KosDynNode_PARENT(mid);
     TEST_ASSERT_SAME(shape.bottom, bottom, "the shape names the bottom");
@@ -2384,10 +2380,11 @@ static KosExtra unrun_wind_row;
 
 /* A span of a root frame, a dyn-wind with both segments and a frame on
    top, on a chain with no room for a segment's frame. The yield's
-   leave of the wind fails outright, and so does the next step's enter:
-   each time the goal that made the call tells the wind it did not
-   complete (kos_dyn_wound_out), so the wind has no segment in flight
-   when the failure is raised and stands as one never entered. */
+   leave of the wind fails outright, and so does the next step's enter.
+   After the leave the goal that made the call tells the wind it did
+   not complete (kos_dyn_wound_out); a failed enter leaves the wind as
+   it was. Either way the wind has no segment in flight when the
+   failure is raised and stands as one never entered. */
 static int test_a_winding_tells_the_winder_whose_call_failed(void) {
 
     PyObject *owner = PyList_New(0);
@@ -2473,7 +2470,7 @@ static int test_a_winding_tells_the_winder_whose_call_failed(void) {
     TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the enter fails outright");
     TEST_ASSERT_EQ(
         KosDynWind_PHASE(wind), KOS_EXTENT_IDLE,
-        "the goal told it: no segment is in flight");
+        "the wind is as it was: no segment is in flight");
     TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "and it is not entered");
 
     kos_xfer_goal_abandon_stepping(ctx, 1);
@@ -3230,7 +3227,7 @@ static const KosResumeKind held_kind = {
 
 
 /* A frame says when it holds its resume as a capture
-   (KOS_DYNF_RESUME_HELD), which is what makes it a split point of a
+   (kos_dyn_node_has_enter), which is what makes it a split point of a
    transfer's target: its capture's copy and that copy's applied copy
    say so, and a frame whose capture was applied, by its enter or by a
    restore, no longer does. */
@@ -3260,16 +3257,15 @@ static int test_a_frame_says_when_it_holds_a_capture(void) {
     TEST_ASSERT_SAME(
         KosDynFrame_RESUME_KIND(tmpl), &kos_capture_resume_kind,
         "the capture's copy holds the resume as a capture");
+    TEST_ASSERT(kos_dyn_node_has_enter(tmpl), "and says so");
     TEST_ASSERT(
-        KosDynNode_FLAGS(tmpl) & KOS_DYNF_RESUME_HELD, "and says so");
-    TEST_ASSERT(
-        ! (KosDynNode_FLAGS(live) & KOS_DYNF_RESUME_HELD),
+        ! kos_dyn_node_has_enter((KosDynNode *) live),
         "the live frame holds its resume live");
 
     copy = kos_dyn_apply(tmpl);
     TEST_ASSERT_NOT_NULL(copy, "apply the template's frame");
     TEST_ASSERT(
-        KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD,
+        kos_dyn_node_has_enter(copy),
         "the applied copy says it holds a capture");
     TEST_ASSERT_EQ(
         kos_dyn_enter(ctx, copy).kind, KOS_RES_NORMAL, "enter the copy");
@@ -3277,10 +3273,10 @@ static int test_a_frame_says_when_it_holds_a_capture(void) {
         KosDynFrame_RESUME_KIND(copy), &held_kind,
         "its enter applied the capture");
     TEST_ASSERT(
-        ! (KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD),
+        ! kos_dyn_node_has_enter(copy),
         "and it holds a capture no longer");
     TEST_ASSERT(
-        KosDynNode_FLAGS(tmpl) & KOS_DYNF_RESUME_HELD,
+        kos_dyn_node_has_enter(tmpl),
         "the template's frame holds its own still");
     kos_dynchain_free(copy, NULL);
 
@@ -3292,10 +3288,10 @@ static int test_a_frame_says_when_it_holds_a_capture(void) {
         KosDynFrame_RESUME_KIND(live), &held_kind,
         "the live frame has the resume, applied");
     TEST_ASSERT(
-        ! (KosDynNode_FLAGS(live) & KOS_DYNF_RESUME_HELD),
+        ! kos_dyn_node_has_enter((KosDynNode *) live),
         "and holds no capture");
     TEST_ASSERT(
-        ! (KosDynNode_FLAGS(copy) & KOS_DYNF_RESUME_HELD),
+        ! kos_dyn_node_has_enter(copy),
         "the copy gave its capture up");
     kos_dynchain_free(copy, NULL);
 
@@ -3308,6 +3304,220 @@ static int test_a_frame_says_when_it_holds_a_capture(void) {
     ctx->acting_pc = NULL;
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
+    return 0;
+}
+
+
+/* Each kind says whether its enter has anything to do, which is what
+   makes a node a split point of a copy an invoke attaches: a PARAM, a
+   WIND and a GEN always; a TRY, a FINALLY and a WITH from what they
+   hold; a kind with no enter never. */
+static int test_a_node_says_whether_its_enter_does_anything(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *name = PyUnicode_FromString("bound");
+    PyObject *value = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    PyObject *gen_ns = PyDict_New();
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynFrame *root;
+    KosDynNode *node;
+    KosContext *ctx;
+
+    TEST_ASSERT(owner && name && value, "create the objects");
+    TEST_ASSERT(ns && gen_ns, "create the namespaces");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    root = kos_dynframe_new(NULL, NULL, gen_ns);
+    TEST_ASSERT(consumer && root, "create the frames");
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the consumer's context");
+
+    KosContext_EvalEnter(ctx, NULL);
+    kos_gen_state_init(&state, root);
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_install_bootstrap(ctx, owner, &state, (KosDynNode *) root),
+        0, "install the generator's frame");
+    state.active = NULL;
+
+    TEST_ASSERT(
+        ! kos_dyn_node_has_enter((KosDynNode *) root),
+        "a frame holding its resume live has none");
+    node = (KosDynNode *) kos_dyn_find_gen(ctx);
+    TEST_ASSERT_NOT_NULL(node, "the running frame is a generator's");
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a gen has one");
+
+    /* kinds with no enter */
+    node = (KosDynNode *) kos_dynprompt_new(NULL, NULL);
+    TEST_ASSERT_NOT_NULL(node, "create a prompt");
+    TEST_ASSERT(! kos_dyn_node_has_enter(node), "a prompt has none");
+    kos_dynchain_free(node, NULL);
+    node = (KosDynNode *) kos_dynloop_new(NULL, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "create a loop");
+    TEST_ASSERT(! kos_dyn_node_has_enter(node), "a loop has none");
+    kos_dynchain_free(node, NULL);
+    node = (KosDynNode *) kos_dynforeach_new(
+        NULL, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "create a for-each");
+    TEST_ASSERT(! kos_dyn_node_has_enter(node), "a for-each has none");
+    kos_dynchain_free(node, NULL);
+
+    /* a region has one while it holds a handled exception */
+    node = (KosDynNode *) kos_dyntry_new(NULL, FAKE_INSN(1));
+    TEST_ASSERT_NOT_NULL(node, "create a try");
+    TEST_ASSERT(! kos_dyn_node_has_enter(node), "a try at rest has none");
+    KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a try handling has one");
+    KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
+    kos_dynchain_free(node, NULL);
+    node = (KosDynNode *) kos_dynfinally_new(NULL, FAKE_INSN(1));
+    TEST_ASSERT_NOT_NULL(node, "create a finally");
+    TEST_ASSERT(
+        ! kos_dyn_node_has_enter(node), "a finally at rest has none");
+    KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a finally handling has one");
+    KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
+    kos_dynchain_free(node, NULL);
+
+    node = push_bound_param(ctx, name, value);
+    TEST_ASSERT_NOT_NULL(node, "push a param");
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a param has one");
+    TEST_ASSERT_EQ(
+        kos_dyn_pop_param(ctx, (KosDynParam *) node), 0, "pop the param");
+
+    node = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, NULL);
+    TEST_ASSERT_NOT_NULL(node, "push a wind");
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a wind has one");
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        KOS_RES_NORMAL, "take the wind off");
+
+    /* a plain with has none but for what it holds */
+    node = (KosDynNode *) kos_dyn_push_with_provisional(
+        ctx, PyLong_FromLong(200041), PyLong_FromLong(200042),
+        PyLong_FromLong(200043), 0, NULL, FAKE_INSN(3), 0);
+    TEST_ASSERT_NOT_NULL(node, "push a plain with");
+    TEST_ASSERT(
+        ! kos_dyn_node_has_enter(node), "a plain with at rest has none");
+    KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+    TEST_ASSERT(
+        kos_dyn_node_has_enter(node),
+        "one holding a handled exception has one");
+    KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
+    KosDynNode_FLAGS(node) |= KOS_DYNF_DUD;
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a dud has one, a refusal");
+    KosDynNode_FLAGS(node) &= ~KOS_DYNF_DUD;
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        KOS_RES_NORMAL, "take the with off");
+
+    node = (KosDynNode *) kos_dyn_push_with_provisional(
+        ctx, PyLong_FromLong(200044), PyLong_FromLong(200045),
+        PyLong_FromLong(200046), 0, NULL, FAKE_INSN(3), KOS_DYN_CAP_WINDS);
+    TEST_ASSERT_NOT_NULL(node, "push a dyn-with");
+    TEST_ASSERT(kos_dyn_node_has_enter(node), "a dyn-with has one");
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        KOS_RES_NORMAL, "take the dyn-with off");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_freeze(ctx, kos_dyn_find_gen(ctx)), 0, "freeze the span");
+    kos_gen_state_clear(&state);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    Py_DECREF(name);
+    Py_DECREF(value);
+    return 0;
+}
+
+
+/* A dyn-wind whose before segment's frame cannot be installed: the
+   enter fails outright and the wind is as it was, not entered and
+   with no segment in flight. A transfer whose target is a copy of the
+   wind takes the copy off the chain again, as it does any node whose
+   enter failed. */
+static int test_a_wind_whose_enter_fails_is_as_it_was(void) {
+
+    PyObject *ns = PyDict_New();
+    PyObject *val = PyLong_FromLong(7);
+    KosExcState handled;
+    KosXferGoal goal;
+    KosDynFrame *frame;
+    KosDynNode *wind;
+    KosDynNode *tmpl;
+    KosDynNode *target;
+    KosContext *ctx;
+    KosOpResult r;
+    unsigned depth;
+
+    TEST_ASSERT(ns && val, "create the objects");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    /* the segments are named and never read */
+    unrun_wind_row.f[0].obj = (PyObject *) fake_ops;
+    unrun_wind_row.f[1].obj = (PyObject *) fake_ops;
+    wind = (KosDynNode *) kos_dyn_push_wind(ctx, NULL, &unrun_wind_row);
+    TEST_ASSERT_NOT_NULL(wind, "push the wind");
+
+    depth = KosDynFrame_DEPTH(frame);
+    KosDynFrame_DEPTH(frame) = kos_frame_depth_limit;
+    r = kos_dyn_enter(ctx, wind);
+    KosDynFrame_DEPTH(frame) = depth;
+
+    TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the enter fails outright");
+    TEST_ASSERT_NOT_NULL(PyErr_Occurred(), "with the failure set");
+    PyErr_Clear();
+    TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), wind, "the wind is the top");
+    TEST_ASSERT_EQ(
+        KosDynWind_PHASE(wind), KOS_EXTENT_IDLE, "no segment is in flight");
+    TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "and it is not entered");
+
+    /* a template of the wind, and a transfer whose target is its copy */
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture(wind, &handled);
+    KosExc_Clear(&handled);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the wind");
+    TEST_ASSERT_EQ(
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        KOS_RES_NORMAL, "take the live wind off");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame, "the frame is the top");
+
+    target = kos_dyn_apply_segment(tmpl, NULL, 1, 0, &goal.shape);
+    TEST_ASSERT_NOT_NULL(target, "apply the template");
+    TEST_ASSERT_EQ(
+        goal.shape.piece_count, 1, "the wind's copy is a split point");
+    TEST_ASSERT_SAME(
+        goal.shape.pieces[0].regs.top, target, "recorded as itself");
+    kos_xfer_goal_init(
+        &goal, target, KosContext_DYN_TOP(ctx), val, FAKE_INSN(0), NULL, 0);
+
+    KosDynFrame_DEPTH(frame) = kos_frame_depth_limit;
+    r = kos_xfer_goal_run(ctx, &goal);
+    KosDynFrame_DEPTH(frame) = depth;
+
+    TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the copy's enter fails outright");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the copy is off the chain");
+    kos_xfer_goal_abandon_all(ctx);
+    TEST_ASSERT_NOT_NULL(PyErr_Occurred(), "the failure stands");
+    PyErr_Clear();
+    TEST_ASSERT_NULL(KosContext_GOAL(ctx), "the goal is given up");
+
+    kos_dynnode_free(tmpl);
+    KosDynFrame_PC(frame) = NULL;
+    KosDynFrame_ACTING_PC(frame) = NULL;
+    KosContext_SET_PC(ctx, NULL);
+    ctx->acting_pc = NULL;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(val);
     return 0;
 }
 
@@ -5055,6 +5265,8 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_restore_of_a_foreach_ends_the_step);
     RUN_TEST(test_restore_of_a_frame_takes_the_copys_state);
     RUN_TEST(test_a_frame_says_when_it_holds_a_capture);
+    RUN_TEST(test_a_node_says_whether_its_enter_does_anything);
+    RUN_TEST(test_a_wind_whose_enter_fails_is_as_it_was);
     RUN_TEST(test_restore_puts_back_the_operands);
     RUN_TEST(test_leave_of_a_plain_with_by_event);
     RUN_TEST(test_return_into_a_wind_answers_when_a_leave_finished);

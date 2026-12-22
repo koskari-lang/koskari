@@ -163,9 +163,9 @@ static int kos_invoke_prepare(
      clone's one pass also numbers the copy's frames as they stand once
      attached, links their back links, and records the split points
      ATTACHING needs with the registers live at each. */
-  KosDynNode *target = kos_dyn_clone_segment(
-      KosContinuation_CAPTURED_CHAIN(k), tmpl_stop, is_delimited, 1,
-      top_depth, NULL, out_shape);
+  KosDynNode *target = kos_dyn_apply_segment(
+      KosContinuation_CAPTURED_CHAIN(k), tmpl_stop, is_delimited,
+      top_depth, out_shape);
   if (! target && KosContinuation_CAPTURED_CHAIN(k) != tmpl_stop) {
     if (! PyErr_Occurred())
       PyErr_SetString(PyExc_RuntimeError,

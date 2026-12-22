@@ -5215,7 +5215,7 @@ stack, and the handler's first instruction stores it. An abort a
 raising after aside or exit abandons drops the payload, and the partial
 template with it.
 
-Every call of k clones the template in one pass (`kos_dyn_clone_segment`,
+Every call of k copies the template in one pass (`kos_dyn_apply_segment`,
 which records the split points with their live registers in a
 `KosCloneShape`) and attaches the copy on the caller's `dyn_top` through
 a transfer goal. Nothing on the caller's side is left. ATTACHING and

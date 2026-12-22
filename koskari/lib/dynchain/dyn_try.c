@@ -93,6 +93,16 @@ static KosSamePhase kos_dyntry_same_phase(KosDynTry *live, KosDynTry *tmpl) {
 
 
 /**
+   Whether a TRY's enter has anything to do: it holds a handled
+   exception to put back (KOS_DYN_CAP_EFFECT). Callers:
+   kos_dyn_node_has_enter.
+*/
+static int kos_dyntry_has_enter(KosDynTry *node) {
+  return KosDynNode_HAS_CAP(node, KOS_DYN_CAP_EFFECT);
+}
+
+
+/**
    A TRY goes back onto a chain: one that left while handling an
    exception, its slot FROZEN, puts it back on the thread and records
    what was handler-visible before it (kos_exc_slot_in, which leaves

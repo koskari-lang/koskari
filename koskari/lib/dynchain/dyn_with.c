@@ -605,6 +605,19 @@ static KosSamePhase kos_dyn_with_same_phase(
 
 
 /**
+   Whether a WITH's enter has anything to do: a dyn-with's calls
+   __enter__ (KOS_DYN_CAP_WINDS), a copy made with a call in flight
+   puts back the exception that call handles (KOS_DYN_CAP_EFFECT), and
+   a dud refuses. A plain with at rest has none. Callers:
+   kos_dyn_node_has_enter.
+*/
+static int kos_dyn_with_has_enter(KosDynWith *node) {
+  return (KosDynNode_CAPS(node) & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
+      || (KosDynNode_FLAGS(node) & KOS_DYNF_DUD);
+}
+
+
+/**
    A WITH is entered: __enter__ is called, once. One already entered,
    as a plain with's copy is, or left, has nothing to run. One a goal
    waits on has its __enter__'s frame above it. A copy made with a

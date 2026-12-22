@@ -1060,6 +1060,16 @@ static void kos_dyngen_keep(KosDynGen *gen) {
 
 
 /**
+   Whether a GEN's enter has anything to do: always, it opens a step
+   of its generator. Callers: kos_dyn_node_has_enter.
+*/
+static int kos_dyngen_has_enter(KosDynGen *gen) {
+  (void) gen;
+  return 1;
+}
+
+
+/**
    What a GEN of a continuation's copy does as it goes onto a chain: a
    split point, applied at dyn_top with nothing above it. A step of its
    generator is opened, and a generator with a step open elsewhere

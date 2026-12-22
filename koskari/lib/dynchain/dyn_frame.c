@@ -146,7 +146,6 @@ static int kos_dynframe_keep(KosDynFrame *frame) {
     }
     KosDynFrame_RESUME_KIND(frame) = &kos_capture_resume_kind;
     KosDynFrame_RESUME_STATE(frame) = capture;
-    KosDynNode_FLAGS(frame) |= KOS_DYNF_RESUME_HELD;
     if (kind->clear)
       kind->clear(state);
   }
@@ -188,7 +187,7 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame) {
 
   KosDynFrame_FLAGS(copy) = KosDynFrame_FLAGS(frame)
       & ~(KOS_FRAME_RETURN_TO_CACHE | KOS_FRAME_STEP_COPIED);
-  /* A copy stands where its source stood; kos_dyn_clone_segment
+  /* A copy stands where its source stood; kos_dyn_apply_segment
      renumbers a copy made for an attach. */
   KosDynFrame_DEPTH(copy) = KosDynFrame_DEPTH(frame);
   KosDynFrame_CACHE_SLOT(copy) = NULL;
@@ -206,8 +205,9 @@ static KosDynFrame *kos_dynframe_copy(KosDynFrame *frame) {
    The copy of a live frame that a continuation's template holds: the
    frame with its operand segment (kos_dynframe_copy) and its resume.
    A resume whose kind has a capture is copied by it, and the copy
-   holds the capture under the capture kind and says so
-   (KOS_DYNF_RESUME_HELD); any other resume is
+   holds the capture under the capture kind, which makes its enter
+   one with something to do (kos_dynframe_has_enter); any other
+   resume is
    copied by its kind's clone, and one that steps leaves the copy with
    no step open (KOS_FRAME_STEP_COPIED). No resume is refused: a kind
    whose state no continuation can hold answers a dud for its capture
@@ -243,7 +243,6 @@ static KosDynFrame *kos_dynframe_capture(KosDynFrame *frame) {
     }
     KosDynFrame_RESUME_KIND(copy) = &kos_capture_resume_kind;
     KosDynFrame_RESUME_STATE(copy) = capture;
-    KosDynNode_FLAGS(copy) |= KOS_DYNF_RESUME_HELD;
     return copy;
   }
 
@@ -311,6 +310,16 @@ static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
 
 
 /**
+   Whether a frame's enter has anything to do: it holds its resume as
+   a capture, which the enter applies. Callers:
+   kos_dyn_node_has_enter.
+*/
+static int kos_dynframe_has_enter(KosDynFrame *frame) {
+  return KosDynFrame_RESUME_KIND(frame) == &kos_capture_resume_kind;
+}
+
+
+/**
    What a frame of a continuation's copy does once its piece is
    linked: a resume held as a capture, under the capture kind, takes
    its live state from the apply of the kind the capture's header
@@ -337,7 +346,6 @@ static int kos_dynframe_enter(KosContext *ctx, KosDynFrame *frame) {
 
   KosDynFrame_RESUME_KIND(frame) = kind;
   KosDynFrame_RESUME_STATE(frame) = state;
-  KosDynNode_FLAGS(frame) &= ~KOS_DYNF_RESUME_HELD;
   Py_DECREF(capture);
   kos_dynframe_holds_step_beneath((KosDynNode *) frame);
   return 0;
@@ -385,7 +393,6 @@ static int kos_dynframe_restore(
   /* the copy's resume is handed over, so the copy no longer owns it */
   KosDynFrame_RESUME_KIND(copy) = NULL;
   KosDynFrame_RESUME_STATE(copy) = NULL;
-  KosDynNode_FLAGS(copy) &= ~KOS_DYNF_RESUME_HELD;
   KosDynFrame_RESUME_KIND(live) = kind;
   KosDynFrame_RESUME_STATE(live) = state;
   if (kind && kind->steps)
@@ -545,8 +552,6 @@ void kos_dynframe_clear_resume(KosDynFrame *frame) {
   KosDynFrame_RESUME_STATE(frame) = NULL;
   if (! kind)
     return;
-  /* a capture given up is no longer held */
-  KosDynNode_FLAGS(frame) &= ~KOS_DYNF_RESUME_HELD;
   if (kos_dynframe_take_step(frame) && kind->abandon)
     kind->abandon(state);
   if (kind->clear)

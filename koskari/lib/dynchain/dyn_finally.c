@@ -114,6 +114,16 @@ static KosSamePhase kos_dynfinally_same_phase(
 
 
 /**
+   Whether a FINALLY's enter has anything to do: it holds a handled
+   exception to put back (KOS_DYN_CAP_EFFECT). Callers:
+   kos_dyn_node_has_enter.
+*/
+static int kos_dynfinally_has_enter(KosDynFinally *node) {
+  return KosDynNode_HAS_CAP(node, KOS_DYN_CAP_EFFECT);
+}
+
+
+/**
    A FINALLY goes back onto a chain: one that left while handling an
    exception, its slot FROZEN, puts it back on the thread and records
    what was handler-visible before it (kos_exc_slot_in, which leaves

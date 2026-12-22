@@ -723,7 +723,7 @@ static void goal_settle_demand(KosDynFrame *below, KosDynFrame *top) {
    outside it on the chain, as dynamic-wind runs a before thunk in the
    extent of the dynamic-wind itself. So a piece is the rest of the
    target from its bottom up to and including the next split point
-   (kos_dyn_clone_segment), or the whole rest
+   (kos_dyn_apply_segment), or the whole rest
    when no split point is left; what rests on the split point stays in
    goal->target, and ENTERING runs the split point before the next
    piece goes on. The first piece goes onto the seam, each later one
@@ -855,11 +855,13 @@ static KosOpResult goal_attach(KosContext *ctx, KosXferGoal *goal) {
    A node without an enter, a plain with among them, is no split
    point.
 
-   An enter that fails is one event, whichever kind it is: nothing
-   above the node was linked, the rest of the target is freed with the
-   goal, and the raise goes on from beneath the node. A wind whose
-   thunk raised is left without its after; a node that refused its
-   apply comes off the chain as a copy that never went on.
+   An enter that fails is one event, whichever kind it is: the node
+   is as it was (kos_dyn_enter), nothing above it was linked, and it
+   comes off the chain as a copy that never went on. The rest of the
+   target is freed with the goal, and the raise goes on from beneath
+   the node. A thunk that raises once it runs is another event: the
+   raise meets the node at dyn_top with the goal waiting on it
+   (kos_xfer_goal_wind_thunk_failed).
 */
 static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
 
@@ -875,10 +877,7 @@ static KosOpResult goal_enter(KosContext *ctx, KosXferGoal *goal) {
     goal->piece_entered++;
   else if (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT)
     goal_wait(goal, node);
-  else if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)
-           || (KosDynNode_FLAGS(node) & KOS_DYNF_DUD))
-    /* a node a transfer does not run refused, or a dud, which runs
-       nothing: it comes off the chain as a copy that never went on */
+  else
     goal_drop_refused(ctx, node);
   return r;
 }
@@ -992,10 +991,10 @@ static KOS_NOINLINE KosOpResult goal_wind_out(
    stack, and a throw is delivered at the yield as every throw is
    (KosContext_ThrowAtYield), chained to the generator's own handled
    exception, if it has one, now that every effect is back in. An
-   enter that fails outright made no call that completed: the winder is
-   wound out, so it stands as one never entered. A winder whose enter
-   completed and whose rest then could not be attached made its call:
-   it stays entered, and the raise leaves it.
+   enter that fails outright leaves the winder as it was, one never
+   entered (kos_dyn_enter). A winder whose enter completed and whose
+   rest then could not be attached made its call: it stays entered,
+   and the raise leaves it.
 */
 static KOS_NOINLINE KosOpResult goal_wind_in(
     KosContext *ctx,
@@ -1018,10 +1017,8 @@ static KOS_NOINLINE KosOpResult goal_wind_in(
       goal_wait(goal, node);
       return r;
     }
-    if (r.kind != KOS_RES_NORMAL) {
-      kos_dyn_wound_out(node);
+    if (r.kind != KOS_RES_NORMAL)
       return r;
-    }
     if (kos_dyn_gen_wind_attach(ctx, goal) < 0)
       return EVAL_RAISE();
   }

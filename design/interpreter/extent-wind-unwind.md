@@ -17,7 +17,7 @@ Four entry points on the node, dispatched by kind (`dyn_wind.c`,
 | `kos_dyn_enter(ctx, node)` | establish the extent: run the before thunk, call `__enter__` | NORMAL, REPROLOGUE, AWAIT, RAISE |
 | `kos_dyn_leave(ctx, node, ev, after)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
 | `kos_dyn_return_into(ctx, node, ev)` | the pending call returned; take its result off the live block and advance the phase. A WITH whose leave finished for its own frame (`ev` not a transfer) sets that frame's pc past its block, unless the exception is still to be raised | 1 when a leave finished, 0, -1 |
-| `kos_dyn_wound_out(node)` | a winding goal tells the node its step is out: it left at a yield, or the call the goal made for it did not complete. The node stands as never entered, and a call in flight, which is dead, gives back the handled state it displaced | -- |
+| `kos_dyn_wound_out(node)` | a winding goal tells the node its step is out: it left at a yield, its leave failed outright, or the call the goal waited on failed. The node stands as never entered, and a call in flight, which is dead, gives back the handled state it displaced | -- |
 
 NORMAL means the obligation is discharged. REPROLOGUE means a thunk or
 `__enter__`/`__exit__` frame was installed above the node and the caller
@@ -127,9 +127,10 @@ raise. The GC traverses the slot through the node.
 3. **Transfer goals** (`xfer_goal.c`): LEAVING unlinks with
    `KOS_XFER_EVENT_TRANSFER` down to the seam; ATTACHING and ENTERING
    alternate, outermost first, ENTERING asking `kos_dyn_enter` of
-   each split point (a `KOS_DYN_CAP_WINDS` node, a WIND or a dyn-with;
-   a `KOS_DYN_CAP_EFFECT` node, a PARAM among them) with only the
-   extents outside it attached. The walks test caps, never the kind. After a leave or enter that answers REPROLOGUE or AWAIT the goal
+   each split point (a node that says its enter has something to do,
+   `kos_dyn_node_has_enter`: a WIND, a dyn-with and a PARAM among
+   them) with only the extents outside it attached. The walks ask the
+   node, never test the kind. After a leave or enter that answers REPROLOGUE or AWAIT the goal
    waits on that node. See [EVALUATOR.md §6](../EVALUATOR.md).
 
 Suspension inside a thunk is ordinary: the thunk's own AWAIT reaches the

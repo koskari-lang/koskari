@@ -217,10 +217,14 @@ static KosOpResult kos_dyn_wind_fire(
 
 
 /**
-   The enter call: the before segment, when the wind has one. See
+   The enter call: the before segment, when the wind has one. A
+   segment whose frame could not be installed runs nothing, and the
+   wind is as it was, not entered and with no call in flight. See
    kos_dynwind_enter.
 */
 KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
+
+  KosOpResult r;
 
   if (! KosDynWind_BEFORE(node)) {
     KosDynWind_ENTERED(node) = 1;
@@ -228,7 +232,10 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
   }
 
   KosDynWind_PHASE(node) = KOS_EXTENT_ENTERING;
-  return kos_dyn_wind_fire(ctx, node, KosDynWind_BEFORE(node));
+  r = kos_dyn_wind_fire(ctx, node, KosDynWind_BEFORE(node));
+  if (r.kind == KOS_RES_RAISE)
+    KosDynWind_PHASE(node) = KOS_EXTENT_IDLE;
+  return r;
 }
 
 
@@ -313,6 +320,18 @@ static KosSamePhase kos_dynwind_same_phase(
       && KosDynWind_PHASE(live) == KOS_EXTENT_IDLE
       && KosDynWind_BEFORE(live)
       ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
+}
+
+
+/**
+   Whether a WIND's enter has anything to do: always. One never
+   entered runs its before segment, a copy made with a segment in
+   flight puts back what that segment handles, and a dud refuses.
+   Callers: kos_dyn_node_has_enter.
+*/
+static int kos_dynwind_has_enter(KosDynWind *node) {
+  (void) node;
+  return 1;
 }
 
 

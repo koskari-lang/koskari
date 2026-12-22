@@ -197,6 +197,16 @@ static void kos_dynparam_swap_back(PyObject *cells, PyObject *saved) {
 
 
 /**
+   Whether a PARAM's enter has anything to do: always, its cells go
+   into the context's table. Callers: kos_dyn_node_has_enter.
+*/
+static int kos_dynparam_has_enter(KosDynParam *node) {
+  (void) node;
+  return 1;
+}
+
+
+/**
    Install the node's cells into the context's cell store; stash the
    prior cells (or the absent-sentinel) in SAVED. On failure, roll back
    any swaps already made and leave the store as found.

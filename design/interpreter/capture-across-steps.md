@@ -222,13 +222,14 @@ have an apply:
   walk carries the handler-visible state down the chain, from what the
   thread shows; each handling region's copy takes it and gives the
   walk what the region displaced. The live slot is not touched;
-- a FRAME holding a capture, which it says by a flag of its own
-  (`KOS_DYNF_RESUME_HELD`): the `apply` of the kind the capture names;
+- a FRAME holding a capture, its resume under the capture kind: the
+  `apply` of the kind the capture names;
 - a GEN: below.
 
-A node with an apply is a split point of the copy made for an attach
-(`kos_dyn_clone_segment`), as a node that winds is. The apply is that
-node's enter.
+A node with an apply is a split point of the copy made for an attach,
+as a node that winds is: `kos_dyn_apply_segment` asks each node
+whether its enter has something to do (`kos_dyn_node_has_enter`). The
+apply is that node's enter.
 
 ### The provider suite
 
@@ -276,12 +277,14 @@ it.
    GEN opens a step of its generator; a frame takes its live resume
    from the kind's `apply`; a TRY or FINALLY puts its exception back.
 
-An enter that fails is one event whichever kind the node is: a thunk
-that raises, a provider that refuses. Nothing above the node was
-linked, the rest of the target is freed with the goal, and the raise
-goes on from beneath the node. A wind whose thunk raised is left
-without its `after`; a node whose apply refused comes off the chain as
-a copy that never went on (`goal_drop_refused`). A capture the restore
+An enter that fails is one event whichever kind the node is: a
+provider that refuses, a dud, a segment whose frame cannot be
+installed. The node is as it was, nothing above it was linked, and it
+comes off the chain as a copy that never went on
+(`goal_drop_refused`); the rest of the target is freed with the goal,
+and the raise goes on from beneath the node. A thunk that raises once
+it runs meets its wind at `dyn_top` with the goal waiting on it, and
+the wind is left without its `after`. A capture the restore
 puts back in step 1 can refuse too: no piece is linked yet, and the
 raise goes on from the seam's run as far as the restore left it.
 
@@ -561,7 +564,7 @@ captured in that context are dead.
   capture object begins with (`KosResumeCapture`).
 - **The node verbs.** `kos_dyn_capture`, and apply as
   `kos_dyn_apply` and `kos_dyn_enter`; a split point for each
-  node with an apply (`kos_dyn_clone_segment`); `kos_dyn_piece_linked`
+  node with an apply (`kos_dyn_node_has_enter`); `kos_dyn_piece_linked`
   for the node a piece is linked onto.
 - **The generator's state record.** `kos_gen_state_clear` frees a
   resting span and its GEN and empties the effect and winding lists.
