@@ -69,11 +69,10 @@ static int kos_chain_seam_debug_check(
     if (kos_dynnode_id(live) == kos_dynnode_id(tmpl))
       same = kos_dyn_node_same_phase(live, tmpl);
 
-    if (same == KOS_SAME_PHASE_NO
-        || (same == KOS_SAME_PHASE_IF_ABOVE_MATCHES && ! seam)) {
+    if (same == KOS_SAME_PHASE_NO) {
       seam = NULL;
       stop = NULL;
-    } else if (! seam) {
+    } else if (same == KOS_SAME_PHASE_YES && ! seam) {
       seam = live;
       stop = tmpl;
       above = frames;
@@ -484,7 +483,7 @@ void kos_chain_common_ancestor(
      node in hand, a match records one when none is in hand, so what
      remains is the top of the run that ends on the pair. With none,
      the seam is the pair itself. A match that holds where the pair
-     above matches is a mismatch with none in hand. */
+     above matches neither starts a run nor ends one. */
   for (; live_above > tmpl_above; live_above--)
     live = KosDynNode_PARENT(live);
   for (; tmpl_above > live_above; tmpl_above--)
@@ -493,11 +492,10 @@ void kos_chain_common_ancestor(
        live = KosDynNode_PARENT(live), tmpl = KosDynNode_PARENT(tmpl)) {
     KosSamePhase same = seam_pair_matches(live, tmpl);
 
-    if (same == KOS_SAME_PHASE_NO
-        || (same == KOS_SAME_PHASE_IF_ABOVE_MATCHES && ! seam)) {
+    if (same == KOS_SAME_PHASE_NO) {
       seam = NULL;
       stop = NULL;
-    } else if (! seam) {
+    } else if (same == KOS_SAME_PHASE_YES && ! seam) {
       seam = live;
       stop = tmpl;
     }
