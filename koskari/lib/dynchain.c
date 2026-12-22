@@ -268,8 +268,7 @@ static inline KosDynNode *kos_dynnode_alloc(KosDynKind kind) {
 /* What a clone's head takes from its source. See kos_dynnode_clone_base. */
 static inline void kos_dynnode_clone_head(KosDynNode *clone, KosDynNode *src) {
   kos_dynnode_init(clone, KosDynNode_KIND(src), NULL, KosDynNode_CAPS(src));
-  KosDynNode_FLAGS(clone) =
-      (KosDynNode_FLAGS(src) & ~KOS_DYNF_GOAL_WAIT) | KOS_DYNF_CLONED;
+  KosDynNode_FLAGS(clone) = KosDynNode_FLAGS(src) & ~KOS_DYNF_GOAL_WAIT;
   KosDynNode_NODE_ID(clone) = kos_dynnode_id(src);
 }
 
@@ -277,8 +276,8 @@ static inline void kos_dynnode_clone_head(KosDynNode *clone, KosDynNode *src) {
 /**
    The node every clone for continuation capture starts from: a fresh
    node of the source's kind and caps with no parent, the source's
-   flags plus KOS_DYNF_CLONED, and the source's id, so the clone matches
-   its original by id. A goal's wait on the source is not the clone's,
+   flags, and the source's id, so the clone matches its original by
+   id. A goal's wait on the source is not the clone's,
    so KOS_DYNF_GOAL_WAIT stays behind. The kind's capture or apply
    fills its own payload after. NULL with an exception set on
    allocation failure. This one is for a major kind; a PROMPT, CC or

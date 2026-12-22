@@ -74,7 +74,6 @@ static int test_dynframe_clone(void) {
     TEST_ASSERT_NOT_SAME(frame, clone, "clone is different object");
     TEST_ASSERT_SAME(KosDynFrame_PC(clone), FAKE_INSN(2),
                      "clone has same pc");
-    TEST_ASSERT(KosDynNode_FLAGS(clone) & KOS_DYNF_CLONED, "clone has CLONED flag");
 
     kos_dynframe_free(clone);
     kos_dynframe_free(frame);
@@ -137,7 +136,6 @@ static int test_dynwind_clone(void) {
 
     TEST_ASSERT_NOT_SAME(wind, clone, "clone is different object");
     TEST_ASSERT_EQ(KosDynWind_ENTERED(clone), 0, "clone resets entered for transfer");
-    TEST_ASSERT(KosDynNode_FLAGS(clone) & KOS_DYNF_CLONED, "clone has CLONED flag");
 
     kos_dynwind_free(clone);
     kos_dynwind_free(wind);
@@ -179,7 +177,6 @@ static int test_dyntry_clone(void) {
     TEST_ASSERT_SAME(KosDynTry_HANDLER_PC(clone), FAKE_INSN(3),
                      "clone has same handler_pc");
     TEST_ASSERT_EQ(KosDynTry_ENABLED(clone), 0, "clone has same enabled state");
-    TEST_ASSERT(KosDynNode_FLAGS(clone) & KOS_DYNF_CLONED, "clone has CLONED flag");
 
     kos_dyntry_free(clone);
     kos_dyntry_free(node);

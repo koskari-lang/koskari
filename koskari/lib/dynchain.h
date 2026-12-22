@@ -95,7 +95,6 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
   KosDynFlags enumerates the flags set on a node.
 
   KOS_DYNF_NONE        - No flags set
-  KOS_DYNF_CLONED      - Node was cloned for continuation capture
   KOS_DYNF_GOAL_WAIT   - A transfer goal waits on this node's thunk
                          (its frontier); set by the wait, cleared when
                          the wait ends, never copied to a clone. A
@@ -118,10 +117,9 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,
-  KOS_DYNF_CLONED      = 0x01,
-  KOS_DYNF_GOAL_WAIT   = 0x02,
-  KOS_DYNF_OWNER_HELD  = 0x04,
-  KOS_DYNF_DUD         = 0x08,
+  KOS_DYNF_GOAL_WAIT   = 0x01,
+  KOS_DYNF_OWNER_HELD  = 0x02,
+  KOS_DYNF_DUD         = 0x04,
 } KosDynFlags;
 
 
