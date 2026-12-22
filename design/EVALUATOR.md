@@ -1133,7 +1133,7 @@ the find phase before unwind if no loop exists in-frame (§6.5).
 ### 5.10 Implementation map
 
 - **KosXferEvent** -- NONE, RETURN, RAISE, BREAK, CONTINUE, TRANSFER (unwind/handle).
-- **KosHandleResult** -- PASS, CONSUMED, ERROR (for the last two the walk ends with the kind's answer).
+- **KosHandleResult** -- PASS, CONSUMED (the node took the signal over, or failed trying; the walk ends with the kind's answer).
 - **kos_dyn_handle()** -- Offer event before unwind on the RETURN, RAISE
   (cap-gated) and BREAK / CONTINUE walks; the kind that takes it does the
   take-over.

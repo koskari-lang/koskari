@@ -176,7 +176,7 @@ static KosHandleResult kos_dynfinally_handle(
 
       if (KosContext_StackClear(ctx) < 0) {
         *out = EVAL_FATAL();
-        return KOS_HANDLE_ERROR;
+        return KOS_HANDLE_CONSUMED;
       }
       SAYF("[try_local] CONSUMED region=FINALLY handler_pc=%u\n",
            (unsigned) kos_insn_pc(KosDynFinally_HANDLER_PC(node)));
@@ -202,7 +202,7 @@ static KosHandleResult kos_dynfinally_handle(
           || KosContext_StackPushRef(ctx, val) < 0) {
         Py_DECREF(val);
         *out = EVAL_RAISE();
-        return KOS_HANDLE_ERROR;
+        return KOS_HANDLE_CONSUMED;
       }
       Py_DECREF(val);
       if (KosContext_FRAME(ctx))

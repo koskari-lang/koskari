@@ -168,7 +168,7 @@ static KosHandleResult kos_dynloop_handle(
       Py_XSETREF(KosDynLoop_RESULT(node), val);
       if (KosContext_StackClear(ctx) < 0) {
         *out = EVAL_RAISE();
-        return KOS_HANDLE_ERROR;
+        return KOS_HANDLE_CONSUMED;
       }
       KosContext_SET_PC(ctx, KosDynLoop_CONTINUE_PC(node));
       *out = EVAL_NORMAL();
@@ -181,7 +181,7 @@ static KosHandleResult kos_dynloop_handle(
           || KosContext_StackPushRef(ctx, val) < 0) {
         Py_DECREF(val);
         *out = EVAL_RAISE();
-        return KOS_HANDLE_ERROR;
+        return KOS_HANDLE_CONSUMED;
       }
       Py_DECREF(val);
       KosContext_SET_PC(ctx, break_pc);

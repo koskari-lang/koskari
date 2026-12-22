@@ -154,7 +154,7 @@ static KosHandleResult kos_dyntry_handle(
 
   if (KosContext_StackClear(ctx) < 0) {
     *out = EVAL_FATAL();
-    return KOS_HANDLE_ERROR;
+    return KOS_HANDLE_CONSUMED;
   }
   SAYF("[try_local] CONSUMED region=TRY handler_pc=%u\n",
        (unsigned) kos_insn_pc(KosDynTry_HANDLER_PC(node)));

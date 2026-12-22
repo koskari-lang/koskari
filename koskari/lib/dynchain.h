@@ -616,13 +616,12 @@ typedef struct KosExtent {
    How a node answered a local signal offered to it (kos_dyn_handle).
 
    KOS_HANDLE_PASS     - the node passed; the walk unwinds it and goes on
-   KOS_HANDLE_CONSUMED - the node took the signal over; the walk is over
-   KOS_HANDLE_ERROR    - the node failed taking it; the walk is over
+   KOS_HANDLE_CONSUMED - the node took the signal over, or failed
+                         trying; the walk is over with its answer
 */
 typedef enum KosHandleResult {
   KOS_HANDLE_PASS = 0,
   KOS_HANDLE_CONSUMED,
-  KOS_HANDLE_ERROR,
 } KosHandleResult;
 
 
@@ -2394,10 +2393,9 @@ KosSamePhase kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
      continue once a FINALLY's body is done
    :param out: the walk's answer, written when the node did not pass
 
-   :return: KOS_HANDLE_PASS (the caller unwinds the node and goes on),
-     KOS_HANDLE_CONSUMED (the node took the signal over) or
-     KOS_HANDLE_ERROR (it failed trying); for the last two the walk
-     ends with *out
+   :return: KOS_HANDLE_PASS (the caller unwinds the node and goes on)
+     or KOS_HANDLE_CONSUMED (the node took the signal over, or failed
+     trying), where the walk ends with *out
 */
 KosHandleResult kos_dyn_handle(
     KosContext *ctx,
