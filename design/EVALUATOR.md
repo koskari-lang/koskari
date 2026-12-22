@@ -908,7 +908,7 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
      the region, add the frame to the traceback, make the exception
      handler-visible (`KosExc_Install`, the displaced state saved on the
      region; a FINALLY keeps its own reference in `handling`) and clear
-     PyErr, set `handling_raise` on FINALLY → `EVAL_REPROLOGUE()`.
+     PyErr; the region then holds an effect (`KOS_DYN_CAP_EFFECT`), which on a FINALLY is its record of handling a raise → `EVAL_REPROLOGUE()`.
      **CONSUMED** by GEN: at the context root,
      `kos_eval_prepare_boundary_raise` → `EVAL_RAISE()`; a flattened GEN
      whose frame is already gone is unlinked with RAISE, and the walk
@@ -974,7 +974,7 @@ Four distinct carriers, each with one job:
   writes it) -- never a cross-suspension or cross-context stash.
 - **Node handler state** -- what a node needs to do its own job stays in
   the node payload: WITH's `phase` and `entered`, FINALLY's
-  `handling_raise` and `handling`, PROMPT's tag.
+  `handling_control` and `handling`, PROMPT's tag.
 
 ---
 
@@ -2177,7 +2177,7 @@ See [with-dyn-with.md](interpreter/with-dyn-with.md) and `dynchain.h`.
 - **Wind** (u.wind): code and row (the code object and the PUSH_WIND extra row whose two ASIDE fields are the before and after segments), extent (`KosExtent`: the obligation, holding the body result stored at POP_WIND or what a walk stored while the after segment runs, with the phase and the entered flag in the obligation's lent bytes; phases `KOS_EXTENT_IDLE`, `_ENTERING`, `_LEAVING`, `_LEFT`), exc (a `KosExcSlot`: the after segment runs as a handler of the obligation's exception).
   Macros: KosDynWind_CODE, KosDynWind_ROW, KosDynWind_BEFORE, KosDynWind_AFTER, KosDynWind_EXTENT, KosDynWind_OB, KosDynWind_ENTERED, KosDynWind_PHASE, KosDynWind_EXC.
 - **Try** (u.try_): handler_pc, exc (`KosExcSlot`: a `KosExcState` and a state byte, `KOS_EXC_NONE`, `KOS_EXC_HANDLING` when it holds what the region's exception displaced, `KOS_EXC_FROZEN` when it holds the region's own, off the thread; the slot lends the rest of its word, where `enabled` lives). `kos_exc_slot_out` and `kos_exc_slot_in` are the only exchange code; `kos_exc_slot_displace` and `kos_exc_slot_leave` are the owner taking over as handler and giving the displaced state back. Macros: KosDynTry_HANDLER_PC, KosDynTry_ENABLED, KosDynTry_EXC.
-- **Finally** (u.finally_): handler_pc, exc (a `KosExcSlot` as a TRY's, lending `enabled`, `handling_raise` and `handling_control`), handling (the raise being propagated through the body). Macros: KosDynFinally_HANDLER_PC, KosDynFinally_ENABLED, KosDynFinally_HANDLING_RAISE, KosDynFinally_HANDLING_CONTROL, KosDynFinally_EXC, KosDynFinally_HANDLING. handling_control holds a KosPendingReturnKind: the return, break or continue an unwind walk stored on the region, which POP_FINALLY re-issues once the body has run. The value itself rides the region stack.
+- **Finally** (u.finally_): handler_pc, exc (a `KosExcSlot` as a TRY's, lending `enabled` and `handling_control`; handling a raise is the node's `KOS_DYN_CAP_EFFECT`, read through `KosDynFinally_HANDLING_RAISE`), handling (the raise being propagated through the body). Macros: KosDynFinally_HANDLER_PC, KosDynFinally_ENABLED, KosDynFinally_HANDLING_RAISE, KosDynFinally_HANDLING_CONTROL, KosDynFinally_EXC, KosDynFinally_HANDLING. handling_control holds a KosPendingReturnKind: the return, break or continue an unwind walk stored on the region, which POP_FINALLY re-issues once the body has run. The value itself rides the region stack.
 - **Loop** (u.loop): the region record (`KosDynRegionFields`: break_pc, continue_pc, result). Its enabled state is the `KOS_DYN_CAP_LOOP_REGION` capability, which CLEAR_LOOP takes away. Macros: KosDynLoop_BREAK_PC, KosDynLoop_CONTINUE_PC, KosDynLoop_ENABLED (reads the capability), KosDynLoop_RESULT.
 - **Foreach** (u.foreach): the same region record and capability (CLEAR_FOREACH takes it away), plus `req`, the `KosIterRequest` (iter, islots, send, kind) holding the loop's iterator and its in-flight step. Macros: KosDynForeach_BREAK_PC, KosDynForeach_CONTINUE_PC, KosDynForeach_ENABLED, KosDynForeach_RESULT, KosDynForeach_REQ, KosDynForeach_ITER.
 - **Ns**: no payload. The scope it introduces is the base `ns` field, owned under `KOS_DYN_CAP_OWNS_NS`.

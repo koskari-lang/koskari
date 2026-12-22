@@ -37,7 +37,6 @@ KosDynFinally *kos_dynfinally_new(KosDynNode *parent, KosOp *handler_pc) {
                    0);
   KosDynFinally_HANDLER_PC(node) = handler_pc;
   KosDynFinally_ENABLED(node) = 1;
-  KosDynFinally_HANDLING_RAISE(node) = 0;
   KosDynFinally_HANDLING_CONTROL(node) = 0;
   kos_exc_slot_init(KosDynFinally_EXC(node));
   KosExc_Init(KosDynFinally_HANDLING(node));
@@ -62,7 +61,6 @@ static KosDynFinally *kos_dynfinally_capture(
     return NULL;
   KosDynFinally_HANDLER_PC(clone) = KosDynFinally_HANDLER_PC(node);
   KosDynFinally_ENABLED(clone) = KosDynFinally_ENABLED(node);
-  KosDynFinally_HANDLING_RAISE(clone) = KosDynFinally_HANDLING_RAISE(node);
   KosDynFinally_HANDLING_CONTROL(clone) = KosDynFinally_HANDLING_CONTROL(node);
   kos_exc_slot_copy(KosDynFinally_EXC(clone), KosDynFinally_EXC(node));
   KosExc_Init(KosDynFinally_HANDLING(clone));
@@ -84,7 +82,6 @@ static KosDynFinally *kos_dynfinally_apply(KosDynFinally *node) {
     return NULL;
   KosDynFinally_HANDLER_PC(clone) = KosDynFinally_HANDLER_PC(node);
   KosDynFinally_ENABLED(clone) = KosDynFinally_ENABLED(node);
-  KosDynFinally_HANDLING_RAISE(clone) = KosDynFinally_HANDLING_RAISE(node);
   KosDynFinally_HANDLING_CONTROL(clone) = KosDynFinally_HANDLING_CONTROL(node);
   kos_exc_slot_copy(KosDynFinally_EXC(clone), KosDynFinally_EXC(node));
   KosExc_Init(KosDynFinally_HANDLING(clone));
@@ -95,9 +92,9 @@ static KosDynFinally *kos_dynfinally_apply(KosDynFinally *node) {
 
 /**
    Whether a live FINALLY is in the phase its template copy recorded:
-   its handler enabled or not, and handling a raise or a control
-   transfer or neither, as the copy is. Whether each is handling an
-   exception is in the caps the caller compared (KOS_DYN_CAP_EFFECT).
+   its handler enabled or not, and handling a control transfer or
+   not, as the copy is. Whether each is handling a raise is in the
+   caps the caller compared (KOS_DYN_CAP_EFFECT).
    Callers: kos_dyn_node_same_phase.
 */
 static KosSamePhase kos_dynfinally_same_phase(
@@ -105,8 +102,6 @@ static KosSamePhase kos_dynfinally_same_phase(
     KosDynFinally *tmpl) {
 
   return KosDynFinally_ENABLED(live) == KosDynFinally_ENABLED(tmpl)
-      && KosDynFinally_HANDLING_RAISE(live)
-         == KosDynFinally_HANDLING_RAISE(tmpl)
       && KosDynFinally_HANDLING_CONTROL(live)
          == KosDynFinally_HANDLING_CONTROL(tmpl)
       ? KOS_SAME_PHASE_YES : KOS_SAME_PHASE_NO;
@@ -154,6 +149,8 @@ static void kos_dynfinally_leave(KosContext *ctx, KosDynFinally *node) {
    A raise is taken as a TRY takes one (kos_dyntry_handle), and the
    FINALLY also keeps a reference of its own for the re-raise at
    POP_FINALLY, which a region nested in the body must not disturb.
+   The effect it then holds (KOS_DYN_CAP_EFFECT) is its one record of
+   handling a raise (KosDynFinally_HANDLING_RAISE).
 
    A return, break or continue leaves val on the stack for the body
    and records path, so POP_FINALLY re-issues the signal once the body
@@ -194,7 +191,6 @@ static KosHandleResult kos_dynfinally_handle(
       KosExc_Clear(KosDynFinally_HANDLING(node));
       KosExc_Copy(KosDynFinally_HANDLING(node), &raised);
       KosExc_Install(&raised);
-      KosDynFinally_HANDLING_RAISE(node) = 1;
 
       *out = EVAL_REPROLOGUE();
       return KOS_HANDLE_CONSUMED;

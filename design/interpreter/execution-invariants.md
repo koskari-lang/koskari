@@ -252,7 +252,7 @@ constraint.
 * `KOS_DYN_PROMPT` -- reset/shift delimiter (RESET); carries the tag and no stack block; the frame on it (the reset's body or a shift's or an abort's handler) ends it by returning; BARRIER
 * `KOS_DYN_WIND` — dynamic-wind extent (before/after hooks)
 * `KOS_DYN_TRY` — try block (handler_pc, enabled; owns stack block)
-* `KOS_DYN_FINALLY` — finally block (handler_pc, enabled, handling_raise; owns stack block)
+* `KOS_DYN_FINALLY` — finally block (handler_pc, enabled, handling_control; owns stack block)
 * `KOS_DYN_LOOP` — while loop (break_pc, continue_pc, result; LOOP_REGION while enabled; owns stack block)
 * `KOS_DYN_FOREACH` — for-each loop (the LOOP record plus its `KosIterRequest`: iter, islots, kind; owns stack block)
   (These four are the region kinds; each has only its own `KosDynNode_IS_*` test.)

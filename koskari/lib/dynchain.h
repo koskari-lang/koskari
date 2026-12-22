@@ -965,8 +965,8 @@ struct KosDynNode {
     } try_;
     struct {
       KosOp *handler_pc;
-      /* as for try_; lent[0] is enabled, lent[1] handling_raise, and
-         lent[2] handling_control, a KosPendingReturnKind */
+      /* as for try_; lent[0] is enabled and lent[1] handling_control,
+         a KosPendingReturnKind */
       KosExcSlot exc;
       KosExcState handling;   /* the raise being propagated through the body */
     } finally_;
@@ -3083,10 +3083,12 @@ int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop);
 #define KosDynFinally_HANDLER_PC(r)  (((KosDynNode *)(r))->u.finally_.handler_pc)
 #define KosDynFinally_ENABLED(r) \
   (((KosDynNode *)(r))->u.finally_.exc.lent[0])
+/* a FINALLY handling a raise holds the exception as its effect, and
+   that cap is its record of it */
 #define KosDynFinally_HANDLING_RAISE(r) \
-  (((KosDynNode *)(r))->u.finally_.exc.lent[1])
+  (KosDynNode_HAS_CAP((r), KOS_DYN_CAP_EFFECT) != 0)
 #define KosDynFinally_HANDLING_CONTROL(r) \
-  (((KosDynNode *)(r))->u.finally_.exc.lent[2])
+  (((KosDynNode *)(r))->u.finally_.exc.lent[1])
 #define KosDynFinally_EXC(r)         (&((KosDynNode *)(r))->u.finally_.exc)
 #define KosDynFinally_HANDLING(r)    (&((KosDynNode *)(r))->u.finally_.handling)
 

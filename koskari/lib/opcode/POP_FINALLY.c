@@ -33,7 +33,6 @@ KOS_OP_HANDLER(POP_FINALLY) {
     /* Re-raise the exception the region kept when it consumed it; the
        pop below gives back the handler-visible state it displaced. */
     KosExc_Reraise(KosDynFinally_HANDLING((KosDynFinally *) region));
-    KosDynFinally_HANDLING_RAISE((KosDynFinally *) region) = 0;
 
     /* Raise delivery cleared the region stack (dyn_walk consume), so
        there is no promoted value; pop the region and let the restored
