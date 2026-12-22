@@ -748,13 +748,6 @@ typedef struct KosResumeKind {
     (label), (fnp), NULL, NULL, NULL, 0, NULL, NULL, 0,                 \
     kos_resume_dud_capture, NULL }
 
-/* An as-is kind with a throw kind: a throw into the halt runs throwp
-   with the exception object as its value. */
-#define KOS_RESUME_KIND_AS_IS_THROWABLE(ident, label, fnp, clearp,      \
-                                        clonep, throwp)                 \
-  static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), (throwp), 0, NULL, NULL, 0 }
-
 /* An as-is kind whose state owns a Python object: its clear, clone
    and traverse keep that object's reference count and visibility to
    the cyclic collector in step. */
@@ -780,13 +773,6 @@ typedef struct KosResumeKind {
   const KosResumeKind ident = {                                         \
     (label), (fnp), (clearp), (clonep), (throwp), 0, (traversep),       \
     (abandonp), 1 }
-
-#define KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE(ident, label, fnp,       \
-                                               clearp, clonep,          \
-                                               traversep, throwp)       \
-  static const KosResumeKind ident = {                                  \
-    (label), (fnp), (clearp), (clonep), (throwp), 0, (traversep),       \
-    NULL, 0 }
 
 /* GC traverse of a held resume state through its kind. */
 static inline int kos_resume_traverse(

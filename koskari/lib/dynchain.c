@@ -1263,23 +1263,15 @@ static inline void kos_exc_slot_capture(
 /* === Obligations === */
 
 
-/* The extent of a WIND or a WITH, or NULL for any other kind */
-static inline KosExtent *kos_dyn_node_extent(const KosDynNode *node) {
+KosObligation *kos_dyn_node_ob(KosDynNode *node) {
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_WIND:
-      return KosDynWind_EXTENT(node);
+      return KosDynWind_OB(node);
     case KOS_DYN_WITH:
-      return KosDynWith_EXTENT(node);
+      return KosDynWith_OB(node);
     default:
       return NULL;
   }
-}
-
-
-KosObligation *kos_dyn_node_ob(KosDynNode *node) {
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  return ext ? &ext->ob : NULL;
 }
 
 
