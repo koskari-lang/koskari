@@ -110,10 +110,10 @@ const char *kos_dynnode_kind_name(KosDynKind kind);
                          chain, and its applied copy: a WIND or WITH
                          captured or kept while a goal waited on its
                          thunk in flight. The kind's enter raises for
-                         it
-                         (kos_dyn_enter). The frame sets it where it
-                         stores a capture and clears it where the
-                         capture is applied or given up
+                         it (kos_dyn_enter). The kind's capture and
+                         its keep set it (kos_dyn_capture,
+                         kos_dyn_keep_node), a copy of the node
+                         carries it, and nothing clears it
 */
 typedef enum KosDynFlags {
   KOS_DYNF_NONE        = 0x00,

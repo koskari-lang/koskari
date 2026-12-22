@@ -1859,10 +1859,12 @@ void kos_dyn_settle_clone(KosContext *ctx, KosCloneShape *shape) {
    Write frame, operand-segment slot, and namespace onto the context's
    live registers.
 
-   Call only from kos_dyn_resync_after_push, kos_dyn_resync_after_pop, or
-   kos_dyn_resync_chain after dyn_top is already correct. When the
-   frame pointer changes and flush is non-zero, flushes live pc and acting_pc
-   onto the outgoing frame before loading code and PCs from the new frame.
+   Call only after dyn_top is already correct. Callers:
+   kos_dyn_resync_after_push, kos_dyn_resync_after_pop,
+   kos_dyn_resync_chain, kos_live_regs_apply and
+   kos_dyn_gen_install_winding. When the frame pointer changes and flush
+   is non-zero, flushes live pc and acting_pc onto the outgoing frame
+   before loading code and PCs from the new frame.
    Pass flush=0 when the outgoing frame is about to be freed (return path) so
    the write is skipped. When only block or namespace change, updates those
    slots without clobbering live PCs.
