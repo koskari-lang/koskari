@@ -266,7 +266,7 @@ KosDynFinally *kos_dyn_push_finally(KosContext *ctx, KosOp *handler_pc) {
    Pop the FINALLY that is the top of the chain; the caller has read it
    from there and tested its kind. Callers: opcode POP_FINALLY.
 */
-int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
+void kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
 
   KosDynNode *parent = KosDynNode_PARENT((KosDynNode *) node);
 
@@ -274,7 +274,6 @@ int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node) {
   kos_dyn_commit_dyn_top(ctx, parent);
   KosDynNode_PARENT((KosDynNode *) node) = NULL;
   kos_dynfinally_free(node);
-  return 0;
 }
 
 

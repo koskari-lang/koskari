@@ -5229,7 +5229,7 @@ static int test_handle_of_a_finally_takes_a_return(void) {
     TEST_ASSERT_EQ(Py_REFCNT(val), 1, "and leaves the value the caller's");
     TEST_ASSERT_EQ(KosContext_StackLen(ctx), 0, "and the stack as it was");
 
-    TEST_ASSERT_EQ(kos_dyn_pop_finally(ctx, fin), 0, "pop the finally");
+    kos_dyn_pop_finally(ctx, fin);
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
     Py_DECREF(val);

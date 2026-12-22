@@ -1822,13 +1822,14 @@ KosDynGen *kos_dyn_yield_gen(KosContext *ctx);
 /**
    Pop a region from the dynamic chain. The caller passes dyn_top as it
    read it. kos_dyn_pop_try refuses a NULL or a node of another kind;
-   kos_dyn_pop_finally takes a node its caller has already tested.
+   kos_dyn_pop_finally takes a node its caller has already tested, and
+   cannot fail.
 
    :param ctx: execution context
    :param node: the region to pop, which is dyn_top
 */
 int kos_dyn_pop_try(KosContext *ctx, KosDynTry *node);
-int kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node);
+void kos_dyn_pop_finally(KosContext *ctx, KosDynFinally *node);
 int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node);
 int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node);
 

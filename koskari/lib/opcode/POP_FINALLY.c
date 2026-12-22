@@ -37,8 +37,7 @@ KOS_OP_HANDLER(POP_FINALLY) {
     /* Raise delivery cleared the region stack (dyn_walk consume), so
        there is no promoted value; pop the region and let the restored
        exception continue through the prologue. */
-    if (unlikely(kos_dyn_pop_finally(ctx, (KosDynFinally *) region) < 0))
-      RESULT_RAISE();
+    kos_dyn_pop_finally(ctx, (KosDynFinally *) region);
     RESULT_REPROLOGUE(ctx);
   }
 
@@ -54,10 +53,7 @@ KOS_OP_HANDLER(POP_FINALLY) {
     PyObject *promoted = KosStack_PopRef(&KosDynNode_STACK(region));
     if (! promoted)
       RESULT_RAISE();
-    if (unlikely(kos_dyn_pop_finally(ctx, (KosDynFinally *) region) < 0)) {
-      Py_DECREF(promoted);
-      RESULT_RAISE();
-    }
+    kos_dyn_pop_finally(ctx, (KosDynFinally *) region);
 
     /* The region is gone before the walk resumes, so an enclosing
        enabled FINALLY takes its own delivery. */
