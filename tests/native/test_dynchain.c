@@ -2876,6 +2876,89 @@ static int test_leave_of_a_foreach_ends_the_step(void) {
 }
 
 
+/* A FOREACH with a step in flight comes off a chain by the two ways a
+   walk takes a node with no skip bit: kept for a continuation by the
+   keeping unlink, as every kept node is, and freed by the release,
+   under the walk's event. Each ends the step, once. */
+static int test_a_foreach_with_a_step_in_flight_is_kept_or_released(void) {
+
+    PyObject *ns = PyDict_New();
+    KosIterSlots islots;
+    KosDynNode *kept = NULL;
+    KosDynFrame *frame;
+    KosDynNode *node;
+    KosContext *ctx;
+    KosOpResult r;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+    memset(&islots, 0, sizeof(islots));
+    islots.ki_finish = step_finish;
+
+    /* kept */
+    node = (KosDynNode *) kos_dyn_push_foreach(
+        ctx, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "push a for-each");
+    TEST_ASSERT(
+        ! (KosDynNode_CAPS(node) & KOS_DYN_CAP_SKIP),
+        "a for-each carries no skip bit");
+    KosDynForeach_REQ(node)->iter = PyList_New(0);
+    TEST_ASSERT_NOT_NULL(KosDynForeach_REQ(node)->iter, "create the iterator");
+    KosDynForeach_REQ(node)->islots = &islots;
+    KosDynFrame_RESUME_KIND(frame) = &leave_step_kind;
+    step_finish_calls = 0;
+    step_finish_exhausted = -1;
+
+    r = kos_dyn_unlink_top_keep(ctx, &kept);
+    TEST_ASSERT_EQ(r.kind, KOS_RES_NORMAL, "the for-each is kept");
+    TEST_ASSERT_SAME(kept, node, "the kept node is the for-each");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the frame beneath it is dyn_top");
+    TEST_ASSERT_NULL(KosDynNode_PARENT(kept), "the kept node has no parent");
+    TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told");
+    TEST_ASSERT_EQ(step_finish_exhausted, 0, "that the step is over");
+    TEST_ASSERT(
+        KosDynFrame_FLAGS(frame) & KOS_FRAME_STEP_COPIED,
+        "the frame has no step open");
+    TEST_ASSERT_SAME(
+        KosDynFrame_RESUME_KIND(frame), &leave_step_kind,
+        "the resume stays the frame's");
+    kos_dynnode_free(kept);
+
+    /* released */
+    KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_STEP_COPIED;
+    node = (KosDynNode *) kos_dyn_push_foreach(
+        ctx, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "push another for-each");
+    KosDynForeach_REQ(node)->iter = PyList_New(0);
+    TEST_ASSERT_NOT_NULL(KosDynForeach_REQ(node)->iter, "create the iterator");
+    KosDynForeach_REQ(node)->islots = &islots;
+    step_finish_calls = 0;
+    step_finish_exhausted = -1;
+
+    kos_dyn_release_top(ctx, node, KOS_XFER_EVENT_RAISE);
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the released node is off the chain");
+    TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told");
+    TEST_ASSERT_EQ(step_finish_exhausted, 0, "that the step is over");
+    TEST_ASSERT(
+        KosDynFrame_FLAGS(frame) & KOS_FRAME_STEP_COPIED,
+        "the frame has no step open");
+
+    KosDynFrame_RESUME_KIND(frame) = NULL;
+    KosDynFrame_FLAGS(frame) &= ~KOS_FRAME_STEP_COPIED;
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
 /* === A break or a continue at its loop === */
 
 
@@ -4966,6 +5049,7 @@ int run_dynchain_tests(void) {
     /* Leave and enter by kind */
     RUN_TEST(test_leave_and_enter_of_a_handling_try);
     RUN_TEST(test_leave_of_a_foreach_ends_the_step);
+    RUN_TEST(test_a_foreach_with_a_step_in_flight_is_kept_or_released);
     RUN_TEST(test_handle_of_a_loop_takes_a_break_and_a_continue);
     RUN_TEST(test_handle_of_a_foreach_takes_a_break_and_a_continue);
     RUN_TEST(test_restore_of_a_foreach_ends_the_step);

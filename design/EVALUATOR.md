@@ -1047,7 +1047,7 @@ the barrier allowed).
 
 Four walks, each over the running context, tear nodes down for one reason: `kos_dyn_unwind_raise` (RAISE), `kos_dyn_unwind_return` (RETURN), `kos_dyn_unwind_to_loop` (BREAK and CONTINUE), and `kos_dyn_unwind_to_node` (a targeted unwind to a chosen node). A continuation transfer, a shift's abort included, leaves nodes through a transfer goal's LEAVING phase with TRANSFER (§6). The reason reaches a node as a `KosXferEvent` (NONE, RETURN, RAISE, BREAK, CONTINUE, TRANSFER) so it knows *why* it is being torn down; transfer-aware nodes (e.g. `dynamic-wind`) use it for after-thunks.
 
-The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT). A node with none leaves through `kos_dyn_release_top`, or `kos_dyn_keep_top` when a shift's abort keeps it: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`) that answers NORMAL. A node with one is offered the event when the walk offers (`kos_dyn_handle`) and leaves through `kos_dyn_unlink_top`, which runs, aborts or restores it by the event. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
+The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT). A node with none leaves through `kos_dyn_release_top(ctx, node, ev)`: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`), asked under the walk's event, that answers NORMAL. A node with one is offered the event when the walk offers (`kos_dyn_handle`) and leaves through `kos_dyn_unlink_top`, which asks it to leave under the event. A shift's abort, which keeps what it leaves, takes every node through `kos_dyn_unlink_top_keep`. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
 
 A walk that removes nothing follows `skip` and so visits only nodes with a skip bit: the generator freeze, the prompt seek of an abort and of a shift, `kos_dyn_find_gen` and `transform_chain_gens`. Two searches visit every parent: `kos_dyn_find_loop`, since the region must be in the running frame and a frame has no skip bit, and `kos_dyn_find_cc`, since a CC has no skip bit.
 
@@ -1232,7 +1232,7 @@ Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, e
 | RETURN | caller error; only `kos_dyn_return_into_top` receives one, handing it back for `KosEval_ResumeReturn` | dropped | dropped |
 | SWALLOWED | None pushed (a with's `__exit__` consumed the raise) | None pushed | None pushed |
 
-**Keeping.** A shift's abort does not free what it leaves: its LEAVING (`goal_leave`, with `keep` set) takes each node with a skip bit through **`kos_dyn_unlink_top_keep(ctx, &node)`** and each node without one through `kos_dyn_keep_top`, and links it into the continuation's template (`goal_keep_node`), under the node kept before it and onto the template's bottom, a clone of the prompt. A kept node keeps its links; one whose `skip` is the live PROMPT is re-pointed at the template's clone of it. `kos_dyn_unlink_top_keep` shares no code with `kos_dyn_unlink_top`, so no other leave pays for it. A kept node leaves as a transfer has it leave, and a stored obligation is discarded; what a clone taken before the leave would have recorded stays on the node, since each call of the continuation clones the template and a kept node never runs again:
+**Keeping.** A shift's abort does not free what it leaves: its LEAVING (`goal_leave`, with `keep` set) takes each node, with a skip bit or without, through **`kos_dyn_unlink_top_keep(ctx, &node)`**, and links it into the continuation's template (`goal_keep_node`), under the node kept before it and onto the template's bottom, a clone of the prompt. A kept node keeps its links; one whose `skip` is the live PROMPT is re-pointed at the template's clone of it. `kos_dyn_unlink_top_keep` shares no code with `kos_dyn_unlink_top`, so no other leave pays for it. A kept node leaves as a transfer has it leave, and a stored obligation is discarded; what a clone taken before the leave would have recorded stays on the node, since each call of the continuation clones the template and a kept node never runs again:
 
 | Kind | Kept |
 |---|---|
@@ -2607,9 +2607,8 @@ KosOpResult kos_abort_to_prompt(KosContext *ctx, KosDynPrompt *prompt,
    the nodes it leaves */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept);
 
-/* A node with no skip bit leaving: freed, or kept for a continuation */
-void kos_dyn_release_top(KosContext *ctx, KosDynNode *node);
-void kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
+/* A node with no skip bit leaving under an event, and freed */
+void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev);
 
 /* Capture continuation (call/cc) */
 int kos_capture_cc(KosContext *ctx, KosContinuation **out_k);

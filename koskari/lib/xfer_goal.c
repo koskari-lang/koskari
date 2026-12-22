@@ -603,18 +603,11 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
       return EVAL_RAISE();
     }
 
-    /* A node with no skip bit runs nothing and no goal waits on it:
-       it is freed or kept in one step. */
-    if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP)) {
-      if (goal->keep) {
-        int kept_whole = kos_dyn_keep_top(ctx, top);
-
-        goal_keep_node(goal, top);
-        if (kept_whole < 0)
-          return EVAL_RAISE();
-      } else {
-        kos_dyn_release_top(ctx, top);
-      }
+    /* A node with no skip bit makes no call of its own and no goal
+       waits on it: one that is freed goes in one step. One that is
+       kept goes as every kept node does, below. */
+    if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP) && ! goal->keep) {
+      kos_dyn_release_top(ctx, top, KOS_XFER_EVENT_TRANSFER);
       continue;
     }
 

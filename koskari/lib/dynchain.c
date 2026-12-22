@@ -2619,7 +2619,7 @@ void kos_dyn_wound_out(KosDynNode *node) {
    ended as the node came off the chain; a GEN takes a reference to
    its owner, as its copy holds one. The node was asked to leave
    first (kos_dyn_leave), so nothing of it is on the thread. Callers:
-   kos_dyn_unlink_top_keep, kos_dyn_keep_top.
+   kos_dyn_unlink_top_keep.
 
    :return: 0, or -1 with the error set when a frame's resume could not
        be captured; the node is the caller's either way

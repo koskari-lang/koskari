@@ -5194,8 +5194,7 @@ SHIFT captures by keeping. `kos_shift_capture` seeks the prompt
 into the running frame, and makes the continuation with a clone of the
 prompt as its only node. The abort's goal carries the continuation (`goal->keep`),
 and its LEAVING (`goal_leave`) links each node it takes off the chain
-into the template under the node kept before it: a node with no skip
-bit through `kos_dyn_keep_top`, any other through
+into the template under the node kept before it, each through
 `kos_dyn_unlink_top_keep`. That unlink shares nothing with `kos_dyn_unlink_top`.
 What a kept node's leaving does outside itself still happens, and what
 a clone would have recorded stays on the node:

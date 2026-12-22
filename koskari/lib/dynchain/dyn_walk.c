@@ -186,23 +186,14 @@ typedef struct KosTransit {
 } KosTransit;
 
 
-void kos_dyn_release_top(KosContext *ctx, KosDynNode *node) {
+void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev) {
 
-  /* a node with no skip bit runs nothing and owes nothing: its leave
-     answers NORMAL */
-  (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_NONE, NULL);
+  /* a node with no skip bit makes no call of its own and stores
+     nothing for after it has left: its leave answers NORMAL */
+  (void) kos_dyn_leave(ctx, node, ev, NULL);
   kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
   KosDynNode_PARENT(node) = NULL;
   kos_dynnode_free(node);
-}
-
-
-int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node) {
-
-  (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
-  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
-  KosDynNode_PARENT(node) = NULL;
-  return kos_dyn_keep_node(node);
 }
 
 
@@ -243,7 +234,7 @@ static inline __attribute__((always_inline)) KosOpResult kos_dyn_walk(
 
     KOS_TRACE_EVENTS_INC(KOS_TE_DYN_UNWIND_STEP);
     if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP)) {
-      kos_dyn_release_top(ctx, top);
+      kos_dyn_release_top(ctx, top, (KosXferEvent) t->event);
       continue;
     }
 
@@ -579,11 +570,11 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
          (void *) top,
          kos_dynnode_kind_name(KosDynNode_KIND(top)));
 
-    /* A node with no skip bit intercepts nothing, runs nothing and
-       holds nothing a raise must give back: its leaving is its
-       release, as in kos_dyn_walk. */
+    /* A node with no skip bit intercepts nothing, makes no call of
+       its own and holds nothing a raise must give back: its leaving
+       is its release, as in kos_dyn_walk. */
     if (! (KosDynNode_CAPS(top) & KOS_DYN_CAP_SKIP)) {
-      kos_dyn_release_top(ctx, top);
+      kos_dyn_release_top(ctx, top, KOS_XFER_EVENT_RAISE);
       continue;
     }
 

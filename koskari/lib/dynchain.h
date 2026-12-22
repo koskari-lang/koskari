@@ -141,8 +141,11 @@ typedef enum KosDynFlags {
    CC are never cleared while the node lives.
 
    Bits 0 to 3 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
-   one has work to do when control crosses it, and is what a node's
-   skip link names.
+   one is offered a signal, makes a call of its own, stores something
+   for after it has left or holds an effect outside itself, and is
+   what a node's skip link names. A node with none is still asked to
+   leave as it comes off a chain (kos_dyn_release_top): a FOREACH
+   ends a step in flight there.
 */
 
 /* may consume or deny a control transit: the fast first check before
@@ -1949,9 +1952,9 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node);
 
 /**
    Unlink dyn_top under an event. A node carrying a skip bit leaves a
-   walk or a transfer through here unless it is kept
-   (kos_dyn_unlink_top_keep); one without a skip bit leaves through
-   kos_dyn_release_top, and the pops of most kinds unlink their node
+   walk or a transfer through here, and one without a skip bit leaves
+   through kos_dyn_release_top, unless the node is kept
+   (kos_dyn_unlink_top_keep); the pops of most kinds unlink their node
    directly (kos_dyn_pop_try).
 
    1. The node is asked to leave (kos_dyn_leave), under ev. Any answer
@@ -2045,21 +2048,22 @@ size_t kos_dyn_kind_size(KosDynKind kind);
 
 /**
    Take node, which is dyn_top and carries no skip bit
-   (KOS_DYN_CAP_SKIP), off the chain. Such a node is offered nothing,
-   runs nothing and stores nothing for after it has left, and no goal
-   waits on one, so its leave (kos_dyn_leave) answers NORMAL and its
-   leaving is one step with no answer to read: release frees it, as
-   kos_dyn_unlink_top would, and keep hands it to the caller with no
-   parent, as kos_dyn_unlink_top_keep would. A FOREACH's leave
-   finishes the request of a step in flight either way. Every walk
-   that takes nodes off the chain tests the skip bits first and comes
-   here for a node without one. Implemented in dynchain/dyn_walk.c.
-*/
-void kos_dyn_release_top(KosContext *ctx, KosDynNode *node);
+   (KOS_DYN_CAP_SKIP), off the chain and free it. Such a node is
+   offered nothing, makes no call of its own and stores nothing for
+   after it has left, and no goal waits on one, so its leave
+   (kos_dyn_leave), asked under ev as any node's is, answers NORMAL
+   and its leaving is one step with no answer to read. A FOREACH's
+   leave finishes the request of a step in flight. Every walk that
+   frees the nodes it takes off the chain tests the skip bits first
+   and comes here for a node without one; a walk that keeps them takes
+   every node through kos_dyn_unlink_top_keep. Implemented in
+   dynchain/dyn_walk.c.
 
-/* -1 with the error set when the node could not be kept whole; it is
-   off the chain and the caller's either way */
-int kos_dyn_keep_top(KosContext *ctx, KosDynNode *node);
+   :param ctx: the context whose chain holds node at dyn_top
+   :param node: the node leaving
+   :param ev: why it leaves, as the walk has it
+*/
+void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev);
 
 
 /**

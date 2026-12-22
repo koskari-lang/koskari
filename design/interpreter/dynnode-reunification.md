@@ -251,7 +251,7 @@ the parents of a matched pair are one node.
 | `kos_dyn_uninstall_handler`, `kos_dyn_extent_leave`, `kos_dyn_effect_out`, `kos_dyn_keep_leave` | one `leave` |
 | `kos_dyn_keep_node` | capture in place |
 | `kos_dyn_copy_splits`, `kos_dyn_effect_lists` | a test of `EFFECT` and `WINDS` |
-| the FOREACH tests in `kos_dyn_release_top` and `kos_dyn_keep_top` | FOREACH's `leave` |
+| the FOREACH test in `kos_dyn_release_top`, and `kos_dyn_keep_top` | FOREACH's `leave`, asked under the walk's event; a kept node of any kind goes through `kos_dyn_unlink_top_keep` |
 | the GEN arms of `seam_mirrors_below`, `kos_chain_common_ancestor` and `kos_chain_seam_debug_check`; the per-GEN runs and `keep_step` of the restore | gone with a GEN id per install |
 
 ## Order of work
@@ -410,7 +410,7 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
     TRY and FINALLY `leave` (`kos_exc_slot_out`); `kos_dynforeach_leave`;
     `kos_dyngen_leave`.
   - Callers: `kos_dyn_unlink_top_take`, `kos_dyn_unlink_top_keep`,
-    `kos_dyn_release_top`, `kos_dyn_keep_top`, `kos_dyn_return_into_top`,
+    `kos_dyn_release_top`, `kos_dyn_return_into_top`,
     `goal_enter`, `goal_wind_out`, `goal_wind_in`, the generator's
     effect lists.
 - **Behaviour.** None. Three points have their own check:
@@ -432,9 +432,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
   - Kernels: `gen_try`, `gen_wind`, `gen_depth`, `iter_next`,
     `list_each`, `loop`, `raise_unwind`, `wind_plain`, `reset_plain`,
     `shift_abort`.
-- **If point 3 costs instructions.** `kos_dyn_release_top` and
-  `kos_dyn_keep_top` call `kos_dynforeach_leave` under their present
-  test.
+- **If point 3 costs instructions.** `kos_dyn_release_top` calls
+  `kos_dynforeach_leave` under its present test.
 
 ### Stage 2. `capture`, `apply` and capture in place per kind
 
