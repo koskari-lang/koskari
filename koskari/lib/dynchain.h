@@ -2270,13 +2270,11 @@ typedef enum KosPendingReturnKind {
    with PyErr set.
 
    kos_dyn_unwind_to_node offers nothing: it unlinks each skip-bit node
-   above the target through kos_dyn_unlink_top, so it crosses a
-   PROMPT as any other node and no node can consume. A
-   suspension leaves the value the caller is carrying with the caller,
-   to store on the node whose leave is in flight, which is stored in
-   *out_pending (NULL otherwise; the out-param itself may be NULL when
-   the caller carries nothing). That node is not dyn_top when the leave
-   installed a frame.
+   above the target through kos_dyn_unlink_top under RAISE, so it
+   crosses a PROMPT as any other node and no node can consume. Its
+   caller abandons a transform's step that raised and carries nothing
+   (kos_transform_step_abort): a leave the walk put in flight is
+   abandoned with the step.
 
    kos_dyn_unwind_return is the RETURN walk. It offers handle(RETURN): a
    FINALLY consumes the return, taking val onto its block and branching
@@ -2295,9 +2293,7 @@ typedef enum KosPendingReturnKind {
 */
 KosOpResult kos_dyn_unwind_to_node(
     KosContext *ctx,
-    const KosDynNode *target,
-    KosXferEvent event,
-    KosDynNode **out_pending);
+    const KosDynNode *target);
 
 KosOpResult kos_dyn_unwind_return(
     KosContext *ctx,

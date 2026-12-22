@@ -118,10 +118,9 @@ raise. The GC traverses the slot through the node.
    into the node, or the revive, finishes the unlink.
 2. **Unwind walks** (`kos_dyn_unwind_return` / `_to_frame` / `_to_node` /
    `_to_loop` / `_raise`, `dyn_walk.c`): unlink node by node with the walk's
-   event; a node whose leave is in flight stops the walk (reported through
-   `out_pending`), and the return into the node resumes it. The raise walk stores its
-   exception on a wind before running the after thunk; the return walk
-   stores the value.
+   event; a node whose leave is in flight stops the walk, and the return
+   into the node resumes it. The raise walk stores its exception on a wind
+   before running the after thunk; the return walk stores the value.
 3. **Transfer goals** (`xfer_goal.c`): LEAVING unlinks with
    `KOS_XFER_EVENT_TRANSFER` down to the seam; ATTACHING and ENTERING
    alternate, outermost first, ENTERING asking `kos_dyn_enter` of

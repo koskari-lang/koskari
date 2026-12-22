@@ -259,24 +259,20 @@ static inline __attribute__((always_inline)) KosOpResult kos_dyn_walk(
 
 
 /**
-   Generic unwind walk toward a target node. See dynchain.h for the
-   contract. Pops until dyn_top == target or empty, crossing barriers.
-   Callers: transform.c.
+   Unwind walk toward a target node under a raise. See dynchain.h for
+   the contract. Pops until dyn_top == target or empty, crossing
+   barriers. Callers: transform.c.
 */
 KosOpResult kos_dyn_unwind_to_node(
     KosContext *ctx,
-    const KosDynNode *target,
-    KosXferEvent event,
-    KosDynNode **out_pending) {
+    const KosDynNode *target) {
 
   /* nothing is offered: the event only tells each node why it leaves */
-  const KosTransit transit = { (uint8_t) event, 0 };
+  const KosTransit transit = { (uint8_t) KOS_XFER_EVENT_RAISE, 0 };
   KosDynNode *at = NULL;
   int consumed;
   KosOpResult r;
 
-  if (out_pending)
-    *out_pending = NULL;
   if (KOS_XFER_TRACE)
     SAYF("[xfer] unwind_to_node: target=%p kind=%s",
          (void *) target, target ? kos_dynnode_kind_name(KosDynNode_KIND(target)) : "NULL");
@@ -284,11 +280,6 @@ KosOpResult kos_dyn_unwind_to_node(
   r = kos_dyn_walk(
       ctx, &transit, target, NULL, KOS_PENDING_RETURN_NONE, &at, &consumed);
 
-  /* the node's leave is in flight: the caller stores what it carries
-     on it, and that resumes once the node has left the chain */
-  if (out_pending
-      && (r.kind == KOS_RES_REPROLOGUE || r.kind == KOS_RES_AWAIT))
-    *out_pending = at;
   if (KOS_XFER_TRACE && r.kind == KOS_RES_NORMAL)
     SAYF("[xfer] unwind_to_node: done, dyn_top=%p", (void *) KosContext_DYN_TOP(ctx));
   return r;

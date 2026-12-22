@@ -189,8 +189,7 @@ KosIterStepResult kos_transform_step_abort(
     PyErr_Fetch(&ftyp, &fval, &ftb);
     {
       /* a leave in flight here is abandoned with the step */
-      KosOpResult wr = kos_dyn_unwind_to_node(ctx, pre_top,
-                                              KOS_XFER_EVENT_RAISE, NULL);
+      KosOpResult wr = kos_dyn_unwind_to_node(ctx, pre_top);
       if (wr.kind == KOS_RES_AWAIT)
         Py_XDECREF(wr.val);
     }

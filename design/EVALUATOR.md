@@ -2578,10 +2578,9 @@ int kos_dyn_ob_store_value(KosDynNode *node, PyObject *val);
 int kos_dyn_ob_store_exception(KosDynNode *node, PyObject *typ, PyObject *val, PyObject *tb);
 int kos_dyn_ob_store_return(KosDynNode *node, PyObject *val, uint8_t path);
 
-/* Unwind to a specific chain position; *out_pending names a node whose
-   leave is in flight when the walk stopped */
-KosOpResult kos_dyn_unwind_to_node(KosContext *ctx, const KosDynNode *target,
-        KosXferEvent event, KosDynNode **out_pending);
+/* Unwind to a specific chain position under a raise, for a transform's
+   step that is abandoned */
+KosOpResult kos_dyn_unwind_to_node(KosContext *ctx, const KosDynNode *target);
 ```
 
 #### Continuation Capture and Invocation
