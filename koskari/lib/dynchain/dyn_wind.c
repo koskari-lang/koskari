@@ -396,6 +396,35 @@ static KosOpResult kos_dynwind_leave(KosContext *ctx, KosDynWind *node) {
 
 
 /**
+   A WIND at dyn_top leaves the chain. Its leave runs first
+   (kos_dynwind_leave), and an after segment that leave started
+   answers with the node in place: the segment's return finishes the
+   leave (kos_dynwind_return_into) and the unlink is asked again.
+   Otherwise the node is taken off the chain and freed, and what it
+   stored goes on (kos_dyn_ob_resume): the body value onto the
+   revealed block, a stored exception raised again or chained, a
+   stored return to out_return. Callers: kos_dyn_unlink_top.
+*/
+static KosOpResult kos_dynwind_unlink(
+    KosContext *ctx,
+    KosDynWind *node,
+    KosXferEvent ev,
+    KosObligation *out_return) {
+
+  KosObligation ob;
+  KosOpResult r = kos_dynwind_leave(ctx, node);
+
+  if (r.kind != KOS_RES_NORMAL)
+    return r;
+
+  ob = *KosDynWind_OB(node);
+  KosDynWind_OB(node)->kind = KOS_OB_NONE;
+  kos_dyn_free_top(ctx, (KosDynNode *) node);
+  return kos_dyn_ob_resume(ctx, &ob, ev, out_return);
+}
+
+
+/**
    The before segment a WIND's enter started has returned: the WIND is
    entered.
 

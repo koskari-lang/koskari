@@ -300,7 +300,7 @@ replace "Order of work", and "Positions" closes the four open points.
 | --- | --- |
 | a split point and an effect list entry are a test of `EFFECT` and `WINDS`, with `EFFECT` on every TRY and FINALLY | the effect list's test stands, a split point is the node's own answer (`kos_dyn_node_has_enter`), and `EFFECT` is carried by state: PARAM and GEN for life; a TRY, FINALLY, WIND or WITH while its `KosExcSlot` holds a handled exception (HANDLING or FROZEN). Today a TRY is listed only while handling and splits only when frozen (`kos_dyn_effect_lists`, `kos_dyn_copy_splits`); `EFFECT` for life would list every TRY of a span at every yield |
 | a plain WITH's `leave` does nothing | `leave` takes the `KosXferEvent`. A plain WITH runs `__exit__` for a local signal and runs nothing under a transfer. A WIND or WITH whose thunk is in flight runs nothing under any event: its `leave` takes what the thunk handles to rest in the node (`kos_exc_slot_out`), which keeps its phase and its obligation |
-| a GEN freed with its span finishes the generator | the GEN's `leave` hands the finish back as work to run after the free (`KosAfterFree`, `kos_dyngen_finish_owner`). The free touches neither the owner, which is borrowed, nor the state record |
+| a GEN freed with its span finishes the generator | the GEN's own unlink frees the node and then finishes the generator (`kos_dyngen_unlink`, `kos_dyngen_finish_owner`). The free touches neither the owner, which is borrowed, nor the state record |
 | `kos_dyn_piece_linked` becomes part of `enter` | it stays, a switch with the GEN's one case. ENTERING runs a split point before the piece above it is linked, and the call writes two facts that exist only after the link: the span's bottom, and the demand marks on the piece's frames |
 | PROMPT's `handle` ends the prompt | PROMPT has no `handle`. Its end is `eval_prompt_return`, on the return path |
 | a yield leaves the span's nodes that carry a skip bit | it leaves the ones that carry `EFFECT` or `WINDS` |
@@ -320,7 +320,8 @@ kind's file. A kind with no case does nothing for that verb.
 | capture in place | `kos_dyn_keep_node(node)` | FRAME, NS, COLLECT, WIND, WITH, GEN |
 | enter | `kos_dyn_enter(ctx, node)` | FRAME, TRY, FINALLY, PARAM, WIND, WITH, GEN |
 | has enter | `kos_dyn_node_has_enter(node)`; answers whether the enter has something to do | FRAME, TRY, FINALLY, PARAM, WIND, WITH, GEN |
-| leave | `kos_dyn_leave(ctx, node, ev, after)` | TRY, FINALLY, PARAM, FOREACH, WIND, WITH, GEN |
+| leave | `kos_dyn_leave(ctx, node, ev)` | TRY, FINALLY, PARAM, FOREACH, WIND, WITH, GEN |
+| unlink | `kos_dyn_unlink_top(ctx, ev)`: leave, off the chain, freed, then what the kind has left to do | WIND, WITH, GEN; any other kind leaves and is freed |
 | return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
 | wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
 | handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN, LOOP, FOREACH |
@@ -332,9 +333,9 @@ kind's file. A kind with no case does nothing for that verb.
 - `kos_dyn_enter` answers a `KosOpResult`: NORMAL, the node is entered;
   REPROLOGUE or AWAIT, its thunk runs and the goal waits on the node;
   RAISE, the node did not go on.
-- `kos_dyn_leave` takes the event the unlink is told today, and `after`,
-  the existing out-parameter for work that follows the free. Only a GEN
-  fills it.
+- `kos_dyn_leave` takes the event the unlink is told. A kind with work
+  that follows its free does it in its own unlink: a WIND or a WITH has
+  what it stored go on, a GEN finishes its generator.
 - `kos_dyn_handle` takes the value and path a return, break or continue
   carries. On CONSUMED the static has done the whole take-over and
   `*out` is the walk's answer.
@@ -427,8 +428,7 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
     of a handling TRY; the leave of a FOREACH with a step in flight
     (request finished, `KOS_FRAME_STEP_COPIED` set, resume kind still
     set); the leave of a plain WITH under a transfer and under a raise;
-    a GEN's leave (the finish as after-free work; `SystemError` for a
-    root).
+    a GEN's leave and its unlink (`SystemError` for a root).
   - No existing expectation changes.
   - A `grep` for each removed name comes back empty, and
     `grep -n 'KOS_DYN_FOREACH' koskari/lib/dynchain/dyn_walk.c` does.
@@ -632,8 +632,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
   - `kos_prompt_seek` loses its GEN denial (Positions, for the root).
   - `kos_dyngen_keep`: the kept node takes a reference to its owner
     (`KOS_DYNF_OWNER_HELD`), as a capture's copy does.
-  - `kos_dyn_unlink_top_keep` runs the leave's after-free work once the
-    node is off the chain, which finishes the generator.
+  - `kos_dyngen_keep` finishes the generator, the node being off the
+    chain by then.
 - **Behaviour.**
 
   | Source | Before | After |

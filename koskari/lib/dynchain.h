@@ -528,17 +528,6 @@ typedef enum KosXferEvent {
 } KosXferEvent;
 
 
-/**
-   What an unlink runs once the node is freed, or kept for a
-   continuation: fn(arg), with arg owned and released after. A node's
-   leave fills it when its kind has work that must wait for the node
-   to be off the chain; fn NULL is nothing.
-*/
-typedef struct KosAfterFree {
-  void (*fn)(PyObject *arg);
-  PyObject *arg;
-} KosAfterFree;
-
 
 /* === Obligations === */
 
@@ -547,10 +536,11 @@ typedef struct KosAfterFree {
    What a WIND or WITH node holds for after its leave completes: a value
    waiting for the revealed block, an exception waiting to resume
    propagating, or a return waiting to resume. Stored by the walk that
-   stopped at the node (or by the node's own leave), released by the
-   unlink once the node is gone, and discarded with the node when a
-   transfer tears it down; a raise chains a stored exception and
-   discards the rest. One slot: a node never holds two,
+   stopped at the node (or by the node's own leave), taken off the
+   node by its kind's unlink, which acts on it once the node is gone
+   (kos_dyn_ob_resume), and discarded when a transfer tears the node
+   down; a raise chains a stored exception and discards the rest.
+   One slot: a node never holds two,
    because a raise inside a thunk supersedes what the thunk was running
    for.
 */
@@ -1953,31 +1943,37 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node);
 
 
 /**
-   Unlink dyn_top under an event. A node carrying a skip bit leaves a
-   walk or a transfer through here, and one without a skip bit leaves
-   through kos_dyn_release_top, unless the node is kept
+   Unlink dyn_top under an event: the node leaves the chain, all of
+   it. A node carrying a skip bit leaves a walk or a transfer through
+   here, and one without a skip bit leaves through
+   kos_dyn_release_top, unless the node is kept
    (kos_dyn_unlink_top_keep); the pops of most kinds unlink their node
    directly (kos_dyn_pop_try).
 
-   1. The node is asked to leave (kos_dyn_leave), under ev. Any answer
-      but NORMAL returns unchanged, with the node still on the chain:
-      a KOS_DYN_CAP_LEAVES node's thunk or __exit__ is running, and
-      the caller stores what it carries and asks again later.
-   2. A KOS_DYN_CAP_LEAVES node's obligation is detached.
-   3. Work the leave handed back for after the free is held (a GEN's
-      finish of its generator).
-   4. The parent becomes dyn_top; the node is freed, and the work of
-      step 3 runs.
-   5. The obligation is acted on, by its kind and by ev. Under
-      KOS_XFER_EVENT_NONE (a plain pop, or the hook finishing a leave):
-      a VALUE goes onto the revealed block, an EXCEPTION is re-raised,
-      a RETURN is a caller error (only kos_dyn_return_into_top can receive
-      one). Under KOS_XFER_EVENT_RAISE: an EXCEPTION is chained as
-      __context__ of the exception in flight, everything else is
-      discarded. Under any other event a walk or a transfer crossed
-      the node: everything is discarded. A SWALLOWED (a with's
-      __exit__ consumed the raise) puts None on the revealed block
-      under every event.
+   Generic dispatch over the node kinds. A kind with something to do
+   once its node is gone has its own unlink, which asks the node to
+   leave, takes it off the chain, frees it, and then does that:
+
+   - A WIND or a WITH whose leave started its after segment or its
+     __exit__ answers with the node still on the chain: the caller
+     stores what it carries on the node and the unlink is asked again
+     when the call has returned. Once the node is freed what it
+     stored goes on, by ev. Under KOS_XFER_EVENT_NONE (a plain pop,
+     or the return into the node finishing a leave) the body value
+     goes onto the revealed block, a stored exception is raised
+     again, and a stored return is a caller error (only
+     kos_dyn_return_into_top can receive one). Under
+     KOS_XFER_EVENT_RAISE a stored exception is chained as
+     __context__ of the exception in flight and everything else is
+     discarded. Under any other event a walk or a transfer crossed
+     the node, and everything is discarded. A WITH whose __exit__
+     consumed the raise puts None on the revealed block under every
+     event.
+   - A GEN with the consumer beneath it finishes its generator once
+     it is freed; the root of a generator's own context refuses.
+
+   The node of any other kind is asked to leave and is freed
+   (kos_dyn_release_top).
 
    :param ev: why the node is leaving; KOS_XFER_EVENT_NONE for a plain pop
    :return: EVAL_NORMAL when the node is gone; EVAL_REPROLOGUE or
@@ -2044,17 +2040,18 @@ size_t kos_dyn_kind_size(KosDynKind kind);
 
 
 /**
-   Take node, which is dyn_top and carries no skip bit
-   (KOS_DYN_CAP_SKIP), off the chain and free it. Such a node is
-   offered nothing, makes no call of its own and stores nothing for
-   after it has left, and no goal waits on one, so its leave
-   (kos_dyn_leave), asked under ev as any node's is, answers NORMAL
-   and its leaving is one step with no answer to read. A FOREACH's
-   leave finishes the request of a step in flight. Every walk that
-   frees the nodes it takes off the chain tests the skip bits first
-   and comes here for a node without one; a walk that keeps them takes
-   every node through kos_dyn_unlink_top_keep. Implemented in
-   dynchain/dyn_walk.c.
+   Take node, which is dyn_top, off the chain and free it, for a node
+   that makes no call of its own and has nothing to do once it is
+   gone: its leave (kos_dyn_leave), asked under ev as any node's is,
+   answers NORMAL and its leaving is one step with no answer to read.
+   A FOREACH's leave finishes the request of a step in flight. A node
+   that carries no skip bit (KOS_DYN_CAP_SKIP) is such a node, is
+   offered nothing, and no goal waits on one: every walk that frees
+   the nodes it takes off the chain tests the skip bits first and
+   comes here for a node without one, and a walk that keeps them
+   takes every node through kos_dyn_unlink_top_keep. The unlink comes
+   here for a node of any kind but WIND, WITH and GEN
+   (kos_dyn_unlink_top). Implemented in dynchain/dyn_walk.c.
 
    :param ctx: the context whose chain holds node at dyn_top
    :param node: the node leaving
@@ -2149,16 +2146,15 @@ int kos_dyn_node_has_enter(KosDynNode *node);
    handling an exception takes it off the handler-visible state into
    itself and gives back the state it displaced (kos_exc_slot_out). A
    FOREACH ends a step in flight (kos_dynforeach_leave); the
-   resume stays the frame's. A GEN with the consumer beneath it hands
-   back the finish of its generator, to run once the node is gone; the
-   root of a generator's own context is the boundary no transfer
-   leaves, and refuses.
+   resume stays the frame's. A GEN with the consumer beneath it has
+   nothing to do while it is on the chain, its generator being
+   finished once the node is off it (kos_dyn_unlink_top,
+   kos_dyn_unlink_top_keep); the root of a generator's own context is
+   the boundary no transfer leaves, and refuses.
 
    :param ctx: the context whose chain holds node
    :param node: the node leaving
    :param ev: why it leaves
-   :param after: takes work to run once the node is freed, or NULL
-       from a caller that never frees a kind with such work
    :return: EVAL_NORMAL when the node has left; EVAL_REPROLOGUE or
        EVAL_AWAIT (payload in .val) when its thunk or __exit__ is
        running and the node stays on the chain; EVAL_RAISE on error
@@ -2166,8 +2162,7 @@ int kos_dyn_node_has_enter(KosDynNode *node);
 KosOpResult kos_dyn_leave(
     KosContext *ctx,
     KosDynNode *node,
-    KosXferEvent ev,
-    KosAfterFree *after);
+    KosXferEvent ev);
 
 
 /**

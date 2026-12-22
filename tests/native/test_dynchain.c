@@ -2748,7 +2748,7 @@ static int test_leave_and_enter_of_a_handling_try(void) {
     KosDynNode_CAPS(try_) |= KOS_DYN_CAP_EFFECT;
 
     TEST_ASSERT(
-        kos_dyn_leave(ctx, try_, KOS_XFER_EVENT_TRANSFER, NULL).kind
+        kos_dyn_leave(ctx, try_, KOS_XFER_EVENT_TRANSFER).kind
         == KOS_RES_NORMAL,
         "the leave completes");
     TEST_ASSERT(
@@ -2849,7 +2849,7 @@ static int test_leave_of_a_foreach_ends_the_step(void) {
     step_finish_exhausted = -1;
 
     TEST_ASSERT(
-        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL).kind
+        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER).kind
         == KOS_RES_NORMAL,
         "the leave completes");
     TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told");
@@ -2863,7 +2863,7 @@ static int test_leave_of_a_foreach_ends_the_step(void) {
 
     /* a second leave, a kept copy's among them, has no step to end */
     TEST_ASSERT(
-        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_NONE, NULL).kind
+        kos_dyn_leave(ctx, node, KOS_XFER_EVENT_NONE).kind
         == KOS_RES_NORMAL,
         "a second leave completes");
     TEST_ASSERT_EQ(step_finish_calls, 1, "the provider is told once");
@@ -3718,7 +3718,7 @@ static int test_leave_of_a_plain_with_by_event(void) {
 
     TEST_ASSERT(
         kos_dyn_leave(
-            ctx, (KosDynNode *) node, KOS_XFER_EVENT_TRANSFER, NULL).kind
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_TRANSFER).kind
         == KOS_RES_NORMAL,
         "the leave under a transfer completes");
     TEST_ASSERT_EQ(exit_calls, 0, "and runs nothing");
@@ -3728,7 +3728,7 @@ static int test_leave_of_a_plain_with_by_event(void) {
 
     TEST_ASSERT(
         kos_dyn_leave(
-            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE, NULL).kind
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE).kind
         == KOS_RES_NORMAL,
         "the leave of a pop completes");
     TEST_ASSERT_EQ(exit_calls, 1, "and has called __exit__");
@@ -3737,7 +3737,7 @@ static int test_leave_of_a_plain_with_by_event(void) {
 
     TEST_ASSERT(
         kos_dyn_leave(
-            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE, NULL).kind
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_NONE).kind
         == KOS_RES_NORMAL,
         "a with already left completes");
     TEST_ASSERT_EQ(exit_calls, 1, "and runs nothing more");
@@ -3940,7 +3940,7 @@ static int test_a_swallowed_raise_sends_the_frame_past_the_with(void) {
     PyErr_SetString(PyExc_ValueError, "raised in the body");
     TEST_ASSERT_EQ(
         kos_dyn_leave(
-            ctx, (KosDynNode *) node, KOS_XFER_EVENT_RAISE, NULL).kind,
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_RAISE).kind,
         KOS_RES_NORMAL, "the leave under a raise completes");
     TEST_ASSERT(! PyErr_Occurred(), "the raise is swallowed");
     TEST_ASSERT_EQ(
@@ -3959,7 +3959,7 @@ static int test_a_swallowed_raise_sends_the_frame_past_the_with(void) {
     PyErr_SetString(PyExc_ValueError, "raised in the body");
     TEST_ASSERT_EQ(
         kos_dyn_leave(
-            ctx, (KosDynNode *) node, KOS_XFER_EVENT_RAISE, NULL).kind,
+            ctx, (KosDynNode *) node, KOS_XFER_EVENT_RAISE).kind,
         KOS_RES_NORMAL, "the leave under a raise completes");
     TEST_ASSERT_EQ(
         KosDynWith_OB(node)->kind, KOS_OB_EXCEPTION,
@@ -3990,7 +3990,7 @@ static KosContext *context_with_an_exit_in_flight(KosDynWith **out) {
     KosContext_FLAGS(ctx) |= KOS_CTX_RUNNING;
     PyErr_SetString(PyExc_ValueError, "raised in the body");
     if (kos_dyn_leave(
-            ctx, (KosDynNode *) *out, KOS_XFER_EVENT_RAISE, NULL).kind
+            ctx, (KosDynNode *) *out, KOS_XFER_EVENT_RAISE).kind
         != KOS_RES_RAISE)
         return NULL;
     PyErr_Clear();
@@ -4023,7 +4023,7 @@ static int test_leave_of_a_with_mid_call_runs_nothing(void) {
         "which the thread shows");
 
     TEST_ASSERT_EQ(
-        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER).kind,
         KOS_RES_NORMAL, "the leave completes");
     TEST_ASSERT_EQ(
         KosDynWith_PHASE(node), KOS_EXTENT_LEAVING, "the phase stands");
@@ -4041,7 +4041,7 @@ static int test_leave_of_a_with_mid_call_runs_nothing(void) {
         handled_value(), before, "the thread shows what was displaced");
 
     TEST_ASSERT_EQ(
-        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER).kind,
         KOS_RES_NORMAL, "asking again is legal");
     TEST_ASSERT_SAME(handled_value(), before, "and changes nothing");
 
@@ -4054,7 +4054,7 @@ static int test_leave_of_a_with_mid_call_runs_nothing(void) {
         handled_value(), body_exc, "the thread shows the body's exception");
 
     TEST_ASSERT_EQ(
-        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_TRANSFER).kind,
         KOS_RES_NORMAL, "leave once more");
     kos_dyn_wound_out(with);
     TEST_ASSERT_EQ(KosDynWith_PHASE(node), KOS_EXTENT_IDLE, "wound out");
@@ -4167,7 +4167,7 @@ static int test_leave_of_a_wind_mid_call_runs_nothing(void) {
     KosDynWind_PHASE(wind) = KOS_EXTENT_ENTERING;
 
     TEST_ASSERT_EQ(
-        kos_dyn_leave(ctx, wind, KOS_XFER_EVENT_TRANSFER, NULL).kind,
+        kos_dyn_leave(ctx, wind, KOS_XFER_EVENT_TRANSFER).kind,
         KOS_RES_NORMAL, "the leave completes");
     TEST_ASSERT_EQ(
         KosDynWind_PHASE(wind), KOS_EXTENT_ENTERING, "the phase stands");
@@ -4201,7 +4201,7 @@ static int test_a_winder_wound_out_stands_as_never_entered(void) {
        exception the body raised */
     PyErr_SetString(PyExc_ValueError, "raised in the body");
     TEST_ASSERT_EQ(
-        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_RAISE, NULL).kind,
+        kos_dyn_leave(ctx, with, KOS_XFER_EVENT_RAISE).kind,
         KOS_RES_RAISE, "the exit raises");
     PyErr_Clear();
     TEST_ASSERT_EQ(
@@ -4244,53 +4244,57 @@ static int test_a_winder_wound_out_stands_as_never_entered(void) {
 }
 
 
-/* A flattened GEN's leave hands back the finish of its generator as
-   work for after the free, holding the owner; the root of a
-   generator's own context refuses to be left. */
+/* A flattened GEN asked to leave does nothing while it is on the
+   chain; its unlink frees it and finishes its generator, holding the
+   owner across both and no longer. The root of a generator's own
+   context refuses to be left. */
 static int test_leave_of_a_gen(void) {
 
     PyObject *owner = PyList_New(0);
     PyObject *ns = PyDict_New();
-    KosAfterFree after = { NULL, NULL };
     KosGenState state;
     KosDynFrame *consumer;
     KosDynGen *gen;
+    KosContext *ctx;
     KosOpResult r;
 
     TEST_ASSERT(owner && ns, "create the owner and the namespace");
     consumer = kos_dynframe_new(NULL, NULL, ns);
     TEST_ASSERT_NOT_NULL(consumer, "create the consumer's frame");
+    KosDynFrame_PC(consumer) = FAKE_INSN(1);
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
     kos_gen_state_init(&state, NULL);
     gen = kos_dyngen_new(owner, &state);
     TEST_ASSERT_NOT_NULL(gen, "create the GEN node");
 
     /* a root: no parent */
-    r = kos_dyn_leave(NULL, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER,
-                      &after);
+    r = kos_dyn_leave(NULL, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER);
     TEST_ASSERT(r.kind == KOS_RES_RAISE, "a root GEN refuses the leave");
     TEST_ASSERT(
         PyErr_ExceptionMatches(PyExc_SystemError), "with a SystemError");
     PyErr_Clear();
-    TEST_ASSERT(! after.fn, "and hands back no work");
 
     /* flattened: the consumer beneath it */
-    KosDynNode_PARENT(gen) = (KosDynNode *) consumer;
-    r = kos_dyn_leave(NULL, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER,
-                      &after);
+    kos_dynnode_link((KosDynNode *) gen, KosContext_DYN_TOP(ctx));
+    KosContext_DYN_TOP(ctx) = (KosDynNode *) gen;
+    r = kos_dyn_leave(ctx, (KosDynNode *) gen, KOS_XFER_EVENT_TRANSFER);
     TEST_ASSERT(r.kind == KOS_RES_NORMAL, "a flattened GEN leaves");
-    TEST_ASSERT(after.fn != NULL, "handing back the finish");
-    TEST_ASSERT_SAME(after.arg, owner, "of its owner");
-    TEST_ASSERT_EQ(Py_REFCNT(owner), 2, "which the work holds");
+    TEST_ASSERT_REFCNT(owner, 1, "and takes nothing of its owner");
 
     /* the owner is no provider: the finish tells nothing */
-    after.fn(after.arg);
-    Py_DECREF(after.arg);
+    r = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER);
+    TEST_ASSERT_EQ(r.kind, KOS_RES_NORMAL, "the GEN is unlinked");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) consumer,
+        "the consumer's frame is dyn_top");
+    TEST_ASSERT_REFCNT(owner, 1, "the unlink held the owner no longer");
 
-    KosDynNode_PARENT(gen) = NULL;
-    kos_dyngen_rest(gen);
     kos_gen_state_clear(&state);
-    kos_dynnode_free((KosDynNode *) consumer);
     Py_DECREF(owner);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
     return 0;
 }
 

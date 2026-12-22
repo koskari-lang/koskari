@@ -912,10 +912,10 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
      **CONSUMED** by GEN: at the context root,
      `kos_eval_prepare_boundary_raise` → `EVAL_RAISE()`; a flattened GEN
      whose frame is already gone is unlinked with RAISE, and the walk
-     continues into the consumer's regions. The GEN's uninstall fills the
-     unlink's after-free hook (`KosAfterFree`, `kos_dyngen_finish_owner`),
-     which finishes the generator once the node is freed, with the raise
-     held across the free.
+     continues into the consumer's regions. The GEN's own unlink
+     (`kos_dyngen_unlink`) frees the node and then finishes the
+     generator (`kos_dyngen_finish_owner`), with the raise held across
+     the free.
 3. **Unwind/pop**: `kos_dyn_unlink_top(ctx, RAISE)`; a
    barrier (PROMPT) is crossed in the same unlink, and PyErr is held
    across the pop only for a wind about to fire its after-thunk:
@@ -1222,7 +1222,7 @@ Seam and target per caller:
 
 ### 6.3 Unlink and obligations
 
-Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, ev)`** (a node with none through `kos_dyn_release_top`, §5.5): (1) the node is asked to leave under `ev` (`kos_dyn_leave`, a switch on the node kind to that kind's own function), and any answer but NORMAL returns with the node still on the chain; under TRANSFER a WITH without `KOS_DYN_CAP_WINDS` discharges a call in flight and runs nothing else; (2) work the leave handed back for after the free is held (a GEN's finish of its generator); (3) a LEAVES node's obligation is detached; (4) the parent becomes `dyn_top`, the node is freed and the work of (2) runs; (5) the obligation is acted on by its kind and by `ev`:
+Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, ev)`** (a node with none through `kos_dyn_release_top`, §5.5), a switch on the node kind. A kind with something to do once its node is gone has its own unlink (`kos_dynwind_unlink`, `kos_dyn_with_unlink`, `kos_dyngen_unlink`), and the node of any other kind is asked to leave and is freed (`kos_dyn_release_top`). A kind's unlink asks its node to leave under `ev`, and any answer but NORMAL returns with the node still on the chain; under TRANSFER a WITH without `KOS_DYN_CAP_WINDS` discharges a call in flight and runs nothing else. It then takes the node off the chain and frees it (`kos_dyn_free_top`), and does what is left: a GEN finishes its generator, and a WIND or a WITH has what it stored go on by `ev` (`kos_dyn_ob_resume`; a WITH pushes the None of a swallowed raise itself):
 
 | Obligation \ event | `NONE` (plain pop, hook finished a leave) | `RAISE` | any transfer event |
 |---|---|---|---|
@@ -2561,7 +2561,7 @@ KosDynGen *kos_dyn_yield_gen(KosContext *ctx);
    kind's own function (dyn_wind.c, dyn_with.c and the others) */
 KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node);
 KosOpResult kos_dyn_leave(KosContext *ctx, KosDynNode *node,
-                          KosXferEvent ev, KosAfterFree *after);
+                          KosXferEvent ev);
 int kos_dyn_return_into(KosContext *ctx, KosDynNode *node,
                         KosXferEvent ev);
 void kos_dyn_wound_out(KosDynNode *node);

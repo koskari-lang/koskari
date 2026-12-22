@@ -146,14 +146,14 @@ void kos_gen_state_clear(KosGenState *state) {
 
 
 /**
-   Mark a flattened generator's owner closed, once the unlink that left
-   its span has freed the GEN: the work a GEN's leave hands back to
-   the unlink (kos_dyngen_leave). The owner is held by the record that
-   steps the generator for the installed span: the for-each
-   request, the next request's resume state, the native frame's record,
-   the yield-from delegate slot, or a Python adapter. The unlink holds
-   its own reference through the free and this finish, whose side
-   effects may release the record.
+   Mark a flattened generator's owner closed, once the GEN that left
+   its span is off the chain: freed (kos_dyngen_unlink) or kept
+   (kos_dyngen_keep). The owner is held by the record that steps the
+   generator for the installed span: the for-each request, the next
+   request's resume state, the native frame's record, the yield-from
+   delegate slot, or a Python adapter. The caller holds a reference
+   of its own through this finish, whose side effects may release the
+   record.
 */
 static void kos_dyngen_finish_owner(PyObject *owner) {
 
@@ -165,25 +165,46 @@ static void kos_dyngen_finish_owner(PyObject *owner) {
 
 
 /**
-   A GEN leaves a chain by an unlink. A flattened one, with the
-   consumer beneath it, is left with its generator finished once the
-   GEN is gone: the finish runs Python, so it is handed back as the
-   work after the free, with a reference to the owner. The root of a
-   generator's own context is the boundary no transfer leaves. A
-   yield does not come here: the GEN rests (kos_dyngen_rest). Callers:
-   kos_dyn_leave.
+   A GEN is asked to leave. A flattened one, with the consumer beneath
+   it, has nothing to do while it is on the chain: its generator is
+   finished once the GEN is off it (kos_dyngen_unlink,
+   kos_dyngen_keep). The root of a generator's own context is the
+   boundary no transfer leaves. A yield does not come here: the GEN
+   rests (kos_dyngen_rest). Callers: kos_dyn_leave, kos_dyngen_unlink.
 */
-static KosOpResult kos_dyngen_leave(KosDynGen *gen, KosAfterFree *after) {
+static KosOpResult kos_dyngen_leave(KosDynGen *gen) {
 
   if (! KosDynNode_PARENT(gen)) {
     PyErr_SetString(PyExc_SystemError,
                     "transfer would leave a generator context");
     return EVAL_RAISE();
   }
-  if (after) {
-    after->fn = kos_dyngen_finish_owner;
-    after->arg = Py_NewRef(KosDynGen_OWNER(gen));
-  }
+  return EVAL_NORMAL();
+}
+
+
+/**
+   A GEN at dyn_top leaves the chain: it is taken off and freed, and
+   its generator is finished. The finish runs Python, and so may the
+   free: the exception in flight, if any, is held across the free and
+   is pending again when the finish runs. The root of a generator's
+   own context refuses and stays. Callers: kos_dyn_unlink_top.
+*/
+static KosOpResult kos_dyngen_unlink(KosContext *ctx, KosDynGen *gen) {
+
+  PyObject *typ = NULL, *val = NULL, *tb = NULL;
+  PyObject *owner;
+  KosOpResult r = kos_dyngen_leave(gen);
+
+  if (r.kind != KOS_RES_NORMAL)
+    return r;
+
+  owner = Py_NewRef(KosDynGen_OWNER(gen));
+  PyErr_Fetch(&typ, &val, &tb);
+  kos_dyn_free_top(ctx, (KosDynNode *) gen);
+  PyErr_Restore(typ, val, tb);
+  kos_dyngen_finish_owner(owner);
+  Py_DECREF(owner);
   return EVAL_NORMAL();
 }
 
@@ -615,7 +636,7 @@ KosDynNode *kos_dyn_gen_wind_out_next(KosContext *ctx, KosXferGoal *goal) {
     KosXferPiece *piece;
 
     if (! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-      (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, NULL);
+      (void) kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER);
       goal->piece_next++;
       continue;
     }
@@ -676,8 +697,7 @@ static int kos_dyn_gen_wind_in_outer(
   while (! KosDynNode_HAS_CAP(items[at - 1], KOS_DYN_CAP_WINDS)) {
     if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < state->wound_count; at++)
-        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
-                             NULL);
+        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER);
       return -1;
     }
     at--;
@@ -704,8 +724,7 @@ int kos_dyn_gen_wind_attach(KosContext *ctx, KosXferGoal *goal) {
   while (at && ! KosDynNode_HAS_CAP(items[at - 1], KOS_DYN_CAP_WINDS)) {
     if (kos_dyn_enter(ctx, items[at - 1]).kind != KOS_RES_NORMAL) {
       for (; at < goal->piece_next; at++)
-        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER,
-                             NULL);
+        (void) kos_dyn_leave(ctx, items[at], KOS_XFER_EVENT_TRANSFER);
       return -1;
     }
     at--;
@@ -768,7 +787,7 @@ int kos_dyn_gen_wind_heal(KosContext *ctx, KosXferGoal *goal) {
       for (; at < goal->piece_next; at++) {
         if (! KosDynNode_HAS_CAP(items[at], KOS_DYN_CAP_WINDS))
           (void) kos_dyn_leave(ctx, items[at],
-                               KOS_XFER_EVENT_TRANSFER, NULL);
+                               KOS_XFER_EVENT_TRANSFER);
       }
       return -1;
     }
@@ -1050,12 +1069,14 @@ static KosDynGen *kos_dyngen_apply(KosDynGen *gen) {
    id, as its capture's copy would. The template can outlive every
    record that steps the generator, so the node takes a reference to
    the owner it borrowed on the chain (KOS_DYNF_OWNER_HELD) and holds
-   it until its free. Callers: kos_dyn_keep_node.
+   it until its free. Its generator is then finished, as it is when
+   the GEN is freed (kos_dyngen_unlink). Callers: kos_dyn_keep_node.
 */
 static void kos_dyngen_keep(KosDynGen *gen) {
 
   Py_INCREF(KosDynGen_OWNER(gen));
   KosDynNode_FLAGS(gen) |= KOS_DYNF_OWNER_HELD;
+  kos_dyngen_finish_owner(KosDynGen_OWNER(gen));
 }
 
 

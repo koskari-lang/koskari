@@ -15,7 +15,7 @@ Four entry points on the node, dispatched by kind (`dyn_wind.c`,
 | Call | Meaning | Answers |
 |---|---|---|
 | `kos_dyn_enter(ctx, node)` | establish the extent: run the before thunk, call `__enter__` | NORMAL, REPROLOGUE, AWAIT, RAISE |
-| `kos_dyn_leave(ctx, node, ev, after)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
+| `kos_dyn_leave(ctx, node, ev)` | tear it down: run the after thunk if entered, call `__exit__` with the exception the node holds | NORMAL, REPROLOGUE, AWAIT, RAISE |
 | `kos_dyn_return_into(ctx, node, ev)` | the pending call returned; take its result off the live block and advance the phase. A WITH whose leave finished for its own frame (`ev` not a transfer) sets that frame's pc past its block, unless the exception is still to be raised | 1 when a leave finished, 0, -1 |
 | `kos_dyn_wound_out(node)` | a winding goal tells the node its step is out: it left at a yield, its leave failed outright, or the call the goal waited on failed. The node stands as never entered, and a call in flight, which is dead, gives back the handled state it displaced | -- |
 
@@ -55,19 +55,21 @@ node, in which case the goal's drive does).
 
 ## Per-kind teardown
 
-Every node leaves through **`kos_dyn_unlink_top(es, ev)`**:
+Every node leaves through **`kos_dyn_unlink_top(es, ev)`**, a switch on
+the node kind. A WIND, a WITH and a GEN each have their own unlink, and
+the node of any other kind is asked to leave and is freed
+(`kos_dyn_release_top`). A kind's own unlink:
 
-1. A `CONTROL_HOOK` node is asked to leave; any answer but NORMAL returns
-   with the node still on the chain, and the caller waits and asks again.
-   Under `KOS_XFER_EVENT_TRANSFER` a node without `KOS_DYN_CAP_WINDS` is
+1. Asks the node to leave; any answer but NORMAL returns with the node
+   still on the chain, and the caller waits and asks again. Under
+   `KOS_XFER_EVENT_TRANSFER` a node without `KOS_DYN_CAP_WINDS` is
    local: its leave runs nothing.
-2. The synchronous per-kind teardown runs. A kind whose work must wait
-   until the node is freed fills the unlink's after-free hook
-   (`KosAfterFree`); a flattened GEN uses it to finish its generator once
-   the node is gone, with any exception in flight held across the free.
-3. The node's obligation is detached.
-4. The parent becomes `dyn_top`; the node is freed.
-5. The obligation is acted on by its kind and by `ev` (see Obligations).
+2. Takes the node off the chain and frees it: the parent becomes
+   `dyn_top`.
+3. Does what the kind has left to do. A flattened GEN finishes its
+   generator, with any exception in flight held across the free. A WIND
+   or a WITH has what it stored go on, by its kind and by `ev` (see
+   Obligations).
 
 | Kind | Enter | Synchronous teardown at unlink |
 |---|---|---|
@@ -78,7 +80,7 @@ Every node leaves through **`kos_dyn_unlink_top(es, ev)`**:
 | TRY / FINALLY | (none) | restore the handler-visible exception state a consumed raise displaced |
 | LOOP / FOREACH / COLLECT | (none) | drop the owned segment |
 | PROMPT / CC | (none) | bookmark bookkeeping only (a PROMPT releases its tag at free) |
-| GEN | (none) | a flattened GEN finishes its generator through the after-free hook; a root GEN refuses a transfer |
+| GEN | (none) | a flattened GEN finishes its generator once it is freed; a root GEN refuses a transfer |
 
 
 ---

@@ -188,12 +188,10 @@ typedef struct KosTransit {
 
 void kos_dyn_release_top(KosContext *ctx, KosDynNode *node, KosXferEvent ev) {
 
-  /* a node with no skip bit makes no call of its own and stores
-     nothing for after it has left: its leave answers NORMAL */
-  (void) kos_dyn_leave(ctx, node, ev, NULL);
-  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
-  KosDynNode_PARENT(node) = NULL;
-  kos_dynnode_free(node);
+  /* the node makes no call of its own and stores nothing for after it
+     has left: its leave answers NORMAL */
+  (void) kos_dyn_leave(ctx, node, ev);
+  kos_dyn_free_top(ctx, node);
 }
 
 

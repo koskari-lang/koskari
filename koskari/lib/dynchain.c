@@ -45,6 +45,12 @@ static KosOpResult kos_dyn_unlink_top_take(
     KosXferEvent ev,
     KosObligation *out_return);
 void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top);
+static void kos_dyn_free_top(KosContext *ctx, KosDynNode *node);
+static KosOpResult kos_dyn_ob_resume(
+    KosContext *ctx,
+    KosObligation *ob,
+    KosXferEvent ev,
+    KosObligation *out_return);
 static void kos_dyn_restamp_spliced_prefix(KosContext *ctx);
 static void kos_dyn_stamp_span(
     KosDynNode **span,
@@ -979,7 +985,7 @@ static KOS_NOINLINE void kos_dyn_effects_out(
 
   /* no winder is listed here: each leave answers NORMAL */
   for (size_t i = 0; i < fx->count; i++)
-    (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER, NULL);
+    (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER);
 }
 
 
@@ -998,8 +1004,7 @@ static KOS_NOINLINE int kos_dyn_effects_in(
   for (size_t i = fx->count; i; i--) {
     if (kos_dyn_enter(ctx, items[i - 1]).kind != KOS_RES_NORMAL) {
       for (; i < fx->count; i++)
-        (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER,
-                             NULL);
+        (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER);
       return -1;
     }
   }
@@ -1414,6 +1419,72 @@ static KosOpResult kos_dyn_ob_resume_exception(KosObligation *ob) {
 }
 
 
+/**
+   What a WIND or a WITH stored goes on, its node off the chain and
+   freed: ob was taken from the node by its kind's unlink
+   (kos_dynwind_unlink, kos_dyn_with_unlink) and is consumed.
+
+   Under KOS_XFER_EVENT_NONE, a plain pop or a leave the return into
+   the node finished, a VALUE goes onto the revealed block, an
+   EXCEPTION is raised again, and a RETURN is handed to out_return
+   for the eval loop to resume; with no out_return a RETURN is a
+   fault. Under KOS_XFER_EVENT_RAISE an EXCEPTION is chained as the
+   context of the exception in flight and anything else is discarded.
+   Under any other event a walk or a transfer crossed the node, and
+   everything is discarded.
+
+   :return: EVAL_NORMAL, or EVAL_RAISE
+*/
+static KosOpResult kos_dyn_ob_resume(
+    KosContext *ctx,
+    KosObligation *ob,
+    KosXferEvent ev,
+    KosObligation *out_return) {
+
+  switch (ob->kind) {
+    case KOS_OB_EXCEPTION:
+      if (ev == KOS_XFER_EVENT_NONE || ev == KOS_XFER_EVENT_RAISE) {
+        /* the leave that ran under this exception is done, or died:
+           propagation continues, chained under whatever superseded it */
+        return kos_dyn_ob_resume_exception(ob);
+      }
+      kos_dyn_ob_clear(ob);
+      return EVAL_NORMAL();
+
+    case KOS_OB_RETURN:
+      if (ev != KOS_XFER_EVENT_NONE) {
+        /* a raise or a transfer crossed the return: it is void */
+        kos_dyn_ob_clear(ob);
+        return EVAL_NORMAL();
+      }
+      if (! out_return) {
+        kos_dyn_ob_clear(ob);
+        PyErr_SetString(PyExc_SystemError,
+                        "a stored return was unlinked with no one to"
+                        " resume it");
+        return EVAL_RAISE();
+      }
+      *out_return = *ob;
+      return EVAL_NORMAL();
+
+    case KOS_OB_VALUE: {
+      PyObject *deliver = ob->u.value;
+      int pushed = 0;
+
+      /* under any other event a return, a raise or a transfer crossed
+         the extent, and the body value is not the value of anything */
+      if (deliver && ev == KOS_XFER_EVENT_NONE)
+        pushed = KosContext_StackPushRef(ctx, deliver);
+      Py_XDECREF(deliver);
+      return pushed < 0 ? EVAL_RAISE() : EVAL_NORMAL();
+    }
+
+    default:
+      return EVAL_NORMAL();
+  }
+}
+
+
 /* === The extent contract === */
 
 
@@ -1460,7 +1531,7 @@ KosOpResult kos_dyn_return_into_top(
 /**
    Release kind-specific payload and PyObject refs, then return the struct to
    the freelist or PyMem_Free. Does not walk parent links. Callers:
-   kos_dyn_unlink_top_take, kos_dynchain_free, error paths after failed
+   kos_dyn_free_top, kos_dynchain_free, error paths after failed
    push.
 */
 void kos_dynnode_free(KosDynNode *node) {
@@ -2360,7 +2431,7 @@ void kos_dyn_push(KosContext *ctx, KosDynNode *node) {
 
    Central commit for pops and any dyn_top publish that is not a push. Captures
    the old dyn_top as removed and calls kos_dyn_resync_after_pop. Use for
-   kos_dyn_unlink_top_take, fast kos_dyn_pop_* paths, gen install, and
+   kos_dyn_free_top, fast kos_dyn_pop_* paths, gen install, and
    manual splices.
    Do not use for kos_dyn_push; use kos_dyn_resync_after_push via push instead.
 */
@@ -2375,11 +2446,28 @@ void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top) {
 
 
 /**
-   kos_dyn_unlink_top with a slot for a detached RETURN obligation: the
-   return into dyn_top passes one (kos_dyn_return_into_top), so a
-   return stored on the node whose leave finished resumes through the
-   caller; every other caller passes NULL and a RETURN
-   under KOS_XFER_EVENT_NONE is a fault.
+   Take node, which is dyn_top, off the chain and free it: its parent
+   becomes dyn_top. The node has left already (kos_dyn_leave), and a
+   kind with something to do once it is gone does it after this
+   (kos_dyn_unlink_top).
+*/
+static void kos_dyn_free_top(KosContext *ctx, KosDynNode *node) {
+
+  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
+  KosDynNode_PARENT(node) = NULL;
+  kos_dynnode_free(node);
+}
+
+
+/**
+   kos_dyn_unlink_top with a slot for a stored return: the return into
+   dyn_top passes one (kos_dyn_return_into_top), so a return stored on
+   the node whose leave finished resumes through the caller; every
+   other caller passes NULL, and a stored return under
+   KOS_XFER_EVENT_NONE is then a fault. Generic dispatch over the node
+   kinds: a kind with something to do once its node is gone has its
+   own unlink, and the node of any other kind leaves and is freed
+   (kos_dyn_release_top).
 */
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
@@ -2387,111 +2475,24 @@ static KosOpResult kos_dyn_unlink_top_take(
     KosObligation *out_return) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
-  KosDynNode *parent;
-  KosObligation ob;
-  KosAfterFree after = { NULL, NULL };
-
-  /* detached state, acted on once the node is gone */
-  PyObject *deliver = NULL;   /* a stored VALUE: a body value */
-
-  ob.kind = KOS_OB_NONE;
 
   if (! node) {
     PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
     return EVAL_RAISE();
   }
 
-  {
-    KosOpResult r = kos_dyn_leave(ctx, node, ev, &after);
-
-    if (r.kind != KOS_RES_NORMAL)
-      return r;
-  }
-
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
-    /* the extent is left: what it stored is taken off the node */
-    KosObligation *slot = kos_dyn_node_ob(node);
-
-    ob = *slot;
-    slot->kind = KOS_OB_NONE;
-  }
-
-  parent = KosDynNode_PARENT(node);
-  if (after.fn) {
-    /* The work after the free runs Python, and so may the free: the
-       exception in flight, if any, is held across the commit and the
-       free, and is pending again when fn runs. */
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-
-    PyErr_Fetch(&typ, &val, &tb);
-    kos_dyn_commit_dyn_top(ctx, parent);
-    KosDynNode_PARENT(node) = NULL;
-    kos_dynnode_free(node);
-    PyErr_Restore(typ, val, tb);
-    after.fn(after.arg);
-    Py_DECREF(after.arg);
-  } else {
-    kos_dyn_commit_dyn_top(ctx, parent);
-    KosDynNode_PARENT(node) = NULL;
-    kos_dynnode_free(node);
-  }
-
-  /* Step 5: act on the obligation by kind and event. */
-  switch (ob.kind) {
-    case KOS_OB_EXCEPTION:
-      if (ev == KOS_XFER_EVENT_NONE || ev == KOS_XFER_EVENT_RAISE) {
-        /* the leave that ran under this exception is done, or died:
-           propagation continues, chained under whatever superseded it */
-        return kos_dyn_ob_resume_exception(&ob);
-      }
-      kos_dyn_ob_clear(&ob);
-      return EVAL_NORMAL();
-
-    case KOS_OB_RETURN:
-      if (ev != KOS_XFER_EVENT_NONE) {
-        /* a raise or a transfer crossed the return: it is void */
-        kos_dyn_ob_clear(&ob);
-        return EVAL_NORMAL();
-      }
-      if (! out_return) {
-        kos_dyn_ob_clear(&ob);
-        PyErr_SetString(PyExc_SystemError,
-                        "a stored return was unlinked with no one to"
-                        " resume it");
-        return EVAL_RAISE();
-      }
-      *out_return = ob;
-      return EVAL_NORMAL();
-
-    case KOS_OB_VALUE:
-      deliver = ob.u.value;
-      break;
-
-    case KOS_OB_SWALLOWED:
-      /* __exit__ consumed the raise: None stands in for the body value
-         at the with's resume pc, whatever event brought the raise */
-      if (KosContext_StackPushRef(ctx, Py_None) < 0)
-        return EVAL_RAISE();
-      return EVAL_NORMAL();
-
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      return kos_dynwind_unlink(ctx, (KosDynWind *) node, ev, out_return);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_unlink(ctx, (KosDynWith *) node, ev, out_return);
+    case KOS_DYN_GEN:
+      return kos_dyngen_unlink(ctx, (KosDynGen *) node);
     default:
-      break;
-  }
-
-  if (deliver) {
-    if (ev != KOS_XFER_EVENT_NONE) {
-      /* a return, raise, or transfer crossed the extent: the body
-         value is not the value of anything */
-      Py_DECREF(deliver);
+      /* a node of any other kind has nothing to do once it is gone */
+      kos_dyn_release_top(ctx, node, ev);
       return EVAL_NORMAL();
-    }
-    if (KosContext_StackPushRef(ctx, deliver) < 0) {
-      Py_DECREF(deliver);
-      return EVAL_RAISE();
-    }
-    Py_DECREF(deliver);
   }
-  return EVAL_NORMAL();
 }
 
 
@@ -2571,8 +2572,7 @@ inline __attribute__((always_inline))
 KosOpResult kos_dyn_leave(
     KosContext *ctx,
     KosDynNode *node,
-    KosXferEvent ev,
-    KosAfterFree *after) {
+    KosXferEvent ev) {
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_TRY:
@@ -2592,7 +2592,7 @@ KosOpResult kos_dyn_leave(
     case KOS_DYN_WITH:
       return kos_dyn_with_leave(ctx, (KosDynWith *) node, ev);
     case KOS_DYN_GEN:
-      return kos_dyngen_leave((KosDynGen *) node, after);
+      return kos_dyngen_leave((KosDynGen *) node);
     default:
       /* a node of any other kind does nothing outside itself */
       return EVAL_NORMAL();
@@ -2645,8 +2645,9 @@ void kos_dyn_wound_out(KosDynNode *node) {
    that shares it would; a WIND or a WITH whose thunk a goal waits on
    (KOS_DYNF_GOAL_WAIT) is a dud, and either gives up the wait, which
    ended as the node came off the chain; a GEN takes a reference to
-   its owner, as its copy holds one. The node was asked to leave
-   first (kos_dyn_leave), so nothing of it is on the thread. Callers:
+   its owner, as its copy holds one, and finishes its generator, as
+   it does when it is freed. The node was asked to leave first
+   (kos_dyn_leave), so nothing of it is on the thread. Callers:
    kos_dyn_unlink_top_keep.
 
    :return: 0, or -1 with the error set when a frame's resume could not
@@ -2699,14 +2700,13 @@ KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
    caller's, also when the keep fails and the answer is EVAL_RAISE.
 
    A flattened GEN leaves with its generator finished, as it does
-   when it is freed: the work its leave hands back runs once the node
-   is off the chain and kept, holding its owner by then. The generator
-   stays finished until a copy of the GEN is entered (kos_dyn_enter).
+   when it is freed: its keep finishes it once the node is off the
+   chain and holds its owner (kos_dyngen_keep). The generator stays
+   finished until a copy of the GEN is entered (kos_dyn_enter).
 */
 KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
-  KosAfterFree after = { NULL, NULL };
   KosOpResult r;
   int kept;
 
@@ -2715,7 +2715,7 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
     return EVAL_RAISE();
   }
 
-  r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER, &after);
+  r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER);
   if (r.kind != KOS_RES_NORMAL)
     return r;
 
@@ -2723,10 +2723,6 @@ KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
   KosDynNode_PARENT(node) = NULL;
   kept = kos_dyn_keep_node(node);
   *out_kept = node;
-  if (after.fn) {
-    after.fn(after.arg);
-    Py_DECREF(after.arg);
-  }
   return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
 }
 

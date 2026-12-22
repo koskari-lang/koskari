@@ -690,6 +690,42 @@ static KosOpResult kos_dyn_with_leave(
 
 
 /**
+   A WITH at dyn_top leaves the chain. Its leave runs first
+   (kos_dyn_with_leave), and an __exit__ that leave started answers
+   with the node in place: the call's return finishes the leave
+   (kos_dyn_with_return_into) and the unlink is asked again.
+   Otherwise the node is taken off the chain and freed, and what it
+   stored goes on. An __exit__ that consumed the raise leaves None on
+   the revealed block in place of the body value, whatever event
+   brought the raise; anything else goes on as a WIND's does
+   (kos_dyn_ob_resume). Callers: kos_dyn_unlink_top.
+*/
+static KosOpResult kos_dyn_with_unlink(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent ev,
+    KosObligation *out_return) {
+
+  KosObligation ob;
+  KosOpResult r = kos_dyn_with_leave(ctx, node, ev);
+
+  if (r.kind != KOS_RES_NORMAL)
+    return r;
+
+  ob = *KosDynWith_OB(node);
+  KosDynWith_OB(node)->kind = KOS_OB_NONE;
+  kos_dyn_free_top(ctx, (KosDynNode *) node);
+
+  if (ob.kind == KOS_OB_SWALLOWED) {
+    if (KosContext_StackPushRef(ctx, Py_None) < 0)
+      return EVAL_RAISE();
+    return EVAL_NORMAL();
+  }
+  return kos_dyn_ob_resume(ctx, &ob, ev, out_return);
+}
+
+
+/**
    The __enter__ or __exit__ a WITH's enter or leave started returns
    into the node: the enter or the leave it belongs to is finished.
    Callers: kos_dyn_return_into.
