@@ -1075,8 +1075,8 @@ static int kos_dyngen_has_enter(KosDynGen *gen) {
    generator is opened, and a generator with a step open elsewhere
    refuses with its own error, the copy left as it was. A span resting
    in the state record is freed, and the resting GEN with it, with
-   nothing of the span run and no provider told: each of its frames
-   whose resume holds a step is marked KOS_FRAME_STEP_COPIED first. The
+   nothing of the span run and no provider told: its frames give up
+   the steps their resumes hold first (kos_dynframe_give_up_steps). The
    record's effect and winding lists, which named nodes of that span,
    are emptied. The record takes the depth of the frame beneath the
    GEN; the consumer's registers are not recorded, so the yield's
@@ -1107,11 +1107,7 @@ static int kos_dyngen_enter(KosContext *ctx, KosDynGen *gen) {
   /* A span resting in the record is given up for the copy. A frame of
      it that holds a step is freed as a copied one is: nothing is told
      to the provider, which the span may share with the copy. */
-  for (KosDynNode *n = state->active; n; n = KosDynNode_PARENT(n)) {
-    if (KosDynNode_IS_FRAME(n) && KosDynFrame_RESUME_KIND(n)
-        && KosDynFrame_RESUME_KIND(n)->steps)
-      KosDynFrame_FLAGS(n) |= KOS_FRAME_STEP_COPIED;
-  }
+  kos_dynframe_give_up_steps(state->active);
   kos_gen_state_clear(state);
 
   state->base_depth = below ? KosDynFrame_DEPTH(below) : 0;

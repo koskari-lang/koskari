@@ -711,7 +711,7 @@ typedef struct KosResumeKind {
   /* tells the iterator the frame was stepping that the step is over,
      leaving the state as it is; NULL for a kind that steps nothing,
      and for a FOREACH step's, whose region holds the iterator
-     (kos_dyn_foreach_end_step) */
+     (kos_dynframe_end_region_step) */
   void (*abandon)(void *state);
   /* the kind waits on a step of an iterator */
   int steps;
@@ -2166,7 +2166,7 @@ int kos_dyn_node_has_enter(KosDynNode *node);
    A PARAM puts the cells it displaced back. A TRY or FINALLY that is
    handling an exception takes it off the handler-visible state into
    itself and gives back the state it displaced (kos_exc_slot_out). A
-   FOREACH ends a step in flight (kos_dyn_foreach_end_step); the
+   FOREACH ends a step in flight (kos_dynforeach_leave); the
    resume stays the frame's. A GEN with the consumer beneath it hands
    back the finish of its generator, to run once the node is gone; the
    root of a generator's own context is the boundary no transfer

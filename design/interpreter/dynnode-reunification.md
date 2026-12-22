@@ -350,8 +350,9 @@ copy. The kind's `enter` raises for it.
 - **The span's bottom.** The freeze reads it from the state record, and
   the record learns it at the attach through `kos_dyn_piece_linked`.
 - **The for-each step.** Its state stays in the FOREACH node.
-  `kos_dynforeach_leave` is `kos_dyn_foreach_end_step` on the live
-  frame, and so is `kos_dynforeach_restore`: a FOREACH of the seam's
+  `kos_dynforeach_leave` asks the live frame to end the step
+  (`kos_dynframe_end_region_step`) and finishes its request, and so
+  does `kos_dynforeach_restore`: a FOREACH of the seam's
   run ends its step through `restore`, before the run's frame gives
   its resume up.
 - **The restore.** The template's nodes for the seam's run are copied

@@ -164,36 +164,14 @@ int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
 
 
 /**
-   End the step of node's iterator that frame waits on, with no
-   delivery coming. The resume stays on the frame, marked as a copied
-   wait, so nothing after this tells the iterator again. A no-op when
-   the frame waits on anything else. Callers: kos_dynforeach_leave,
-   kos_dynforeach_restore.
-*/
-static void kos_dyn_foreach_end_step(
-    KosDynForeach *node,
-    KosDynFrame *frame) {
-
-  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
-
-  /* a step kind with no abandon is a step instruction's, whose
-     iterator the region holds */
-  if (! kind || ! kind->steps || kind->abandon)
-    return;
-
-  if (kos_dynframe_take_step(frame))
-    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
-  KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
-}
-
-
-/**
    A FOREACH leaves a chain, freed or kept. A step still in flight is
    recorded on the loop's frame, the live frame at this point, as its
    resume: the frame halted inside this region deferring the step, and
    anything else that halts the frame sits in a frame or region above.
-   The region owns the iterator, so it finishes the request, the
-   iterator being told the step is over either way. The resume stays
+   The frame says whether the step was its own to end
+   (kos_dynframe_end_region_step); the region owns the iterator, so it
+   finishes the request, the iterator being told the step is over
+   either way. The resume stays
    the frame's: a frame kept next carries it into its copies, which
    resume the step, and a frame that stays on the chain has it cleared
    by whoever resumes it (the transfer's restore or its delivery). The
@@ -203,8 +181,8 @@ static void kos_dyn_foreach_end_step(
 static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
 
-  if (frame)
-    kos_dyn_foreach_end_step(node, frame);
+  if (frame && kos_dynframe_end_region_step(frame))
+    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
 }
 
 
@@ -218,7 +196,8 @@ static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
 */
 static void kos_dynforeach_restore(KosContext *ctx, KosDynForeach *node) {
 
-  kos_dyn_foreach_end_step(node, KosContext_FRAME(ctx));
+  if (kos_dynframe_end_region_step(KosContext_FRAME(ctx)))
+    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
 }
 
 

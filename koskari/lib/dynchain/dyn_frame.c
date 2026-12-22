@@ -310,6 +310,53 @@ static void kos_dynframe_holds_step_beneath(KosDynNode *node) {
 
 
 /**
+   The region that holds the iterator frame's resume steps is leaving
+   the chain, or stays on it through an application that replaces the
+   resume: the step ends with no delivery. A step kind with no abandon
+   is a region's (KosResumeKind.abandon). The resume stays on the
+   frame, marked as a copied one, so nothing after this tells the
+   iterator again. Nothing changes when the frame's resume is of any
+   other kind. Callers: kos_dynforeach_leave, kos_dynforeach_restore.
+
+   :return: 1 when the step was the frame's own, whose iterator the
+       region is to tell; 0 otherwise
+*/
+static int kos_dynframe_end_region_step(KosDynFrame *frame) {
+
+  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
+  int own;
+
+  if (! kind || ! kind->steps || kind->abandon)
+    return 0;
+
+  own = kos_dynframe_take_step(frame);
+  KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
+  return own;
+}
+
+
+/**
+   The frames from top down to the root give up the steps their
+   resumes hold, with no provider told: each is marked as holding a
+   copied resume, so its free abandons nothing. For a span given up
+   for a copy of it, whose providers the copy may share. Callers:
+   kos_dyngen_enter.
+*/
+static void kos_dynframe_give_up_steps(KosDynNode *top) {
+
+  for (KosDynNode *n = top; n; n = KosDynNode_PARENT(n)) {
+    const KosResumeKind *kind;
+
+    if (! KosDynNode_IS_FRAME(n))
+      continue;
+    kind = KosDynFrame_RESUME_KIND(n);
+    if (kind && kind->steps)
+      KosDynFrame_FLAGS(n) |= KOS_FRAME_STEP_COPIED;
+  }
+}
+
+
+/**
    Whether a frame's enter has anything to do: it holds its resume as
    a capture, which the enter applies. Callers:
    kos_dyn_node_has_enter.

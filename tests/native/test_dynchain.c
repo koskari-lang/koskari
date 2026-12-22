@@ -2956,6 +2956,87 @@ static int test_a_foreach_with_a_step_in_flight_is_kept_or_released(void) {
 }
 
 
+static int given_up_abandon_calls;
+
+static void given_up_abandon(void *state) {
+    (void) state;
+    given_up_abandon_calls++;
+}
+
+/* A step kind whose frame tells its provider when it gives the step
+   up, as a next's or a yield-from's does. */
+static KOS_RESUME_KIND_STEP(given_up_step_kind, "test-step",
+                            step_resume, NULL, kos_resume_clone_shared,
+                            NULL, given_up_abandon);
+
+
+/* A GEN's copy entered while a span of its generator rests: the span
+   is freed for the copy, and a frame of it whose resume holds a step
+   tells its provider nothing, as a copied frame tells it nothing. */
+static int test_a_gen_entered_over_a_resting_span_tells_no_provider(void) {
+
+    PyObject *owner = PyList_New(0);
+    PyObject *ns = PyDict_New();
+    PyObject *gen_ns = PyDict_New();
+    KosExcState handled;
+    KosGenState state;
+    KosDynFrame *consumer;
+    KosDynFrame *root;
+    KosDynGen *gen;
+    KosDynNode *tmpl;
+    KosDynNode *copy;
+    KosContext *ctx;
+    int step_state = 0;
+
+    TEST_ASSERT(owner && ns && gen_ns, "create the objects");
+    consumer = kos_dynframe_new(NULL, NULL, ns);
+    root = kos_dynframe_new(NULL, NULL, gen_ns);
+    TEST_ASSERT(consumer && root, "create the frames");
+    ctx = KosContext_New(consumer, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the consumer's context");
+
+    KosContext_EvalEnter(ctx, NULL);
+    kos_gen_state_init(&state, root);
+    TEST_ASSERT_EQ(
+        kos_dyn_gen_install_bootstrap(ctx, owner, &state, (KosDynNode *) root),
+        0, "install the generator's frame");
+    state.active = NULL;
+
+    /* the generator's frame holds a step of a provider of its own */
+    KosDynFrame_RESUME_KIND(root) = &given_up_step_kind;
+    KosDynFrame_RESUME_STATE(root) = &step_state;
+
+    gen = kos_dyn_find_gen(ctx);
+    TEST_ASSERT_NOT_NULL(gen, "the running frame is a generator's");
+    KosExc_Init(&handled);
+    tmpl = kos_dyn_capture((KosDynNode *) gen, &handled);
+    KosExc_Clear(&handled);
+    TEST_ASSERT_NOT_NULL(tmpl, "capture the gen");
+
+    TEST_ASSERT_EQ(kos_dyn_gen_freeze(ctx, gen), 0, "the span rests");
+    TEST_ASSERT_SAME(state.active, root, "in the state record");
+
+    copy = kos_dyn_apply(tmpl);
+    TEST_ASSERT_NOT_NULL(copy, "apply the template's gen");
+    kos_dynnode_link(copy, (KosDynNode *) consumer);
+    given_up_abandon_calls = 0;
+    TEST_ASSERT_EQ(
+        kos_dyn_enter(ctx, copy).kind, KOS_RES_NORMAL, "enter the copy");
+    TEST_ASSERT_NULL(state.active, "the resting span is freed");
+    TEST_ASSERT_EQ(
+        given_up_abandon_calls, 0, "and its frame told its provider nothing");
+
+    KosDynNode_PARENT(copy) = NULL;
+    kos_dynnode_free(copy);
+    kos_dynnode_free(tmpl);
+    kos_gen_state_clear(&state);
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    Py_DECREF(owner);
+    return 0;
+}
+
+
 /* === A break or a continue at its loop === */
 
 
@@ -5260,6 +5341,7 @@ int run_dynchain_tests(void) {
     RUN_TEST(test_leave_and_enter_of_a_handling_try);
     RUN_TEST(test_leave_of_a_foreach_ends_the_step);
     RUN_TEST(test_a_foreach_with_a_step_in_flight_is_kept_or_released);
+    RUN_TEST(test_a_gen_entered_over_a_resting_span_tells_no_provider);
     RUN_TEST(test_handle_of_a_loop_takes_a_break_and_a_continue);
     RUN_TEST(test_handle_of_a_foreach_takes_a_break_and_a_continue);
     RUN_TEST(test_restore_of_a_foreach_ends_the_step);

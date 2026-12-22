@@ -1321,7 +1321,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult iter_next_store_var_resume(
 
 
 /* No abandon: the region holds the iterator, and ends the step
-   (kos_dyn_foreach_end_step). */
+   (kos_dynforeach_leave). */
 static KOS_RESUME_KIND_STEP(kos_iter_next_resume_kind, "for-each-step",
                             iter_next_push_resume,
                             NULL, kos_resume_clone_shared, NULL, NULL);

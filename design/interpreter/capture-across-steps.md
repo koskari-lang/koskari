@@ -56,8 +56,9 @@ its iterator. Only a frame whose resume is of a step kind carries it.
 It is set by `kos_dynframe_capture` and `kos_dynframe_apply` on a copy
 whose resume went through the kind's `clone`, by `kos_dynframe_keep`
 for a frame kept by a shift, by `kos_dynframe_restore` on a live frame
-whose resume a transfer put back, by `kos_dyngen_enter` on the frames
-of a resting span it frees, and by `kos_dyn_foreach_end_step`.
+whose resume a transfer put back, by `kos_dynframe_give_up_steps` on
+the frames of a resting span a GEN's enter frees, and by
+`kos_dynframe_end_region_step` as a FOREACH ends its step.
 `kos_dynframe_take_step` reads and clears it, on the delivery path
 (`kos_frame_step_over`) and on the paths that give a step up. A frame
 that carries it is delivered its value and tells the provider nothing.
