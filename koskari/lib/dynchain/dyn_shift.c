@@ -59,8 +59,8 @@ KosOpResult kos_abort_to_prompt(
     Py_XDECREF(payload);
     return EVAL_RAISE();
   }
+  /* a new frame's segment has no back; the frame names its base */
   KosDynFrame_BACK_FRAME(frame) = NULL;
-  KosSegment_BACK(KosDynNode_STACK(frame)) = NULL;
 
   /* The target is the one frame, which ATTACHING links on the prompt,
      the seam, and which belongs to the goal until then. No resume pc:
