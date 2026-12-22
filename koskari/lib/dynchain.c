@@ -45,7 +45,6 @@ static KosOpResult kos_dyn_unlink_top_take(
     KosXferEvent ev,
     int allow_barrier,
     KosObligation *out_return);
-int kos_dyn_push(KosContext *ctx, KosDynNode *node);
 void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top);
 static void kos_dyn_restamp_spliced_prefix(KosContext *ctx);
 static void kos_dyn_stamp_span(
@@ -2378,16 +2377,12 @@ done:
    kos_dyn_resync_after_push updates ctx; the frame-crossing flush runs in
    kos_dyn_resync_apply when the pushed node is a frame.
 */
-int kos_dyn_push(KosContext *ctx, KosDynNode *node) {
+void kos_dyn_push(KosContext *ctx, KosDynNode *node) {
   // CONTEXT: dirty, touches context directly
-  if (! node)
-    return -1;
-
   kos_dyn_prepare_push(ctx, node);
 
   KosContext_DYN_TOP(ctx) = node;
   kos_dyn_resync_after_push(ctx, node);
-  return 0;
 }
 
 

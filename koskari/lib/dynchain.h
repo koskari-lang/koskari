@@ -1336,11 +1336,9 @@ void kos_live_regs_apply(KosContext *ctx, const KosLiveRegs *regs);
    Updates dyn_top.
 
    :param ctx: execution context
-   :param node: node to push (parent already set)
-
-   :return: 0 on success, -1 on error
+   :param node: node to push (parent already set), never NULL
 */
-int kos_dyn_push(KosContext *ctx, KosDynNode *node);
+void kos_dyn_push(KosContext *ctx, KosDynNode *node);
 
 
 /**

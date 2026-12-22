@@ -257,10 +257,7 @@ KosDynFinally *kos_dyn_push_finally(KosContext *ctx, KosOp *handler_pc) {
   KosDynFinally *node = kos_dynfinally_new(KosContext_DYN_TOP(ctx), handler_pc);
   if (! node)
     return NULL;
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynfinally_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 

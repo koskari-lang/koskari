@@ -121,10 +121,7 @@ KosDynLoop *kos_dyn_push_loop(
                                      continue_pc);
   if (! node)
     return NULL;
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynloop_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 

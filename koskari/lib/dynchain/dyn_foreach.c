@@ -135,10 +135,7 @@ KosDynForeach *kos_dyn_push_foreach(
                                            continue_pc);
   if (! node)
     return NULL;
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynforeach_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 

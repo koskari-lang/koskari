@@ -134,10 +134,7 @@ KosDynCollect *kos_dyn_push_collect(
   if (! col_node)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) col_node) < 0) {
-    kos_dyncollect_free(col_node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) col_node);
   return col_node;
 }
 

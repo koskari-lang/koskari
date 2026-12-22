@@ -276,10 +276,7 @@ KosDynWith *kos_dyn_push_with_provisional(
   if (! node)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynwith_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 

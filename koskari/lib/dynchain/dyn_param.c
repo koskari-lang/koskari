@@ -326,11 +326,7 @@ KosDynParam *kos_dyn_push_param_dict(KosContext *ctx, PyObject *bindings) {
     return NULL;
   }
 
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynparam_leave(ctx, node);
-    kos_dynparam_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 

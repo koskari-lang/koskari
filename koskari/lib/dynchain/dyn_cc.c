@@ -96,10 +96,7 @@ KosDynCC *kos_dyn_push_cc(KosContext *ctx, KosOp *resume_pc) {
   if (! cc)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) cc) < 0) {
-    kos_dyncc_free(cc);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) cc);
   return cc;
 }
 

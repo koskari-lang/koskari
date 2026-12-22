@@ -126,10 +126,7 @@ KosDynNs *kos_dyn_push_ns(
   if (! ns_node)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) ns_node) < 0) {
-    kos_dynns_free(ns_node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) ns_node);
   return ns_node;
 }
 
