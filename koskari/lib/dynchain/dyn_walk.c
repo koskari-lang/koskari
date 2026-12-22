@@ -249,7 +249,7 @@ static inline __attribute__((always_inline)) KosOpResult kos_dyn_walk(
       }
     }
 
-    r = kos_dyn_unlink_top(ctx, (KosXferEvent) t->event, 1);
+    r = kos_dyn_unlink_top(ctx, (KosXferEvent) t->event);
     if (r.kind != KOS_RES_NORMAL) {
       *at = top;
       return r;
@@ -595,8 +595,6 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
       /* Everything the code after the pop needs from the node is read
          here: a pop that completes unlinks and frees it. */
       int top_may_swallow = (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_CATCH));
-      int top_is_barrier =
-          (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_BARRIER));
       /* A goal waits on this node for a thunk that sat above it: the
          walk crossed that thunk, so once the node is unlinked the goal
          is told. Its id is read now, as the unlink frees the node. */
@@ -609,8 +607,7 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
          node was holding. A barrier is crossed here in one unlink: a raise
          walks through a prompt, which runs no leave and holds no
          obligation. */
-      KosOpResult pop_res =
-          kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, top_is_barrier);
+      KosOpResult pop_res = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE);
       /* unlinked: dyn_top moved off the node, and no leave of its own
          started a call above it */
       if (waited_id && KosContext_DYN_TOP(ctx) != top
@@ -633,7 +630,7 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
            its leave runs nothing more and the unlink chains what it
            was holding under the new exception. */
         if (KosContext_DYN_TOP(ctx) == top) {
-          KosOpResult again = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, 1);
+          KosOpResult again = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE);
           if (again.kind != KOS_RES_NORMAL && again.kind != KOS_RES_RAISE) {
             Py_XDECREF(again.val);
             return EVAL_FATAL();

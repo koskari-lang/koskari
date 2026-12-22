@@ -617,7 +617,7 @@ static KosOpResult goal_leave(KosContext *ctx, KosXferGoal *goal) {
         ? kos_dynnode_id(top) : 0;
     r = goal->keep
         ? kos_dyn_unlink_top_keep(ctx, &kept)
-        : kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER, 1);
+        : kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER);
     if (r.kind == KOS_RES_NORMAL) {
       if (kept)
         goal_keep_node(goal, kept);

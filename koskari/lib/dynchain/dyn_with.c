@@ -291,7 +291,7 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node) {
     return -1;
   }
   {
-    KosOpResult r = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0);
+    KosOpResult r = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE);
     if (r.kind == KOS_RES_NORMAL)
       return 0;
     /* an __exit__ started here is a caller error: the node was not to

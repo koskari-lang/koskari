@@ -135,9 +135,9 @@ typedef enum KosDynFlags {
 
    Bits 0 to 4 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
    one is offered a signal, makes a call of its own, stores something
-   for after it has left, holds an effect outside itself or refuses a
-   plain pop, and is what a node's skip link names. A node with none
-   is still asked to leave as it comes off a chain
+   for after it has left, holds an effect outside itself or delimits
+   a continuation, and is what a node's skip link names. A node with
+   none is still asked to leave as it comes off a chain
    (kos_dyn_release_top): a FOREACH ends a step in flight there.
 */
 
@@ -172,10 +172,10 @@ typedef enum KosDynFlags {
 #define KOS_DYN_CAP_EFFECT                   (1u << 3)
 
 /**
-   A plain pop refuses to unlink the node (kos_dyn_unlink_top with
-   allow_barrier 0); the raise walk crosses it. A walk cannot release
-   such a node in one step, so this is a skip bit, and the skip links
-   are how a seek finds one. It is offered nothing. Carried by PROMPT.
+   The node delimits a continuation: a prompt seek tests the tag of
+   each node that carries this (kos_prompt_seek). It is a skip bit,
+   and the skip links are how the seek finds one. The node is offered
+   nothing, and a walk crosses it as it unlinks it. Carried by PROMPT.
 */
 #define KOS_DYN_CAP_BARRIER                  (1u << 4)
 
@@ -1655,7 +1655,7 @@ KosDynPrompt *kos_dyn_push_prompt(KosContext *ctx, PyObject *tag);
 /**
    Pop a prompt from the dynamic chain.
 
-  Uses barrier-crossing pop policy with shared uninstall machinery.
+  Leaves through the shared unlink (kos_dyn_unlink_top).
 
    :param ctx: execution context
    :param prompt: prompt to pop (must be dyn_top)
@@ -1984,15 +1984,10 @@ int kos_dyn_pop_with(KosContext *ctx, KosDynWith *node);
       under every event.
 
    :param ev: why the node is leaving; KOS_XFER_EVENT_NONE for a plain pop
-   :param allow_barrier: 0 refuses a KOS_DYN_CAP_BARRIER node with
-     EVAL_RAISE; 1 crosses it
    :return: EVAL_NORMAL when the node is gone; EVAL_REPROLOGUE or
      EVAL_AWAIT when its leave is in flight and it stays; EVAL_RAISE
 */
-KosOpResult kos_dyn_unlink_top(
-    KosContext *ctx,
-    KosXferEvent ev,
-    int allow_barrier);
+KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev);
 
 
 /**
@@ -2276,8 +2271,8 @@ typedef enum KosPendingReturnKind {
    with PyErr set.
 
    kos_dyn_unwind_to_node offers nothing: it unlinks each skip-bit node
-   above the target through kos_dyn_unlink_top with the barrier
-   allowed, so it crosses barriers and no node can consume. A
+   above the target through kos_dyn_unlink_top, so it crosses a
+   PROMPT as any other node and no node can consume. A
    suspension leaves the value the caller is carrying with the caller,
    to store on the node whose leave is in flight, which is stored in
    *out_pending (NULL otherwise; the out-param itself may be NULL when

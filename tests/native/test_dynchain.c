@@ -3470,7 +3470,7 @@ static int test_a_node_says_whether_its_enter_does_anything(void) {
     TEST_ASSERT_NOT_NULL(node, "push a wind");
     TEST_ASSERT(kos_dyn_node_has_enter(node), "a wind has one");
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "take the wind off");
 
     /* a plain with has none but for what it holds */
@@ -3489,7 +3489,7 @@ static int test_a_node_says_whether_its_enter_does_anything(void) {
     TEST_ASSERT(kos_dyn_node_has_enter(node), "a dud has one, a refusal");
     KosDynNode_FLAGS(node) &= ~KOS_DYNF_DUD;
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "take the with off");
 
     node = (KosDynNode *) kos_dyn_push_with_provisional(
@@ -3498,7 +3498,7 @@ static int test_a_node_says_whether_its_enter_does_anything(void) {
     TEST_ASSERT_NOT_NULL(node, "push a dyn-with");
     TEST_ASSERT(kos_dyn_node_has_enter(node), "a dyn-with has one");
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "take the dyn-with off");
 
     TEST_ASSERT_EQ(
@@ -3564,7 +3564,7 @@ static int test_a_wind_whose_enter_fails_is_as_it_was(void) {
     KosExc_Clear(&handled);
     TEST_ASSERT_NOT_NULL(tmpl, "capture the wind");
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "take the live wind off");
     TEST_ASSERT_SAME(
         KosContext_DYN_TOP(ctx), (KosDynNode *) frame, "the frame is the top");
@@ -3839,7 +3839,7 @@ static int test_return_into_a_wind_answers_when_a_leave_finished(void) {
     TEST_ASSERT_EQ(KosDynWind_PHASE(wind), KOS_EXTENT_LEFT, "it is left");
 
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "unlink the wind");
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);
@@ -4089,7 +4089,7 @@ static int test_a_with_left_mid_call_is_freed_or_kept(void) {
 
     PyErr_SetString(PyExc_RuntimeError, "the exit failed");
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE).kind,
         KOS_RES_RAISE, "the raise goes on");
     TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), frame, "the with is gone");
     TEST_ASSERT_SAME(
@@ -4168,7 +4168,7 @@ static int test_leave_of_a_wind_mid_call_runs_nothing(void) {
     TEST_ASSERT_SAME(KosContext_DYN_TOP(ctx), wind, "and is dyn_top still");
 
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_TRANSFER).kind,
         KOS_RES_NORMAL, "the unlink frees it, and runs nothing");
     TEST_ASSERT_SAME(
         KosContext_DYN_TOP(ctx), (KosDynNode *) frame, "the wind is gone");
@@ -4229,7 +4229,7 @@ static int test_a_winder_wound_out_stands_as_never_entered(void) {
     TEST_ASSERT_EQ(KosDynWind_ENTERED(wind), 0, "and not entered");
 
     TEST_ASSERT_EQ(
-        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0).kind,
+        kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE).kind,
         KOS_RES_NORMAL, "unlink the wind");
     KosContext_EvalExit(ctx);
     Py_DECREF(ctx);

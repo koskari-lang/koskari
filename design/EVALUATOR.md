@@ -916,7 +916,7 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
      unlink's after-free hook (`KosAfterFree`, `kos_dyngen_finish_owner`),
      which finishes the generator once the node is freed, with the raise
      held across the free.
-3. **Unwind/pop**: `kos_dyn_unlink_top(ctx, RAISE, top_is_barrier)`; a
+3. **Unwind/pop**: `kos_dyn_unlink_top(ctx, RAISE)`; a
    barrier (PROMPT) is crossed in the same unlink, and PyErr is held
    across the pop only for a wind about to fire its after-thunk:
    - `KOS_RES_AWAIT` / `KOS_RES_REPROLOGUE` → async teardown started
@@ -1040,8 +1040,7 @@ walk consults `KOS_DYN_CAP_INTERCEPT` and only dispatches
 cap-positive nodes (TRY, FINALLY, GEN); cap-negative nodes
 skip the kind-switch entirely and go straight to unwind/pop. A
 `KOS_DYN_CAP_BARRIER` node (PROMPT) is offered nothing and is
-crossed by the raise walk's unlink itself (`kos_dyn_unlink_top` with
-the barrier allowed).
+crossed by the raise walk's unlink itself (`kos_dyn_unlink_top`).
 
 ### 5.5 The unwind walks
 
@@ -1223,7 +1222,7 @@ Seam and target per caller:
 
 ### 6.3 Unlink and obligations
 
-Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, ev, allow_barrier)`** (a node with none through `kos_dyn_release_top`, §5.5): (1) the node is asked to leave under `ev` (`kos_dyn_leave`, a switch on the node kind to that kind's own function), and any answer but NORMAL returns with the node still on the chain; under TRANSFER a WITH without `KOS_DYN_CAP_WINDS` discharges a call in flight and runs nothing else; (2) work the leave handed back for after the free is held (a GEN's finish of its generator); (3) a LEAVES node's obligation is detached; (4) the parent becomes `dyn_top`, the node is freed and the work of (2) runs; (5) the obligation is acted on by its kind and by `ev`:
+Every node with a skip bit leaves the chain through **`kos_dyn_unlink_top(ctx, ev)`** (a node with none through `kos_dyn_release_top`, §5.5): (1) the node is asked to leave under `ev` (`kos_dyn_leave`, a switch on the node kind to that kind's own function), and any answer but NORMAL returns with the node still on the chain; under TRANSFER a WITH without `KOS_DYN_CAP_WINDS` discharges a call in flight and runs nothing else; (2) work the leave handed back for after the free is held (a GEN's finish of its generator); (3) a LEAVES node's obligation is detached; (4) the parent becomes `dyn_top`, the node is freed and the work of (2) runs; (5) the obligation is acted on by its kind and by `ev`:
 
 | Obligation \ event | `NONE` (plain pop, hook finished a leave) | `RAISE` | any transfer event |
 |---|---|---|---|
@@ -2133,7 +2132,7 @@ to what its caller passes.
 | 1 | `KOS_DYN_CAP_LEAVES` | runs user code on a local unwind; has an obligation slot | WIND, WITH |
 | 2 | `KOS_DYN_CAP_WINDS` | a transfer and a yield run its thunk out and in | WIND, dyn-with |
 | 3 | `KOS_DYN_CAP_EFFECT` | holds runtime-owned state outside itself | PARAM, GEN; a TRY or FINALLY from where it takes a raise; a WIND or WITH while its after thunk or `__exit__` handles an exception |
-| 4 | `KOS_DYN_CAP_BARRIER` | a plain pop refuses to unlink it; offered nothing | PROMPT |
+| 4 | `KOS_DYN_CAP_BARRIER` | delimits a continuation: a prompt seek tests its tag; offered nothing | PROMPT |
 | 5 | `KOS_DYN_CAP_LOOP_REGION` | break/continue target while its body runs | LOOP, FOREACH |
 | 6 | `KOS_DYN_CAP_CATCH` | may swallow an exception during its unwind | WITH |
 | 7 | `KOS_DYN_CAP_OWNS_NS` | `ns` is the node's own scope | FRAME with code, NS, COLLECT |
@@ -2532,9 +2531,8 @@ Representative signatures (see **`koskari/lib/dynchain.h`** for the full set):
 
 ```c
 /* Generic push/pop */
-int kos_dyn_push(KosContext *ctx, KosDynNode *node);
-KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent event,
-                               int allow_barrier);
+void kos_dyn_push(KosContext *ctx, KosDynNode *node);
+KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent event);
 
 /* Push/pop frames */
 KosDynFrame *kos_dyn_push_frame(KosContext *ctx, KosCode *code, PyObject *ns);
@@ -2569,7 +2567,7 @@ int kos_dyn_return_into(KosContext *ctx, KosDynNode *node,
 void kos_dyn_wound_out(KosDynNode *node);
 
 /* The one unlink site, and the return of a thunk / __exit__ into dyn_top */
-KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev, int allow_barrier);
+KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev);
 KosOpResult kos_dyn_return_into_top(
     KosContext *ctx,
     KosObligation *stored_return);

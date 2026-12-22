@@ -43,7 +43,6 @@
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
     KosXferEvent ev,
-    int allow_barrier,
     KosObligation *out_return);
 void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top);
 static void kos_dyn_restamp_spliced_prefix(KosContext *ctx);
@@ -1451,8 +1450,7 @@ KosOpResult kos_dyn_return_into_top(
   if (! left)
     return EVAL_NORMAL();
 
-  return kos_dyn_unlink_top_take(
-      ctx, KOS_XFER_EVENT_NONE, 0, stored_return);
+  return kos_dyn_unlink_top_take(ctx, KOS_XFER_EVENT_NONE, stored_return);
 }
 
 
@@ -2417,7 +2415,6 @@ void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top) {
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
     KosXferEvent ev,
-    int allow_barrier,
     KosObligation *out_return) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
@@ -2432,10 +2429,6 @@ static KosOpResult kos_dyn_unlink_top_take(
 
   if (! node) {
     PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
-    return EVAL_RAISE();
-  }
-  if (! allow_barrier && KosDynNode_HAS_CAP(node, KOS_DYN_CAP_BARRIER)) {
-    PyErr_SetString(PyExc_RuntimeError, "cannot unwind past barrier node");
     return EVAL_RAISE();
   }
 
@@ -2533,12 +2526,9 @@ static KosOpResult kos_dyn_unlink_top_take(
 }
 
 
-KosOpResult kos_dyn_unlink_top(
-    KosContext *ctx,
-    KosXferEvent ev,
-    int allow_barrier) {
+KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev) {
 
-  return kos_dyn_unlink_top_take(ctx, ev, allow_barrier, NULL);
+  return kos_dyn_unlink_top_take(ctx, ev, NULL);
 }
 
 

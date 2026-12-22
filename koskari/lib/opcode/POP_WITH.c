@@ -52,7 +52,7 @@ KOS_OP_HANDLER(POP_WITH) {
     }
   }
 
-  KosOpResult kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0);
+  KosOpResult kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE);
 
   if (kr.kind == KOS_RES_RAISE)
     RESULT_RAISE();

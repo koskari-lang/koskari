@@ -55,7 +55,7 @@ node, in which case the goal's drive does).
 
 ## Per-kind teardown
 
-Every node leaves through **`kos_dyn_unlink_top(es, ev, allow_barrier)`**:
+Every node leaves through **`kos_dyn_unlink_top(es, ev)`**:
 
 1. A `CONTROL_HOOK` node is asked to leave; any answer but NORMAL returns
    with the node still on the chain, and the caller waits and asks again.
@@ -80,8 +80,6 @@ Every node leaves through **`kos_dyn_unlink_top(es, ev, allow_barrier)`**:
 | PROMPT / CC | (none) | bookmark bookkeeping only (a PROMPT releases its tag at free) |
 | GEN | (none) | a flattened GEN finishes its generator through the after-free hook; a root GEN refuses a transfer |
 
-`allow_barrier` = 0 refuses a `KOS_DYN_CAP_BARRIER` node (PROMPT) with
-RAISE; 1 crosses it.
 
 ---
 
@@ -115,7 +113,7 @@ raise. The GC traverses the slot through the node.
 ## Consumers
 
 1. **Plain pops** (`POP_WIND`, `POP_WITH`, `POP_DYN_WITH`, the region pops):
-   call `kos_dyn_unlink_top(es, KOS_XFER_EVENT_NONE, 0)`; REPROLOGUE
+   call `kos_dyn_unlink_top(es, KOS_XFER_EVENT_NONE)`; REPROLOGUE
    continues into the thunk frame, AWAIT goes to the driver, and the return
    into the node, or the revive, finishes the unlink.
 2. **Unwind walks** (`kos_dyn_unwind_return` / `_to_frame` / `_to_node` /

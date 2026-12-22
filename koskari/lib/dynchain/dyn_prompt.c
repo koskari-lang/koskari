@@ -122,7 +122,7 @@ KosDynPrompt *kos_dyn_push_prompt(KosContext *ctx, PyObject *tag) {
 
 
 /**
-   Pop prompt via barrier-crossing policy API using shared uninstall machinery.
+   Pop the prompt through the shared unlink (kos_dyn_unlink_top).
 */
 int kos_dyn_pop_prompt(KosContext *ctx, KosDynPrompt *prompt) {
   KosOpResult kr;
@@ -131,7 +131,7 @@ int kos_dyn_pop_prompt(KosContext *ctx, KosDynPrompt *prompt) {
     return 0;
 
   /* a prompt's leave is synchronous: NORMAL or an error */
-  kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 1);
+  kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE);
   if (kr.kind == KOS_RES_NORMAL)
     return 0;
   Py_XDECREF(kr.val);
