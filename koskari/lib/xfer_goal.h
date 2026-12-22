@@ -146,8 +146,8 @@ struct KosXferGoal {
   /* LEAVING unlinked an outer's frontier; ATTACHING retires the voided
      outers */
   uint8_t voided_outer;
-  /* the goal's storage is not its own: 1, kos_xfer_goal_run's
-     caller's, which the goal leaves if it pauses; 2, its generator's
+  /* the goal's storage is not its own: it is kos_xfer_goal_run's
+     caller's, which the goal leaves if it pauses, or its generator's
      (kos_xfer_goal_run_kept), which outlives it */
   uint8_t in_place;
 

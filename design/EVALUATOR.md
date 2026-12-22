@@ -1198,7 +1198,7 @@ flowchart LR
 | `resume_pc`, `continuation_ref` | `KosOp *` installed when the target is used up (NULL when unset); the Python wrapper kept alive; a winding goal's is its generator, whose storage holds the goal |
 | `restore` | the owned copies of the template's nodes for the seam's run, from the seam down to its frame, each put back onto its live node at the first ATTACHING (`kos_dyn_restore`, §6.4) |
 | `outer`, `voided_outer` | the waiting enclosing goal; set when LEAVING unlinked a node an outer goal waits on |
-| `in_place` | the goal's storage is not its own: 1, the caller of `kos_xfer_goal_run`, which the goal leaves for the heap if it pauses; 2, its generator's (`kos_xfer_goal_run_kept`), which outlives it |
+| `in_place` | the goal's storage is not its own: it is that of the caller of `kos_xfer_goal_run`, which the goal leaves for the heap if it pauses, or its generator's (`kos_xfer_goal_run_kept`), which outlives it |
 | `gen_state`, `is_throw` | a winding goal's only (§6.6): the generator state whose list it works through, and whether its payload is an exception to raise at the yield. The first winder's frame takes its demand bit from the frame below the GEN, recorded in the generator state at the splice |
 
 ### 6.2 Goal step rules
@@ -1296,7 +1296,7 @@ A leave or an enter may install a frame or suspend, so both run as a transfer go
 - **Delivery after the last enter.** The goal carries the sent value or the thrown exception instance as it was handed, unchained and with the error indicator untouched (`kos_xfer_goal_hand`, `kos_xfer_goal_take_entry`). A frame waiting on a resume takes a value as its delivery, any other frame on its stack. A throw goes through `KosContext_ThrowAtYield` once every effect is back in, as every throw into a generator does: a delegation in flight takes it as it is, any other frame gets it raised at the yield chained to the generator's own handled exception, if it has one (`KosContext_RaiseThrownAtYield`). No placeholder is pushed for a wound span.
 - **A wind error on a throw.** An error that ends the winding in of a step that carried a throw is raised from the thrown exception (`goal_wind_in_failed`: `__cause__` the thrown exception, `__suppress_context__` set), unless it is that exception or already names a cause or suppresses its context. It is linked where the goal is given up with the error in hand: `kos_xfer_goal_abandon_stepping`, whose `failure` argument `process_raise` clears for a continuation signal, and `kos_xfer_goal_thunk_died`. A send step links nothing.
 - **Who runs the goal.** A running consumer's for-each or yield-from step runs it at the step site (§6.2, "Threading"); a step through `kos_iter_installed` leaves it to the prologue's drain. A context that is not running gets the outermost winder's registers at once and `KOS_SUSP_WIND` as its suspension event, so its next entry hands the goal the sent value or the throw instead of reviving a yield. A segment's return runs the goal from the region arm of `kos_return_deliver` (`kos_eval_goal_thread`), which also rests and presents a yield whose last winder is left.
-- **The goal is the generator's storage.** The allocation that holds `KosGenState.pieces` begins with one `KosXferGoal`, which the yield's goal and then the step's use in turn (`in_place` 2; the yield's runs through `kos_xfer_goal_run_kept`, the step's is pushed). A yield and a step allocate nothing once it is sized, and a paused goal is not moved. A winding goal given up, through `kos_xfer_goal_discard` or an abandon, empties its generator's lists (`goal_winding_died`).
+- **The goal is the generator's storage.** The allocation that holds `KosGenState.pieces` begins with one `KosXferGoal`, which the yield's goal and then the step's use in turn (`in_place`; the yield's runs through `kos_xfer_goal_run_kept`, the step's is pushed). A yield and a step allocate nothing once it is sized, and a paused goal is not moved. A winding goal given up, through `kos_xfer_goal_discard` or an abandon, empties its generator's lists (`goal_winding_died`).
 - **Busy.** The generator is busy for the whole of both sequences: a `next` or a close of it from a segment raises as a re-entrant step does.
 - **A plain span pays nothing.** A span with no skip-bit node takes the one-compare freeze and the plain install. The winder test is in the default arm of the collect's kind switch, so a TRY, FINALLY or PARAM costs the walk nothing for it.
 
@@ -2370,8 +2370,8 @@ struct KosXferGoal {
                                   DELIVERING, WINDING_OUT, WINDING_IN */
   uint8_t is_cc_unwind;
   uint8_t voided_outer;        /* LEAVING unlinked an outer's frontier */
-  uint8_t in_place;            /* 1: storage of kos_xfer_goal_run's
-                                  caller; 2: its generator's */
+  uint8_t in_place;            /* storage of kos_xfer_goal_run's
+                                  caller, or its generator's */
 
   /* a winding goal's only (§6.6) */
   KosGenState *gen_state;      /* whose list the goal works through */

@@ -815,7 +815,7 @@ static KOS_NOINLINE int kos_dyn_gen_install_winding(
 
   /* the yield's goal is done: its storage is this one's */
   kos_xfer_goal_init(goal, NULL, NULL, NULL, NULL, KosDynGen_OWNER(gen), 0);
-  goal->in_place = 2;
+  goal->in_place = 1;
   if (kos_dyn_gen_wind_in_outer(ctx, state, goal) < 0) {
     kos_xfer_goal_free(goal);
     KosDynNode_PARENT(state->bottom) = NULL;

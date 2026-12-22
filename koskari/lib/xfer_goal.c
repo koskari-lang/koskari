@@ -1239,7 +1239,7 @@ KOS_OP_INLINE KosOpResult goal_run(
 
   KosOpResult r;
 
-  goal->in_place = kept ? 2 : 1;
+  goal->in_place = 1;
   kos_xfer_goal_push(ctx, goal);
 
   /* what the prologue does ahead of a drive: a delivery staged for the
