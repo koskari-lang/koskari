@@ -2828,10 +2828,7 @@ static inline uint32_t kos_dynnode_id(struct KosDynNode *node) {
 #define KosDynNode_IS_FINALLY(n) (KosDynNode_KIND(n) == KOS_DYN_FINALLY)
 #define KosDynNode_IS_LOOP(n)    (KosDynNode_KIND(n) == KOS_DYN_LOOP)
 #define KosDynNode_IS_FOREACH(n) (KosDynNode_KIND(n) == KOS_DYN_FOREACH)
-#define KosDynNode_IS_NS(n)      (KosDynNode_KIND(n) == KOS_DYN_NS)
-#define KosDynNode_IS_COLLECT(n) (KosDynNode_KIND(n) == KOS_DYN_COLLECT)
 #define KosDynNode_IS_CC(n)      (KosDynNode_CAPS(n) & KOS_DYN_CAP_CC)
-#define KosDynNode_IS_PARAM(n)       (KosDynNode_KIND(n) == KOS_DYN_PARAM)
 #define KosDynNode_IS_WITH(n)       (KosDynNode_KIND(n) == KOS_DYN_WITH)
 #define KosDynNode_IS_GEN(n)      (KosDynNode_CAPS(n) & KOS_DYN_CAP_GEN)
 
@@ -3089,10 +3086,6 @@ int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop);
 #define KosDynForeach_BREAK_PC(r)    (((KosDynNode *)(r))->u.foreach.region.break_pc)
 #define KosDynForeach_CONTINUE_PC(r) (((KosDynNode *)(r))->u.foreach.region.continue_pc)
 #define KosDynForeach_ENABLED(r)     KosDynRegion_ENABLED(r)
-
-static inline int kos_dyn_loop_is_enabled(const KosDynNode *node) {
-  return KosDynRegion_ENABLED(node);
-}
 #define KosDynForeach_RESULT(r)      (((KosDynNode *)(r))->u.foreach.region.result)
 #define KosDynForeach_REQ(r)         (&((KosDynNode *)(r))->u.foreach.req)
 #define KosDynForeach_ITER(r)        (KosDynForeach_REQ(r)->iter)

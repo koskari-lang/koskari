@@ -349,7 +349,7 @@ KosOpResult kos_dyn_unwind_return(
 KosDynNode *kos_dyn_find_loop(KosContext *ctx) {
   KosDynNode *node = KosContext_DYN_TOP(ctx);
   while (node) {
-    if (kos_dyn_loop_is_enabled(node))
+    if (KosDynRegion_ENABLED(node))
       return node;
     node = KosDynNode_PARENT(node);
   }

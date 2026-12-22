@@ -192,34 +192,17 @@ static int dynnode_to_dict_wind(KosDynNode *node, PyObject *data) {
 
 
 /**
-   Run segment, an aside, in a frame above the wind, which is dyn_top,
-   the namespace live at its PUSH_WIND being the one it is run in. The
-   phase has already been set to the pending value by the caller; the
-   segment's return finishes the enter or the leave.
+   The enter call: the before segment, when the wind has one. The
+   segment, an aside, runs in a frame above the wind, which is
+   dyn_top, in the namespace live at its PUSH_WIND, and its return
+   finishes the enter. A segment whose frame could not be installed
+   runs nothing, and the wind is as it was, not entered and with no
+   call in flight. See kos_dynwind_enter.
 
-   :return: EVAL_REPROLOGUE with the segment's frame installed, or
-     EVAL_RAISE
-*/
-static KosOpResult kos_dyn_wind_fire(
-    KosContext *ctx,
-    KosDynWind *node,
-    KosCode *segment) {
-
-  if (! kos_dyn_push_aside(ctx, segment, KosDynNode_NS(node)))
-    return EVAL_RAISE();
-  return EVAL_REPROLOGUE();
-}
-
-
-/**
-   The enter call: the before segment, when the wind has one. A
-   segment whose frame could not be installed runs nothing, and the
-   wind is as it was, not entered and with no call in flight. See
-   kos_dynwind_enter.
+   :return: EVAL_NORMAL with no before segment, EVAL_REPROLOGUE with
+     the segment's frame installed, or EVAL_RAISE
 */
 KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
-
-  KosOpResult r;
 
   if (! KosDynWind_BEFORE(node)) {
     KosDynWind_ENTERED(node) = 1;
@@ -227,15 +210,18 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
   }
 
   KosDynWind_PHASE(node) = KOS_EXTENT_ENTERING;
-  r = kos_dyn_wind_fire(ctx, node, KosDynWind_BEFORE(node));
-  if (r.kind == KOS_RES_RAISE)
+  if (! kos_dyn_push_aside(
+          ctx, KosDynWind_BEFORE(node), KosDynNode_NS(node))) {
     KosDynWind_PHASE(node) = KOS_EXTENT_IDLE;
-  return r;
+    return EVAL_RAISE();
+  }
+  return EVAL_REPROLOGUE();
 }
 
 
 /**
-   The leave call: the after segment, when the wind has one. The body
+   The leave call: the after segment, when the wind has one, run as
+   the before segment is, its return finishing the leave. The body
    result is not delivered here; the unlink does that after the node
    is gone.
 
@@ -264,7 +250,10 @@ static KosOpResult kos_dyn_wind_call_leave(KosContext *ctx, KosDynWind *node) {
                     KosDynWind_EXC(node));
 
   KosDynWind_PHASE(node) = KOS_EXTENT_LEAVING;
-  return kos_dyn_wind_fire(ctx, node, KosDynWind_AFTER(node));
+  if (! kos_dyn_push_aside(
+          ctx, KosDynWind_AFTER(node), KosDynNode_NS(node)))
+    return EVAL_RAISE();
+  return EVAL_REPROLOGUE();
 }
 
 
