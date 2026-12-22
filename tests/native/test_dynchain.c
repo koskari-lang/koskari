@@ -273,14 +273,15 @@ static int test_chain_clone_segment(void) {
     TEST_ASSERT_NOT_NULL(p2, "create prompt 2");
     TEST_ASSERT_NOT_NULL(p3, "create prompt 3");
 
-    /* Capture from p3 down to (but not including) p1, keeping ids as a
-       call/cc capture does */
-    KosCloneShape shape;
+    /* Capture from p3 down to the root, keeping ids as a call/cc
+       capture does */
+    unsigned frames = 1;
     KosExcState handled;
     KosExc_Init(&handled);
     KosDynNode *cloned = kos_dyn_capture_segment(
-        (KosDynNode *) p3, (KosDynNode *) p1, &handled, &shape);
+        (KosDynNode *) p3, &handled, &frames);
     TEST_ASSERT_NOT_NULL(cloned, "clone segment");
+    TEST_ASSERT_EQ(frames, 0, "three prompts hold no frame");
     TEST_ASSERT_EQ(kos_dynnode_id(cloned), kos_dynnode_id((KosDynNode *) p3),
                    "a clone that keeps ids has its source's");
 
@@ -294,11 +295,17 @@ static int test_chain_clone_segment(void) {
     TEST_ASSERT_SAME(KosDynPrompt_TAG(cloned_parent), Py_True,
                      "cloned parent has p2 tag");
 
-    /* The bottom of the clone should point to p1 (the stop node) */
-    TEST_ASSERT_SAME(KosDynNode_PARENT(cloned_parent), p1, "clone bottom points to stop");
+    /* The bottom of the clone is p1's copy, which has no parent: the
+       clone owns no part of the chain it was taken from */
+    KosDynNode *cloned_bottom = KosDynNode_PARENT(cloned_parent);
+    TEST_ASSERT_NOT_NULL(cloned_bottom, "the clone reaches the root");
+    TEST_ASSERT(cloned_bottom != (KosDynNode *) p1,
+                "the bottom is a copy of p1");
+    TEST_ASSERT_NULL(KosDynNode_PARENT(cloned_bottom),
+                     "the bottom has no parent");
 
-    /* Free cloned segment (but not p1 which we didn't clone) */
-    kos_dynchain_free(cloned, (KosDynNode *) p1);
+    /* Free the clone */
+    kos_dynchain_free(cloned, NULL);
 
     /* Free original chain */
     kos_dynchain_free((KosDynNode *) p3, NULL);

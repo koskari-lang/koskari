@@ -1601,10 +1601,10 @@ static void kos_clone_fill_ns(
 
 
 /**
-   Capture a chain suffix from top down to (but not including) stop,
-   as a continuation's template: each live node is copied by
-   kos_dyn_capture, top down in one pass, and shape records what the
-   pass met. See dynchain.h. On failure, frees the partial copy.
+   Capture a chain from top down to its root as a continuation's
+   template: each live node is copied by kos_dyn_capture, top down in
+   one pass that counts the frames it meets. See dynchain.h. On
+   failure, frees the partial copy.
 
    handled is the handler-visible state above the node the pass is
    at: each region handling an exception takes it into its copy and
@@ -1612,19 +1612,17 @@ static void kos_clone_fill_ns(
 */
 KosDynNode *kos_dyn_capture_segment(
     KosDynNode *top,
-    KosDynNode *stop,
     KosExcState *handled,
-    KosCloneShape *shape) {
+    unsigned *out_frames) {
 
+  KosDynNode *first = NULL;
   KosDynNode *prev = NULL;
   /* the topmost copy with no skip-bit copy below it yet: it and the
      copies under it, down to prev, wait for one */
   KosDynNode *run = NULL;
+  unsigned frames = 0;
 
-  memset(shape, 0, sizeof(*shape));
-
-  for (KosDynNode *node = top; node && node != stop;
-       node = KosDynNode_PARENT(node)) {
+  for (KosDynNode *node = top; node; node = KosDynNode_PARENT(node)) {
     KosDynNode *copy = kos_dyn_capture(node, handled);
 
     if (! copy) {
@@ -1636,7 +1634,7 @@ KosDynNode *kos_dyn_capture_segment(
       KosDynNode_PARENT(prev) = copy;
       kos_dynnode_note_parent(prev);
     } else {
-      shape->top.top = copy;
+      first = copy;
     }
 
     /* a copy is made with no skip link, and one that never meets a
@@ -1645,36 +1643,27 @@ KosDynNode *kos_dyn_capture_segment(
       for (KosDynNode *n = run; n && n != copy; n = KosDynNode_PARENT(n))
         KosDynNode_SKIP(n) = copy;
       run = copy;
-      shape->tail = copy;
     } else if (! run) {
       run = copy;
     }
 
-    if (KosDynNode_IS_FRAME(copy)) {
-      if (! shape->top.frame)
-        shape->top.frame = copy;
-      shape->frames++;
-    }
-    if (KosDynNode_STACK(copy) && ! shape->top.block)
-      shape->top.block = &KosDynNode_STACK(copy);
-    if (KosDynNode_NS(copy) && ! shape->top.ns)
-      shape->top.ns = KosDynNode_NS(copy);
+    if (KosDynNode_IS_FRAME(copy))
+      frames++;
 
     prev = copy;
   }
 
+  /* the template owns no part of the live chain */
   if (prev) {
-    KosDynNode_PARENT(prev) = stop;
+    KosDynNode_PARENT(prev) = NULL;
     kos_dynnode_note_parent(prev);
   }
-  shape->bottom = prev;
-  if (! shape->tail)
-    shape->tail = shape->top.top;
-  return shape->top.top;
+  *out_frames = frames;
+  return first;
 
 fail:
-  kos_dynchain_free(shape->top.top, NULL);
-  memset(shape, 0, sizeof(*shape));
+  kos_dynchain_free(first, NULL);
+  *out_frames = 0;
   return NULL;
 }
 
@@ -3243,7 +3232,7 @@ int kos_shift_capture(
 */
 int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
 
-  KosCloneShape shape;
+  unsigned frames;
   KosExcState handled;
   KosDynNode *segment_top;
   KosDynNode *captured_chain;
@@ -3275,15 +3264,12 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
     KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
 
   /* the template's nodes keep their source's id */
-  captured_chain = kos_dyn_capture_segment(
-      segment_top, NULL, &handled, &shape);
+  captured_chain = kos_dyn_capture_segment(segment_top, &handled, &frames);
   KosExc_Clear(&handled);
   if (! captured_chain)
     return -1;
-  /* the template owns no part of the live chain below it */
-  KosDynNode_PARENT(shape.bottom) = NULL;
 
-  if (! shape.top.frame) {
+  if (! frames) {
     kos_dynchain_free(captured_chain, NULL);
     PyErr_SetString(PyExc_RuntimeError,
                     "CAPTURE_CC: no frame in captured segment");
@@ -3304,7 +3290,7 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
   }
 
   /* what an invoke's depth check needs, counted once here */
-  KosContinuation_FRAMES(k) = shape.frames;
+  KosContinuation_FRAMES(k) = frames;
   *out_k = k;
   return 0;
 }

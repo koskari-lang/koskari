@@ -2421,10 +2421,10 @@ through `goal_run_answer` (§6.2, "Threading").
 #### Continuation capture (`dynchain.c`)
 
 **`kos_capture_cc`** clones the chain from the CC node's parent to the
-root in one pass (`kos_dyn_capture_segment`, keeping the source ids; its
-`KosCloneShape` reports the clone's bottom, its frame count and its top
-registers), unlinks the clone's bottom from the live chain, checks that
-the clone holds a frame, then calls **`kos_continuation_create`** and
+root in one pass (`kos_dyn_capture_segment`, keeping the source ids and
+reporting the clone's frame count; the clone's bottom has no parent),
+checks that the clone holds a frame, then calls
+**`kos_continuation_create`** and
 records the frame count. A node that refuses fails the capture: a frame
 whose resume kind has neither a `capture` nor a `clone` refuses by the
 kind's name.

@@ -287,11 +287,10 @@ typedef struct KosXferPiece {
 
 
 /**
-   What one pass of kos_dyn_capture_segment or kos_dyn_apply_segment
-   met, so no caller walks the copy again: its bottom, how many frames
-   it holds, and the registers live with its top at dyn_top (top.top
-   is the copy's top). Borrowed pointers into the copy, but for
-   pieces.
+   What one pass of kos_dyn_apply_segment met, so no caller walks the
+   copy again: its bottom, how many frames it holds, and the registers
+   live with its top at dyn_top (top.top is the copy's top). Borrowed
+   pointers into the copy, but for pieces.
 
    A copy applied for an attach also carries what attaching it needs:
    every frame back link and segment back inside the copy is set, the
@@ -1248,31 +1247,28 @@ void kos_dynchain_free(KosDynNode *node, const KosDynNode *stop);
 
 
 /**
-   Capture a chain segment from top down to (but not including) stop,
-   as a continuation's template: each live node is copied by
-   kos_dyn_capture and the copies are linked, in one pass from top
-   down. The copies keep their source's id, so an attached copy of the
-   template counts as the same extent as the node it was captured
-   from, and their frames keep their source's depths. The bottom
-   copy's parent is set to stop (or NULL if stop is NULL); a caller
-   that keeps the template off the chain unlinks it through
-   shape->bottom.
+   Capture a chain from top down to its root as a continuation's
+   template: each live node is copied by kos_dyn_capture and the
+   copies are linked, in one pass from top down. The copies keep their
+   source's id, so an attached copy of the template counts as the same
+   extent as the node it was captured from, and their frames keep
+   their source's depths. The bottom copy has no parent: the template
+   owns no part of the live chain.
 
-   :param top: top of the segment to capture
-   :param stop: stop at this node (not copied), or NULL to copy all
+   :param top: top of the chain to capture
    :param handled: the handler-visible exception state above top,
       owned by the caller, which clears it after the pass whatever its
       answer: the pass exchanges it with the copy of each region
       handling an exception (kos_dyn_capture)
-   :param shape: filled with what the pass met; see KosCloneShape
+   :param out_frames: filled with the number of frames the template
+      holds, 0 on error
 
-   :return: the template's top, or NULL on error (shape is then empty)
+   :return: the template's top, or NULL on error
 */
 KosDynNode *kos_dyn_capture_segment(
     KosDynNode *top,
-    KosDynNode *stop,
     KosExcState *handled,
-    KosCloneShape *shape);
+    unsigned *out_frames);
 
 
 /**
