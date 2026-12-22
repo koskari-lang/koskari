@@ -896,7 +896,7 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
    (`kos_eval_note_crossed_frame`), pop it, and continue in the
    caller's section.
 2. **Cap fast check**: only nodes with `KOS_DYN_CAP_INTERCEPT`
-   (TRY, FINALLY, GEN, PROMPT) are dispatched, and a PROMPT passes;
+   (TRY, FINALLY, GEN) are dispatched;
    a node with no skip bit (§11, "Capabilities and the skip link")
    leaves through `kos_dyn_release_top`, with no offer and no
    obligation, its leave answering NORMAL. Dispatch
@@ -1037,9 +1037,9 @@ its saved exception state and runs no handler or finally body.
 
 The caps bitfield is the **fast first check** before dispatch: the RAISE
 walk consults `KOS_DYN_CAP_INTERCEPT` and only dispatches
-cap-positive nodes (TRY, FINALLY, GEN, PROMPT); cap-negative nodes
+cap-positive nodes (TRY, FINALLY, GEN); cap-negative nodes
 skip the kind-switch entirely and go straight to unwind/pop. A
-`KOS_DYN_CAP_BARRIER` node (PROMPT) passes on handle(RAISE) and is
+`KOS_DYN_CAP_BARRIER` node (PROMPT) is offered nothing and is
 crossed by the raise walk's unlink itself (`kos_dyn_unlink_top` with
 the barrier allowed).
 
@@ -1047,7 +1047,7 @@ the barrier allowed).
 
 Four walks, each over the running context, tear nodes down for one reason: `kos_dyn_unwind_raise` (RAISE), `kos_dyn_unwind_return` (RETURN), `kos_dyn_unwind_to_loop` (BREAK and CONTINUE), and `kos_dyn_unwind_to_node` (a targeted unwind to a chosen node). A continuation transfer, a shift's abort included, leaves nodes through a transfer goal's LEAVING phase with TRANSFER (§6). The reason reaches a node as a `KosXferEvent` (NONE, RETURN, RAISE, BREAK, CONTINUE, TRANSFER) so it knows *why* it is being torn down; transfer-aware nodes (e.g. `dynamic-wind`) use it for after-thunks.
 
-The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT). A node with none leaves through `kos_dyn_release_top(ctx, node, ev)`: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`), asked under the walk's event, that answers NORMAL. A node with one is offered the event when the walk offers (`kos_dyn_handle`) and leaves through `kos_dyn_unlink_top`, which asks it to leave under the event. A shift's abort, which keeps what it leaves, takes every node through `kos_dyn_unlink_top_keep`. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
+The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT, BARRIER). A node with none leaves through `kos_dyn_release_top(ctx, node, ev)`: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`), asked under the walk's event, that answers NORMAL. A node with one is offered the event when the walk offers and the node carries INTERCEPT (`kos_dyn_handle`), and leaves through `kos_dyn_unlink_top`, which asks it to leave under the event. A shift's abort, which keeps what it leaves, takes every node through `kos_dyn_unlink_top_keep`. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
 
 A walk that removes nothing follows `skip` and so visits only nodes with a skip bit: the generator freeze, the prompt seek of an abort and of a shift, `kos_dyn_find_gen` and `transform_chain_gens`. Two searches visit every parent: `kos_dyn_find_loop`, since the region must be in the running frame and a frame has no skip bit, and `kos_dyn_find_cc`, since a CC has no skip bit.
 
@@ -2127,11 +2127,11 @@ to what its caller passes.
 
 | Bit | Name | Meaning | Kinds |
 | --- | --- | --- | --- |
-| 0 | `KOS_DYN_CAP_INTERCEPT` | may consume or deny a transit | TRY, FINALLY, GEN, PROMPT |
+| 0 | `KOS_DYN_CAP_INTERCEPT` | may consume or deny a transit | TRY, FINALLY, GEN |
 | 1 | `KOS_DYN_CAP_LEAVES` | runs user code on a local unwind; has an obligation slot | WIND, WITH |
 | 2 | `KOS_DYN_CAP_WINDS` | a transfer and a yield run its thunk out and in | WIND, dyn-with |
 | 3 | `KOS_DYN_CAP_EFFECT` | holds runtime-owned state outside itself | PARAM, GEN; a TRY or FINALLY from where it takes a raise; a WIND or WITH while its after thunk or `__exit__` handles an exception |
-| 4 | `KOS_DYN_CAP_BARRIER` | a plain pop refuses to unlink it | PROMPT |
+| 4 | `KOS_DYN_CAP_BARRIER` | a plain pop refuses to unlink it; offered nothing | PROMPT |
 | 5 | `KOS_DYN_CAP_LOOP_REGION` | break/continue target while its body runs | LOOP, FOREACH |
 | 6 | `KOS_DYN_CAP_CATCH` | may swallow an exception during its unwind | WITH |
 | 7 | `KOS_DYN_CAP_OWNS_NS` | `ns` is the node's own scope | FRAME with code, NS, COLLECT |
@@ -2140,7 +2140,7 @@ to what its caller passes.
 | 10 | `KOS_DYN_CAP_MAJOR` | owns an operand segment; selects the freelist | all but PROMPT, CC, GEN |
 | 11 | `KOS_DYN_CAP_CC` | a call/cc block | CC |
 
-`KOS_DYN_CAP_SKIP` is bits 0 to 3. FRAME, CC, NS, COLLECT, LOOP and FOREACH carry
+`KOS_DYN_CAP_SKIP` is bits 0 to 4. FRAME, CC, NS, COLLECT, LOOP and FOREACH carry
 no skip bit. `skip` is the nearest ancestor with a skip bit, or NULL, set by
 `kos_dynnode_link`. A walk that removes nothing follows it (§5.5).
 

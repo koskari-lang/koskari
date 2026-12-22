@@ -114,7 +114,7 @@ const char *kos_dynnode_kind_name(KosDynKind kind) {
    constructor passes only what varies within its kind. */
 static const uint16_t kos_dyn_kind_caps[KOS_DYN_UNKNOWN] = {
   [KOS_DYN_FRAME] = KOS_DYN_CAP_FRAME | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_PROMPT] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_BARRIER,
+  [KOS_DYN_PROMPT] = KOS_DYN_CAP_BARRIER,
   [KOS_DYN_WIND] =
       KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_TRY] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
@@ -3170,9 +3170,9 @@ static KosContinuation *kos_continuation_create(
    crossed as every other node is: the abort leaves it, which
    finishes its generator, and a shift keeps it. Reachability is
    implied by the walk itself. Returns NULL with an exception set.
-   Nothing is asked of the nodes it crosses, and both deciding caps
-   are skip bits' company (a barrier and a generator's node each
-   carry INTERCEPT), so the walk follows the skip links.
+   Nothing is asked of the nodes it crosses, and a barrier and a
+   generator's node each carry a skip bit, so the walk follows the
+   skip links.
 */
 static KosDynPrompt *kos_prompt_seek(
     KosContext *ctx,

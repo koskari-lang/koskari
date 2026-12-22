@@ -795,8 +795,11 @@ static int test_caps_by_kind(void) {
         "a frame carries no skip bit");
 
     TEST_ASSERT_EQ(
-        KosDynNode_CAPS(prompt), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_BARRIER,
-        "a prompt intercepts and is a barrier, and is minor");
+        KosDynNode_CAPS(prompt), KOS_DYN_CAP_BARRIER,
+        "a prompt is a barrier and no more: it is offered nothing");
+    TEST_ASSERT(
+        KosDynNode_CAPS(prompt) & KOS_DYN_CAP_SKIP,
+        "a prompt carries a skip bit, its barrier");
     TEST_ASSERT_EQ(
         KosDynNode_CAPS(try_), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
         "a try intercepts, and holds no effect until it takes a raise");

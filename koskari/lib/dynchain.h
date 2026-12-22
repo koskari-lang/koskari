@@ -135,16 +135,16 @@ typedef enum KosDynFlags {
    gains it, a cached function frame keeps it). FRAME, GEN, MAJOR and
    CC are never cleared while the node lives.
 
-   Bits 0 to 3 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
+   Bits 0 to 4 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
    one is offered a signal, makes a call of its own, stores something
-   for after it has left or holds an effect outside itself, and is
-   what a node's skip link names. A node with none is still asked to
-   leave as it comes off a chain (kos_dyn_release_top): a FOREACH
-   ends a step in flight there.
+   for after it has left, holds an effect outside itself or refuses a
+   plain pop, and is what a node's skip link names. A node with none
+   is still asked to leave as it comes off a chain
+   (kos_dyn_release_top): a FOREACH ends a step in flight there.
 */
 
 /* may consume or deny a control transit: the fast first check before
-   kos_dyn_handle. Carried by TRY, FINALLY, GEN and PROMPT. */
+   kos_dyn_handle. Carried by TRY, FINALLY and GEN. */
 #define KOS_DYN_CAP_INTERCEPT                (1u << 0)
 
 /* the node reacts when control returns into it from a frame it owns:
@@ -175,7 +175,9 @@ typedef enum KosDynFlags {
 
 /**
    A plain pop refuses to unlink the node (kos_dyn_unlink_top with
-   allow_barrier 0); the raise walk crosses it. Carried by PROMPT.
+   allow_barrier 0); the raise walk crosses it. A walk cannot release
+   such a node in one step, so this is a skip bit, and the skip links
+   are how a seek finds one. It is offered nothing. Carried by PROMPT.
 */
 #define KOS_DYN_CAP_BARRIER                  (1u << 4)
 
@@ -211,7 +213,8 @@ typedef enum KosDynFlags {
 
 #define KOS_DYN_CAP_SKIP                                        \
   (KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_LEAVES                   \
-   | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT)
+   | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT                     \
+   | KOS_DYN_CAP_BARRIER)
 
 
 /* === KosIterRequest: the iteration request sidecar === */
