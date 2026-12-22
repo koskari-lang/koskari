@@ -526,13 +526,10 @@ static int kos_dyn_with_result_frame(KosContext *ctx) {
 */
 static int kos_dyn_with_finish_enter(KosContext *ctx, KosDynWith *node) {
 
-  if (kos_dyn_with_result_frame(ctx) < 0
-      || kos_dyn_with_bind_entered(ctx, node) < 0)
+  if (kos_dyn_with_result_frame(ctx) < 0)
     return -1;
 
-  KosDynWith_ENTERED(node) = 1;
-  KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
-  return 0;
+  return kos_dyn_with_bind_entered(ctx, node);
 }
 
 
@@ -567,7 +564,6 @@ static int kos_dyn_with_finish_leave(
   if (! result || kos_dyn_with_classify_exit(node, result) < 0)
     return -1;
 
-  KosDynWith_PHASE(node) = KOS_EXTENT_LEFT;
   if (ev != KOS_XFER_EVENT_TRANSFER
       && KosDynWith_OB(node)->kind != KOS_OB_EXCEPTION)
     KosContext_SET_PC(ctx, KosDynWith_RESUME_PC(node));
