@@ -914,14 +914,14 @@ int kos_dynframe_cache_inert(KosDynFrame *frame, KosDynFrame **cache) {
 
 
 /**
-   Drop the discardable extent nodes (NS, LOOP, FOREACH) open above
-   frame, in preparation for tail-call frame reuse.  These are the
-   extents tail-call promotion allows a call through: their uninstall
-   is pure reference release, and it must happen here because the
-   reused frame never reaches their POP_* instructions.  Any other node
-   kind above the frame is a miscompiled or hand-assembled tail site and
-   fails loudly rather than discarding an extent whose uninstall
-   behavior must run.
+   Drop the discardable extent nodes open above frame, the ones that
+   carry KOS_DYN_CAP_DISCARDABLE (NS, LOOP, FOREACH), in preparation
+   for tail-call frame reuse.  These are the extents tail-call
+   promotion allows a call through: their uninstall is pure reference
+   release, and it must happen here because the reused frame never
+   reaches their POP_* instructions.  Any other node above the frame
+   is a miscompiled or hand-assembled tail site and fails loudly
+   rather than discarding an extent whose uninstall behavior must run.
 
    The out-of-line half of kos_dyn_teardown_to_frame, reached only when
    something is open above the frame.
@@ -932,25 +932,20 @@ int kos_dyn_teardown_extents_to_frame(KosContext *ctx, KosDynFrame *frame) {
   KosDynNode *top = KosContext_DYN_TOP(ctx);
 
   while (top && top != (KosDynNode *) frame) {
-    switch (KosDynNode_KIND(top)) {
-      case KOS_DYN_NS:
-      case KOS_DYN_LOOP:
-      case KOS_DYN_FOREACH:
-        break;
-      default:
-        PyErr_Format(PyExc_RuntimeError,
-                     "tail call through non-discardable %s extent",
-                     kos_dynnode_kind_name(KosDynNode_KIND(top)));
-        return -1;
+    KosDynNode *parent;
+
+    if (! KosDynNode_HAS_CAP(top, KOS_DYN_CAP_DISCARDABLE)) {
+      PyErr_Format(PyExc_RuntimeError,
+                   "tail call through non-discardable %s extent",
+                   kos_dynnode_kind_name(KosDynNode_KIND(top)));
+      return -1;
     }
 
-    {
-      KosDynNode *parent = KosDynNode_PARENT(top);
-      kos_dyn_commit_dyn_top(ctx, parent);
-      KosDynNode_PARENT(top) = NULL;
-      kos_dynnode_free(top);
-      top = parent;
-    }
+    parent = KosDynNode_PARENT(top);
+    kos_dyn_commit_dyn_top(ctx, parent);
+    KosDynNode_PARENT(top) = NULL;
+    kos_dynnode_free(top);
+    top = parent;
   }
 
   if (! top) {

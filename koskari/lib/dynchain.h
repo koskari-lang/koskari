@@ -130,8 +130,8 @@ typedef enum KosDynFlags {
    copied on clone. Two change at run time: CLEAR_LOOP and
    CLEAR_FOREACH take LOOP_REGION away, and a frame's OWNS_NS follows
    its code object and moves with it (a placeholder filled with code
-   gains it, a cached function frame keeps it). FRAME, GEN, MAJOR and
-   CC are never cleared while the node lives.
+   gains it, a cached function frame keeps it). FRAME, GEN, MAJOR, CC
+   and DISCARDABLE are never cleared while the node lives.
 
    Bits 0 to 4 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
    one is offered a signal, makes a call of its own, stores something
@@ -208,6 +208,12 @@ typedef enum KosDynFlags {
 
 /* a call/cc block. Carried by CC. */
 #define KOS_DYN_CAP_CC                       (1u << 11)
+
+/* a tail call may drop the node as it hands the frame on: the node's
+   uninstall is a release of what it holds and no more, and its POP_*
+   instruction is never reached (kos_dyn_teardown_to_frame). Carried
+   by NS, LOOP and FOREACH. */
+#define KOS_DYN_CAP_DISCARDABLE              (1u << 12)
 
 #define KOS_DYN_CAP_SKIP                                        \
   (KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_LEAVES                   \
@@ -1500,9 +1506,9 @@ void kos_dyn_swap_frame_for_tail(KosContext *ctx, KosDynFrame *ready);
 */
 void kos_dynframe_clear_resume(KosDynFrame *frame);
 
-/* Drop discardable extent nodes (NS, LOOP, FOREACH) above frame before
-   tail-call frame reuse; errors on any other open node kind. The
-   out-of-line half of kos_dyn_teardown_to_frame (eval.h). */
+/* Drop the discardable extent nodes (KOS_DYN_CAP_DISCARDABLE) above
+   frame before tail-call frame reuse; errors on any other open node.
+   The out-of-line half of kos_dyn_teardown_to_frame (eval.h). */
 int kos_dyn_teardown_extents_to_frame(KosContext *ctx, KosDynFrame *frame);
 
 

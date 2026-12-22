@@ -4461,6 +4461,79 @@ static int test_capture_and_apply_by_kind(void) {
 }
 
 
+/* A tail call drops the nodes above its frame that say they may be
+   dropped (KOS_DYN_CAP_DISCARDABLE), an NS, a LOOP and a FOREACH,
+   and is refused by the first node that does not, which stays. */
+static int test_a_tail_call_drops_the_nodes_that_say_so(void) {
+
+    PyObject *ns = PyDict_New();
+    KosDynFrame *frame;
+    KosDynNode *node;
+    KosContext *ctx;
+
+    TEST_ASSERT_NOT_NULL(ns, "create the namespace");
+    frame = kos_dynframe_new(NULL, NULL, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create the frame");
+    KosDynFrame_PC(frame) = FAKE_INSN(1);
+    ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create the context");
+    KosContext_EvalEnter(ctx, NULL);
+
+    TEST_ASSERT(
+        ! KosDynNode_HAS_CAP(frame, KOS_DYN_CAP_DISCARDABLE),
+        "a frame is not dropped");
+
+    node = (KosDynNode *) kos_dyn_push_ns(ctx, PyDict_New());
+    TEST_ASSERT_NOT_NULL(node, "push an NS");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(node, KOS_DYN_CAP_DISCARDABLE),
+        "an NS may be dropped");
+    node = (KosDynNode *) kos_dyn_push_loop(ctx, FAKE_INSN(2), FAKE_INSN(3));
+    TEST_ASSERT_NOT_NULL(node, "push a LOOP");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(node, KOS_DYN_CAP_DISCARDABLE),
+        "a LOOP may be dropped");
+    node = (KosDynNode *) kos_dyn_push_foreach(
+        ctx, FAKE_INSN(1), FAKE_INSN(2));
+    TEST_ASSERT_NOT_NULL(node, "push a FOREACH");
+    TEST_ASSERT(
+        KosDynNode_HAS_CAP(node, KOS_DYN_CAP_DISCARDABLE),
+        "a FOREACH may be dropped");
+
+    TEST_ASSERT_EQ(
+        kos_dyn_teardown_extents_to_frame(ctx, frame), 0,
+        "the three are dropped");
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), (KosDynNode *) frame,
+        "the frame is dyn_top");
+
+    /* a COLLECT carries no skip bit either, and is not dropped */
+    node = (KosDynNode *) kos_dyn_push_ns(ctx, PyDict_New());
+    TEST_ASSERT_NOT_NULL(node, "push an NS again");
+    node = (KosDynNode *) kos_dyn_push_collect(ctx, PyDict_New());
+    TEST_ASSERT_NOT_NULL(node, "push a COLLECT");
+    TEST_ASSERT(
+        ! (KosDynNode_CAPS(node) & KOS_DYN_CAP_SKIP),
+        "a COLLECT carries no skip bit");
+    TEST_ASSERT(
+        ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_DISCARDABLE),
+        "a COLLECT is not dropped");
+    TEST_ASSERT_EQ(
+        kos_dyn_teardown_extents_to_frame(ctx, frame), -1,
+        "the teardown is refused");
+    TEST_ASSERT(
+        PyErr_ExceptionMatches(PyExc_RuntimeError),
+        "with a RuntimeError");
+    PyErr_Clear();
+    TEST_ASSERT_SAME(
+        KosContext_DYN_TOP(ctx), node, "the COLLECT stays as dyn_top");
+
+    KosContext_EvalExit(ctx);
+    Py_DECREF(ctx);
+    return 0;
+}
+
+
 /* A node caught with its thunk in flight is copied whole: its phase,
    whether it is entered, and what it stored, by references of the
    copy's own. The copy matches the live node while that phase lasts.
@@ -5362,6 +5435,7 @@ int run_dynchain_tests(void) {
 
     /* Capture and apply by kind */
     RUN_TEST(test_capture_and_apply_by_kind);
+    RUN_TEST(test_a_tail_call_drops_the_nodes_that_say_so);
     RUN_TEST(test_a_node_in_flight_is_captured_whole_or_as_a_dud);
     RUN_TEST(test_the_keep_of_a_wind_in_flight_holds_what_it_stored);
     RUN_TEST(test_the_keep_of_a_gen_holds_its_owner);

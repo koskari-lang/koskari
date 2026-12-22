@@ -52,7 +52,7 @@ TAIL-family op, scan the open stack; any kind outside {NS, LOOP,
 FOREACH} is a construction error naming the pc and the extent kind.
 Cost is one opcode-class test per instruction plus a short stack scan
 at tail sites. The discardable set then exists in three places -- the
-processor's `EXTENT_DISCARDABLE` table, the runtime's switch, and the
+processor's `EXTENT_DISCARDABLE` table, the runtime's cap, and the
 finalize check -- and that duplication is deliberate, not a hazard to
 engineer away. The Python table is the malleable experimentation
 surface; the C copies are the legality rule. They are kept textually

@@ -737,7 +737,6 @@ not part of what is accepted.
 - The generator's freeze, splice and install, and the provider's claim
   at a step. A GEN's `enter` is the application's; an install does not
   call it.
-- The kind switch of `kos_dyn_teardown_extents_to_frame`.
 - An exception class of its own for a failed application.
 
 ### Unsettled

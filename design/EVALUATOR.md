@@ -1372,7 +1372,9 @@ not thread, so the prologue notices the new work.
 ### 7.3 Tail Call Behavior
 
 A tail call tears down the discardable extents above the live frame
-first (`kos_dyn_teardown_to_frame`). A function's self-tail at simple
+first (`kos_dyn_teardown_to_frame`), the nodes that carry
+`KOS_DYN_CAP_DISCARDABLE`, and is refused by any other. A
+function's self-tail at simple
 arity then rebinds the live namespace in place, no frame touched. Any
 other function tail call takes the callee's ready frame, bound from
 the window while it still sits on the live frame's block: at the
@@ -2139,6 +2141,7 @@ to what its caller passes.
 | 9 | `KOS_DYN_CAP_GEN` | a generator span's root marker | GEN |
 | 10 | `KOS_DYN_CAP_MAJOR` | owns an operand segment; selects the freelist | all but PROMPT, CC, GEN |
 | 11 | `KOS_DYN_CAP_CC` | a call/cc block | CC |
+| 12 | `KOS_DYN_CAP_DISCARDABLE` | a tail call may drop it with the frame's handoff | NS, LOOP, FOREACH |
 
 `KOS_DYN_CAP_SKIP` is bits 0 to 4. FRAME, CC, NS, COLLECT, LOOP and FOREACH carry
 no skip bit. `skip` is the nearest ancestor with a skip bit, or NULL, set by
