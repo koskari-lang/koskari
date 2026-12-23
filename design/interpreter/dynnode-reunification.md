@@ -103,9 +103,9 @@ where it cannot be applied, and that is found in the transfer.
 | `FRAME` | an activation record | FRAME |
 | `OWNS_NS` | the node introduces a scope | FRAME with code, NS, COLLECT |
 | `MAJOR` | the node owns an operand segment | every kind but PROMPT, CC, GEN |
-| `INTERCEPT` | the node is offered local signals | TRY, FINALLY, PROMPT, GEN |
+| `INTERCEPT` | the node is offered a return, a break or a continue | FINALLY |
 | `LEAVES` | the node owes a completion when the frame above returns into it | WIND, WITH |
-| `CATCH` | that completion may swallow the exception | WITH |
+| `CATCH` | the node is offered a raise, and may take it over | TRY, FINALLY, GEN, WIND, WITH |
 | `EFFECT` | the node holds state outside itself; its `enter` and `leave` act at once | PARAM, TRY, FINALLY, GEN |
 | `WINDS` | its `enter` and `leave` run a thunk, and the transformation goes on when the thunk returns | WIND, a WITH pushed by `dyn-with` |
 | `BARRIER`, `GEN`, `CC`, `LOOP_REGION` | what a search looks for | PROMPT, GEN, CC, LOOP and FOREACH |
@@ -135,7 +135,7 @@ does nothing for that kind.
   - capture: shares the iterator.
   - leave: ends a step in flight and takes that step's resume off the
     frame beneath.
-- **TRY** -- `INTERCEPT`, `EFFECT`, `MAJOR`. Its handled exception.
+- **TRY** -- `CATCH`, `EFFECT`, `MAJOR`. Its handled exception.
   - handle: catches a raise.
   - leave: takes its handled exception off the thread. enter: puts it
     back.
@@ -147,7 +147,7 @@ does nothing for that kind.
   - enter: swaps its cells into the context's table. leave: swaps the
     displaced ones back.
   - capture: shares the cells.
-- **WIND** -- `LEAVES`, `WINDS`, `MAJOR`. Its code, its phase, an
+- **WIND** -- `LEAVES`, `WINDS`, `CATCH`, `MAJOR`. Its code, its phase, an
   obligation.
   - enter: runs before. leave: runs after.
   - capture: an idle one is copied idle and not entered. One in flight
@@ -161,7 +161,7 @@ does nothing for that kind.
 - **PROMPT** -- `INTERCEPT`, `BARRIER`. A tag.
   - handle: ends the prompt when its body returns. A raise crosses it.
 - **CC** -- `CC`. A resume pc. Found by cap.
-- **GEN** -- `INTERCEPT`, `EFFECT`, `GEN`. Its owner.
+- **GEN** -- `CATCH`, `EFFECT`, `GEN`. Its owner.
   - enter: claims the generator; fails when the generator is running
     elsewhere.
   - leave: gives the claim up.
@@ -203,9 +203,10 @@ provider with a step open elsewhere refuses with its own error.
   `leave` and are freed, then the frame. The value goes to the node
   beneath: a frame's stack or resume, a `LEAVES` node's completion, or
   an `INTERCEPT` node's `handle`.
-- **raise.** From the top down, a node with `INTERCEPT` is offered
-  `handle`; any other gets `leave` and is freed. A frame's resume takes
-  the failure before the frame is freed.
+- **raise.** From the top down, a node with `CATCH` is offered
+  `handle`; one that passes, and any other, is freed, running no code
+  as it goes. A frame's resume takes the failure before the frame is
+  freed.
 - **break, continue.** The nearest `LOOP_REGION` is found; the nodes
   above it leave as for a return.
 - **yield.** The GEN is found. The span's nodes that carry `EFFECT` or
@@ -324,7 +325,7 @@ kind's file. A kind with no case does nothing for that verb.
 | unlink | `kos_dyn_unlink_top(ctx, ev)`: leave, off the chain, freed, then what the kind has left to do | WIND, WITH, GEN; any other kind leaves and is freed |
 | return into | `kos_dyn_return_into(ctx, node, ev)`, today's `kos_dyn_extent_settle`; answers 1 when a leave finished | WIND, WITH |
 | wound out | `kos_dyn_wound_out(node)` | WIND, WITH |
-| handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN, LOOP, FOREACH |
+| handle | `kos_dyn_handle(ctx, node, event, val, path, out)` | TRY, FINALLY, GEN, LOOP, FOREACH; WIND and WITH for a raise |
 | same phase | `kos_dyn_node_same_phase(live, tmpl)`; answers a `KosSamePhase` | TRY, FINALLY, WIND, WITH |
 | piece linked | `kos_dyn_piece_linked(ctx, node, bottom)` | GEN |
 | restore | `kos_dyn_restore(ctx, live, copy)`, then the operand segment for every kind | FRAME, FOREACH |
@@ -487,7 +488,8 @@ names (`examples/churn/ki/`). A behaviour-free stage keeps
 
 - **Changes.**
   - `kos_dyn_kind_caps`: PARAM is `EFFECT | MAJOR`; GEN is
-    `INTERCEPT | EFFECT | GEN`; TRY and FINALLY are `INTERCEPT | MAJOR`.
+    `CATCH | EFFECT | GEN`; TRY is `CATCH | MAJOR`; FINALLY is
+    `INTERCEPT | CATCH | MAJOR`.
   - The TRY and FINALLY `handle` statics set `KOS_DYN_CAP_EFFECT` where
     they displace into the slot.
   - Remove `kos_dyn_effect_lists`, `kos_dyn_node_winder`,

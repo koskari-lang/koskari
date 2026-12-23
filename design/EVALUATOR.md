@@ -845,7 +845,7 @@ flowchart TD
     invoke["kos_invoke_continuation<br/>push goal → REPROLOGUE"]
     foreign["cc-unwind goal (foreign token)<br/>push goal → REPROLOGUE"]
     try_local["kos_dyn_unwind_raise(ctx)"]
-    cap{"INTERCEPT cap?"}
+    cap{"CATCH cap?"}
     dispatch["handle(RAISE)"]
     consumed{"CONSUMED?"}
     jump["TRY / FINALLY: jump to handler (node HANDLER_PC)"]
@@ -895,8 +895,8 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
    Otherwise record the frame into the exception's trace
    (`kos_eval_note_crossed_frame`), pop it, and continue in the
    caller's section.
-2. **Cap fast check**: only nodes with `KOS_DYN_CAP_INTERCEPT`
-   (TRY, FINALLY, GEN) are dispatched;
+2. **Cap fast check**: only nodes with `KOS_DYN_CAP_CATCH`
+   (TRY, FINALLY, GEN, WIND, WITH) are dispatched;
    a node with no skip bit (§11, "Capabilities and the skip link")
    leaves through `kos_dyn_release_top`, with no offer and no
    obligation, its leave answering NORMAL. Dispatch
@@ -916,25 +916,31 @@ at the chain root (NULL parent) or a GEN at the context root. Per iteration:
      (`kos_dyngen_unlink`) frees the node and then finishes the
      generator (`kos_dyngen_finish_owner`), with the raise held across
      the free.
-3. **Unwind/pop**: `kos_dyn_unlink_top(ctx, RAISE)`; a
-   barrier (PROMPT) is crossed in the same unlink, and PyErr is held
-   across the pop only for a wind about to fire its after-thunk:
-   - `KOS_RES_AWAIT` / `KOS_RES_REPROLOGUE` → async teardown started
-     (dyn-wind after-thunk, dyn-with `__aexit__`): the in-flight
-     exception is **stored as the node's obligation** (§4.4) -- the
-     leave call of a WIND or a WITH takes it onto its node
-     (`kos_dyn_ob_take_raised`) -- and the unlink after its return re-raises it when the
-     teardown completes.
-   - node may-swallow (CATCH cap) and PyErr cleared → the node's leave
-     set the PC past its block → `EVAL_REPROLOGUE()`.
-   - **Failed-pop taxonomy** (two classes):
-     - `KOS_RES_FATAL` -- evaluator-internal fault; abends the loop.
-     - **User teardown failure** -- the teardown's exception supersedes
-       the one in flight, which chains in as `__context__`
-       (`kos_exc_supersede_chain`); the failing node, its call in
-       flight, runs nothing more as it leaves and the walk continues.
-       A node whose unlink fails again is a SystemError and
-       `EVAL_FATAL`.
+     **CONSUMED** by WIND or WITH (`kos_dynwind_handle`,
+     `kos_dyn_with_handle`): a node whose body was running takes the
+     exception onto itself as its obligation (§4.4,
+     `kos_dyn_ob_take_raised`) and its after segment or `__exit__`
+     runs as the handler. A call still to return ends the walk with
+     that call to run (`EVAL_REPROLOGUE()`, or `EVAL_AWAIT` for an
+     awaited `__exit__`), and the node's own unlink raises the
+     exception again, or goes on, when the call returns. A WITH whose
+     `__exit__` returned in hand and consumed the raise finishes its
+     own unlink there, None pushed and the PC past its block →
+     `EVAL_REPROLOGUE()`.
+     **PASS** by WIND or WITH: one never entered, one with a call
+     already in flight, a WIND with no after segment, a WITH whose
+     `__exit__` returned in hand with the exception still to be
+     raised, and one whose teardown raised.
+3. **Pop**: `kos_dyn_unlink_top(ctx, RAISE)`; a barrier (PROMPT) is
+   crossed in the same unlink. No node runs code as it is popped
+   here.
+   - `KOS_RES_NORMAL` → the node is gone and the walk goes on.
+   - `KOS_RES_RAISE` → the node is gone and its unlink raised again an
+     exception it had taken, or chained one it was holding under the
+     exception in flight as `__context__`
+     (`kos_exc_supersede_chain`): a teardown's exception supersedes
+     the one it ran under. The walk goes on.
+   - anything else, or a node still in place → `EVAL_FATAL`.
 4. No handler at the chain root: `kos_eval_prepare_boundary_raise`
    (traceback injected, context marked dead), leave PyErr set →
    `EVAL_RAISE()`.
@@ -1036,8 +1042,8 @@ TRANSFER; a TRY or FINALLY is local to its frame, and the unlink restores
 its saved exception state and runs no handler or finally body.
 
 The caps bitfield is the **fast first check** before dispatch: the RAISE
-walk consults `KOS_DYN_CAP_INTERCEPT` and only dispatches
-cap-positive nodes (TRY, FINALLY, GEN); cap-negative nodes
+walk consults `KOS_DYN_CAP_CATCH` and only dispatches
+cap-positive nodes (TRY, FINALLY, GEN, WIND, WITH); cap-negative nodes
 skip the kind-switch entirely and go straight to unwind/pop. A
 `KOS_DYN_CAP_BARRIER` node (PROMPT) is offered nothing and is
 crossed by the raise walk's unlink itself (`kos_dyn_unlink_top`).
@@ -1046,7 +1052,7 @@ crossed by the raise walk's unlink itself (`kos_dyn_unlink_top`).
 
 Four walks, each over the running context, tear nodes down for one reason: `kos_dyn_unwind_raise` (RAISE), `kos_dyn_unwind_return` (RETURN), `kos_dyn_unwind_to_loop` (BREAK and CONTINUE), and `kos_dyn_unwind_to_node` (a targeted unwind to a chosen node). A continuation transfer, a shift's abort included, leaves nodes through a transfer goal's LEAVING phase with TRANSFER (§6). The reason reaches a node as a `KosXferEvent` (NONE, RETURN, RAISE, BREAK, CONTINUE, TRANSFER) so it knows *why* it is being torn down; transfer-aware nodes (e.g. `dynamic-wind`) use it for after-thunks.
 
-The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT, BARRIER). A node with none leaves through `kos_dyn_release_top(ctx, node, ev)`: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`), asked under the walk's event, that answers NORMAL. A node with one is offered the event when the walk offers and the node carries INTERCEPT (`kos_dyn_handle`), and leaves through `kos_dyn_unlink_top`, which asks it to leave under the event. A shift's abort, which keeps what it leaves, takes every node through `kos_dyn_unlink_top_keep`. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
+The walks share one step, the test of the skip bits (`KOS_DYN_CAP_SKIP`: INTERCEPT, LEAVES, WINDS, EFFECT, BARRIER, CATCH). A node with none leaves through `kos_dyn_release_top(ctx, node, ev)`: no offer, no obligation, no goal bookkeeping, and a leave (`kos_dyn_leave`), asked under the walk's event, that answers NORMAL. A node with one is offered the event when the walk offers and the node carries INTERCEPT (`kos_dyn_handle`), and leaves through `kos_dyn_unlink_top`, which asks it to leave under the event. A shift's abort, which keeps what it leaves, takes every node through `kos_dyn_unlink_top_keep`. `kos_dyn_walk(ctx, const KosTransit *t, stop)`, inlined over a constant `KosTransit` (the event and the offer mask) per caller, is that loop for the return walk, the loop walk and `kos_dyn_unwind_to_node`. The raise walk keeps a loop of its own for the frame crossing, the GEN teardown and the wind exception preserve, and `goal_leave` keeps one in `xfer_goal.c`; both take the same release for a node with no skip bit.
 
 A walk that removes nothing follows `skip` and so visits only nodes with a skip bit: the generator freeze, the prompt seek of an abort and of a shift, `kos_dyn_find_gen` and `transform_chain_gens`. Two searches visit every parent: `kos_dyn_find_loop`, since the region must be in the running frame and a frame has no skip bit, and `kos_dyn_find_cc`, since a CC has no skip bit.
 
@@ -1055,7 +1061,7 @@ A walk that removes nothing follows `skip` and so visits only nodes with a skip 
 | Transit | Walk | Key functions |
 |---------|------|----------------|
 | RETURN | handle(RETURN) per node above the frame; an enabled FINALLY consumes and may overwrite the value; if not consumed, unwind → pop callee frame; a plain parent takes the value through `eval_plain_return`, a PROMPT parent is popped with the frame and the value goes below it, any other non-GEN parent takes it through **`eval_parent_return_deliver`** after the pop. A root frame, or a frame whose GEN or PROMPT parent is the context root, returns `EVAL_RETURN(val)`. | `kos_dyn_unwind_return`; `eval_event_return_at_frame` |
-| RAISE | handle(RAISE) on nodes with the INTERCEPT cap; TRY/FINALLY catch (node-authoritative); else unwind → pop, **crossing frames** (each added to the traceback) until the chain root or a root GEN; an async teardown stores the exception as the node's obligation; teardown failures supersede with `__context__` | `process_raise` → `kos_dyn_unwind_raise`; `kos_dyn_handle` behind the INTERCEPT gate (§4.2, §4.4) |
+| RAISE | handle(RAISE) on nodes with the CATCH cap; TRY/FINALLY catch (node-authoritative); else unwind → pop, **crossing frames** (each added to the traceback) until the chain root or a root GEN; an async teardown stores the exception as the node's obligation; teardown failures supersede with `__context__` | `process_raise` → `kos_dyn_unwind_raise`; `kos_dyn_handle` behind the CATCH gate (§4.2, §4.4) |
 | YIELD | No offer and no unlink: a yield is not an unwind. **`kos_dyn_yield_gen`** locates the GEN; **`eval_event_yield`** freezes it, then delivers to the receiver or stops. The freeze is a skip walk that swaps out the state of the span's `EFFECT` nodes; a span holding a `WINDS` node (a dyn-wind, a dyn-with) is wound out first, by a goal that runs each leave (§6.6) | `kos_dyn_yield_gen`, `kos_dyn_gen_freeze`, `eval_yield_unfrozen` |
 | AWAIT | **No** chain unwind or pop; full dynchain preserved; evaluator returns `EVAL_AWAIT(val)` | AWAIT opcode, `revive_await` |
 | BREAK / CONTINUE | Find the nearest enabled LOOP or FOREACH in the running frame (`kos_dyn_find_loop`); offer handle to each node above it (an enabled FINALLY consumes and re-issues at POP_FINALLY), else unlink it; the region then takes the event by its own handle (`kos_dynloop_handle`, `kos_dynforeach_handle`): a CONTINUE stores the result on the region and continues at its continue pc, a BREAK pops the region, pushes the result and continues at its break pc | `kos_dyn_unwind_to_loop` |
@@ -1095,9 +1101,9 @@ Whether control returns to the caller depends on evaluator flattening:
 ### 5.8 Node behavior categories
 
 - **Lexical / resource nodes** (e.g. `with`): **push** / **wind**, **unwind** /
-  **pop**. A WITH does not handle RAISE: it carries `KOS_DYN_CAP_CATCH` and
-  may swallow the exception during its unwind. A yield does not touch a
-  plain one.
+  **pop**. A WITH carries `KOS_DYN_CAP_CATCH`: offered a raise, it
+  takes the exception onto the node, and its `__exit__` may swallow
+  it. A yield does not touch a plain one.
 - **Transfer-aware nodes** (`KOS_DYN_CAP_WINDS`: `dynamic-wind`, `dyn-with`;
   `KOS_DYN_CAP_EFFECT`: `parameterize`): **unwind** on RETURN, RAISE, BREAK, CONTINUE and
   TRANSFER, and **wind** again when a transfer re-enters them. A yield
@@ -2128,13 +2134,13 @@ to what its caller passes.
 
 | Bit | Name | Meaning | Kinds |
 | --- | --- | --- | --- |
-| 0 | `KOS_DYN_CAP_INTERCEPT` | may consume or deny a transit | TRY, FINALLY, GEN |
+| 0 | `KOS_DYN_CAP_INTERCEPT` | is offered a return, a break or a continue | FINALLY |
 | 1 | `KOS_DYN_CAP_LEAVES` | runs user code on a local unwind; has an obligation slot | WIND, WITH |
 | 2 | `KOS_DYN_CAP_WINDS` | a transfer and a yield run its thunk out and in | WIND, dyn-with |
 | 3 | `KOS_DYN_CAP_EFFECT` | holds runtime-owned state outside itself | PARAM, GEN; a TRY or FINALLY from where it takes a raise; a WIND or WITH while its after thunk or `__exit__` handles an exception |
 | 4 | `KOS_DYN_CAP_BARRIER` | delimits a continuation: a prompt seek tests its tag; offered nothing | PROMPT |
 | 5 | `KOS_DYN_CAP_LOOP_REGION` | break/continue target while its body runs | LOOP, FOREACH |
-| 6 | `KOS_DYN_CAP_CATCH` | may swallow an exception during its unwind | WITH |
+| 6 | `KOS_DYN_CAP_CATCH` | is offered a raise, and may take it over | TRY, FINALLY, GEN, WIND, WITH |
 | 7 | `KOS_DYN_CAP_OWNS_NS` | `ns` is the node's own scope | FRAME with code, NS, COLLECT |
 | 8 | `KOS_DYN_CAP_FRAME` | an activation record | FRAME |
 | 9 | `KOS_DYN_CAP_GEN` | a generator span's root marker | GEN |
@@ -2142,7 +2148,7 @@ to what its caller passes.
 | 11 | `KOS_DYN_CAP_CC` | a call/cc block | CC |
 | 12 | `KOS_DYN_CAP_DISCARDABLE` | a tail call may drop it with the frame's handoff | NS, LOOP, FOREACH |
 
-`KOS_DYN_CAP_SKIP` is bits 0 to 4. FRAME, CC, NS, COLLECT, LOOP and FOREACH carry
+`KOS_DYN_CAP_SKIP` is bits 0 to 4 and bit 6. FRAME, CC, NS, COLLECT, LOOP and FOREACH carry
 no skip bit. `skip` is the nearest ancestor with a skip bit, or NULL, set by
 `kos_dynnode_link`. A walk that removes nothing follows it (§5.5).
 

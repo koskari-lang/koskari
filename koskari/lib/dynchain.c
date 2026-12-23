@@ -120,9 +120,11 @@ static const uint16_t kos_dyn_kind_caps[KOS_DYN_UNKNOWN] = {
   [KOS_DYN_FRAME] = KOS_DYN_CAP_FRAME | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_PROMPT] = KOS_DYN_CAP_BARRIER,
   [KOS_DYN_WIND] =
-      KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_TRY] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_FINALLY] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
+      KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_CATCH
+      | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_TRY] = KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_FINALLY] =
+      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_LOOP] = KOS_DYN_CAP_MAJOR | KOS_DYN_CAP_DISCARDABLE,
   [KOS_DYN_FOREACH] = KOS_DYN_CAP_MAJOR | KOS_DYN_CAP_DISCARDABLE,
   [KOS_DYN_NS] =
@@ -133,7 +135,7 @@ static const uint16_t kos_dyn_kind_caps[KOS_DYN_UNKNOWN] = {
   [KOS_DYN_WITH] =
       KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_GEN] =
-      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
+      KOS_DYN_CAP_CATCH | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
 };
 
 
@@ -1490,12 +1492,12 @@ static KosOpResult kos_dyn_ob_resume(
 
 int kos_dyn_span_handles(const KosDynNode *top) {
 
-  const uint32_t region = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT;
+  const uint32_t handling = KOS_DYN_CAP_CATCH | KOS_DYN_CAP_EFFECT;
 
   for (const KosDynNode *n = top;
        n && ! (KosDynNode_CAPS(n) & KOS_DYN_CAP_GEN);
        n = KosDynNode_PARENT(n)) {
-    if ((KosDynNode_CAPS(n) & region) == region)
+    if ((KosDynNode_CAPS(n) & handling) == handling)
       return 1;
   }
   return 0;
@@ -2802,6 +2804,10 @@ KosHandleResult kos_dyn_handle(
           ctx, (KosDynFinally *) node, event, val, path, out);
     case KOS_DYN_GEN:
       return kos_dyngen_handle(ctx, (KosDynGen *) node, event, out);
+    case KOS_DYN_WIND:
+      return kos_dynwind_handle(ctx, (KosDynWind *) node, event, out);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_handle(ctx, (KosDynWith *) node, event, out);
     case KOS_DYN_LOOP:
       return kos_dynloop_handle(ctx, (KosDynLoop *) node, event, val, out);
     case KOS_DYN_FOREACH:

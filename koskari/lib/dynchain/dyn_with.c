@@ -726,6 +726,51 @@ static KosOpResult kos_dyn_with_unlink(
 
 
 /**
+   A raise is offered to a WITH at dyn_top. One whose body was running
+   takes it: the exception goes onto the node and __exit__ runs as its
+   handler (kos_dyn_with_call_leave). An __exit__ still to return ends
+   the walk with its call to run: its return finishes the leave, and
+   the node's own unlink raises the exception again or goes on
+   (kos_dyn_with_unlink). An __exit__ that returned in hand and
+   consumed the raise has the WITH finish that same unlink here, and
+   the walk ends with the frame going on past the with's block; a None
+   that could not be pushed there is a fault, as a TRY's failed
+   take-over is. Any other WITH passes, and the walk pops it: one never
+   entered, one with a call already in flight, one whose __exit__
+   returned in hand with the exception still to be raised, which its
+   unlink then raises, and one whose __exit__ raised. Any other signal
+   passes. Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dyn_with_handle(
+    KosContext *ctx,
+    KosDynWith *node,
+    KosXferEvent event,
+    KosOpResult *out) {
+
+  KosOpResult r;
+
+  if (event != KOS_XFER_EVENT_RAISE)
+    return KOS_HANDLE_PASS;
+
+  r = kos_dyn_with_leave(ctx, node, event);
+  if (r.kind == KOS_RES_RAISE)
+    return KOS_HANDLE_PASS;
+
+  if (r.kind == KOS_RES_NORMAL) {
+    if (KosDynWith_OB(node)->kind != KOS_OB_SWALLOWED)
+      return KOS_HANDLE_PASS;
+
+    r = kos_dyn_with_unlink(ctx, node, event, NULL);
+    *out = (r.kind == KOS_RES_NORMAL) ? EVAL_REPROLOGUE() : EVAL_FATAL();
+    return KOS_HANDLE_CONSUMED;
+  }
+
+  *out = r;
+  return KOS_HANDLE_CONSUMED;
+}
+
+
+/**
    The __enter__ or __exit__ a WITH's enter or leave started returns
    into the node: the enter or the leave it belongs to is finished.
    Callers: kos_dyn_return_into.

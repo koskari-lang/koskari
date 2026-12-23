@@ -805,16 +805,18 @@ static int test_caps_by_kind(void) {
         KosDynNode_CAPS(prompt) & KOS_DYN_CAP_SKIP,
         "a prompt carries a skip bit, its barrier");
     TEST_ASSERT_EQ(
-        KosDynNode_CAPS(try_), KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_MAJOR,
-        "a try intercepts, and holds no effect until it takes a raise");
+        KosDynNode_CAPS(try_),
+        KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
+        "a try is offered a raise, and holds no effect until it takes one");
     TEST_ASSERT_EQ(
         KosDynNode_CAPS(wind),
-        KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
-        "a wind leaves and winds");
+        KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_CATCH
+        | KOS_DYN_CAP_MAJOR,
+        "a wind leaves and winds, and is offered a raise");
     TEST_ASSERT_EQ(
         KosDynNode_CAPS(gen),
-        KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
-        "a GEN intercepts, holds an effect and is minor");
+        KOS_DYN_CAP_CATCH | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
+        "a GEN is offered a raise, holds an effect and is minor");
     TEST_ASSERT(KosDynNode_IS_GEN(gen), "a GEN is found by its cap");
     TEST_ASSERT(! KosDynNode_IS_GEN(prompt), "a prompt is not a GEN");
 

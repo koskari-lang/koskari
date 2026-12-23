@@ -455,9 +455,9 @@ KosOpResult kos_dyn_unwind_to_loop(
 /**
    RAISE unwind walk. See dynchain.h for the contract. Walks dyn_top down
    toward the innermost frame, offering the raise to each node that
-   intercepts (kos_dyn_handle) then popping, until one takes it or no
-   handler remains, crossing frame and generator boundaries as the
-   exception propagates. Returns
+   carries KOS_DYN_CAP_CATCH (kos_dyn_handle) then popping, until one
+   takes it or no handler remains, crossing frame and generator
+   boundaries as the exception propagates. Returns
    KosOpResult (the eval-loop boundary type): EVAL_REPROLOGUE when a handler
    applied, EVAL_RESUME(NULL) when the live frame has a resume to take
    the failure, EVAL_RAISE when none remains, EVAL_AWAIT when an async
@@ -567,10 +567,10 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
       continue;
     }
 
-    /* A node that intercepts is offered the raise before it is
-       popped. One that takes it has done the whole take-over, and the
-       walk ends with its answer; any other is popped below. */
-    if (KosDynNode_HAS_CAP(top, KOS_DYN_CAP_INTERCEPT)) {
+    /* A node with something to do under a raise is offered it before
+       it is popped. One that takes it has done the whole take-over,
+       and the walk ends with its answer; any other is popped below. */
+    if (KosDynNode_HAS_CAP(top, KOS_DYN_CAP_CATCH)) {
       KosOpResult taken;
 
       if (kos_dyn_handle(ctx, top, KOS_XFER_EVENT_RAISE, NULL,
@@ -579,66 +579,35 @@ KosOpResult kos_dyn_unwind_raise(KosContext *ctx) {
         return taken;
     }
 
-    /* PASS: unwind and pop */
+    /* PASS: pop */
     {
-      /* Everything the code after the pop needs from the node is read
-         here: a pop that completes unlinks and frees it. */
-      int top_may_swallow = (top && KosDynNode_HAS_CAP(top, KOS_DYN_CAP_CATCH));
       /* A goal waits on this node for a thunk that sat above it: the
          walk crossed that thunk, so once the node is unlinked the goal
          is told. Its id is read now, as the unlink frees the node. */
       uint32_t waited_id = (KosDynNode_FLAGS(top) & KOS_DYNF_GOAL_WAIT)
           ? kos_dynnode_id(top) : 0;
-      /* A leave that runs code takes the exception in flight onto its
-         node first and the unlink raises it again or chains it; a
-         node whose call was in flight runs nothing as it leaves, with
-         the exception still pending for the unlink to chain what the
-         node was holding. A barrier is crossed here in one unlink: a raise
-         walks through a prompt, which runs no leave and holds no
-         obligation. */
+      /* No node runs code as it is popped here: one with code to run
+         under a raise was offered the raise above. The unlink answers
+         RAISE when it raised again an exception the node had taken,
+         or chained one the node was holding under the exception in
+         flight; either way the node is gone and the walk goes on. A
+         barrier is crossed here in one unlink: a raise walks through
+         a prompt, which runs no leave and holds no obligation. */
       KosOpResult pop_res = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE);
-      /* unlinked: dyn_top moved off the node, and no leave of its own
-         started a call above it */
-      if (waited_id && KosContext_DYN_TOP(ctx) != top
-          && pop_res.kind != KOS_RES_REPROLOGUE
-          && pop_res.kind != KOS_RES_AWAIT)
+
+      if (pop_res.kind != KOS_RES_NORMAL && pop_res.kind != KOS_RES_RAISE) {
+        /* Evaluator-internal fault: allowed to abend the loop. */
+        Py_XDECREF(pop_res.val);
+        return EVAL_FATAL();
+      }
+      if (KosContext_DYN_TOP(ctx) == top) {
+        /* the node refused to leave: no progress possible */
+        PyErr_SetString(PyExc_SystemError,
+                        "raise walk: a node refused to leave");
+        return EVAL_FATAL();
+      }
+      if (waited_id)
         kos_xfer_goal_thunk_died(ctx, top, waited_id);
-      if (pop_res.kind == KOS_RES_AWAIT) {
-        return pop_res;
-      }
-      if (pop_res.kind == KOS_RES_REPROLOGUE) {
-        return EVAL_REPROLOGUE();
-      }
-      if (pop_res.kind != KOS_RES_NORMAL) {
-        if (pop_res.kind == KOS_RES_FATAL) {
-          /* Evaluator-internal fault: allowed to abend the loop. */
-          return EVAL_FATAL();
-        }
-        /* A leave raised: the superseding exception keeps walking. The
-           failing node is still in place with its call in flight, so
-           its leave runs nothing more and the unlink chains what it
-           was holding under the new exception. */
-        if (KosContext_DYN_TOP(ctx) == top) {
-          KosOpResult again = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_RAISE);
-          if (again.kind != KOS_RES_NORMAL && again.kind != KOS_RES_RAISE) {
-            Py_XDECREF(again.val);
-            return EVAL_FATAL();
-          }
-          if (KosContext_DYN_TOP(ctx) == top) {
-            /* the node refused to leave twice: no progress possible */
-            PyErr_SetString(PyExc_SystemError,
-                            "raise walk: a node's leave keeps failing");
-            return EVAL_FATAL();
-          }
-          if (waited_id)
-            kos_xfer_goal_thunk_died(ctx, top, waited_id);
-        }
-        continue;
-      }
-      /* the node's leave swallowed the raise, and said where its
-         frame goes on */
-      if (top_may_swallow && ! PyErr_Occurred())
-        return EVAL_REPROLOGUE();
     }
   }
 

@@ -425,6 +425,38 @@ static KosOpResult kos_dynwind_unlink(
 
 
 /**
+   A raise is offered to a WIND at dyn_top. One whose body was running
+   takes it: the exception goes onto the node and the after segment
+   runs as its handler (kos_dyn_wind_call_leave), the walk ending with
+   that segment to run. The segment's return finishes the leave, and
+   the node's own unlink raises the exception again
+   (kos_dynwind_unlink). Any other WIND passes, and the walk pops it:
+   one never entered, one with no after segment, one with a segment
+   already in flight, and one whose after segment could not be
+   started, that failure in flight over the exception the node took.
+   Any other signal passes. Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynwind_handle(
+    KosContext *ctx,
+    KosDynWind *node,
+    KosXferEvent event,
+    KosOpResult *out) {
+
+  KosOpResult r;
+
+  if (event != KOS_XFER_EVENT_RAISE)
+    return KOS_HANDLE_PASS;
+
+  r = kos_dynwind_leave(ctx, node);
+  if (r.kind == KOS_RES_NORMAL || r.kind == KOS_RES_RAISE)
+    return KOS_HANDLE_PASS;
+
+  *out = r;
+  return KOS_HANDLE_CONSUMED;
+}
+
+
+/**
    The before segment a WIND's enter started has returned: the WIND is
    entered.
 

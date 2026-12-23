@@ -133,16 +133,16 @@ typedef enum KosDynFlags {
    gains it, a cached function frame keeps it). FRAME, GEN, MAJOR, CC
    and DISCARDABLE are never cleared while the node lives.
 
-   Bits 0 to 4 are the skip bits (KOS_DYN_CAP_SKIP): a node carrying
-   one is offered a signal, makes a call of its own, stores something
-   for after it has left, holds an effect outside itself or delimits
-   a continuation, and is what a node's skip link names. A node with
-   none is still asked to leave as it comes off a chain
+   Bits 0 to 4 and bit 6 are the skip bits (KOS_DYN_CAP_SKIP): a node
+   carrying one is offered a signal, makes a call of its own, stores
+   something for after it has left, holds an effect outside itself or
+   delimits a continuation, and is what a node's skip link names. A
+   node with none is still asked to leave as it comes off a chain
    (kos_dyn_release_top): a FOREACH ends a step in flight there.
 */
 
-/* may consume or deny a control transit: the fast first check before
-   kos_dyn_handle. Carried by TRY, FINALLY and GEN. */
+/* is offered a return, a break or a continue: the fast first check
+   before kos_dyn_handle in those walks. Carried by FINALLY. */
 #define KOS_DYN_CAP_INTERCEPT                (1u << 0)
 
 /* the node reacts when control returns into it from a frame it owns:
@@ -185,7 +185,11 @@ typedef enum KosDynFlags {
    to the enclosing loop. The one record of the region's enabled state. */
 #define KOS_DYN_CAP_LOOP_REGION              (1u << 5)
 
-/* may swallow an exception during its unwind. Carried by WITH. */
+/* is offered a raise: the fast first check before kos_dyn_handle in
+   the raise walk, so a node with nothing to do under a raise costs no
+   call. A node that carries it may take the raise over, its own code
+   running as the handler, and answers whether it did. Carried by TRY,
+   FINALLY, GEN, WIND and WITH. */
 #define KOS_DYN_CAP_CATCH                    (1u << 6)
 
 /* The namespace in this node's ns field is its own: a scope the node
@@ -218,7 +222,7 @@ typedef enum KosDynFlags {
 #define KOS_DYN_CAP_SKIP                                        \
   (KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_LEAVES                   \
    | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT                     \
-   | KOS_DYN_CAP_BARRIER)
+   | KOS_DYN_CAP_BARRIER | KOS_DYN_CAP_CATCH)
 
 
 /* === KosIterRequest: the iteration request sidecar === */
@@ -1034,9 +1038,11 @@ typedef struct KosDynNode KosDynFrame;
 
 /**
    RAISE unwind walk: from dyn_top toward the innermost frame, offer
-   handle(RAISE) to each node then pop, delivering to the first TRY or
-   FINALLY that consumes and crossing frame and generator boundaries as
-   the exception propagates.
+   handle(RAISE) to each node that carries KOS_DYN_CAP_CATCH then pop,
+   ending at the first node that takes the raise and crossing frame
+   and generator boundaries as the exception propagates. A node popped
+   here runs no code: one with code to run under a raise takes the
+   raise when it is offered.
 
    Like every walk it returns KosOpResult: EVAL_REPROLOGUE when a handler
    applied, EVAL_RAISE when no handler remains (PyErr set, surfacing raise
@@ -2229,12 +2235,13 @@ void kos_dyn_piece_linked(
 /**
    Whether the generator span whose top is top holds a handled
    exception of its own on the thread: a TRY or FINALLY region that
-   took a raise (a node carrying both KOS_DYN_CAP_INTERCEPT and
+   took a raise (a node carrying both KOS_DYN_CAP_CATCH and
    KOS_DYN_CAP_EFFECT), between top and the span's GEN, the first
    node down carrying KOS_DYN_CAP_GEN. The span is on the chain, so
-   each such region is handling. The consumer's regions below the GEN
-   are not the span's. Proportional to the span; for the throw paths
-   only.
+   each such region is handling. A WIND or a WITH carries both only
+   while its leave call runs, and no span rests at a yield then. The
+   consumer's regions below the GEN are not the span's. Proportional
+   to the span; for the throw paths only.
 */
 int kos_dyn_span_handles(const KosDynNode *top);
 
@@ -2368,9 +2375,11 @@ KosSamePhase kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl);
    Offer a local signal to the node at dyn_top: a raise, a return, or a
    loop's break or continue. Does not unlink the node. A TRY takes a
    raise; a FINALLY takes all four; a GEN that is the root of a
-   generator's context takes a raise. A node that takes the signal has
+   generator's context takes a raise; a WIND or a WITH takes a raise
+   its leave has code to run under. A node that takes the signal has
    done the whole take-over when this returns: operands, pc, its own
-   state and the exception state.
+   state and the exception state. A WITH whose __exit__ consumed the
+   raise in hand has left the chain by then.
 
    :param ctx: context
    :param node: the node at dyn_top
