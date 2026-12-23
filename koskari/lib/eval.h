@@ -1522,6 +1522,33 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
 #define KosContext_StackPopTailPtr(ctx, count, dest) \
   kos_stack_pop_tail_ptr_fast(KosContext_BLOCK(ctx), (count), (dest))
 
+
+/**
+   A continue arrives at the LOOP or FOREACH it is for, which is
+   dyn_top: result is kept as the region's result, the frame's
+   operands are cleared and the frame goes on at the continue pc. The
+   node stays. A NULL result means None: the region already holds None
+   on every pass but the first after a valued continue, so that pass
+   alone touches a refcount. result is consumed. Callers: the CONTINUE
+   instruction for a region at dyn_top, kos_dynloop_handle,
+   kos_dynforeach_handle.
+*/
+static inline void kos_dyn_region_continue(
+    KosContext *ctx,
+    KosDynNode *region,
+    PyObject *result) {
+
+  PyObject **home = &KosDynRegion_RESULT(region);
+
+  if (result)
+    Py_XSETREF(*home, result);
+  else if (*home != Py_None)
+    Py_XSETREF(*home, Py_NewRef(Py_None));
+
+  kos_stack_clear_fast(KosContext_BLOCK(ctx));
+  KosContext_SET_PC(ctx, KosDynRegion_CONTINUE_PC(region));
+}
+
 #define KosContext_SetSuspensionEvent(ctx, ev) \
   ((void)(KosContext_SUSPENSION_EVENT(ctx) = (ev)))
 

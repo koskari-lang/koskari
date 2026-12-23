@@ -214,7 +214,7 @@ static int test_dynloop_new_free(void) {
     TEST_ASSERT_SAME(KosDynLoop_CONTINUE_PC(node), FAKE_INSN(2),
                      "continue_pc is set");
     TEST_ASSERT_EQ(KosDynLoop_ENABLED(node), 1, "enabled by default");
-    TEST_ASSERT_NULL(KosDynLoop_RESULT(node), "result is NULL");
+    TEST_ASSERT_SAME(KosDynLoop_RESULT(node), Py_None, "result is None");
 
     kos_dynloop_free(node);
 

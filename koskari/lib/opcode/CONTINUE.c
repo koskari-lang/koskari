@@ -14,17 +14,6 @@
 */
 
 
-/* Install a continue's result in a region's result home. A NULL result
-   means None: the home already holds None on every pass but the first
-   after a valued continue, so that pass alone touches a refcount. */
-static inline void continue_store_result(PyObject **home, PyObject *result) {
-  if (result)
-    Py_XSETREF(*home, result);
-  else if (*home != Py_None)
-    Py_XSETREF(*home, Py_NewRef(Py_None));
-}
-
-
 /* The continue's result as arg names it: one value popped, none for
    None (NULL), a tuple of several. NULL with an error set on underrun;
    the caller tells the two NULLs apart by arg. */
@@ -48,11 +37,11 @@ static inline PyObject *continue_pop_result(KosContext *ctx, unsigned opa) {
 
 /**
   CONTINUE: arg = result count (0 = None, 1 = single value, N = tuple of N).
-  Store the result on the innermost enabled LOOP or FOREACH region,
-  clear the region's segment, jump to its continue target, and poll.
-  With the region at dyn_top that is the whole handler; anything above
-  the region takes the unwind walk. Raises RuntimeError if no enabled
-  region is in the frame.
+  The innermost enabled LOOP or FOREACH region takes the continue
+  (kos_dyn_region_continue), and the handler polls. A region at
+  dyn_top is handed it here; anything above the region takes the
+  unwind walk, which hands it over once the region is dyn_top. Raises
+  RuntimeError if no enabled region is in the frame.
 */
 KOS_OP_HANDLER(CONTINUE) {
   KOS_SYNC_PC(ctx, insn);
@@ -63,9 +52,7 @@ KOS_OP_HANDLER(CONTINUE) {
     RESULT_RAISE();
 
   if (likely(KosDynNode_HAS_CAP(region, KOS_DYN_CAP_LOOP_REGION))) {
-    continue_store_result(&KosDynRegion_RESULT(region), result);
-    kos_stack_clear_fast(KosContext_BLOCK(ctx));
-    KosContext_SET_PC(ctx, KosDynRegion_CONTINUE_PC(region));
+    kos_dyn_region_continue(ctx, region, result);
     RESULT_NEXT_POLL(ctx);
   }
 

@@ -200,11 +200,11 @@ static void kos_dynforeach_restore(KosContext *ctx, KosDynForeach *node) {
 
 /**
    A break or a continue reaches the FOREACH it is for, which is
-   dyn_top: every node above it has left. A continue keeps val as the
-   region's result, clears the frame's operands and sends the frame to
-   the continue pc; the node stays. A break ends the region: the node
-   is popped, val is pushed as the value of the for-each, and the frame goes
-   on at the break pc. Any other signal passes. val is consumed.
+   dyn_top: every node above it has left. A continue is the region
+   record's (kos_dyn_region_continue); the node stays. A break ends
+   the region: the node is popped, val is pushed as the value of the
+   for-each, and the frame goes on at the break pc. Any other signal
+   passes. val is consumed.
    Callers: kos_dyn_handle.
 */
 static KosHandleResult kos_dynforeach_handle(
@@ -218,12 +218,7 @@ static KosHandleResult kos_dynforeach_handle(
 
   switch (event) {
     case KOS_XFER_EVENT_CONTINUE:
-      Py_XSETREF(KosDynForeach_RESULT(node), val);
-      if (KosContext_StackClear(ctx) < 0) {
-        *out = EVAL_RAISE();
-        return KOS_HANDLE_CONSUMED;
-      }
-      KosContext_SET_PC(ctx, KosDynForeach_CONTINUE_PC(node));
+      kos_dyn_region_continue(ctx, (KosDynNode *) node, val);
       *out = EVAL_NORMAL();
       return KOS_HANDLE_CONSUMED;
 

@@ -25,7 +25,8 @@
 
 
 /**
-   LOOP region: break/continue PCs and optional continue result.
+   LOOP region: break/continue PCs and the result, which starts as
+   None.
 */
 KosDynLoop *kos_dynloop_new(
     KosDynNode *parent,
@@ -40,7 +41,7 @@ KosDynLoop *kos_dynloop_new(
   kos_dynnode_init(node, KOS_DYN_LOOP, parent, KOS_DYN_CAP_LOOP_REGION);
   KosDynLoop_BREAK_PC(node) = break_pc;
   KosDynLoop_CONTINUE_PC(node) = continue_pc;
-  KosDynLoop_RESULT(node) = NULL;
+  KosDynLoop_RESULT(node) = Py_NewRef(Py_None);
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
@@ -147,11 +148,11 @@ int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node) {
 
 /**
    A break or a continue reaches the LOOP it is for, which is
-   dyn_top: every node above it has left. A continue keeps val as the
-   region's result, clears the frame's operands and sends the frame to
-   the continue pc; the node stays. A break ends the region: the node
-   is popped, val is pushed as the value of the loop, and the frame goes
-   on at the break pc. Any other signal passes. val is consumed.
+   dyn_top: every node above it has left. A continue is the region
+   record's (kos_dyn_region_continue); the node stays. A break ends
+   the region: the node is popped, val is pushed as the value of the
+   loop, and the frame goes on at the break pc. Any other signal
+   passes. val is consumed.
    Callers: kos_dyn_handle.
 */
 static KosHandleResult kos_dynloop_handle(
@@ -165,12 +166,7 @@ static KosHandleResult kos_dynloop_handle(
 
   switch (event) {
     case KOS_XFER_EVENT_CONTINUE:
-      Py_XSETREF(KosDynLoop_RESULT(node), val);
-      if (KosContext_StackClear(ctx) < 0) {
-        *out = EVAL_RAISE();
-        return KOS_HANDLE_CONSUMED;
-      }
-      KosContext_SET_PC(ctx, KosDynLoop_CONTINUE_PC(node));
+      kos_dyn_region_continue(ctx, (KosDynNode *) node, val);
       *out = EVAL_NORMAL();
       return KOS_HANDLE_CONSUMED;
 
