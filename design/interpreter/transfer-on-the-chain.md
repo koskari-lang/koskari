@@ -31,7 +31,7 @@ goals), §8.2 (resumes).
 
 ### The rule
 
-A value that returns down the chain goes to the node at `dyn_top`:
+A value delivered to the chain goes to the node at `dyn_top`:
 
 | Node at `dyn_top` | Takes the value |
 | --- | --- |
@@ -39,7 +39,7 @@ A value that returns down the chain goes to the node at `dyn_top`:
 | a node that takes returns | through its return-into verb |
 | any other node | not at all: the frame beneath takes it, as a frame does |
 
-"Takes returns" is a cap, tested once on the return path. It is not
+"Takes returns" is a cap, tested once by each deliverer. It is not
 `KOS_DYN_CAP_INTERCEPT`, which offers a return, a break or a continue
 to a FINALLY on their way out.
 
@@ -56,20 +56,40 @@ walk's offer (`kos_dyn_handle`), before the walk reaches the frame
 beneath or that frame's resume. That is the node's equivalent of a
 resume taking NULL with the error set.
 
-### Sources of a returning value
+### The deliverers
 
-- A frame's return (`eval_parent_return_deliver_impl`).
-- The revive of an awaitable a node awaited, with no frame above it: a
-  with whose `__exit__` or `__enter__` is awaited.
+| Deliverer | Where |
+| --- | --- |
+| a frame's return | `eval_parent_return_deliver_impl` |
+| the revive of an await | `revive_await` |
+| the revive of a yield | `revive_yield` |
+| a send into a generator that Koskari code steps | `agen_iter_drive` |
+| a transfer's delivery | `goal_deliver` |
+| a generator's winding in | `goal_wind_in` |
 
-Both ask the rule's one question before they place the value.
+Each asks the rule's one question and hands the value over. None
+tests a frame's resume or pushes on a frame's stack itself: that is the
+frame's answer.
+
+A node meets two of them: a frame's return, and the revive of an
+`__enter__` or `__exit__` the node awaited with no frame above it.
+
+Three keep something of their own around the hand-over:
+
+- A frame's return goes straight to the resume when the frame is at
+  `dyn_top`.
+- The revive of a yield and the send replace the placeholder the
+  suspended yield left on the stack.
+- The send hands over only when the context is running; one that is
+  not takes the value at its entry.
 
 ### What it replaces
 
-Today a returning frame picks its destination from the frame beneath
-and tells the node on top afterwards, with no value
-(`kos_dyn_return_into_top`). The node fetches the value from wherever
-it was put.
+Each deliverer writes the frame's rule out: a resume kind on the frame
+means stage the value, none means push it. A returning frame also
+picks its destination from the frame beneath and tells the node on top
+afterwards, with no value (`kos_dyn_return_into_top`); the node fetches
+the value from wherever it was put.
 
 ## 2. WIND and WITH on the intercept
 
@@ -203,7 +223,8 @@ the next prologue to start.
 
 ## Stages
 
-1. The return intercept: the cap, the verb's value, the two sources.
+1. The return intercept: the cap, the verb's value, the six
+   deliverers.
 2. WIND and WITH take their handlers' results through it.
 3. The transfer node holds a plan while a handler runs; the frontier
    and the wait mark go.
