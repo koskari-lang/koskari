@@ -131,6 +131,18 @@ completes without suspending passes. "Demand surface" types (Demand,
 KosPyIter from Python) present this driving to python callers. Contrast:
 ambient async.
 
+## dud
+
+A node, or a frame's resume, that a continuation cannot be applied
+across. A capture copies it all the same, and the copy is the dud: the
+transfer that comes to set it up raises, naming what it is. A
+continuation used where its transfer never reaches the dud succeeds.
+The duds today are a WIND or WITH captured while a transfer or a
+generator's winding was running its before, after, `__enter__` or
+`__exit__` (`KOS_DYNF_DUD`), and a frame waiting in one of the four
+await resume kinds. Reference:
+interpreter/dynnode-reunification.md.
+
 ## durable context
 
 A provider's own `KosContext` that persists across its steps, reported

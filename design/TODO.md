@@ -108,8 +108,7 @@ Ref: [interpreter/call-path-followups.md](interpreter/call-path-followups.md).
 After the region pushes stopped walking the extent table, a loop entry
 still costs 9.6 ns over a `when` body in push and pop machinery whose
 branches are all decided by facts fixed at construction. Idea: two arms
-(frame, region) inside the existing push and pop, no per-kind push. The
-constructor and clone step that was withdrawn is spelled out there.
+(frame, region) inside the existing push and pop, no per-kind push.
 
 Ref: [interpreter/push-pop-shapes.md](interpreter/push-pop-shapes.md).
 
@@ -123,7 +122,7 @@ the frees of a run after its leaves. Kept only if the shift kernels
 fall and none rises.
 
 Ref: [interpreter/dynnode-reunification.md](interpreter/dynnode-reunification.md)
-(Stage 10).
+("Not taken").
 
 ### Namespace size survey (investigate)
 
@@ -389,6 +388,16 @@ as a `map` step is, in a 0.4.0 branch of its own. The limit that stays:
 once a step has returned to Python, a continuation captured inside that
 step is dead.
 Ref: [EVALUATOR.md](EVALUATOR.md) §5.7, §6.4.
+
+### The transfer on the chain (design draft)
+
+A transfer that runs a wind or unwind handler waits on it through a
+mark on the node and a frontier on the context, and a continuation
+captured inside that handler holds the node as a dud.
+Idea: a value returning down the chain is handed to the node at
+`dyn_top`, and the transfer stands on the chain as a node beneath the
+handler it runs, so a capture there holds the transfer.
+Ref: [interpreter/transfer-on-the-chain.md](interpreter/transfer-on-the-chain.md).
 
 ### More dunders that flatten (design)
 
