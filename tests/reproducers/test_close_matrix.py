@@ -133,8 +133,6 @@ def skip_reason(cell):
         return "a plain iterator has no cleanup"
     if cell.delegate == "map" and cell.cleanup != "completes":
         return "closing a map closes no source, so no cleanup runs"
-    if cell.delegate == "map" and cell.ending == "throw":
-        return "the documentation does not say what a throw into a map does"
     return None
 
 
@@ -316,15 +314,22 @@ def build_twin(cell, log):
     """
     The Python generator of the cell's shape, for a cell CPython has
     one for
+
+    :param cell: the Cell
+    :param log: the list every cleanup appends to
+    :return: the generator, and the source of a map delegate or None
     """
 
     act = ACTS[cell.cleanup]
 
     if cell.delegate == "none":
-        return py_leaf(log, act)
+        return py_leaf(log, act), None
     if cell.delegate == "iterator":
-        return py_plain(iter([1, 2]), log)
-    return py_plain(py_leaf(log, act), log)
+        return py_plain(iter([1, 2]), log), None
+    if cell.delegate == "map":
+        source = py_leaf(log, act)
+        return py_plain(map(same, source), log), source
+    return py_plain(py_leaf(log, act), log), None
 
 
 def has_twin(cell):
@@ -334,7 +339,8 @@ def has_twin(cell):
     """
 
     return (cell.stepping == "sync" and not cell.winder
-            and cell.delegate in ("none", "koskari", "pygen", "iterator")
+            and cell.delegate in (
+                "none", "koskari", "pygen", "iterator", "map")
             and cell.cleanup != "awaits")
 
 
@@ -454,7 +460,7 @@ class TestCloseMatrixRules(unittest.TestCase):
     def test_every_cell_is_run_or_has_a_reason(self):
         run = [cell for cell in CELLS if skip_reason(cell) is None]
         self.assertEqual(len(CELLS), 216)
-        self.assertEqual(len(run), 134)
+        self.assertEqual(len(run), 138)
 
 
     def test_rules_agree_with_cpython(self):
@@ -463,13 +469,18 @@ class TestCloseMatrixRules(unittest.TestCase):
                 continue
             with self.subTest(cell=cell):
                 log = []
-                holder = [build_twin(cell, log)]
+                twin, source = build_twin(cell, log)
+                holder = [twin]
+                del twin
                 first, outcome, reports, after = end_sync(cell, holder)
                 self.assertEqual(first, 1)
                 self.assertEqual(
                     (log, outcome, reports), expect(cell))
                 if cell.ending != "drop":
                     self.assertEqual(after, ("raise", "StopIteration", ""))
+                if source is not None:
+                    self.assertEqual(next(source), 2)
+                    source.close()
 
 
 class TestCloseMatrixSync(unittest.TestCase):

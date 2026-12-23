@@ -124,6 +124,12 @@ else holds is collected, and closed as any dropped iterator is: a sync
 source at once, an async generator at once where no event loop is
 running, and by the loop where one is.
 
+An exception thrown into a generator that is delegating to a map or
+filter with `yield-from` is raised at that `yield-from`, as it is for
+Python's `map` and `filter`, which have no `throw`. The map or filter
+passes nothing to its source and closes none: a source held elsewhere
+stays open and can still be stepped.
+
 ## Type predicates
 
 **`map?`** and **`filter?`** test for the native types:

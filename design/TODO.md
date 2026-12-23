@@ -397,15 +397,6 @@ traced. Design the rule under which the value carries across every
 path that reads a generator's end, with `yield-from` evaluating to it.
 Ref: [interpreter/generator-return-value.md](interpreter/generator-return-value.md).
 
-### A throw into a transform delegate (investigate)
-
-A throw at `(yield-from (map f source))` is neither documented nor
-tested. CPython's `map` and itertools objects have no `throw`, so
-`yield from` raises at the delegating generator and leaves the source
-open. Run the four skipped `map` throw cells of the close matrix
-against that rule, fix what is red, and document it.
-Ref: [map-and-filter.md](../docs/reference/runtime/map-and-filter.md); `tests/reproducers/test_close_matrix.py` (`skip_reason`).
-
 ### Unraisable reports in CPython 3.14's form (investigate)
 
 From 3.14 CPython's generator finalizer reports a failed close with a
