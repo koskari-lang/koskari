@@ -189,8 +189,7 @@ KosIterStepResult kos_transform_step_abort(
     PyErr_Fetch(&ftyp, &fval, &ftb);
     {
       /* a leave in flight here is abandoned with the step */
-      KosOpResult wr = kos_dyn_unwind_to_node(ctx, pre_top,
-                                              KOS_XFER_EVENT_RAISE, NULL);
+      KosOpResult wr = kos_dyn_unwind_to_node(ctx, pre_top);
       if (wr.kind == KOS_RES_AWAIT)
         Py_XDECREF(wr.val);
     }
@@ -348,6 +347,234 @@ int kos_transform_step_traverse(void *state, visitproc visit, void *arg) {
   if (t->busy == KOS_TF_STAGED)
     Py_VISIT((PyObject *) t);
   return 0;
+}
+
+
+/* === a step in a continuation === */
+
+
+static int transform_capture_traverse(
+    PyObject *self,
+    visitproc visit,
+    void *arg) {
+
+  KosTransformCapture *c = (KosTransformCapture *) self;
+
+  Py_VISIT(c->transform);
+  Py_VISIT(c->sources);
+  Py_VISIT(c->pending);
+  return 0;
+}
+
+
+static int transform_capture_clear(PyObject *self) {
+
+  KosTransformCapture *c = (KosTransformCapture *) self;
+
+  Py_CLEAR(c->transform);
+  Py_CLEAR(c->sources);
+  Py_CLEAR(c->pending);
+  return 0;
+}
+
+
+static void transform_capture_dealloc(PyObject *self) {
+
+  PyObject_GC_UnTrack(self);
+  (void) transform_capture_clear(self);
+  Py_TYPE(self)->tp_free(self);
+}
+
+
+static PyTypeObject KosTransformCaptureType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.TransformStepCapture",
+  .tp_basicsize = sizeof(KosTransformCapture),
+  .tp_itemsize = 0,
+  .tp_dealloc = transform_capture_dealloc,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_doc = "what a continuation holds of a transform's step in flight",
+  .tp_traverse = transform_capture_traverse,
+  .tp_clear = transform_capture_clear,
+};
+
+
+/* What a capture records of a source position that holds no iterator:
+   one released or never set, and one whose iterable has not been asked
+   for its iterator. Neither is ever a source's iterator. */
+#define TRANSFORM_SOURCE_NONE Py_None
+#define TRANSFORM_SOURCE_UNACQUIRED Py_Ellipsis
+
+
+PyObject *kos_transform_capture_new(
+    const KosResumeKind *kind,
+    KosTransform *t,
+    PyObject *pending) {
+
+  Py_ssize_t nsrc = t->reqs ? (Py_ssize_t) t->nsrc : 0;
+  PyObject *sources = PyTuple_New(nsrc);
+  KosTransformCapture *c;
+  Py_ssize_t i;
+
+  if (! sources) {
+    Py_XDECREF(pending);
+    return NULL;
+  }
+  for (i = 0; i < nsrc; i++) {
+    const KosIterRequest *req = &t->reqs[i];
+    PyObject *source = req->iter ? req->iter : TRANSFORM_SOURCE_NONE;
+
+    if (req->iter && req->kind == KOS_IREQ_KIND_UNACQUIRED)
+      source = TRANSFORM_SOURCE_UNACQUIRED;
+    PyTuple_SET_ITEM(sources, i, Py_NewRef(source));
+  }
+
+  c = PyObject_GC_New(KosTransformCapture, &KosTransformCaptureType);
+  if (! c) {
+    Py_DECREF(sources);
+    Py_XDECREF(pending);
+    return NULL;
+  }
+
+  c->head.kind = kind;
+  c->transform = Py_NewRef((PyObject *) t);
+  c->sources = sources;
+  c->pending = pending;
+  c->idx = t->idx;
+  PyObject_GC_Track((PyObject *) c);
+  return (PyObject *) c;
+}
+
+
+/* Whether t's sources are the ones a capture of its step recorded,
+   position by position. A source not acquired at the capture had no
+   fetch made of it, so the step can finish nothing of it: whatever t
+   holds in that position by now is the one. */
+static int transform_sources_are(KosTransform *t, PyObject *sources) {
+
+  Py_ssize_t nsrc = t->reqs ? (Py_ssize_t) t->nsrc : 0;
+  Py_ssize_t i;
+
+  if (PyTuple_GET_SIZE(sources) != nsrc)
+    return 0;
+
+  for (i = 0; i < nsrc; i++) {
+    PyObject *iter = t->reqs[i].iter;
+    PyObject *source = PyTuple_GET_ITEM(sources, i);
+
+    if (source == TRANSFORM_SOURCE_UNACQUIRED) {
+      if (! iter)
+        return 0;
+    } else if (source != (iter ? iter : TRANSFORM_SOURCE_NONE)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+
+KosTransform *kos_transform_capture_open(
+    KosContext *ctx,
+    PyObject *capture) {
+
+  KosTransformCapture *c = (KosTransformCapture *) capture;
+  KosTransform *t = (KosTransform *) c->transform;
+
+  /* The step's resumes finish the source a fetch was made of through
+     the transform's own request for it, so the step is one this
+     transform can finish only while it holds the sources it held. */
+  if (! transform_sources_are(t, c->sources)) {
+    PyErr_Format(PyExc_ValueError,
+                 "cannot resume a %s step: its sources have changed",
+                 transform_kind(Py_TYPE(t)));
+    return NULL;
+  }
+
+  if (kos_transform_busy((PyObject *) t, NULL))
+    return NULL;
+  t->busy = KOS_TF_STEPPING;
+  kos_transform_staged(ctx, t);
+
+  t->idx = c->idx;
+  return t;
+}
+
+
+PyObject *kos_transform_step_capture(const KosResumeKind *kind, void *state) {
+
+  KosTransform *t = (KosTransform *) state;
+
+  return kos_transform_capture_new(kind, t, Py_XNewRef(t->pending));
+}
+
+
+void *kos_transform_step_apply(KosContext *ctx, PyObject *capture) {
+
+  KosTransform *t = kos_transform_capture_open(ctx, capture);
+
+  if (! t)
+    return NULL;
+
+  Py_XSETREF(t->pending,
+             Py_XNewRef(((KosTransformCapture *) capture)->pending));
+  return t;
+}
+
+
+PyObject *kos_transform_row_from(PyObject *filed, Py_ssize_t size) {
+
+  PyObject *row = PyTuple_New(size);
+  Py_ssize_t i;
+
+  if (! row)
+    return NULL;
+
+  for (i = 0; i < PyTuple_GET_SIZE(filed); i++)
+    PyTuple_SET_ITEM(row, i, Py_NewRef(PyTuple_GET_ITEM(filed, i)));
+  return row;
+}
+
+
+PyObject *kos_transform_row_capture(const KosResumeKind *kind, void *state) {
+
+  KosTransform *t = (KosTransform *) state;
+  PyObject *filed = NULL;
+
+  if (t->pending) {
+    filed = PyTuple_GetSlice(t->pending, 0, (Py_ssize_t) t->idx);
+    if (! filed)
+      return NULL;
+  }
+  return kos_transform_capture_new(kind, t, filed);
+}
+
+
+void *kos_transform_row_apply(KosContext *ctx, PyObject *capture) {
+
+  PyObject *filed = ((KosTransformCapture *) capture)->pending;
+  PyObject *row = NULL;
+  KosTransform *t;
+
+  /* the row is made before the step is opened, so a failure opens
+     nothing */
+  if (filed) {
+    KosTransform *named = (KosTransform *)
+        ((KosTransformCapture *) capture)->transform;
+
+    row = kos_transform_row_from(filed, (Py_ssize_t) named->nsrc);
+    if (! row)
+      return NULL;
+  }
+
+  t = kos_transform_capture_open(ctx, capture);
+  if (! t) {
+    Py_XDECREF(row);
+    return NULL;
+  }
+
+  Py_XSETREF(t->pending, row);
+  return t;
 }
 
 
@@ -703,6 +930,11 @@ int koskari_transform_init(PyObject *mod) {
   size_t i;
 
   if (! dict)
+    return -1;
+
+  /* a step's capture is held by continuations alone: readied, and
+     bound to no name */
+  if (PyType_Ready(&KosTransformCaptureType))
     return -1;
 
   for (i = 0; i < sizeof(transform_types) / sizeof(*transform_types); i++) {

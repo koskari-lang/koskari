@@ -46,14 +46,17 @@ tag) and `operation` (`abort`):
 
 - `KoskariPromptNotFound` -- no `reset` anywhere on the dynamic chain:
   `abort has no enclosing reset`.
-- `KoskariPromptUnreachable` -- a generator stands between the `abort`
-  and the `reset`: `cannot abort across a generator boundary`. Its
-  `boundary` attribute is `generator`.
+- `KoskariPromptUnreachable` -- the `abort` is in a generator that Python
+  is stepping, and no `reset` is inside that generator: `cannot abort
+  across a generator boundary`. Its `boundary` attribute is `generator`.
+
+An `abort` in a generator whose `reset` is in the code stepping it, by a
+`for-each`, `next`, a send, a throw or a `yield-from`, leaves the
+generator's dynamic extents with the rest and finishes the generator.
 
 An `abort` made inside a running `__enter__`, `__exit__`, before thunk or
-after thunk is allowed, where a `shift` is refused: there is nothing to
-capture. An `abort` in a before thunk leaves its `dyn-wind` unentered,
-so the after thunk does not run.
+after thunk abandons that call. An `abort` in a before thunk leaves its
+`dyn-wind` unentered, so the after thunk does not run.
 
 **Examples:**
 

@@ -61,6 +61,15 @@ bare `raise` raises that exception, and when the copy's `try` ends the
 exception the caller of `K` was handling is the handled one again, as
 when a generator is resumed inside an `except` body.
 
+A `shift` in the body of a generator captures across the generator when
+the `reset` is in the code stepping it, by a `for-each`, `next`, a send,
+a throw or a `yield-from`. The continuation holds the generator's body
+from the `shift` together with the code that was stepping it. The
+generator is finished while the handler runs, and each call of `K`
+enters a copy of its body, which the step that was being made takes
+its value from (see
+[Continuations and generators](../../guide/dynamic-extents.md#continuations-and-generators)).
+
 `BODY` has only the loops written inside it. A `break` or `continue` there
 with no loop of its own raises `break outside loop` or `continue outside
 loop`, whatever loop surrounds the `shift` or the `reset`. A `return` in
@@ -174,15 +183,13 @@ own exception under the `KoskariContinuationError` category (see
 - `KoskariPromptNotFound` -- no matching prompt anywhere on the dynamic
   chain: `shift has no enclosing reset`. Establish a delimiter with
   [`reset`](compile-reset.md).
-- `KoskariPromptUnreachable` -- a matching prompt exists, but a node between
-  the shift and the prompt denied the capture: `cannot abort across a
-  generator boundary`. A `shift` made inside a running `__enter__`,
-  `__exit__`, before thunk or after thunk of a `with`, `dyn-with` or
-  `dyn-wind` in the region is refused the same way. Adding a `reset` will
-  not help; restructure so the capture does not cross the boundary. The
-  denying boundary is recorded on the exception's `boundary` attribute
-  (`generator`, `enter`, `exit`, `before` or `after`). It is also a
-  `RuntimeError`.
+- `KoskariPromptUnreachable` -- the shift is in a generator that Python
+  is stepping, and no matching prompt is inside that generator: `cannot
+  abort across a generator boundary`. A prompt outside the generator is
+  beyond that step, so adding a `reset` there will not help; step the
+  generator from Koskari inside the `reset`, or restructure so the
+  capture does not cross the boundary. The exception's `boundary`
+  attribute is `generator`. It is also a `RuntimeError`.
 
 Both carry `tag` (the prompt tag the capture was seeking, compared by
 identity; `None` is the default tag `reset` and `shift` use) and
@@ -190,6 +197,17 @@ identity; `None` is the default tag `reset` and `shift` use) and
 establishes its own delimiter can use `tag` to recognize failures against it and
 translate them into its own vocabulary, as `koskari.solve` does with
 `NoActiveSearch`.
+
+A `shift` made inside a running `__enter__`, `__exit__`, before thunk or
+after thunk of a `with`, `dyn-with` or `dyn-wind` in the region succeeds
+and takes that call as part of the continuation. Each call of the
+continuation finishes it and the form goes on with what it held: an
+`__enter__` or a before thunk enters the body, and an `__exit__` or an
+after thunk leaves the form with the body's value, or with the exception
+the body raised, which it handles again. When a transfer made the call,
+the continuation cannot put it back: calling it raises
+`KoskariPromptUnreachable`, with `boundary` naming the call (`enter`,
+`exit`, `before` or `after`) and `operation` set to `apply`.
 
 **Examples:**
 

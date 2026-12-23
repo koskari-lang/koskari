@@ -130,9 +130,23 @@ leaving action does not run. The extents the transfer had already
 entered are left as for any exception, and the exception reaches the
 call of the continuation.
 
-A continuation cannot be captured from inside an entering or leaving
-action while it runs, and a `yield` cannot be written in a `dyn-wind`
-segment. [`call/cc`](../reference/specials/compile-call-cc.md) and
+A continuation captured inside an entering or leaving action while it
+runs can be called for as long as that call of the action lasts: the
+action is neither left nor entered again, and goes on from the capture.
+Called once the call has returned, or after a `shift` made inside it
+has taken it, the continuation finishes the action again and the form
+goes on with what it held: an entering action enters the body, and a
+leaving action leaves the form with its body's value, or with the
+exception the body raised, which it handles again.
+
+An action that a transfer ran returns to that transfer, which is no
+part of a continuation captured inside it. Calling such a continuation
+once the action is over raises `KoskariPromptUnreachable`. The error is
+found while the continuation is being entered, as an error from a
+`before` thunk run for the call is.
+
+A `yield` cannot be written in a `dyn-wind` segment.
+[`call/cc`](../reference/specials/compile-call-cc.md) and
 [`shift`](../reference/specials/compile-shift.md) list the errors.
 
 ## Mixing Python's extents with dynamic extents
@@ -515,9 +529,115 @@ close.
 
 ### Continuations and generators
 
-A continuation cannot be captured across a generator: a `shift` in a
-generator whose `reset` is outside it, and a `call/cc` capture that
-would cross a generator, raise `KoskariPromptUnreachable`. A `reset`
+A `call/cc`, `let/cc` or `capture/cc` continuation captured inside a
+generator holds the generator's body from the capture point, together
+with the code that was stepping it. Calling it puts both back: the body
+runs again from the capture point, and the code that made the step
+takes what the body yields next at the step it was making then.
+
+```koskari
+def pair [box]:
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (yield #["first" n])
+    (yield #["second" n])
+
+def twice []:
+    var box #[]
+    var out #[]
+    for-each [x (pair box)]:
+        (out.append x)
+    when (< (len out) 4):
+        ((box.pop) 1)
+    out
+
+(twice)
+;; => #[#["first" 0] #["second" 0] #["first" 1] #["second" 1]]
+```
+
+The continuation is called after the generator has finished. The
+`for-each` is back at its first step, and the generator yields both of
+its values again with `n` as `1`.
+
+A dynamic extent the body is inside is entered again at each step. A
+continuation called in a later step than the one that captured it,
+from inside the generator or outside it, leaves the extents of that
+step and enters the body's own at the capture point: an `after` thunk
+and a `before` thunk run for the call. Called in the step that captured
+it, it leaves and enters only the extents between the call and the
+capture point.
+
+The same holds for a generator that delegates with `yield-from`, for a
+capture inside the delegate, and for a capture inside the function of a
+`map`, `filter` or another lazy iterator, or inside a generator that
+feeds one.
+
+A continuation resumes the flow of control, not the state of the
+iterators it crosses:
+
+- A generator has one body. Calling a continuation captured in it
+  replaces the point the body was resting at, and a generator that had
+  finished runs again from the capture point.
+- A lazy iterator's sources stay where they are. A `zip` that held the
+  first element of a row when the continuation was captured holds that
+  element again, and takes the rest of the row from where its sources
+  are now. An iterator that has since ended stays ended once the step
+  the continuation resumed is complete.
+- A continuation captured inside the `__iter__` of a lazy iterator's
+  source makes `__iter__` return again. The lazy iterator takes the
+  iterator it hands out in place of the one it had.
+- Variables and the objects they name keep their present values, as
+  with any continuation.
+
+Three cases are refused:
+
+- The generator or lazy iterator is in the middle of another step when
+  the continuation is called. The error is the one a second `next` on
+  it would raise.
+- A lazy iterator no longer holds the sources it held at the capture: a
+  `chain` that has gone on to its next iterable, or an iterator that
+  was closed. The error is `ValueError`.
+- The step in which the continuation was captured was made by Python,
+  and has returned. The continuation is dead, as one whose evaluation
+  has returned always is, and the call raises
+  `KoskariContinuationDead`.
+
+The first two are found while the continuation is being entered, as an
+error from a `before` thunk run for the call is. The extent of the
+call has been left by then, so its `after` thunks have run. The error
+is raised inside the continuation, at the generator or lazy iterator
+that refused: a `dyn-wind` the continuation entered outside that point
+is left again, and one inside it is never entered.
+
+A `shift` in a generator whose `reset` is outside it captures across the
+generator when Koskari code is stepping it: a `for-each`, `next`, a
+send, a throw, or a `yield-from` in another generator. The continuation
+holds the generator's body from the `shift` and the code that was
+stepping it, and the generator is finished until the continuation is
+called. Each call enters a copy of the body, and the step that was
+being made takes what the copy yields next:
+
+```koskari
+def numbered []:
+    var n (shift k k)
+    (yield #["first" n])
+    (yield #["second" n])
+
+def resumed []:
+    var out #[]
+    var k (reset (begin (for-each [x (numbered)] (out.append x)) "end"))
+    (k 1)
+    out
+
+(resumed)
+;; => #[#["first" 1] #["second" 1]]
+```
+
+An `abort` across a generator stepped that way leaves the generator's
+dynamic extents, so a `dyn-wind` there runs its `after` thunk, and
+finishes the generator.
+
+When Python is stepping the generator, the `reset` is beyond that step,
+and a `shift` or an `abort` raises `KoskariPromptUnreachable`. A `reset`
 and its `shift` between two yields of one generator are unaffected.
 
 ## The demand extent

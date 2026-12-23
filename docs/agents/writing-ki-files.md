@@ -229,17 +229,37 @@ the next dot suffix onto that call's *result*:
 
 ## Subscripts use the bracket suffix
 
-Item access is a bracket suffix on the value, exactly as in Python:
+Item access is a bracket suffix on the value, as in Python:
 `row["name"]`, `grid[y][x]`, `(line.split)[0]`. The suffix attaches
-with no space and chains freely with the dot suffix. `(item obj key)`
-is the form it reads as and is valid to write, but the suffix is the
-preferred spelling:
+with no space and chains freely with the dot suffix. Every subscript
+takes it: a literal key, a computed key, several keys, and a subscript
+that is stored to, deleted or updated in place.
 
 ```koskari
-config["port"]                  ; preferred: bracket suffix
-(item config "port")            ; valid, but spell it as a suffix
-(set! counts[word] (+ 1 n))     ; a subscript is a store target too
+config["port"]                  ; a literal key
+tbl[(compute-key)]              ; a computed key
+xs[(- (len xs) 1)]
+grid[row column]                ; several keys are one tuple key
+(line.split)[0]                 ; on the result of a call
+rows[0].name                    ; chained with a dot suffix
+(set! counts[word] (+ 1 n))     ; a store target
+(del! cache[key])
+(inplace + counts[word] 1)
 ```
+
+Two other forms reach the same item, and neither is how a subscript is
+written:
+
+```koskari
+(item config "port")            ; WRONG: the form the suffix reads as
+(config.__getitem__ "port")     ; WRONG: the Python method called by name
+config["port"]                  ; correct
+```
+
+Both run. `(item OBJ KEY)` is what the reader makes of the suffix, and
+a macro template is where it is written out. A dunder method is never
+called by name where a form reaches it: `(d.__setitem__ k v)` is
+`(set! d[k] v)`, and `(d.__delitem__ k)` is `(del! d[k])`.
 
 Keep subscripts out of f-string slots: compute
 `var port config["port"]` first and interpolate `{port}`.

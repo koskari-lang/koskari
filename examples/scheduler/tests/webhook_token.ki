@@ -30,7 +30,7 @@ class TestWebhookToken [SchedulerAsyncTestCase]:
             json: #{"a": 1}
             headers: #{"X-Kosrunner-Token": "sekret"})
         (self.assertEqual resp.status_code 200)
-        (self.assertEqual (item (resp.json) "echo") #{"a": 1})
+        (self.assertEqual (resp.json)["echo"] #{"a": 1})
 
 
     @coroutine-fn

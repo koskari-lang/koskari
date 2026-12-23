@@ -43,10 +43,12 @@
    delegating frame, the object thrown and no other. That is every
    close of the delegating generator:
    an explicit one, and one with no caller, whose chain cannot
-   suspend. The kind's clear closes the delegate when the frame is
+   suspend. The kind's abandon closes the delegate when the frame is
    freed with no delivery coming, which is a chain freed at a
-   boundary, with no evaluator to do the close as its own work. No
-   kind clones.
+   boundary, with no evaluator to do the close as its own work.
+   Every kind clones, the copy sharing the delegate: a continuation
+   captured inside a delegate holds the delegating frame in the phase
+   it was in, and a copy that is freed closes nothing.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -96,13 +98,15 @@ static void yield_from_close_delegate(PyObject *delegate) {
 }
 
 
-/* The kinds' clear: a teardown with no delivery coming (the frame
+/* The kinds' abandon: a teardown with no delivery coming (the frame
    freed, cached or reused with the delegation in flight) closes the
-   delegate and releases it. A raise walk does not come here: it
-   offers the failure to the frame's resume, which takes the delegate
-   with the delivery. The pending exception, when the teardown runs
-   under one, is kept across the close. */
-static void yield_from_state_clear(void *state) {
+   delegate. A raise walk does not come here: it offers the failure to
+   the frame's resume, which takes the delegate with the delivery. Nor
+   does a continuation's copy of the frame, or a frame of a span a
+   continuation's attach frees: the delegation is not theirs to give
+   up (KOS_FRAME_STEP_COPIED). The pending exception, when the
+   teardown runs under one, is kept across the close. */
+static void yield_from_state_abandon(void *state) {
 
   PyObject *delegate = (PyObject *) state;
   PyObject *typ, *val, *tb;
@@ -112,7 +116,13 @@ static void yield_from_state_clear(void *state) {
   PyErr_Fetch(&typ, &val, &tb);
   yield_from_close_delegate(delegate);
   PyErr_Restore(typ, val, tb);
-  Py_DECREF(delegate);
+}
+
+
+/* The kinds' clear: the state is one owned object, the delegate or
+   the closing kinds' pair, and is released. */
+static void yield_from_state_clear(void *state) {
+  Py_XDECREF((PyObject *) state);
 }
 
 
@@ -124,46 +134,49 @@ static int yield_from_state_traverse(void *state, visitproc visit, void *arg) {
 }
 
 
-/* The closing kinds' clear. Their state is a pair (owned): the
+/* The closing kinds' abandon. Their state is a pair (owned): the
    delegate, and the GeneratorExit thrown at the delegating generator,
    kept to be raised when the close is done. A teardown with the close
-   in flight closes the delegate as yield_from_state_clear does. */
-static void yield_from_closing_clear(void *state) {
+   in flight closes the delegate as yield_from_state_abandon does. */
+static void yield_from_closing_abandon(void *state) {
 
   PyObject *pair = (PyObject *) state;
-  PyObject *typ, *val, *tb;
 
-  if (! pair)
-    return;
-  PyErr_Fetch(&typ, &val, &tb);
-  yield_from_close_delegate(PyTuple_GET_ITEM(pair, 0));
-  PyErr_Restore(typ, val, tb);
-  Py_DECREF(pair);
+  if (pair)
+    yield_from_state_abandon(PyTuple_GET_ITEM(pair, 0));
 }
 
 
-/* Every yield-from kind owns its delegate the same way, and none
-   clones: a capture that meets a delegating frame is refused there,
-   with the RuntimeError a step that cannot be copied gives. The
-   frame is a generator's, whose boundary refuses every capture, so
-   no capture could have gone on past it. One owner, so the clear's
-   close at teardown is the delegate's only. The kinds take their
-   delivery as it is: an element is data, never awaited. */
+/* Every yield-from kind owns its delegate the same way, and its clone
+   is a new reference to it: a capture inside a delegate copies the
+   delegating frame with the delegation in the phase it was in. The
+   kinds of a delegation in flight are step kinds: the frame takes the
+   outcome of a delegate's step, or holds the delegate between two,
+   and gives the delegation up through abandon. A copy is owed the
+   outcome and has no step of the delegate open until a delivery or
+   an attach makes it the frame's own. The kinds take their delivery
+   as it is: an element is data, never awaited. */
 #define YF_KIND(ident, fnp)                                             \
-  KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
-                               yield_from_state_clear, NULL,            \
-                               yield_from_state_traverse)
+  static KOS_RESUME_KIND_STEP(ident, "yield-from", fnp,                 \
+                              yield_from_state_clear,                   \
+                              kos_resume_clone_object,                  \
+                              yield_from_state_traverse,                \
+                              yield_from_state_abandon)
 
 #define YF_KIND_CLOSING(ident, fnp)                                     \
-  KOS_RESUME_KIND_AS_IS_OWNING(ident, "yield-from", fnp,                \
-                               yield_from_closing_clear, NULL,          \
-                               yield_from_state_traverse)
+  static KOS_RESUME_KIND_STEP(ident, "yield-from", fnp,                 \
+                              yield_from_state_clear,                   \
+                              kos_resume_clone_object,                  \
+                              yield_from_state_traverse,                \
+                              yield_from_closing_abandon)
 
 #define YF_KIND_THROWABLE(ident, fnp, throwp)                           \
-  KOS_RESUME_KIND_AS_IS_OWNING_THROWABLE(ident, "yield-from", fnp,      \
-                                         yield_from_state_clear, NULL,  \
-                                         yield_from_state_traverse,     \
-                                         throwp)
+  static KOS_RESUME_KIND_STEP_THROWABLE(ident, "yield-from", fnp,       \
+                                        yield_from_state_clear,         \
+                                        kos_resume_clone_object,        \
+                                        yield_from_state_traverse,      \
+                                        yield_from_state_abandon,       \
+                                        throwp)
 
 
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_acquired(
@@ -194,8 +207,12 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closed(
     KosContext *ctx, void *state, PyObject *value);
 
 /* The wait on the operand's iterator: a callable's result, or what
-   __iter__ or __aiter__ returned. The state is empty until then. */
-YF_KIND(yf_acquired_kind, yf_acquired);
+   __iter__ or __aiter__ returned. The state is empty until then, and
+   no step of a delegate is open, so this is no step kind. */
+KOS_RESUME_KIND_AS_IS_OWNING(yf_acquired_kind, "yield-from", yf_acquired,
+                             yield_from_state_clear,
+                             kos_resume_clone_object,
+                             yield_from_state_traverse);
 
 /* The waits on a delegate's close, begun by a GeneratorExit thrown at
    a waiting drive: closing reads an element as a close the delegate
@@ -398,6 +415,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closing(
   PyObject *pair = (PyObject *) state;
   KosIterRequest req;
 
+  /* the close is delivered: a copy's frame is its own again */
+  (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
+
   if (! value && ! PyErr_Occurred()) {
     Py_DECREF(pair);
     PyErr_SetString(PyExc_SystemError, "yield-from close with no delivery");
@@ -428,6 +448,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_closed(
     KosContext *ctx, void *state, PyObject *value) {
 
   PyObject *pair = (PyObject *) state;
+
+  /* the close is delivered: a copy's frame is its own again */
+  (void) kos_dynframe_take_step(KosContext_FRAME(ctx));
 
   if (value) {
     Py_DECREF(value);
@@ -658,7 +681,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
 
 
 /* The delegate's answer to a request, delivered to the delegating
-   frame: the step is over, so a provider is finished. An element is
+   frame: the step is over, so a provider is finished, unless the
+   frame is a continuation's copy that had no step of it open
+   (kos_frame_step_over). An element is
    re-yielded with drive set; the end, end pending, ends the
    delegation; any other failure, the other protocol's end among it,
    propagates (yf_take_failure). A thread function's tail. */
@@ -666,17 +691,16 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
   do {                                                                  \
     PyObject *kos_ye_delegate_ = (PyObject *) (state);                  \
     KosDynFrame *kos_ye_frame_ = KosContext_FRAME(ctx);                 \
-    KosIterSlots *kos_ye_islots_;                                       \
                                                                         \
     if (! (value) && ! PyErr_Occurred()) {                              \
+      (void) kos_dynframe_take_step(kos_ye_frame_);                     \
       Py_DECREF(kos_ye_delegate_);                                      \
       PyErr_SetString(PyExc_SystemError,                                \
                       "yield-from element with no delivery");           \
       RESULT_RAISE();                                                   \
     }                                                                   \
-    if (KosIter_CheckSlots(kos_ye_delegate_, &kos_ye_islots_))          \
-      kos_iter_finish(kos_ye_delegate_, kos_ye_islots_,                 \
-                      ! (value) && yf_is_end(end));                     \
+    kos_frame_step_over((ctx), kos_ye_delegate_,                        \
+                        ! (value) && yf_is_end(end));                   \
     if (value)                                                          \
       YF_EMIT((ctx), kos_ye_frame_, (drive), kos_ye_delegate_,          \
               (value));                                                 \

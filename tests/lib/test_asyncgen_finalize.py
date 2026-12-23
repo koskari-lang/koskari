@@ -97,6 +97,35 @@ define [mid_await_plain pending record]:
         (await pending)
     finally:
         (record "finally")
+
+define [yields_in_inner record]:
+    try:
+        try:
+            (yield 1)
+        finally:
+            (record "inner")
+            (yield 2)
+    finally:
+        (record "outer")
+
+define [ignores_twice record]:
+    try:
+        (yield 1)
+    except [GeneratorExit]:
+        (record "first")
+        try:
+            (yield 2)
+        except [GeneratorExit]:
+            (record "second")
+            (yield 3)
+
+define [aclose_from_koskari agen]:
+    (await (agen.aclose))
+
+define [close_from_koskari it]:
+    (iter-close it)
+
+var sync_yields_in_inner (demand yields_in_inner)
 """
 
 
@@ -362,6 +391,102 @@ class TestAsyncGenFinalize(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ["finally"])
         self.assertEqual(reports.seen, [])
         self.assertEqual(self.handled, [])
+
+    async def test_dropped_after_an_ignored_aclose_closes_again(self):
+        """
+        A generator that yields in answer to its aclose is closed again
+        at its drop, so the cleanup outside that yield runs
+        """
+
+        mod = await self.load()
+        log = []
+        with Unraisables() as reports:
+            agen = mod["yields_in_inner"](log.append)
+            self.assertEqual(await agen.__anext__(), 1)
+            with self.assertRaises(RuntimeError) as caught:
+                await agen.aclose()
+            self.assertEqual(
+                str(caught.exception), "async generator ignored GeneratorExit")
+            self.assertEqual(log, ["inner"])
+            del agen, caught
+            gc.collect()
+            self.assertEqual(log, ["inner", "outer"])
+            await self.settle()
+        self.assertEqual(log, ["inner", "outer"])
+        self.assertEqual(reports.seen, [])
+        self.assertEqual(self.handled, [])
+
+    async def test_dropped_after_a_second_ignored_close_is_reported(self):
+        """
+        The close at the drop of a generator that ignored its aclose is
+        made at once and not handed to the loop's hook: a second yield
+        in answer is reported as unraisable
+        """
+
+        mod = await self.load()
+        log = []
+        with Unraisables() as reports:
+            agen = mod["ignores_twice"](log.append)
+            self.assertEqual(await agen.__anext__(), 1)
+            with self.assertRaises(RuntimeError) as caught:
+                await agen.aclose()
+            self.assertEqual(
+                str(caught.exception), "async generator ignored GeneratorExit")
+            self.assertEqual(log, ["first"])
+            del agen, caught
+            gc.collect()
+            self.assertEqual(log, ["first", "second"])
+            await self.settle()
+        self.assertEqual(log, ["first", "second"])
+        self.assertEqual(reports.seen, [IGNORED])
+        self.assertEqual(self.handled, [])
+
+    async def test_dropped_after_an_aclose_from_koskari_ignored_closes_again(
+            self):
+        """
+        A generator that yields in answer to an aclose awaited from
+        Koskari is closed again at its drop
+        """
+
+        mod = await self.load()
+        log = []
+        with Unraisables() as reports:
+            agen = mod["yields_in_inner"](log.append)
+            self.assertEqual(await agen.__anext__(), 1)
+            with self.assertRaises(RuntimeError) as caught:
+                await mod["aclose_from_koskari"](agen)
+            self.assertEqual(
+                str(caught.exception), "async generator ignored GeneratorExit")
+            self.assertEqual(log, ["inner"])
+            del agen, caught
+            gc.collect()
+            self.assertEqual(log, ["inner", "outer"])
+            await self.settle()
+        self.assertEqual(log, ["inner", "outer"])
+        self.assertEqual(reports.seen, [])
+        self.assertEqual(self.handled, [])
+
+    async def test_dropped_sync_generator_after_an_ignored_close_closes_again(
+            self):
+        """
+        A sync generator that yields in answer to an iter-close is closed
+        again at its drop
+        """
+
+        mod = await self.load()
+        log = []
+        with Unraisables() as reports:
+            gen = mod["sync_yields_in_inner"](log.append)
+            self.assertEqual(next(gen), 1)
+            with self.assertRaises(RuntimeError) as caught:
+                await mod["close_from_koskari"](gen)
+            self.assertEqual(
+                str(caught.exception), "generator ignored GeneratorExit")
+            self.assertEqual(log, ["inner"])
+            del gen, caught
+            gc.collect()
+            self.assertEqual(log, ["inner", "outer"])
+        self.assertEqual(reports.seen, [])
 
     async def mid_await(self, name, log):
         """

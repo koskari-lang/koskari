@@ -46,7 +46,7 @@ SRC = """
   (let [[box (list)]]
     (let [[r (let/cc k (begin (box.append k) "first"))]]
       (if (== r "first")
-          (next ((make-mk (newprobe)) (box.__getitem__ 0)))
+          (next ((make-mk (newprobe)) box[0]))
           r))))
 """
 

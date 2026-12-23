@@ -187,6 +187,15 @@ typedef struct KosContext *(*KosIterPyCtxFunc)(PyObject *self);
 */
 typedef int (*KosIterBusyFunc)(PyObject *self, const char *method);
 
+/**
+   A step is opened with no ki_step: a continuation's copy of the
+   provider's own node is about to go onto a chain, with the step it
+   was captured in. The provider is marked as stepping, as ki_step
+   marks it, and one that was finished is open again. The caller has
+   asked ki_busy; this refuses nothing.
+*/
+typedef void (*KosIterOpenFunc)(PyObject *self);
+
 
 /**
    The iter suite: the in-eval iteration interface. A type whose suite
@@ -201,6 +210,11 @@ typedef int (*KosIterBusyFunc)(PyObject *self, const char *method);
    ki_pyctx context, which a drive in flight may share; ki_step and
    ki_throw still refuse a busy provider themselves, for the opcode
    sites that step on the running context.
+
+   ki_open marks a step in flight for a continuation's copy of the
+   provider's GEN as it goes onto a chain (kos_dyn_enter), ki_busy
+   having answered 0. A provider with no GEN leaves it NULL: one whose
+   own node is a frame opens its step in its resume kind's apply.
 */
 typedef struct KosIterSlots {
   KosIterStepFunc ki_step;
@@ -209,6 +223,7 @@ typedef struct KosIterSlots {
   KosIterFinishFunc ki_finish;
   KosIterPyCtxFunc ki_pyctx;
   KosIterBusyFunc ki_busy;
+  KosIterOpenFunc ki_open;
   /* the durable context holds no state between completed steps; the
      adapters recycle it at their reset points like an owned context */
   uint8_t ki_pyctx_recyclable;

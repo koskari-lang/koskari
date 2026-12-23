@@ -63,9 +63,10 @@ static KOS_PRESERVE_NONE KosOpResult resume_probe(
 }
 
 
-/* a step kind (state is the probe's own, capture refuses) and a kind
-   whose clone shares the state (kos_resume_clone_shared, as the
-   procedure and demand kinds use) over the same probe */
+/* a kind with neither a clone nor a capture, which a capture refuses
+   by name, and a kind whose clone shares the state
+   (kos_resume_clone_shared, as the procedure and demand kinds use)
+   over the same probe */
 KOS_RESUME_KIND(resume_probe_kind, "test-resume", resume_probe, NULL, NULL);
 KOS_RESUME_KIND(resume_probe_node_kind, "test-node-resume", resume_probe,
                 NULL, kos_resume_clone_shared);
@@ -732,7 +733,7 @@ static int test_raise_walk_defers_after_a_pop_reveals_a_resume(void) {
 }
 
 
-/* === kos_dynframe_clone and the resume triple === */
+/* === A frame's apply and the resume triple === */
 
 
 /* A resume whose kind shares its state on clone copies with the
@@ -747,7 +748,8 @@ static int test_clone_copies_node_resume(void) {
   KosDynFrame_RESUME_KIND(frame) = &resume_probe_node_kind;
   KosDynFrame_RESUME_STATE(frame) = NULL;
 
-  KosDynFrame *clone = kos_dynframe_clone(frame);
+  KosDynFrame *clone =
+      (KosDynFrame *) kos_dyn_apply((KosDynNode *) frame);
   TEST_ASSERT_NOT_NULL(clone, "clone copies a shared-state resume frame");
   TEST_ASSERT(! PyErr_Occurred(), "no error raised");
   TEST_ASSERT(KosDynFrame_RESUME_KIND(clone) == &resume_probe_node_kind,
@@ -816,7 +818,7 @@ static int test_capture_restore_clones_and_clears_unapplied(void) {
                                         0, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
 
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
   TEST_ASSERT_EQ(recorded_clone_calls, 1, "the kind's clone ran once");
@@ -870,7 +872,7 @@ static int test_capture_restore_apply_hands_over_the_clone(void) {
   KosXferGoal *goal = kos_xfer_goal_new(NULL, (KosDynNode *) live, exc,
                                         NULL, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
 
@@ -1028,7 +1030,7 @@ static int test_capture_restore_apply_unnames_prior_before_clear(void) {
   KosXferGoal *goal = kos_xfer_goal_new(NULL, (KosDynNode *) live, exc,
                                         NULL, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
-  TEST_ASSERT_EQ(kos_xfer_goal_capture_restore(
+  TEST_ASSERT_EQ(kos_xfer_goal_apply_run(
                      goal, (KosDynNode *) live, (KosDynNode *) tmpl),
                  0, "the record is captured");
 
@@ -1072,7 +1074,7 @@ static int test_capture_restore_apply_unnames_prior_before_clear(void) {
 /* A transfer restore record clones a template frame's resume state
    through its kind; a template whose kind cannot clone is refused
    with an error in every build, never called through. The template
-   is hand-built here, since kos_dynframe_clone refuses to make one. */
+   is hand-built here, since a capture refuses to make one. */
 static int test_capture_restore_refuses_uncloneable_kind(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
@@ -1090,7 +1092,7 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
                                         0, NULL, 0);
   TEST_ASSERT_NOT_NULL(goal, "create goal");
 
-  int r = kos_xfer_goal_capture_restore(
+  int r = kos_xfer_goal_apply_run(
       goal, (KosDynNode *) live, (KosDynNode *) tmpl);
   TEST_ASSERT_EQ(r, -1, "a template resume without a clone is refused");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_SystemError),
@@ -1106,20 +1108,43 @@ static int test_capture_restore_refuses_uncloneable_kind(void) {
 }
 
 
-/* A step resume's state is the step's own and has no clone story, so
-   capture across that frame refuses by name. */
-static int test_clone_refuses_step_resume_frame(void) {
+/* A kind whose state no continuation can hold: its capture is a dud. */
+static const KosResumeKind resume_dud_probe_kind = {
+  "test-dud-resume", resume_probe, NULL, NULL, NULL, 1, NULL, NULL, 0,
+  kos_resume_dud_capture, NULL };
+
+
+/* A frame whose resume kind answers a dud for its capture goes into a
+   continuation: the template's frame holds the dud under the capture
+   kind, and so does the copy an application makes. The refusal is the
+   enter of that copy, by the kind's name. */
+static int test_capture_across_dud_resume_refuses_at_enter(void) {
   PyObject *ns = PyDict_New();
   TEST_ASSERT_NOT_NULL(ns, "create ns");
 
   KosDynFrame *frame = kos_dynframe_new(NULL, NULL, ns);
   TEST_ASSERT_NOT_NULL(frame, "create frame");
 
-  KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
+  KosDynFrame_RESUME_KIND(frame) = &resume_dud_probe_kind;
   KosDynFrame_RESUME_STATE(frame) = (void *) frame;
 
-  KosDynFrame *clone = kos_dynframe_clone(frame);
-  TEST_ASSERT_NULL(clone, "clone refuses a step resume frame");
+  KosDynNode *tmpl = kos_dyn_capture((KosDynNode *) frame, NULL);
+  TEST_ASSERT_NOT_NULL(tmpl, "the capture takes the frame");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(tmpl) == &kos_capture_resume_kind,
+              "the template's frame holds a capture");
+  TEST_ASSERT(KosResumeCapture_KIND(KosDynFrame_RESUME_STATE(tmpl))
+              == &kos_dud_resume_kind,
+              "which is a dud");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(frame) == &resume_dud_probe_kind,
+              "the live frame's resume is as it was");
+
+  KosDynNode *copy = kos_dyn_apply(tmpl);
+  TEST_ASSERT_NOT_NULL(copy, "the apply copies the template's frame");
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(copy) == &kos_capture_resume_kind,
+              "the copy holds the capture");
+
+  KosOpResult r = kos_dyn_enter(NULL, copy);
+  TEST_ASSERT_EQ(r.kind, KOS_RES_RAISE, "the enter of the copy refuses");
   TEST_ASSERT(PyErr_ExceptionMatches(PyExc_RuntimeError),
               "refusal raises RuntimeError");
 
@@ -1130,13 +1155,44 @@ static int test_clone_refuses_step_resume_frame(void) {
     PyObject *msg = PyObject_Str(val);
     TEST_ASSERT_NOT_NULL(msg, "stringify the error");
     TEST_ASSERT(PyUnicode_Check(msg) &&
-                strstr(PyUnicode_AsUTF8(msg), "native frame 'test-resume'"),
+                strstr(PyUnicode_AsUTF8(msg),
+                       "cannot apply a continuation across native frame"
+                       " 'test-dud-resume'"),
                 "message names the resume's installer, like a native program's");
     Py_DECREF(msg);
     Py_XDECREF(typ);
     Py_XDECREF(val);
     Py_XDECREF(tb);
   }
+  TEST_ASSERT(KosDynFrame_RESUME_KIND(copy) == &kos_capture_resume_kind,
+              "the refused copy holds its capture still");
+
+  kos_dynnode_free(copy);
+  kos_dynnode_free(tmpl);
+  kos_dynframe_free(frame);
+  return 0;
+}
+
+
+/* A template frame holds no resume of a kind with neither a capture
+   nor a clone; the clone of one that does is refused with an error in
+   every build, never called through. */
+static int test_clone_refuses_uncloneable_template_frame(void) {
+  PyObject *ns = PyDict_New();
+  TEST_ASSERT_NOT_NULL(ns, "create ns");
+
+  KosDynFrame *frame = kos_dynframe_new(NULL, NULL, ns);
+  TEST_ASSERT_NOT_NULL(frame, "create frame");
+
+  KosDynFrame_RESUME_KIND(frame) = &resume_probe_kind;
+  KosDynFrame_RESUME_STATE(frame) = (void *) frame;
+
+  KosDynFrame *clone =
+      (KosDynFrame *) kos_dyn_apply((KosDynNode *) frame);
+  TEST_ASSERT_NULL(clone, "clone refuses a resume it cannot clone");
+  TEST_ASSERT(PyErr_ExceptionMatches(PyExc_SystemError),
+              "the refusal is a SystemError");
+  PyErr_Clear();
 
   kos_dynframe_free(frame);
   return 0;
@@ -1542,7 +1598,8 @@ int run_resume_tests(void) {
   RUN_TEST(test_free_unnames_resume_before_clear);
   RUN_TEST(test_capture_restore_apply_unnames_prior_before_clear);
   RUN_TEST(test_capture_restore_refuses_uncloneable_kind);
-  RUN_TEST(test_clone_refuses_step_resume_frame);
+  RUN_TEST(test_capture_across_dud_resume_refuses_at_enter);
+  RUN_TEST(test_clone_refuses_uncloneable_template_frame);
   RUN_TEST(test_cache_inert_clears_resume_triple);
   RUN_TEST(test_reset_for_tail_clears_resume_triple);
   RUN_TEST(test_call_resume_null_returns_value_in_hand);

@@ -80,12 +80,12 @@ def wound-demand [ks]:
 def captured [make]:
   var ks #[]
   (make ks)
-  (ks.__getitem__ 0)
+  ks[0]
 
 def captured-in-demand [make]:
   var ks #[]
   (demand-call make ks)
-  (ks.__getitem__ 0)
+  ks[0]
 
 def plain [k]:
   var r (k None)
@@ -144,31 +144,31 @@ def probe-after-call-cc [ks]:
 def left-from-a-helper []:
   var ks #[]
   var got (probe-after-call-cc ks)
-  when (== (got.__getitem__ 0) 0):
-    ((ks.__getitem__ 0) 1)
-  #((got.__getitem__ 1) (probe))
+  when (== got[0] 0):
+    (ks[0] 1)
+  #(got[1] (probe))
 
 def left-from-a-helper-by-demand-call []:
   var ks #[]
   var got (probe-after-call-cc ks)
-  when (== (got.__getitem__ 0) 0):
-    (demand-call (ks.__getitem__ 0) 1)
-  #((got.__getitem__ 1) (probe))
+  when (== got[0] 0):
+    (demand-call ks[0] 1)
+  #(got[1] (probe))
 
 def left-from-a-helper-by-tail-demand-call []:
   var ks #[]
   var got (probe-after-call-cc ks)
-  (if (== (got.__getitem__ 0) 0)
-      (demand-call (ks.__getitem__ 0) 1)
-      #((got.__getitem__ 1) (probe)))
+  (if (== got[0] 0)
+      (demand-call ks[0] 1)
+      #(got[1] (probe)))
 
 def entered-by-call-cc []:
   ;; the transfer goes back into the demand call it was captured in
   var ks #[]
   var got (demand-call probe-after-call-cc ks)
-  when (== (got.__getitem__ 0) 0):
-    ((ks.__getitem__ 0) 1)
-  #((got.__getitem__ 1) (probe))
+  when (== got[0] 0):
+    (ks[0] 1)
+  #(got[1] (probe))
 
 def go-back [k]:
   (k 1)
@@ -178,9 +178,9 @@ def replaced-root []:
   ;; whole chain when this is the outermost frame
   var ks #[]
   var got (probe-after-call-cc ks)
-  (if (== (got.__getitem__ 0) 0)
-      (go-back (ks.__getitem__ 0))
-      #((got.__getitem__ 1) (probe)))
+  (if (== got[0] 0)
+      (go-back ks[0])
+      #(got[1] (probe)))
 
 def count-down [n]:
   (if (== n 0) "done" (demand-call apply count-down #((- n 1))))

@@ -349,7 +349,7 @@ def reapply [form]:
     def step [x]:
         (if (== x 3) (shift k (begin (ks.append k) (k x))) x)
     var first (reset (form (map step #[1 2 3])))
-    var k (ks.__getitem__ 0)
+    var k ks[0]
     #[first (k 30) (k 40)]
 
 
@@ -477,7 +477,7 @@ def applied-twice [make]:
     ;; 2 and then with 3
     var ks (list)
     (reset (make ks))
-    var k (ks.__getitem__ 0)
+    var k ks[0]
     #((k 2) (k 3))
 
 
@@ -520,13 +520,13 @@ def freed-in-a-step [form]:
           [(== x 3) (begin
                       (ks.clear)
                       (gc.collect)
-                      (seen.append (refused-next (box.__getitem__ 0)))
+                      (seen.append (refused-next box[0]))
                       x)]
           [True x])
     var m (map step #[1 2 3 4 5])
-    (box.__setitem__ 0 m)
+    (set! box[0] m)
     var first (reset (form m))
-    #[first ((ks.__getitem__ 0) 20) seen]
+    #[first (ks[0] 20) seen]
 
 
 def discarded [form]:
@@ -575,11 +575,11 @@ def cc-freed-in-a-step [form]:
           [(== x 3) (begin
                       (ks.clear)
                       (gc.collect)
-                      (seen.append (refused-next (box.__getitem__ 0)))
+                      (seen.append (refused-next box[0]))
                       x)]
           [True x])
     var m (map step #[1 2 3 4 5])
-    (box.__setitem__ 0 m)
+    (set! box[0] m)
     var result (form m)
     #[result seen]
 
@@ -602,7 +602,7 @@ def held [form]:
     var m (map step #[1 2 3 4])
     var first (reset (form m))
     var between (iter-next m)
-    #[first between ((ks.__getitem__ 0) 20)]
+    #[first between (ks[0] 20)]
 
 
 def walk-all [it]:
@@ -651,12 +651,12 @@ def applied-in-a-step [form v]:
                       (when (== got "raise") (raise (KeyError got)))
                       (if (== got "leave") (shift k "left") got))]
           [(== x 3) (begin
-                      (seen.append (attempt (ks.__getitem__ 0) v))
-                      (seen.append (refused-next (box.__getitem__ 0)))
+                      (seen.append (attempt ks[0] v))
+                      (seen.append (refused-next box[0]))
                       x)]
           [True x])
     var m (map step #[1 2 3 4 5])
-    (box.__setitem__ 0 m)
+    (set! box[0] m)
     var first (reset (form m))
     #[first seen (iter-next m) (iter-next m)]
 
@@ -672,15 +672,15 @@ def applied-in-a-python-step [form pynext]:
           [(== x 2) (shift k (begin (ks.append k) "aborted"))]
           [(== x 3) (try
                       (begin
-                        (seen.append ((ks.__getitem__ 0) 20))
+                        (seen.append (ks[0] 20))
                         (try
-                          (pynext (box.__getitem__ 0))
+                          (pynext box[0])
                           ([e ValueError] (seen.append "refused")))
                         x)
                       (finally: (seen.append "finally")))]
           [True x])
     var m (map step #[1 2 3 4 5])
-    (box.__setitem__ 0 m)
+    (set! box[0] m)
     var first (reset (form m))
     #[first (pynext m) seen (pynext m)]
 
@@ -698,11 +698,11 @@ def returned-to [form late]:
                                           (begin (ks.append k) x))))
                       (when (and (not late) (not spent))
                         (spent.append x)
-                        ((ks.__getitem__ 0) 20))
+                        (ks[0] 20))
                       got)]
           [(and (== x 3) late (not spent)) (begin
                       (spent.append x)
-                      ((ks.__getitem__ 0) 20))]
+                      (ks[0] 20))]
           [True x])
     (form (map step #[1 2 3 4 5]))
 

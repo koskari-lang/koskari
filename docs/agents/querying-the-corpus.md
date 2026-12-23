@@ -60,15 +60,28 @@ intent words are effective search terms on their own.
 Documentation and program rows match query tokens against `path`,
 `title`, and `content`. Corpus records match against `source`,
 `feature`, `corpus_id`, and `tags`. Tokens are lowercase runs of
-`[a-z0-9-]`; hyphens are kept, so hyphenated form names (`for-each`,
-`build-class`) tokenize whole and are excellent query terms. Ranking
-counts how many distinct query tokens a row contains. When no token
-matches, a substring fallback runs, which is what lets short language
-keywords (`if`, `and`, `while`) find examples at all.
+`[a-z0-9_-]`; hyphens and underscores are kept, so hyphenated form
+names (`for-each`, `build-class`) and Python names (`__getitem__`,
+`exc_info`) tokenize whole and are excellent query terms. Ranking
+counts how many distinct query tokens a row contains. Between pages of
+equal count, a page in the `agents` section comes first, then the
+shorter page. When no token matches, a substring fallback runs, which
+is what lets short language keywords (`if`, `and`, `while`) find
+examples at all.
 
 Practical query crafting: name the mechanism, use the language's own
 hyphenated names, and add one intent tag word. `for-each destructure`
 beats `how do I loop over pairs`.
+
+Reader syntax has no name to search for in the source it produces: a
+record showing `xs[0]` holds the tokens `xs` and `0`. Reach it by
+feature path, or by the tag word: `search_examples` with
+`feature_path: "reader/index-bracket"` or the text `subscript` for
+item access, `feature_path: "reader/dot-attr"` for attribute reads and
+method calls. Run that query before writing a subscript, an attribute
+read or a method call from a Python habit; a Python method name such
+as `__getitem__` finds the wrong-usage record that names the form to
+write.
 
 For a question about one form, query `search_examples` with that
 form's name alone before anything else: `list-each` returns its

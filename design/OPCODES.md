@@ -1166,7 +1166,7 @@ bottom to top matches push order).
 ### KOS_OP_BREAK
 
 - **Style**: COUNT. Arg = result count: 0 for None, 1 for one popped value, N for a tuple of N.
-- **Stack**: Pops the result per `arg`. `kos_dyn_unwind_to_loop` finds the nearest enabled LOOP or FOREACH from `dyn_top` (`kos_dyn_find_loop`), unwinds each node above it (an enabled FINALLY consumes the break and re-issues it), pops the region, pushes the result on the block beneath, and continues at the region's break pc.
+- **Stack**: Pops the result per `arg`. `kos_dyn_unwind_to_loop` finds the nearest enabled LOOP or FOREACH from `dyn_top` (`kos_dyn_find_loop`), unwinds each node above it (an enabled FINALLY consumes the break and re-issues it), and offers the break to the region (`kos_dyn_handle`), whose own handle pops it, pushes the result on the block beneath, and continues at the region's break pc.
 - **Invariants**: The region found must be in the running frame. A reset's body and a shift's or an abort's handler run in frames of their own, so they reach only loops opened inside them. With no such region: `RuntimeError("break outside loop")`.
 
 **Example:** Inside a loop; no result value, jump to the region's break_pc (instruction after the matching POP_LOOP or POP_FOREACH).
@@ -1182,7 +1182,7 @@ bottom to top matches push order).
 ### KOS_OP_CONTINUE
 
 - **Style**: COUNT. Arg = result count: 0 for None, 1 for one popped value, N for a tuple of N.
-- **Stack**: Pops the result per `arg`, stores it on the nearest enabled LOOP or FOREACH region, clears the region's segment, and continues at the region's continue pc. With the region at `dyn_top` that is the whole handler; nodes above the region take `kos_dyn_unwind_to_loop`.
+- **Stack**: Pops the result per `arg`, stores it on the nearest enabled LOOP or FOREACH region, clears the region's segment, and continues at the region's continue pc. With the region at `dyn_top` that is the whole handler; nodes above the region take `kos_dyn_unwind_to_loop`, which offers the continue to the region once it is `dyn_top` (`kos_dyn_handle`).
 - **Invariants**: The loop is found as BREAK finds it, and with no region in the running frame it raises `RuntimeError("continue outside loop")`. The back-edge of every compiled loop, and so a cooperation point (a matcher REPEAT's back-edge polls at `MATCH_APPEND`): the handler ends in **`RESULT_NEXT_POLL`**, which hands the trampoline the next step instead of threading when the eval breaker is up (EVALUATOR.md §1.6).
 
 **Example:** Inside a loop; pop 0 and jump to extent continue_pc (e.g. loop head).
@@ -1391,7 +1391,7 @@ bottom to top matches push order).
 
 - **Style**: NOARG.
 - **Stack**: `[..., iterator] -> [...]`. The iterator closed. May suspend.
-- **Semantics**: **`KosContext_CloseResumeRequest`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back completes the close, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError. A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which releases whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
+- **Semantics**: **`KosContext_CloseResumeRequest`** closes the iterator by its kind and names the resume kind its answer belongs to. A provider takes a GeneratorExit through `ki_throw` with the close kind (`kos_close_resume_kind`): the end or the GeneratorExit coming back completes the close, and an element, the body having yielded under the GeneratorExit, finishes the provider as exhausted and raises RuntimeError; the generator's span stays resting in its state, and its finalizer closes it again (`asyncgen_finalize`). A provider that refuses the throw before it defers with that GeneratorExit has nothing left to close. A python iterator is closed through `close` or `aclose` with the closed kind (`kos_closed_resume_kind`), which releases whatever the close returned; one with neither method is left as it is. An unstarted or closed generator runs nothing.
 - **Compiler form:** `(iter-close IT)`.
 - **Cache**: one method slot. A python iterator's `close` or `aclose` is resolved through it once per type and called unbound with the iterator. A provider does not use the slot.
 - **Implementation**: `koskari/lib/opcode/OBJECT_CLOSE.c`
@@ -4487,7 +4487,7 @@ Full design: [interpreter/with-dyn-with.md](interpreter/with-dyn-with.md). Summa
 ### KOS_OP_POP_WITH {#kos_op_pop_with}
 
 - **Style**: NOARG (or COUNT per existing opcodes.incl; design assumes no arg).
-- **Behaviour:** Store the body value on the node as the pop's value; call exit (no-exception form); auto-await if needed; pop the owned segment; pop dyn node; push the stored body value. The pop is `kos_dyn_unlink_top`: the node's leave sets the phase to `KOS_EXTENT_LEAVING` and calls exit; when exit returns an awaitable the leave answers AWAIT and the node stays in that phase; on resume, revive settles it (`kos_dyn_settle_top`) and the unlink finishes by pushing the body value (exit return is never left on stack). On exception unwind: the leave takes the exception onto the node as its obligation and calls exit(exc_info); a truthy result makes the obligation `KOS_OB_SWALLOWED`, for which the unlink pushes `None` and the frame goes on at `KosDynWith_RESUME_PC(node)` (the instruction after POP_WITH); otherwise the unlink re-raises.
+- **Behaviour:** Store the body value on the node as the pop's value; call exit (no-exception form); auto-await if needed; pop the owned segment; pop dyn node; push the stored body value. The pop is `kos_dyn_unlink_top`: the node's leave sets the phase to `KOS_EXTENT_LEAVING` and calls exit; when exit returns an awaitable the leave answers AWAIT and the node stays in that phase; on resume, revive returns into it (`kos_dyn_return_into_top`), which finishes the leave, and the unlink finishes by pushing the body value (exit return is never left on stack). On exception unwind: the leave takes the exception onto the node as its obligation and calls exit(exc_info); a truthy result makes the obligation `KOS_OB_SWALLOWED`, for which the unlink pushes `None` and the frame goes on at `KosDynWith_RESUME_PC(node)` (the instruction after POP_WITH); otherwise the unlink re-raises.
 - **Invariants:** Top of chain must be KOS_DYN_WITH. With-expression value is the body's value, or `None` when exit swallowed an exception; exit return is used only for swallow logic and is never the value seen by RETURN.
 - **Covered by:** `tests/lib/opcode/test_with.py`, `tests/compile/specials/test_with.py` (sync and async).
 
@@ -5181,8 +5181,8 @@ ABORT (`kos_abort_to_prompt`) makes the handler's frame, linked to
 nothing, and runs a transfer goal in place with the prompt as its seam
 and that frame as its target. LEAVING unlinks everything above the
 prompt, the running frame included; a node carrying
-`KOS_DYN_CAP_WINDS` runs its leave (a WIND after aside, a dyn-with exit,
-a PARAM restore), and a plain WITH, TRY or FINALLY is unlinked without
+`KOS_DYN_CAP_WINDS` runs its leave (a WIND after aside, a dyn-with exit),
+a PARAM restores its cells, and a plain WITH, TRY or FINALLY is unlinked without
 running its exit or finally body. ATTACHING links the frame on the
 prompt. The caller supplies the handler's namespace. ABORT passes the
 live one, revealed (`KosNamespace_TrackChain`) first: the frame that
@@ -5190,13 +5190,11 @@ owns it is released by the transfer, and a frame cache would otherwise
 reclaim it. SHIFT passes the one it built.
 
 SHIFT captures by keeping. `kos_shift_capture` seeks the prompt
-(`kos_prompt_seek`), refusing on the way any node
-`kos_dyn_node_capturable` refuses, flushes the live pc into the running
-frame, and makes the continuation with a clone of the prompt as its
-only node. The abort's goal carries the continuation (`goal->keep`),
+(`kos_prompt_seek`), refusing on the way a GEN, flushes the live pc
+into the running frame, and makes the continuation with a clone of the
+prompt as its only node. The abort's goal carries the continuation (`goal->keep`),
 and its LEAVING (`goal_leave`) links each node it takes off the chain
-into the template under the node kept before it: a node with no skip
-bit through `kos_dyn_keep_top`, any other through
+into the template under the node kept before it, each through
 `kos_dyn_unlink_top_keep`. That unlink shares nothing with `kos_dyn_unlink_top`.
 What a kept node's leaving does outside itself still happens, and what
 a clone would have recorded stays on the node:
@@ -5208,24 +5206,26 @@ a clone would have recorded stays on the node:
 | TRY, FINALLY | when handling an exception, frozen: its exception comes off the thread into the node, the displaced one goes back |
 | FOREACH | the request of a step in flight finished; the resume on the loop's frame left |
 | PARAM | outer cells swapped back |
-| WIND, dyn-with | after aside or exit run; a stored obligation discarded |
-| plain WITH | a call in flight discharged |
+| WIND, dyn-with | after aside or exit run; one whose aside or call is in flight kept as it stands, with what it stored |
+| plain WITH | nothing run; one whose call is in flight kept as it stands, with what it stored |
+| GEN | a reference to its owner taken; its generator finished once the node is kept |
 
 DELIVERING pushes the continuation, the goal's payload, on the handler's
 stack, and the handler's first instruction stores it. An abort a
 raising after aside or exit abandons drops the payload, and the partial
 template with it.
 
-Every call of k clones the template in one pass (`kos_dyn_clone_segment`,
+Every call of k copies the template in one pass (`kos_dyn_apply_segment`,
 which records the split points with their live registers in a
 `KosCloneShape`) and attaches the copy on the caller's `dyn_top` through
 a transfer goal. Nothing on the caller's side is left. ATTACHING and
 ENTERING alternate, outermost extent first, so each node a transfer runs
-(**`KOS_DYN_CAP_WINDS`**: a WIND, a PARAM, a dyn-with) re-enters with
-only the extents outside it on the chain. A clone that meets a frozen
-TRY or FINALLY sets `shape->frozen`, and ATTACHING then runs
-`kos_dyn_install_regions` on each piece, so a copy of an except body is
-handling its exception again. DELIVERING pushes k's argument on the
+(**`KOS_DYN_CAP_WINDS`**: a WIND, a dyn-with) re-enters with
+only the extents outside it on the chain. A PARAM, a frozen TRY or
+FINALLY, a GEN, and a frame whose resume is held as a capture are split points
+too, and ENTERING enters each (`kos_dyn_enter`), so a copy of an
+except body is handling its exception again and a copy of a step in
+flight has its step open. DELIVERING pushes k's argument on the
 stack of the copy's top frame, which stands at the instruction after
 its SHIFT. The copy's body frame returns into the copy's prompt, which
 pops both and delivers the value to the caller as a call's return. Every
@@ -5277,10 +5277,10 @@ The body, the aside at `c#1`:
 ### KOS_OP_ABORT {#kos_op_abort}
 
 - **Style**: EXTRA (`COUNT`, `ASIDE`, `NOARG`, `NOARG`). Instruction arg = index into the code object's extra table; that row holds `a0` = the tag count, `0` for the default prompt tag or `1` for a tag the instruction pops from the stack, where a popped `None` is the default tag, and `a1` = the aside that is the handler. Any other count is refused when the code is built. Tags match by identity.
-- **Stack**: Pops the tag when the count is `1`. One walk from the top of the dynamic chain locates the nearest matching prompt (a generator boundary denies). ABORT then aborts to that prompt: every node above it is left, the frame ABORT ran in among them (a dyn-wind after aside and a `dyn-with` exit run; a `try` and a plain `with` are dropped without running their `finally` body or exit). When an after aside or exit raises, the abort is abandoned and the raise propagates from where it ran, with the region's operands still in place. Once the prompt is at the top of the chain, a frame that runs the aside (see [Asides](#asides)) is attached above it with an empty stack. The handler's return ends the prompt and is the RESET's value, as the body's return would have been. Nothing is captured.
+- **Stack**: Pops the tag when the count is `1`. One walk from the top of the dynamic chain locates the nearest matching prompt (the root of a generator that Python is stepping denies). ABORT then aborts to that prompt: every node above it is left, the frame ABORT ran in among them, and the node of a generator stepped in the same evaluator, whose generator is finished (a dyn-wind after aside and a `dyn-with` exit run; a `try` and a plain `with` are dropped without running their `finally` body or exit). When an after aside or exit raises, the abort is abandoned and the raise propagates from where it ran, with the region's operands still in place. Once the prompt is at the top of the chain, a frame that runs the aside (see [Asides](#asides)) is attached above it with an empty stack. The handler's return ends the prompt and is the RESET's value, as the body's return would have been. Nothing is captured.
 - **Pushes:** The handler's KOS_DYN_FRAME above the prompt, once the abort has left the region, so an ABORT or a SHIFT in the handler finds the same prompt. The frame holds the aside and its namespace itself, since the frame the ABORT ran in is gone by then.
 - **Invariants**: The handler runs over the namespace live at the ABORT: it shares its names with the function the abort is written in.
-- **Errors**: A walk that exhausts the chain without meeting a matching prompt raises `KoskariPromptNotFound`; a generator boundary on the way raises `KoskariPromptUnreachable` with the boundary recorded. Both carry `tag` (the prompt tag sought) and `operation`, `abort`.
+- **Errors**: A walk that exhausts the chain without meeting a matching prompt raises `KoskariPromptNotFound`; the root of a generator that Python is stepping raises `KoskariPromptUnreachable` with the boundary recorded. Both carry `tag` (the prompt tag sought) and `operation`, `abort`.
 - **Compiler form:** Pre-compile extra operand is a 4-tuple `(count, aside, 0, 0)`; `NOARG` slots are ignored by the assembler. `abort` emits count `0`; `abort-at` compiles its tag first and emits count `1`. Nothing comes back to an ABORT, so whatever the enclosing form emits after it is never reached.
 
 **Example:** `(reset (+ 1 (abort 5)))` as a function's whole body.
@@ -5310,10 +5310,10 @@ The handler, the body's aside at `c#1`:
 ### KOS_OP_SHIFT {#kos_op_shift}
 
 - **Style**: EXTRA (`COUNT`, `ASIDE_NS`, `NOARG`, `NOARG`). Instruction arg = index into the code object's extra table; that row holds `a0` = the tag count, `0` for the default prompt tag or `1` for a tag the instruction pops from the stack, where a popped `None` is the default tag, and `a1` = the aside that is the handler. Any other count is refused when the code is built. Tags match by identity.
-- **Stack**: Pops the tag when the count is `1`, ahead of the capture, so the tag is no part of the continuation. One walk from the top of the dynamic chain locates the nearest matching prompt (a generator boundary denies) and checks that each node on the way can be captured. The continuation is the delimited region with the shift expression as its hole: every node from the top of the chain down to the prompt, so a shift hosted in a callee captures through the calling frames up to the prompt. SHIFT then aborts to the prompt as [ABORT](#kos_op_abort) does, and the nodes that abort leaves are kept as the continuation instead of being freed. The frame attached above the prompt runs the aside (see [Asides](#asides)) with the continuation pushed on its stack. The handler's return ends the prompt and is the RESET's value, as the body's return would have been.
+- **Stack**: Pops the tag when the count is `1`, ahead of the capture, so the tag is no part of the continuation. One walk from the top of the dynamic chain locates the nearest matching prompt (the root of a generator that Python is stepping denies). The continuation is the delimited region with the shift expression as its hole: every node from the top of the chain down to the prompt, so a shift hosted in a callee captures through the calling frames up to the prompt, and one in a generator stepped in the same evaluator through that generator's node and the frames stepping it; the generator is finished until a call of the continuation attaches a copy of its span. SHIFT then aborts to the prompt as [ABORT](#kos_op_abort) does, and the nodes that abort leaves are kept as the continuation instead of being freed. The frame attached above the prompt runs the aside (see [Asides](#asides)) with the continuation pushed on its stack. The handler's return ends the prompt and is the RESET's value, as the body's return would have been.
 - **Pushes:** The handler's KOS_DYN_FRAME above the prompt, once the abort has left the region, so a shift in the handler finds the same prompt. The frame holds the aside and its namespace itself, since the frame the SHIFT ran in is part of the continuation by then.
 - **Invariants**: The continuation holds whole frames up to and including the reset's body, and a copy of the prompt. Invoking it re-delimits: each invocation attaches a copy of them above the caller, so a shift inside that run aborts only to that copy's prompt, and the copy's body returns to the caller as a callee does; its value, or the value of a handler run above the copy's prompt, is the value of that invocation. The frame SHIFT ran in stands at the instruction after SHIFT, so each copy of it goes on there with the value the continuation was called with on its stack. The handler runs over a namespace built from its own NamespaceSpec. The compiler gives that spec one local, the continuation's name, and the handler's first instruction stores the continuation there: the name is the handler's alone, and each run of the handler has its own. Every other name the handler declares is the enclosing function's. A TRY or FINALLY region captured while it is handling an exception is handling that exception again in each copy, and gives the caller's back when the copy leaves the chain. The continuation reaches the handler only once the abort is complete: when a raising after aside or exit abandons the abort, the continuation is discarded.
-- **Errors**: A walk that exhausts the chain without meeting a matching prompt raises `KoskariPromptNotFound`; a generator boundary on the way, or a `with`, `dyn-with` or dyn-wind node whose enter, exit, before or after call is running, raises `KoskariPromptUnreachable` with the denying boundary recorded. Both carry `tag` (the prompt tag sought) and `operation`, `shift`. A native frame on the way whose pending step cannot be copied raises `RuntimeError`. Each is raised before any node leaves the chain.
+- **Errors**: A walk that exhausts the chain without meeting a matching prompt raises `KoskariPromptNotFound`; the root of a generator that Python is stepping raises `KoskariPromptUnreachable` with the boundary recorded. Both carry `tag` (the prompt tag sought) and `operation`, `shift`, and each is raised before any node leaves the chain. A `with`, `dyn-with` or dyn-wind node whose enter, exit, before or after call is running is kept with that call in flight, and the continuation finishes the call where it is applied. When a transfer made the call, or a kept native frame's pending step cannot be copied, the continuation is refused where it is applied, with `KoskariPromptUnreachable` (`operation` is `apply`) or `RuntimeError`.
 - **Compiler form:** Pre-compile extra operand is a 4-tuple `(count, aside, 0, 0)`; `NOARG` slots are ignored by the assembler. The handler's first instruction is a `VAR_STORE` of the continuation's name, which lowers to `FAST_STORE`. `shift` emits count `0`; `shift-at` compiles its tag first and emits count `1`.
 
 **Example:** `(reset (+ 1 (shift k (k 5))))` as a function's whole body.
@@ -5409,7 +5409,7 @@ path; it runs when the body exits normally.
 
 ## 22. Dynamic wind
 
-The extent contract and the single unlink site are described in [interpreter/extent-wind-unwind.md](interpreter/extent-wind-unwind.md): `kos_dyn_extent_enter` / `kos_dyn_extent_leave` on WIND and WITH, `kos_dyn_unlink_top` for every pop, walk, and transfer goal.
+The extent contract and the single unlink site are described in [interpreter/extent-wind-unwind.md](interpreter/extent-wind-unwind.md): `kos_dyn_enter` / `kos_dyn_leave` on WIND and WITH, `kos_dyn_unlink_top` for every pop, walk, and transfer goal.
 
 A dyn-wind's before and after segments are asides over the live
 namespace (see [§20](#20-delimited-continuations)). The wind node
@@ -5418,7 +5418,7 @@ holds the code object the PUSH_WIND is in (owned) and its EXTRA row
 `KosDynWind_AFTER` read the row's two ASIDE fields. The node's
 `KosDynNode_NS` is the namespace live at the push. A segment fires by
 `kos_dyn_push_aside` over its aside and that namespace: its frame is pushed
-above the node, and its return settles the node (`kos_dyn_settle_top`),
+above the node, and its return goes into the node (`kos_dyn_return_into_top`),
 which drops the segment's value. A segment's frame is an ordinary frame,
 so a call, an await or a raise in it needs nothing from the node. A
 clone reveals the namespace (`KosNamespace_Reveal`) and takes its own
@@ -5427,7 +5427,7 @@ reference to the code; the row is shared.
 ### KOS_OP_PUSH_WIND
 
 - **Style**: EXTRA (`ASIDE`, `ASIDE`, `NOARG`, `NOARG`). Instruction arg = index into the code object's extra table; that row holds `a0` = the before aside, or `None`, and `a1` = the after aside, or `None`. Hardened, `None` is NULL. These are the only ASIDE fields that accept `None`.
-- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_extent_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return settles the node and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
+- **Stack**: Unchanged. Pushes a KOS_DYN_WIND recording the code and row (`kos_dyn_push_wind`), then enters it (`kos_dyn_wind_call_enter`). With a before aside the enter answers REPROLOGUE with the segment's frame current, and PUSH_WIND continues into it; its return finishes the enter and the body starts at the next instruction. With none, the node is entered at once and PUSH_WIND goes to the next instruction.
 - **Pushes:** KOS_DYN_WIND (static extent KOS_EXT_WIND).
 - **Invariants**: An entered node runs its after aside once when it is left: by POP_WIND, a raise, return, break or continue across it, an abort, or a transfer out. A transfer back in runs the before aside again. A node whose before aside raised was never entered and does not run its after aside.
 - **Errors**: Refused when the code is built: an aside whose NamespaceSpec does not lay a namespace out as the scope of the PUSH_WIND does (`ValueError`).
@@ -5438,7 +5438,7 @@ reference to the code; the row is shared.
 ### KOS_OP_POP_WIND
 
 - **Style**: NOARG.
-- **Stack**: Stores TOS (the body result) on the wind node as a VALUE obligation (`kos_dyn_ob_store_value`) and unlinks it (`kos_dyn_unlink_top`): an entered node with an after aside fires it, and the unlink delivers the body result to the revealed segment once that frame has returned and settled the node; otherwise at once. Answers REPROLOGUE while the after aside's frame is current.
+- **Stack**: Stores TOS (the body result) on the wind node as a VALUE obligation (`kos_dyn_ob_store_value`) and unlinks it (`kos_dyn_unlink_top`): an entered node with an after aside fires it, and the unlink delivers the body result to the revealed segment once that frame has returned into the node and finished the leave; otherwise at once. Answers REPROLOGUE while the after aside's frame is current.
 - **Invariants**: Dyn top must be KOS_DYN_WIND; otherwise RuntimeError.
 
 

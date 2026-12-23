@@ -73,7 +73,7 @@ let []:
               None pos c.filename)
 
           case ["warn"]:
-            var line (if (None? pos) 0 (item pos 0))
+            var line (if (None? pos) 0 pos[0])
             (warn_explicit f"bare {w} converted to ({w})"
                             SyntaxWarning (or c.filename "<koskari>")
                             line)

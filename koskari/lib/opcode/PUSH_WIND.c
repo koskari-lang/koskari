@@ -19,7 +19,7 @@
 
    Push a wind node over this code and row, then enter it: a before
    segment runs in a frame of its own above the node, over the
-   namespace live here, and its return settles the wind. The body
+   namespace live here, and its return finishes the enter. The body
    follows this instruction.
 */
 
@@ -37,8 +37,8 @@ KOS_OP_HANDLER(PUSH_WIND) {
   if (wr.kind == KOS_RES_RAISE)
     RESULT_RAISE();
 
-  /* ctx->pc is the before segment's frame, whose return settles the
-     wind, or with no before segment the body */
+  /* ctx->pc is the before segment's frame, whose return finishes the
+     enter, or with no before segment the body */
   RESULT_CONTINUE(ctx);
 }
 

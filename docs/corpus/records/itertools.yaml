@@ -200,7 +200,7 @@ feature: module/koskari.itertools
 source: |-
   (begin
     (import-from koskari.itertools groupby)
-    (list (each [kv (groupby "AAABB")] (list (item kv 1)))))
+    (list (each [kv (groupby "AAABB")] (list kv[1]))))
 verify:
   eval: "list:[[\"A\",\"A\",\"A\"],[\"B\",\"B\"]]"
 references:

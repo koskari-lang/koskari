@@ -13,7 +13,7 @@ module and to nothing imported. Values are expressions: a literal symbol is quot
 booleans, numbers, and strings are bare.
 
 `(pragma NS/KEY)` returns the current value of the setting from
-`__pragma__`, behaving like `(item __pragma__ "NS/KEY")`.
+`__pragma__`, behaving like `__pragma__["NS/KEY"]`.
 `(help pragma)` lists every setting with its default, and
 `(help (pragma NS/KEY))` documents one.
 

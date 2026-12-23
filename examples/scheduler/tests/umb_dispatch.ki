@@ -45,10 +45,10 @@ class TestUmbSubscription [UmbDispatchTestCase]:
     def test-start-subscribes-to-the-destination [self]:
         var [job broker] (self.umb-job (lambda [msg] None))
         var frames (broker.wait_for_frame SubscribeFrame)
-        var sub (item frames 0)
+        var sub frames[0]
         var headers sub.headers
-        (self.assertEqual (item headers "destination") DESTINATION)
-        (self.assertEqual (item headers "ack") "client-individual")
+        (self.assertEqual headers["destination"] DESTINATION)
+        (self.assertEqual headers["ack"] "client-individual")
         (self.assertTrue job.running)
 
 
@@ -57,8 +57,8 @@ class TestUmbSubscription [UmbDispatchTestCase]:
         var [job broker] (self.umb-job (lambda [msg] None)
             subscribe_headers: #{"selector": "type = 'build'"})
         var frames (broker.wait_for_frame SubscribeFrame)
-        var sub (item frames 0)
-        (self.assertEqual (item sub.headers "selector") "type = 'build'")
+        var sub frames[0]
+        (self.assertEqual sub.headers["selector"] "type = 'build'")
 
 
     @coroutine-fn
@@ -95,9 +95,9 @@ class TestUmbDispatch [UmbDispatchTestCase]:
 
         var runs (job.jobset.store.list-runs job: "umbtest")
         (self.assertEqual (len runs) 1)
-        var run (item runs 0)
-        (self.assertEqual (item run "cause") "umb")
-        (self.assertEqual (item run "status") "success")
+        var run runs[0]
+        (self.assertEqual run["cause"] "umb")
+        (self.assertEqual run["status"] "success")
 
 
 class TestUmbReply [UmbDispatchTestCase]:
@@ -113,9 +113,9 @@ class TestUmbReply [UmbDispatchTestCase]:
             headers: #{"reply-to": "/queue/replies"})
 
         var frames (broker.wait_for_frame SendFrame)
-        var sent (item frames 0)
-        (self.assertEqual (item sent.headers "destination") "/queue/replies")
-        (self.assertEqual (item sent.headers "content-type") "application/json")
+        var sent frames[0]
+        (self.assertEqual sent.headers["destination"] "/queue/replies")
+        (self.assertEqual sent.headers["content-type"] "application/json")
         (self.assertEqual sent.body b"{\"echo\": \"ping\"}")
 
 
@@ -128,8 +128,8 @@ class TestUmbReply [UmbDispatchTestCase]:
                        "correlation-id": "corr-7"})
 
         var frames (broker.wait_for_frame SendFrame)
-        var sent (item frames 0)
-        (self.assertEqual (item sent.headers "correlation-id") "corr-7")
+        var sent frames[0]
+        (self.assertEqual sent.headers["correlation-id"] "corr-7")
         ;; a plain str reply rides as utf-8 with no declared content type
         (self.assertEqual sent.body b"pong")
         (self.assertNotIn "content-type" sent.headers)
@@ -145,8 +145,8 @@ class TestUmbReply [UmbDispatchTestCase]:
             headers: #{"reply-to": "/queue/replies"})
 
         var frames (broker.wait_for_frame SendFrame)
-        var sent (item frames 0)
-        (self.assertEqual (item sent.headers "correlation-id") "msg-42")
+        var sent frames[0]
+        (self.assertEqual sent.headers["correlation-id"] "msg-42")
 
 
     @coroutine-fn
@@ -157,8 +157,8 @@ class TestUmbReply [UmbDispatchTestCase]:
         (broker.deliver job._subscription.id b"ping")
 
         var frames (broker.wait_for_frame SendFrame)
-        var sent (item frames 0)
-        (self.assertEqual (item sent.headers "destination")
+        var sent frames[0]
+        (self.assertEqual sent.headers["destination"]
             "/queue/default-replies")
 
 
@@ -197,12 +197,12 @@ class TestUmbReply [UmbDispatchTestCase]:
         (broker.wait_for_frame AckFrame)
 
         (self.assertEqual (len errs) 1)
-        (self.assertIsInstance (item errs 0) RuntimeError)
+        (self.assertIsInstance errs[0] RuntimeError)
         (self.assertEqual (len (broker.frames_of SendFrame)) 0)
 
         var runs (job.jobset.store.list-runs job: "umbtest")
-        var run (item runs 0)
-        (self.assertEqual (item run "status") "failed")
+        var run runs[0]
+        (self.assertEqual run["status"] "failed")
 
 
 ;; The end.

@@ -36,10 +36,10 @@ KOS_OP_HANDLER(POP_WIND) {
     RESULT_RAISE();
 
   KosDynFrame *const caller = KosContext_FRAME(ctx);
-  KosOpResult kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE, 0);
+  KosOpResult kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE);
   if (kr.kind == KOS_RES_REPROLOGUE) {
-    /* the after-thunk's frame is current: its return settles and
-       unlinks the wind. A transfer goal pushed by the call with the frame
+    /* the after-thunk's frame is current: its return finishes the leave
+       and unlinks the wind. A transfer goal pushed by the call with the frame
        unchanged is the trampoline's to drain before anything past this
        opcode runs. */
     if (KosContext_FRAME(ctx) != caller && ! KosContext_GOAL(ctx))
@@ -47,7 +47,7 @@ KOS_OP_HANDLER(POP_WIND) {
     return kr;
   }
   if (kr.kind == KOS_RES_AWAIT)
-    return kr;  /* the revive settles and unlinks the wind */
+    return kr;  /* the revive finishes the leave and unlinks the wind */
   if (kr.kind == KOS_RES_RAISE)
     RESULT_RAISE();
   RESULT_NEXT(ctx);

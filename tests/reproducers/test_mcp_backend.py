@@ -109,12 +109,30 @@ _CORPUS_ROWS = [
         'ex-reduce', 'functions/reduce', '(reduce fn acc)', [], []),
     _corpus_row(
         'ex-map', 'functions/map', '(map fn xs)', ['higher-order'], []),
+    _corpus_row(
+        'ex-dunder-bad', 'items/subscript', '(row.__getitem__ 0)',
+        ['invalid'], []),
+    _corpus_row(
+        'ex-getitem', 'items/getitem', '(getitem row keys)', [], []),
 ]
 
+# the three subscript pages are staged longest first and the agents page
+# last, the reverse of the order a tie between them is served in
 _DOCS_ROWS = [
     _doc_row(
         'guide/intro.md', 'Intro', 'the intro',
         'An introduction to loops and while.', 'doc'),
+    _doc_row(
+        'reference/long.md', 'Long', 'the long page',
+        'A subscript among much filler. ' + 'More words follow. ' * 40,
+        'doc'),
+    _doc_row(
+        'guide/short.md', 'Short', 'the short page',
+        'A subscript.', 'doc'),
+    _doc_row(
+        'agents/rules.md', 'Rules', 'the agents page',
+        'A subscript is written with the bracket suffix on its value.',
+        'doc'),
 ]
 
 _PROGRAMS_ROWS = [
@@ -197,8 +215,8 @@ class TestMcpBakedBackend(unittest.IsolatedAsyncioTestCase):
 
         # provenance surface
         self.assertEqual(out['version']['git_ref'], 'testref')
-        self.assertEqual(out['version']['corpus'], 5)
-        self.assertEqual(out['version']['docs'], 1)
+        self.assertEqual(out['version']['corpus'], 7)
+        self.assertEqual(out['version']['docs'], 4)
         self.assertEqual(out['version']['programs'], 1)
 
         # token ranking: exactly the one row whose column holds the token
@@ -222,6 +240,11 @@ class TestMcpBakedBackend(unittest.IsolatedAsyncioTestCase):
         # ranks below a loops/ row corpus-wide
         self.assertEqual(out['xs_functions'], ['ex-map'])
 
+        # an underscore is a token character, so a dunder name matches
+        # itself whole and the builtin named inside it does not
+        self.assertEqual(out['dunder'], ['ex-dunder-bad'])
+        self.assertEqual(out['getitem'], ['ex-getitem'])
+
         # references resolve to their doc title/summary
         resolved = out['get_refs']
         self.assertEqual(len(resolved), 1)
@@ -233,6 +256,15 @@ class TestMcpBakedBackend(unittest.IsolatedAsyncioTestCase):
 
         # doc vs program routing
         self.assertEqual(out['docs_loops'], ['guide/intro.md'])
+
+        # equal scores fall agents section first, then shorter page; a
+        # page holding two of the query's tokens is ahead of both
+        self.assertEqual(
+            out['docs_tie'],
+            ['agents/rules.md', 'guide/short.md', 'reference/long.md'])
+        self.assertEqual(
+            out['docs_score'],
+            ['reference/long.md', 'agents/rules.md', 'guide/short.md'])
         self.assertEqual(out['prog_greet'], ['examples/hello.ki'])
         self.assertEqual(out['ref_prog']['path'], 'examples/hello.ki')
         self.assertEqual(out['ref_prog']['kind'], 'example')

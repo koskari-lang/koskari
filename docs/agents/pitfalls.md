@@ -116,10 +116,10 @@ item or attribute key, skip the lambda: `itemgetter` and `attrgetter`
 build plain python callables.
 
 ```koskari
-(rows.sort key: (itemgetter "k"))          ; idiom
-(rows.sort key: (demand {(item %1 "k")}))  ; also correct
-(rows.sort key: {(item %1 "k")})           ; WRONG: coroutine keys
-(sorted rows key: {(item %1 "k")})         ; fine: sorted wraps
+(rows.sort key: (itemgetter "k"))      ; idiom
+(rows.sort key: (demand {%1["k"]}))    ; also correct
+(rows.sort key: {%1["k"]})             ; WRONG: coroutine keys
+(sorted rows key: {%1["k"]})           ; fine: sorted wraps
 ```
 
 **Builtins that share a stdlib name need no import.** These names

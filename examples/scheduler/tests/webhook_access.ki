@@ -59,7 +59,7 @@ class TestAccessControl [SchedulerAsyncTestCase]:
         var resp (self.http.post "/webhook/deploy" json: #{"ref": "v1"})
         (self.assertEqual resp.status_code 200)
         var runs (self.js.store.list-runs)
-        set! self.runid (item (item runs 0) "run_id")
+        set! self.runid runs[0]["run_id"]
 
 
     @coroutine-fn

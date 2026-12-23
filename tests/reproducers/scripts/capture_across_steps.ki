@@ -1,0 +1,1581 @@
+;; Reproducer: a call/cc capture across a step in flight -- inside a
+;; generator, a yield-from delegate, the function or a source of a
+;; transform, the __iter__ a transform's first request of a source
+;; runs, or a defer awaited from Koskari -- and the application of that
+;; continuation from each place it can be applied; an application in
+;; a later step of a generator inside a dyn-wind; a refusal among
+;; dyn-winds; a capture in a region handling an exception; and a
+;; capture in a dyn-wind's after segment or a with's exit while that
+;; call is in flight, applied inside the call and after it, where it
+;; finishes the call again unless a transfer made the call; and a
+;; shift in a generator whose reset is outside it, kept across the
+;; step a Koskari frame makes and refused across one Python makes.
+;; pycall, resume_holder, step_then_aclose and step_suspend_close are
+;; injected by the test.
+
+
+(import asyncio)
+(import sys)
+(import-from koskari.itertools
+  accumulate batched chain compress cycle dropwhile islice pairwise
+  starmap takewhile zip-longest)
+(import-from koskari.lib defer)
+
+
+def attempt [thunk]:
+    ;; the thunk's result, or what it raised
+    try:
+        (thunk)
+    except [e Exception]:
+        #[(getattr (type e) "__name__") (str e)]
+
+
+def tag [x]:
+    #["m" x]
+
+
+def apply-to [k v]:
+    (k v)
+
+
+;; === the generators ===
+
+
+def gen-same-step [log]:
+    ;; applies its own continuation twice before its first yield
+    var box #[]
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append n)
+    when (< n 2):
+        (box[0] (+ n 1))
+    yield n
+    yield "end"
+
+
+def gen-later [box log]:
+    ;; applies, in its second step, the continuation of its first
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append #["first" n])
+    yield #["a" n]
+    when (< n 1):
+        (box[0] (+ n 1))
+    yield #["b" n]
+
+
+def gen-later-guarded [box log]:
+    ;; as gen-later, recording what the application answers
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    (log.append (attempt (lambda [] (box[0] (+ n 1)))))
+    yield #["b" n]
+
+
+def gen-rest [box log]:
+    ;; captures in its first step and applies nothing itself
+    (log.append "start")
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    yield #["b" n]
+
+
+def gen-foreign [box]:
+    ;; applies its continuation from the far side of a Python call
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    when (< n 1):
+        (pycall apply-to box[0] 1)
+    yield #["a" n]
+
+
+def gen-busy [box log]:
+    ;; its second step resumes the coroutine that holds its continuation
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    (log.append (attempt resume_holder))
+    yield #["b" n]
+
+
+def inner-logged [log]:
+    try:
+        yield "i1"
+        yield "i2"
+    finally:
+        (log.append "inner finally")
+
+
+def outer-yf [box log]:
+    (log.append "outer")
+    yield-from (gen-rest box log)
+    yield "outer-end"
+
+
+def outer-before [box log inner]:
+    ;; captures before its yield-from begins
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append #["outer" n])
+    yield-from inner
+
+
+def src4 []:
+    yield 1
+    yield 2
+    yield 3
+    yield 4
+
+
+def gen-second [box]:
+    ;; captures as it makes its second element
+    yield "x"
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["y" n]
+    yield "z"
+
+
+def gen-ignores-close [box log]:
+    ;; captures in its first step and in a close it ignores; the step
+    ;; the first continuation reopens applies the second
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    when (== n 1):
+        (log.append (attempt (lambda [] (box[1] 99))))
+    try:
+        yield #["b" n]
+    finally:
+        var m (call/cc (lambda [k] (begin (when (== n 0) (box.append k)) 0)))
+        (log.append #["finally" n m])
+        when (== n 0):
+            yield "ignored"
+
+
+def gen-ignores-abandon [box log]:
+    ;; as gen-ignores-close, closed while its step awaits
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield #["a" n]
+    when (== n 1):
+        (log.append (attempt (lambda [] (box[1] 99))))
+    try:
+        when (== n 0):
+            (await (asyncio.sleep 0))
+        yield #["b" n]
+    finally:
+        var m (call/cc (lambda [k] (begin (when (== n 0) (box.append k)) 0)))
+        (log.append #["finally" n m])
+        when (== n 0):
+            yield "ignored"
+
+
+;; === a generator: where the continuation is applied ===
+
+
+def same-step []:
+    var log #[]
+    var out #[]
+    for-each [x (gen-same-step log)]:
+        (out.append x)
+    #[log out]
+
+
+def later-step-for-each []:
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (gen-later box log)]:
+        (out.append x)
+    #[log out]
+
+
+def later-step-two-nexts []:
+    ;; the frame beneath the generator is at another next by the time
+    ;; the continuation is applied, and goes back to the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    var a (next g)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def later-step-other-frame []:
+    ;; the second step is made from another frame than the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-it []:
+        (next g)
+    var a (step-it)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def later-step-same-depth []:
+    ;; the two steps are made from two frames at one depth
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-one []:
+        (next g)
+    def step-two []:
+        (next g)
+    var a (step-one)
+    var b (step-two)
+    #[a b log (list g)]
+
+
+def later-step-deeper []:
+    ;; the second step is made two frames deeper than the first
+    var box #[]
+    var log #[]
+    var g (gen-later box log)
+    def step-it []:
+        (next g)
+    def step-deeper []:
+        (step-it)
+    var a (next g)
+    var b (step-deeper)
+    #[a b log (list g)]
+
+
+def later-step-in-a-try []:
+    ;; the second step is made inside a try of the frame that made the
+    ;; first, so the GEN goes onto the try
+    var box #[]
+    var log #[]
+    var out #[]
+    var g (gen-later box log)
+    (out.append (next g))
+    try:
+        (out.append (next g))
+    except [e Exception]:
+        (out.append "raised")
+    #[out log (list g)]
+
+
+def first-step-in-a-try []:
+    ;; the first step is made inside a try, the second outside it
+    var box #[]
+    var log #[]
+    var out #[]
+    var g (gen-later box log)
+    try:
+        (out.append (next g))
+    except [e Exception]:
+        (out.append "raised")
+    (out.append (next g))
+    #[out log (list g)]
+
+
+def later-step-in-a-loop []:
+    ;; the second step is made inside a loop body, a region with no
+    ;; skip bit
+    var box #[]
+    var log #[]
+    var out #[]
+    var once #[]
+    var g (gen-later box log)
+    (out.append (next g))
+    while (not once):
+        (once.append 1)
+        (out.append (next g))
+    #[out log (list g)]
+
+
+def first-step-in-a-loop []:
+    ;; the first step is made inside a loop body, the second outside it
+    var box #[]
+    var log #[]
+    var out #[]
+    var once #[]
+    var g (gen-later box log)
+    while (not once):
+        (once.append 1)
+        (out.append (next g))
+    (out.append (next g))
+    #[out log (list g)]
+
+
+def from-consumer-resting []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-rest box log)
+    var a (next g)
+    when (not done):
+        (done.append 1)
+        (box[0] 5)
+    var b (next g)
+    #[a b (list g) log]
+
+
+def from-consumer-finished []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var seen #[]
+    for-each [x (gen-rest box log)]:
+        (seen.append x)
+    when (not done):
+        (done.append 1)
+        (box[0] 7)
+    #[seen log]
+
+
+def from-another-context []:
+    var box #[]
+    var out #[]
+    for-each [x (gen-foreign box)]:
+        (out.append x)
+    out
+
+
+def freed-unapplied []:
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (gen-rest box log)]:
+        (box.clear)
+        (out.append x)
+    #[out log]
+
+
+def holder [g box fut]:
+    ;; steps g on this chain, then is resumed from inside a step of g
+    ;; that Python made, and applies the continuation there
+    var a (next g)
+    (await fut)
+    (box[0] 9)
+
+
+def splat-over-generator []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var xs #[0 *: (gen-rest box log)]
+    when (not done):
+        (done.append 1)
+        (box[0] 7)
+    xs
+
+
+;; === a generator that Python steps ===
+
+
+def python-stepped-same-step []:
+    var log #[]
+    #[(list (gen-same-step log)) log]
+
+
+def python-stepped-later-step []:
+    var box #[]
+    var log #[]
+    #[(list (gen-later-guarded box log)) log]
+
+
+def python-stepped-finished []:
+    var box #[]
+    var log #[]
+    var xs (list (gen-rest box log))
+    #[xs (attempt (lambda [] (box[0] 7)))]
+
+
+def python-close-ignored []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-ignores-close box log)
+    (log.append (next g))
+    (log.append (step_then_aclose g))
+    when (not done):
+        (done.append 1)
+        (box[0] 1)
+    log
+
+
+def python-abandon-ignored []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (gen-ignores-abandon box log)
+    (log.append (next g))
+    (log.append (step_suspend_close g))
+    when (not done):
+        (done.append 1)
+        (box[0] 1)
+    log
+
+
+def python-stepped-map []:
+    ;; Python steps the map: the continuation captured in its first
+    ;; step is dead in its second, and once the list is made
+    var box #[]
+    var log #[]
+    def step [x]:
+        when (== x 2):
+            (log.append (attempt (lambda [] (box[0] 9))))
+        (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
+    var xs (list (map step #[1 2 3]))
+    #[xs log (attempt (lambda [] (box[0] 9)))]
+
+
+;; === a defer awaited from Koskari ===
+
+
+def captured-in-a-defer [box]:
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    n
+
+
+def defer-awaited []:
+    ;; the defer awaited here runs on this chain: the capture inside it
+    ;; succeeds, and applied from here the copy returns to the await
+    ;; again
+    var box #[]
+    var log #[]
+    var n (await (defer captured-in-a-defer box))
+    (log.append n)
+    when (< n 1):
+        (box[0] 1)
+    log
+
+
+;; === yield-from ===
+
+
+def yield-from-from-consumer []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var seen #[]
+    for-each [x (outer-yf box log)]:
+        (seen.append x)
+    when (not done):
+        (done.append 1)
+        (box[0] 7)
+    #[seen log]
+
+
+def yield-from-later-step []:
+    ;; the delegate applies, in its second step, the continuation of
+    ;; its first
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (outer-before #[] #[] (gen-later box log))]:
+        (out.append x)
+    #[log out]
+
+
+def resting-delegate-not-closed []:
+    ;; the span the application frees was resting in a yield-from: its
+    ;; delegate is not closed, and the copy delegates to it again
+    var box #[]
+    var log #[]
+    var done #[]
+    var inner (inner-logged log)
+    var g (outer-before box log inner)
+    var a (next g)
+    when (not done):
+        (done.append 1)
+        (box[0] 1)
+    #[a (list g) log]
+
+
+def delegate-to [inner]:
+    yield-from inner
+    yield "outer-end"
+
+
+def inner-finally-captures [box log]:
+    ;; captures in the finally its close runs
+    try:
+        yield "i1"
+        yield "i2"
+    finally:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (log.append #["inner finally" n])
+
+
+def yield-from-close-in-flight []:
+    ;; the delegate captures in the finally the delegating generator's
+    ;; close runs; applied from the consumer once the close has
+    ;; returned, the copy finishes that finally and the close returns
+    ;; again
+    var box #[]
+    var log #[]
+    var done #[]
+    var g (delegate-to (inner-finally-captures box log))
+    (log.append (next g))
+    (iter-close g)
+    (log.append "closed")
+    when (not done):
+        (done.append 1)
+        (box[0] 7)
+    log
+
+
+def inner-catches [box]:
+    ;; captures in the handler a throw into it runs, and catches a
+    ;; second throw at the yield after
+    try:
+        yield "i1"
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        try:
+            yield #["caught" n (str e)]
+        except [f IndexError]:
+            yield #["again" n (str f)]
+    yield "i2"
+
+
+def yield-from-throw-into-a-copy []:
+    ;; the delegate captures in the handler of a throw; applied from the
+    ;; consumer, the copy of the delegating frame takes the handler's
+    ;; element again, and a second throw reaches the copy's delegate
+    var box #[]
+    var out #[]
+    var done #[]
+    var g (delegate-to (inner-catches box))
+    (out.append (next g))
+    (out.append (iter-throw g (ValueError "t")))
+    when (not done):
+        (done.append 1)
+        (box[0] 7)
+    (out.append (iter-throw g (IndexError "u")))
+    (out.append (next g))
+    out
+
+
+;; === transforms ===
+
+
+def map-consumer-restored []:
+    ;; no generator: the consumer frame goes back to the first next
+    var box #[]
+    var applied #[]
+    def step [x]:
+        when (and (== x 2) (not applied)):
+            (applied.append 1)
+            (box[0] 100)
+        (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
+    var m (map step #[1 2 3 4])
+    var a (next m)
+    var b (next m)
+    #[a b (list m)]
+
+
+def filter-over-list []:
+    ;; the copy of the step frame yields the element its own step held
+    var box #[]
+    var done #[]
+    var out #[]
+    def keep [x]:
+        (call/cc (lambda [k] (begin (when (== x 2) (box.append k)) True)))
+    for-each [x (filter keep #[1 2 3 4])]:
+        (out.append x)
+        when (and (== x 3) (not done)):
+            (done.append 1)
+            (box[0] True)
+    out
+
+
+def map-over-generator []:
+    var box #[]
+    var applied #[]
+    var out #[]
+    def step [x]:
+        when (and (== x 3) (not applied)):
+            (applied.append 1)
+            (box[0] 20)
+        (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
+    for-each [x (map step (src4))]:
+        (out.append x)
+    out
+
+
+def generator-feeds-map []:
+    var box #[]
+    var log #[]
+    var done #[]
+    var out #[]
+    for-each [x (map tag (gen-rest box log))]:
+        (out.append x)
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            (box[0] 7)
+    out
+
+
+def zip-row-restored []:
+    ;; the row holds the first source's element when the second source
+    ;; captures: the copy of the step frame has that element again, and
+    ;; the first source goes on from where it is
+    var box #[]
+    var log #[]
+    var done #[]
+    var out #[]
+    for-each [row (zip (iter #["p" "q" "r" "s"]) (gen-rest box log))]:
+        (out.append (list row))
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            (box[0] 7)
+    out
+
+
+def batched-partial-restored []:
+    ;; the batch holds one element when the source captures; the
+    ;; batched has ended by the time the continuation is applied, and
+    ;; stays ended once the copy's batch is delivered
+    var box #[]
+    var done #[]
+    var out #[]
+    for-each [b (batched (gen-second box) 2)]:
+        (out.append (list b))
+        when (and (== (len out) 2) (not done)):
+            (done.append 1)
+            (box[0] 7)
+    out
+
+
+def map-row-restored []:
+    ;; a map of two sources holds the first one's element as the second
+    ;; captures
+    var box #[]
+    var done #[]
+    var out #[]
+    def both [a b]:
+        #[a b]
+    for-each [v (map both (iter #["p" "q" "r"]) (gen-second box))]:
+        (out.append v)
+        when (and (== (len out) 3) (not done)):
+            (done.append 1)
+            (box[0] 7)
+    out
+
+
+def chain-moved-on []:
+    ;; the chain is on its second source when the continuation captured
+    ;; in a step of its first is applied: the chain refuses, and the
+    ;; error is raised where the consumer was when it captured
+    var box #[]
+    var log #[]
+    var out #[]
+    try:
+        for-each [x (chain (gen-rest box log) #["c" "d"])]:
+            (out.append x)
+            when (== x "c"):
+                (box[0] 7)
+    except [e ValueError]:
+        (out.append (str e))
+    out
+
+
+def zip-longest-retired []:
+    ;; the zip-longest has let go of its spent source when the
+    ;; continuation captured in a step of that source is applied
+    var box #[]
+    var log #[]
+    var out #[]
+    try:
+        for-each [row (zip-longest (gen-rest box log) #["p" "q" "r"])]:
+            (out.append (list row))
+            when (== (len out) 3):
+                (box[0] 7)
+    except [e ValueError]:
+        (out.append (str e))
+    out
+
+
+def closed-filter []:
+    ;; the filter is closed when the continuation captured in a step of
+    ;; its source is applied
+    var box #[]
+    var log #[]
+    var out #[]
+    var fl (filter keep-all (gen-rest box log))
+    try:
+        (out.append (next fl))
+        (iter-close fl)
+        (box[0] 7)
+    except [e ValueError]:
+        (out.append (str e))
+    out
+
+
+def filter-busy [box log]:
+    ;; a filter whose predicate captures as it tests 1; as it tests 2,
+    ;; in a step Python makes, it resumes the coroutine that holds the
+    ;; continuation
+    def pred [x]:
+        when (== x 1):
+            (call/cc (lambda [k] (begin (box.append k) 0)))
+        when (== x 2):
+            (log.append (attempt resume_holder))
+        True
+    (filter pred #[1 2 3])
+
+
+def is-b [x]:
+    (== x[0] "b")
+
+
+def filter-step-restored-beneath []:
+    ;; the filter rejects the generator's first element and steps it
+    ;; again in the same step; that second step applies the first
+    ;; one's continuation, and the filter's step frame beneath the
+    ;; generator goes back to the capture, its step opened again
+    var box #[]
+    var log #[]
+    var out #[]
+    for-each [x (filter is-b (gen-later box log))]:
+        (out.append x)
+    #[log out]
+
+
+def gen-three-steps [box log]:
+    ;; captures in its second step and applies in its third
+    yield "x"
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    (log.append n)
+    yield #["y" n]
+    when (< n 1):
+        (box[0] (+ n 1))
+    yield "z"
+
+
+def zip-row-restored-beneath []:
+    ;; one zip step steps the generator once for each position; the
+    ;; third applies the continuation of the second, and the row goes
+    ;; back to the one element filed at the capture
+    var box #[]
+    var log #[]
+    var out #[]
+    var g (gen-three-steps box log)
+    for-each [row (zip g g g)]:
+        (out.append (list row))
+    #[log out]
+
+
+;; === a capture in the step of each provider ===
+
+
+def gen-four [box]:
+    ;; captures in its first step, then yields four elements
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    yield (+ n 1)
+    yield (+ n 2)
+    yield (+ n 3)
+    yield (+ n 4)
+
+
+def take-applied [make]:
+    ;; steps what make builds over gen-four; once two elements are out,
+    ;; applies with 10 the continuation the source captured in its
+    ;; first step. Eight elements end it.
+    var box #[]
+    var done #[]
+    var out #[]
+    try:
+        for-each [x (make (gen-four box))]:
+            (out.append x)
+            when (and (== (len out) 2) (not done)):
+                (done.append 1)
+                (box[0] 10)
+            when (== (len out) 8):
+                (raise (KeyError "enough"))
+    except [e KeyError]:
+        (out.append "enough")
+    out
+
+
+def over-accumulate [src]:
+    (accumulate src)
+
+
+def over-compress [src]:
+    (compress #["p" "q" "r" "s" "t" "u"] src)
+
+
+def over-cycle [src]:
+    (cycle src)
+
+
+def over-dropwhile [src]:
+    (dropwhile (lambda [x] (!= x 2)) src)
+
+
+def over-islice [src]:
+    (islice src 0 None 2)
+
+
+def over-pairwise [src]:
+    (pairwise src)
+
+
+def over-starmap [src]:
+    (starmap (lambda [x] (* x 2)) (zip src))
+
+
+def over-takewhile [src]:
+    (takewhile (lambda [x] (!= x 3)) src)
+
+
+def over-zip-longest [src]:
+    (zip-longest #["p" "q"] src)
+
+
+def over-demand-iter [src]:
+    (demand-iter src)
+
+
+;; === a source whose iterator a Koskari method hands out ===
+
+
+class Handing []:
+    ;; captures inside its __iter__, which a transform's first request
+    ;; of the source runs
+
+    def __init__ [self box calls]:
+        set! self.box box
+        set! self.calls calls
+
+    def __iter__ [self]:
+        (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.calls.append "iter")
+        (iter #[1 2 3])
+
+
+def keep-all [x]:
+    True
+
+
+def iter-method-under-filter []:
+    ;; applied from the consumer between two steps: __iter__ returns
+    ;; again and the filter goes on from the iterator it hands out
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (filter keep-all (Handing box calls))]:
+        (out.append x)
+        when (and (== x 2) (< (len calls) 2)):
+            (box[0] 0)
+    #[out calls]
+
+
+def iter-method-after-the-filter-ended []:
+    ;; the filter has ended by the time the continuation is applied,
+    ;; and stays ended once the step has delivered its element
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (filter keep-all (Handing box calls))]:
+        (out.append x)
+    when (< (len calls) 2):
+        (box[0] 0)
+    #[out calls]
+
+
+def iter-method-under-zip []:
+    ;; the row holds the first source's element when the second
+    ;; source's __iter__ captures
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [row (zip #["a" "b" "c"] (Handing box calls))]:
+        (out.append (list row))
+        when (and (== (len out) 2) (< (len calls) 2)):
+            (box[0] 0)
+    #[out calls]
+
+
+def iter-method-under-chain []:
+    ;; the chain is on its third source when the continuation captured
+    ;; in the __iter__ of its second is applied: the iterator handed
+    ;; out takes the place of the source the chain was on
+    var box #[]
+    var calls #[]
+    var out #[]
+    for-each [x (chain #["a"] (Handing box calls) #["z"])]:
+        (out.append x)
+        when (and (== x "z") (< (len calls) 2)):
+            (box[0] 0)
+    #[out calls]
+
+
+def iter-method-after-a-close []:
+    ;; the filter has let go of its source when the continuation
+    ;; captured in that source's __iter__ is applied
+    var box #[]
+    var calls #[]
+    var out #[]
+    var fl (filter keep-all (Handing box calls))
+    try:
+        (out.append (next fl))
+        (iter-close fl)
+        when (< (len calls) 2):
+            (box[0] 0)
+    except [e ValueError]:
+        (out.append (str e))
+    #[out calls]
+
+
+;; === a later step inside a dyn-wind ===
+
+
+def gen-wound-later [box log]:
+    ;; applies, in its second step, the continuation of its first, the
+    ;; two yields inside one dyn-wind
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["first" n])
+          (yield #["a" n])
+          (when (< n 1)
+            (log.append "applying")
+            (box[0] (+ n 1)))
+          (yield #["b" n])))
+      (after: (log.append "out")))
+
+
+def wound-later-step []:
+    ;; both steps are made from one frame: the application leaves the
+    ;; dyn-wind of the second step and enters the copy of the first's
+    var box #[]
+    var log #[]
+    var g (gen-wound-later box log)
+    var a (next g)
+    var b (next g)
+    #[a b log (list g)]
+
+
+def wound-later-step-other-frame []:
+    ;; the second step is made from another frame than the first
+    var box #[]
+    var log #[]
+    var g (gen-wound-later box log)
+    def step-it []:
+        (next g)
+    var a (step-it)
+    var b (next g)
+    #[a b log (list g)]
+
+
+;; === a refusal among dyn-winds ===
+
+
+def gen-wound [box log]:
+    ;; captures inside a dyn-wind it has left by its first yield
+    (dyn-wind
+      (before: (log.append "inner in"))
+      (body: (call/cc (lambda [k] (begin (box.append k) 0))))
+      (after: (log.append "inner out")))
+    yield "a"
+    yield "b"
+
+
+def refusal-between-winds []:
+    ;; the chain has ended by the time the continuation is applied, so
+    ;; its step frame refuses. The dyn-wind outside that frame is
+    ;; entered and left again; the one above it, inside the generator,
+    ;; is never entered. The error is raised where the consumer was at
+    ;; the capture.
+    var box #[]
+    var log #[]
+    var out #[]
+    try:
+        (dyn-wind
+          (before: (log.append "outer in"))
+          (body:
+            (for-each [x (chain (gen-wound box log) #["c"])]
+              (out.append x)))
+          (after: (log.append "outer out")))
+        (log.append "calling")
+        (box[0] 7)
+    except [e ValueError]:
+        (log.append (str e))
+    #[out log]
+
+
+def gen-captures-and-ends [box]:
+    ;; captures in its first step and ends there, yielding nothing
+    var n (call/cc (lambda [k] (begin (box.append k) 0)))
+    when (> n 0):
+        yield n
+
+
+def gen-applies [box]:
+    ;; applies the continuation the source before it captured
+    (box[0] 7)
+    yield "unreached"
+
+
+def chain-moved-on-in-its-step []:
+    ;; the chain reaches its second source in the step its first
+    ;; captured in, and the second applies the continuation: the
+    ;; chain's step frame is the seam, and its restore refuses before
+    ;; any piece goes on
+    var box #[]
+    var out #[]
+    try:
+        for-each [x (chain (gen-captures-and-ends box) (gen-applies box))]:
+            (out.append x)
+    except [e ValueError]:
+        (out.append (str e))
+    out
+
+
+;; === a capture in a region handling an exception ===
+
+
+def handled []:
+    ;; the handled exception sys.exc_info shows
+    (repr (sys.exc_info)[1])
+
+
+def apply-once [f]:
+    ;; runs f, then applies the continuation it captured with 5
+    var box #[]
+    var log #[]
+    var done #[]
+    (f box log)
+    (log.append #["back" (handled)])
+    when (not done):
+        (done.append 1)
+        (box[0] 5)
+    log
+
+
+def apply-in-handler [f]:
+    ;; as apply-once, applying from inside another except body
+    var box #[]
+    var log #[]
+    var done #[]
+    (f box log)
+    when (not done):
+        (done.append 1)
+        try:
+            (raise (TypeError "applier"))
+        except [t TypeError]:
+            (log.append #["applier" (handled)])
+            (box[0] 5)
+    (log.append #["end" (handled)])
+    log
+
+
+def exc-body [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (log.append #["handling" (handled) (repr e) n])
+    "done"
+
+
+def exc-bare-raise [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        try:
+            (raise)
+        except [again BaseException]:
+            (log.append #["raised" (repr again) n])
+    "done"
+
+
+def exc-finally [box log]:
+    try:
+        try:
+            (raise (ValueError "boom"))
+        finally:
+            var n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["finally" (handled) n])
+    except [e ValueError]:
+        (log.append #["caught" (repr e)])
+    "done"
+
+
+def exc-nested [box log]:
+    try:
+        (raise (KeyError "outer"))
+    except [o KeyError]:
+        var n None
+        try:
+            (raise (ValueError "inner"))
+        except [e ValueError]:
+            set! n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["inner" (handled) n])
+        (log.append #["outer" (handled) n])
+    (log.append #["after" (handled)])
+    "done"
+
+
+def exc-shared-outer []:
+    ;; the outer handler is still running at the application, so only
+    ;; the inner one is copied
+    var box #[]
+    var log #[]
+    var done #[]
+    try:
+        (raise (KeyError "outer"))
+    except [o KeyError]:
+        try:
+            (raise (ValueError "inner"))
+        except [e ValueError]:
+            var n (call/cc (lambda [k] (begin (box.append k) 0)))
+            (log.append #["inner" (handled) n])
+        (log.append #["outer" (handled)])
+        when (not done):
+            (done.append 1)
+            (box[0] 5)
+    (log.append #["after" (handled)])
+    log
+
+
+def gen-exc [box log]:
+    try:
+        (raise (ValueError "gen"))
+    except [e ValueError]:
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (log.append #["first" (handled) n])
+        yield n
+        (log.append #["second" (handled) n])
+        yield "b"
+    (log.append #["after" (handled)])
+
+
+def exc-in-generator []:
+    ;; applied while the generator rests after its first yield, then
+    ;; stepped on
+    var box #[]
+    var log #[]
+    var out #[]
+    var it (iter (gen-exc box log))
+    (out.append (next it))
+    (log.append #["consumer" (handled)])
+    when (< (len out) 3):
+        (out.append "applying")
+        (box[0] 7)
+    (out.append (next it))
+    (log.append #["consumer" (handled)])
+    (out.append (next it None))
+    #[out log]
+
+
+def exc-dyn-wind [box log]:
+    try:
+        (raise (ValueError "boom"))
+    except [e ValueError]:
+        (dyn-wind
+          (before: (log.append #["in" (handled)]))
+          (body:
+            (begin
+              (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+              (log.append #["body" (handled) n])))
+          (after: (log.append #["out" (handled)])))
+        (log.append #["handler" (handled)])
+    (log.append #["after" (handled)])
+    "done"
+
+
+def exc-in-after [box log]:
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (raise (ValueError "boom")))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append n))))
+
+
+class ExitCapture [object]:
+    def __init__ [self box log]:
+        set! self.box box
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var n (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.log.append n)
+        False
+
+
+def exc-in-exit [box log]:
+    with [(ExitCapture box log)]:
+        (raise (ValueError "boom"))
+
+
+def capture-under-raise [f]:
+    ;; f captures while the ValueError its body raised is handled
+    var box #[]
+    var log #[]
+    (log.append (attempt (lambda [] (f box log))))
+    #[log (len box)]
+
+
+;; === a capture in a call in flight ===
+
+
+def loop-in-after []:
+    ;; a loop made of call/cc inside one run of an after segment
+    var box #[]
+    var log #[]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (log.append "body"))
+      (after:
+        (begin
+          (log.append "out")
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append n)
+          (when (< n 2)
+            (box[0] (+ n 1))))))
+    log
+
+
+class ExitLoop [object]:
+    def __init__ [self log]:
+        set! self.log log
+
+    def __enter__ [self]:
+        (self.log.append "enter")
+        self
+
+    def __exit__ [self typ val tb]:
+        (self.log.append "exit")
+        var box #[]
+        var n (call/cc (lambda [k] (begin (box.append k) 0)))
+        (self.log.append n)
+        when (< n 2):
+            (box[0] (+ n 1))
+        False
+
+
+def loop-in-exit []:
+    ;; a loop made of call/cc inside one call of __exit__
+    var log #[]
+    with [(ExitLoop log)]:
+        (log.append "body")
+    log
+
+
+def loop-in-applied-after []:
+    ;; the after segment an application runs as it leaves the dyn-wind
+    ;; holds the loop; the application goes on once the segment is done
+    var outer #[]
+    var done #[]
+    var log #[]
+    var v (call/cc (lambda [k] (begin (outer.append k) 0)))
+    (log.append #["top" v])
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (when (not done)
+          (done.append 1)
+          (outer[0] 7)))
+      (after:
+        (begin
+          (var box #[])
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n])
+          (when (< n 2)
+            (box[0] (+ n 1))))))
+    log
+
+
+def gen-loop-in-after [log]:
+    ;; the after segment a yield runs holds the loop
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (yield 1))
+      (after:
+        (begin
+          (var box #[])
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n])
+          (when (< n 2)
+            (box[0] (+ n 1))))))
+    (log.append "past")
+    yield 2
+
+
+def loop-in-yield-after []:
+    var log #[]
+    var out #[]
+    (for-each [x (gen-loop-in-after log)]
+      (out.append x))
+    #[out log]
+
+
+def loop-in-yield-after-by-list []:
+    var log #[]
+    #[(list (gen-loop-in-after log)) log]
+
+
+def after-returned [log times]:
+    var box #[]
+    var done #[]
+    var v (dyn-wind
+      (before: (log.append "in"))
+      (body: (begin (log.append "body") "value"))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n]))))
+    (log.append #["past" v])
+    when (< (len done) times):
+        (done.append 1)
+        (box[0] (len done))
+    "end"
+
+
+def applied-after-the-segment-returned [times]:
+    ;; the dyn-wind is gone from the chain: the continuation puts the
+    ;; after segment back in flight, and the segment's return gives
+    ;; the body value the dyn-wind held, once for each application
+    var log #[]
+    (log.append (attempt (lambda [] (after-returned log times))))
+    log
+
+
+def before-returned [log]:
+    var box #[]
+    var done #[]
+    (dyn-wind
+      (before:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["in" n])))
+      (body: (log.append "body"))
+      (after: (log.append "out")))
+    when (not done):
+        (done.append 1)
+        (box[0] 5)
+    "end"
+
+
+def applied-after-the-before-segment-returned []:
+    ;; the continuation puts the before segment back in flight, and
+    ;; its return enters the dyn-wind: the body and the after segment
+    ;; run again
+    var log #[]
+    (log.append (attempt (lambda [] (before-returned log))))
+    log
+
+
+class ExitKeep [object]:
+    def __init__ [self box log]:
+        set! self.box box
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var n (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.log.append #["exit" n])
+        False
+
+
+def exit-returned [log]:
+    var box #[]
+    var done #[]
+    with [(ExitKeep box log)]:
+        (log.append "body")
+    (log.append "past")
+    when (not done):
+        (done.append 1)
+        (box[0] 5)
+    "end"
+
+
+def applied-after-the-exit-returned []:
+    ;; the continuation puts the __exit__ back in flight, and its
+    ;; return leaves the with again
+    var log #[]
+    (log.append (attempt (lambda [] (exit-returned log))))
+    log
+
+
+class ExitHandling [object]:
+    def __init__ [self box log]:
+        set! self.box box
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var n (call/cc (lambda [k] (begin (self.box.append k) 0)))
+        (self.log.append #["exit" n (handled)])
+        False
+
+
+def exit-raised [box log]:
+    with [(ExitHandling box log)]:
+        (raise (ValueError "boom"))
+
+
+def applied-after-the-exit-of-a-raise-returned []:
+    ;; the __exit__ ran as the handler of the body's exception: its
+    ;; copy handles that exception again, and its return raises it
+    ;; again from the with
+    var box #[]
+    var done #[]
+    var log #[]
+    var r (attempt (lambda [] (exit-raised box log)))
+    (log.append #["past" r (handled)])
+    when (not done):
+        (done.append 1)
+        (box[0] 5)
+    log
+
+
+class ExitShift [object]:
+    def __init__ [self log]:
+        set! self.log log
+
+    def __enter__ [self]:
+        self
+
+    def __exit__ [self typ val tb]:
+        var v (shift k k)
+        (self.log.append #["exit" v (handled)])
+        False
+
+
+def exit-shifts [log]:
+    with [(ExitShift log)]:
+        (raise (ValueError "boom"))
+
+
+def shift-in-the-exit-of-a-raise []:
+    ;; the shift takes the __exit__ in flight with the exception it
+    ;; handles, which is off the thread once the shift is done; each
+    ;; application handles it again and raises it again
+    var log #[]
+    var k (reset (attempt (lambda [] (exit-shifts log))))
+    (log.append #["shifted" (handled)])
+    (log.append (k 9))
+    (log.append (k 10))
+    log
+
+
+def later-run [log]:
+    var in-body #[]
+    var in-after #[]
+    var done #[]
+    (dyn-wind
+      (before: (log.append "in"))
+      (body: (call/cc (lambda [k] (begin (in-body.append k) 0))))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (in-after.append k) 0))))
+          (log.append #["out" n])
+          (when (and done (== n 0))
+            (in-after[0] 9)))))
+    when (not done):
+        (done.append 1)
+        (in-body[0] 1)
+    "end"
+
+
+def applied-in-a-later-run-of-the-segment []:
+    ;; the continuation of the after segment's first run, applied
+    ;; inside its second: another call of the same segment, so the one
+    ;; in flight is abandoned and the first goes on in its place
+    var log #[]
+    (log.append (attempt (lambda [] (later-run log))))
+    log
+
+
+def after-of-an-application [log]:
+    var outer #[]
+    var box #[]
+    var done #[]
+    var v (call/cc (lambda [k] (begin (outer.append k) 0)))
+    (log.append #["top" v])
+    (dyn-wind
+      (before: (log.append "in"))
+      (body:
+        (when (not done)
+          (done.append 1)
+          (outer[0] 7)))
+      (after:
+        (begin
+          (var n (call/cc (lambda [k] (begin (box.append k) 0))))
+          (log.append #["out" n]))))
+    when (== (len done) 1):
+        (done.append 2)
+        (box[0] 5)
+    "end"
+
+
+def applied-after-a-segment-an-application-ran []:
+    ;; the after segment an application ran returned to that
+    ;; application, which is no part of the continuation captured in
+    ;; it: applied once the segment is over, it is refused
+    var log #[]
+    (log.append (attempt (lambda [] (after-of-an-application log))))
+    log
+
+
+;; === a shift across a stepped generator ===
+
+
+def gen-shifts [log]:
+    ;; shifts to a reset outside it, in the step its consumer makes
+    (log.append "gen in")
+    var v (shift k k)
+    (log.append #["gen got" v])
+    yield #["first" v]
+    yield #["second" v]
+    (log.append "gen out")
+
+
+def for-each-shifting [log seen]:
+    ;; the continuation the generator's shift hands out, and then the
+    ;; end of the for-each in each application of it
+    reset:
+        for-each [x (gen-shifts log)]:
+            (seen.append x)
+        "end"
+
+
+def shift-across-a-stepped-generator []:
+    ;; the continuation holds the generator's body from the shift and
+    ;; the for-each that was stepping it: applied, the body goes on
+    ;; and the for-each takes what it yields
+    var log #[]
+    var seen #[]
+    var k (for-each-shifting log seen)
+    (log.append "shifted")
+    (log.append (k 1))
+    #[log seen]
+
+
+def shift-across-a-stepped-generator-twice []:
+    ;; each application enters a copy of the generator's body
+    var log #[]
+    var seen #[]
+    var k (for-each-shifting log seen)
+    (log.append (k 1))
+    (log.append (k 2))
+    #[log seen]
+
+
+def generator-finished-by-a-shift []:
+    ;; the shift left the generator, which is finished until the
+    ;; continuation is applied; the application's step ends at the
+    ;; first yield, and the generator goes on from there
+    var g (gen-shifts #[])
+    var k (reset (next g))
+    var rest (next g "finished")
+    #[rest (k 1) (next g "finished") (next g "finished")]
+
+
+def shift-across-a-python-stepped-generator []:
+    ;; list steps the generator from Python: the reset is beyond that
+    ;; step, and the shift is refused
+    (attempt (lambda [] (reset (list (gen-shifts #[])))))

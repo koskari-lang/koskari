@@ -17,7 +17,7 @@
    PUSH_LOOP: no arg. Break target is the instruction after the
    POP_LOOP closing the LOOP extent, resolved once per site into the
    cache slot. Push LOOP region (with its own segment); continue target
-   = next instruction. Initializes region result to None.
+   = next instruction. The region's result starts as None.
 */
 
 KOS_OP_HANDLER(PUSH_LOOP) {
@@ -28,16 +28,10 @@ KOS_OP_HANDLER(PUSH_LOOP) {
   if (kos_site_extent_close(ctx, insn, KOS_EXT_LOOP, "PUSH_LOOP", &pop) < 0)
     RESULT_RAISE();
 
-  KosDynNode *region = (KosDynNode *) kos_dyn_push_loop(
-      ctx, pop + 1, ((KosOp *) insn) + 1);
-  if (! region) {
+  if (! kos_dyn_push_loop(ctx, pop + 1, ((KosOp *) insn) + 1)) {
     PyErr_NoMemory();
     RESULT_RAISE();
   }
-
-  /* Initialize loop result to None */
-  Py_INCREF(Py_None);
-  KosDynLoop_RESULT((KosDynLoop *) region) = Py_None;
   RESULT_NEXT(ctx);
 }
 

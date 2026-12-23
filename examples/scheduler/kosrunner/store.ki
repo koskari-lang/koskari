@@ -375,7 +375,7 @@ class RunStore []:
             (logger.warning "record-finish: unknown run %s" runid)
             (return)
 
-        var rundir (self.runs-dir.joinpath (item row "job_dir") runid)
+        var rundir (self.runs-dir.joinpath row["job_dir"] runid)
 
         unless (None? log):
             (self._write-text (rundir.joinpath "output.log") log)
@@ -490,7 +490,7 @@ class RunStore []:
 
         var row (self.get-run runid)
         unless (None? row):
-            var base (self.runs-dir.joinpath (item row "job_dir") runid)
+            var base (self.runs-dir.joinpath row["job_dir"] runid)
             (self._read-json-at base "trigger.json")
 
 

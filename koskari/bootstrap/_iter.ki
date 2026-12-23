@@ -238,7 +238,7 @@ define-global [sorted iterable key: None reverse: False]:
 
   Example using a thunk::
 
-    (sorted iterable key: { #((item %1 1) (item %1 0)) })
+    (sorted iterable key: { #(%1[1] %1[0]) })
   """
 
   (py-sorted

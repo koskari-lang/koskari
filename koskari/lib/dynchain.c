@@ -40,28 +40,17 @@
 /* === Forward declarations === */
 
 
-/**
-   What an unlink runs once the node is freed: fn(arg), with arg owned
-   and released after. A node's uninstall fills it when its kind has
-   work that must wait for the node to be gone; fn NULL is nothing.
-*/
-typedef struct KosAfterFree {
-  void (*fn)(PyObject *arg);
-  PyObject *arg;
-} KosAfterFree;
-
-
-static KosOpResult kos_dyn_uninstall_handler(
-    KosContext *ctx,
-    KosDynNode *node,
-    KosAfterFree *after);
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
     KosXferEvent ev,
-    int allow_barrier,
     KosObligation *out_return);
-int kos_dyn_push(KosContext *ctx, KosDynNode *node);
 void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top);
+static void kos_dyn_free_top(KosContext *ctx, KosDynNode *node);
+static KosOpResult kos_dyn_ob_resume(
+    KosContext *ctx,
+    KosObligation *ob,
+    KosXferEvent ev,
+    KosObligation *out_return);
 static void kos_dyn_restamp_spliced_prefix(KosContext *ctx);
 static void kos_dyn_stamp_span(
     KosDynNode **span,
@@ -129,23 +118,24 @@ const char *kos_dynnode_kind_name(KosDynKind kind) {
    constructor passes only what varies within its kind. */
 static const uint16_t kos_dyn_kind_caps[KOS_DYN_UNKNOWN] = {
   [KOS_DYN_FRAME] = KOS_DYN_CAP_FRAME | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_PROMPT] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_BARRIER,
+  [KOS_DYN_PROMPT] = KOS_DYN_CAP_BARRIER,
   [KOS_DYN_WIND] =
-      KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_TRY] =
-      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
+      KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_WINDS | KOS_DYN_CAP_CATCH
+      | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_TRY] = KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_FINALLY] =
-      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_LOOP] = KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_FOREACH] = KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_NS] = KOS_DYN_CAP_OWNS_NS | KOS_DYN_CAP_MAJOR,
+      KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_LOOP] = KOS_DYN_CAP_MAJOR | KOS_DYN_CAP_DISCARDABLE,
+  [KOS_DYN_FOREACH] = KOS_DYN_CAP_MAJOR | KOS_DYN_CAP_DISCARDABLE,
+  [KOS_DYN_NS] =
+      KOS_DYN_CAP_OWNS_NS | KOS_DYN_CAP_MAJOR | KOS_DYN_CAP_DISCARDABLE,
   [KOS_DYN_COLLECT] = KOS_DYN_CAP_OWNS_NS | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_CC] = KOS_DYN_CAP_CC,
-  [KOS_DYN_PARAM] =
-      KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
+  [KOS_DYN_PARAM] = KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_MAJOR,
   [KOS_DYN_WITH] =
       KOS_DYN_CAP_LEAVES | KOS_DYN_CAP_CATCH | KOS_DYN_CAP_MAJOR,
-  [KOS_DYN_GEN] = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_GEN,
+  [KOS_DYN_GEN] =
+      KOS_DYN_CAP_CATCH | KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_GEN,
 };
 
 
@@ -177,8 +167,8 @@ static void kos_dynnode_init(
    the embedded operand segment. A minor node, a PROMPT, CC or GEN,
    owns no segment and ends after the largest of those three payloads,
    before anything a major kind uses. The size is not stored: the cap
-   says which at alloc, each kind's clone and free name the size
-   themselves, and each size has a freelist of its own. */
+   says which at alloc, each kind's capture, apply and free name the
+   size themselves, and each size has a freelist of its own. */
 #define KOS_DYN_MAX2(a, b)  ((a) > (b) ? (a) : (b))
 
 #define KOS_DYN_MINOR_PAYLOAD                                      \
@@ -285,8 +275,7 @@ static inline KosDynNode *kos_dynnode_alloc(KosDynKind kind) {
 /* What a clone's head takes from its source. See kos_dynnode_clone_base. */
 static inline void kos_dynnode_clone_head(KosDynNode *clone, KosDynNode *src) {
   kos_dynnode_init(clone, KosDynNode_KIND(src), NULL, KosDynNode_CAPS(src));
-  KosDynNode_FLAGS(clone) =
-      (KosDynNode_FLAGS(src) & ~KOS_DYNF_GOAL_WAIT) | KOS_DYNF_CLONED;
+  KosDynNode_FLAGS(clone) = KosDynNode_FLAGS(src) & ~KOS_DYNF_GOAL_WAIT;
   KosDynNode_NODE_ID(clone) = kos_dynnode_id(src);
 }
 
@@ -294,13 +283,13 @@ static inline void kos_dynnode_clone_head(KosDynNode *clone, KosDynNode *src) {
 /**
    The node every clone for continuation capture starts from: a fresh
    node of the source's kind and caps with no parent, the source's
-   flags plus KOS_DYNF_CLONED, and the source's id, so the clone matches
-   its original by id. A goal's wait on the source is not the clone's,
-   so KOS_DYNF_GOAL_WAIT stays behind. The kind's clone fills its own
-   payload after. NULL with an exception set on allocation failure.
-   This one is for a major kind; a PROMPT or CC clones from
-   kos_dynnode_clone_base_minor. Each kind's clone knows which it is,
-   so neither tests the size.
+   flags, and the source's id, so the clone matches its original by
+   id. A goal's wait on the source is not the clone's,
+   so KOS_DYNF_GOAL_WAIT stays behind. The kind's capture or apply
+   fills its own payload after. NULL with an exception set on
+   allocation failure. This one is for a major kind; a PROMPT, CC or
+   GEN copies from kos_dynnode_clone_base_minor. Each kind's capture
+   and apply knows which it is, so neither tests the size.
 */
 static KosDynNode *kos_dynnode_clone_base(KosDynNode *src) {
   KosDynNode *clone = kos_dynnode_alloc_major();
@@ -568,16 +557,14 @@ static int kos_raise_prompt_not_found(PyObject *tag, const char *operation) {
 
 
 /**
-   Raise KoskariPromptUnreachable at a node that refused a capture: a
-   node that denied handle(ABORT), or one whose clone
-   refused because its call is in flight. fmt takes the boundary word
-   once. A capture's refuse
-   site does not know which prompt the walk was seeking, and a clone
-   site does not know which construct is capturing, so the tag is
-   left None and operation may be NULL for None; kos_capture_note
-   fills them in when the capture owner regains control.
+   Raise KoskariPromptUnreachable for the boundary a continuation
+   cannot cross: a generator's node a seek met, or a dud a transfer
+   came to enter. fmt takes the boundary word once. tag is the prompt
+   tag sought, NULL for None: the default tag, and a site that seeks
+   none.
 */
 void kos_raise_prompt_unreachable(
+    PyObject *tag,
     const char *operation,
     const char *boundary,
     const char *fmt) {
@@ -593,7 +580,7 @@ void kos_raise_prompt_unreachable(
   if (! msg)
     return;
 
-  op = operation ? PyUnicode_FromString(operation) : Py_NewRef(Py_None);
+  op = PyUnicode_FromString(operation);
   if (! op) {
     Py_DECREF(msg);
     return;
@@ -601,58 +588,13 @@ void kos_raise_prompt_unreachable(
 
   exc = PyObject_CallFunction(
       exc_prompt_unreachable, "OOOs",
-      msg, Py_None, op, boundary);
+      msg, tag ? tag : Py_None, op, boundary);
   Py_DECREF(msg);
   Py_DECREF(op);
   if (! exc)
     return;
   PyErr_SetObject(exc_prompt_unreachable, exc);
   Py_DECREF(exc);
-}
-
-
-/**
-   Note the sought prompt tag and the capturing construct on an
-   in-flight KoskariPromptUnreachable: the tag when there is one (NULL
-   for the default tag and for call/cc, which both leave it None), the
-   operation when the refuse site left it None. Any other in-flight
-   exception is left untouched.
-*/
-static void kos_capture_note(PyObject *tag, const char *operation) {
-  PyObject *typ;
-  PyObject *val;
-  PyObject *tb;
-
-  if (! exc_prompt_unreachable
-      || ! PyErr_ExceptionMatches(exc_prompt_unreachable))
-    return;
-
-  PyErr_Fetch(&typ, &val, &tb);
-  PyErr_NormalizeException(&typ, &val, &tb);
-
-  if (tag && PyObject_SetAttrString(val, "tag", tag))
-    PyErr_Clear();
-
-  {
-    PyObject *have = PyObject_GetAttrString(val, "operation");
-
-    if (! have) {
-      PyErr_Clear();
-    } else {
-      if (have == Py_None) {
-        PyObject *op = PyUnicode_FromString(operation);
-
-        if (op) {
-          if (PyObject_SetAttrString(val, "operation", op))
-            PyErr_Clear();
-          Py_DECREF(op);
-        }
-      }
-      Py_DECREF(have);
-    }
-  }
-
-  PyErr_Restore(typ, val, tb);
 }
 
 
@@ -686,59 +628,6 @@ static void kos_dyn_debug_check_walk(
 #else
 #define KOS_DYN_DEBUG_CHECK_WALK(...) ((void) 0)
 #endif
-
-
-/**
-   Region kinds own an operand segment; transfer bookmarks (cc,
-   prompt, gen) own none and stay transparent.
-   The compiler emits bookmark pushes mid-expression -- PUSH_CC inside
-   an open call window, OBJECT_NEXT between operand loads -- so their
-   extents legitimately straddle operand windows on the enclosing
-   segment and must not capture them. Block-structured regions
-   (PUSH_X body POP_X) isolate their body's operands on their own
-   segment. Frame, try, finally, loop, foreach and with allocate in
-   their constructors; this covers param, ns, wind and collect.
-*/
-static void kos_dyn_ensure_region_segment(KosDynNode *node) {
-
-  if (KosDynNode_STACK(node))
-    return;
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-    case KOS_DYN_NS:
-    case KOS_DYN_WIND:
-    case KOS_DYN_COLLECT:
-      kos_dynnode_use_inline_segment(node);
-      break;
-    default:
-      break;
-  }
-}
-
-
-/**
-   Shared push preparation: attach the region segment and run the
-   namespace owned fill. A node that does not introduce its own
-   namespace carries an owned reference to the live one, so on pop the
-   revealed node always answers the namespace question. Frames keep
-   their exact semantics (a placeholder frame's NULL ns stays NULL
-   until its real namespace is bound).
-*/
-static void kos_dyn_prepare_push(KosContext *ctx, KosDynNode *node) {
-
-  kos_dyn_ensure_region_segment(node);
-
-  if (! KosDynNode_IS_FRAME(node) && ! KosDynNode_NS(node)) {
-    PyObject *live_ns = KosContext_NAMESPACE(ctx);
-    if (live_ns) {
-      Py_INCREF(live_ns);
-      KosDynNode_NS(node) = live_ns;
-    }
-  }
-}
-
-
 
 
 /**
@@ -853,7 +742,7 @@ static int kos_dyn_pop_transparent_deliver(
 
 
 /**
-   The result of the call a node is settling, when its delivery was
+   The result of the call returning into a node, when its delivery was
    staged: the frame under the node carried a resume, so the return put
    the value in the pending slot and not on the live block. Returns the
    value, a new reference, with the slot emptied, or NULL when nothing
@@ -919,34 +808,15 @@ int kos_dyn_skips_hold(KosDynNode *top, KosDynNode *stop) {
 /* === Effect lists === */
 
 
-/**
-  The effect a node holds outside itself (KOS_DYN_CAP_EFFECT): a
-  PARAM's cells in the context's table, a TRY's or FINALLY's handled
-  exception on the thread. A span that rests off the chain moves
-  intact, and only these act: lists says whether the node has an
-  effect to take out and changes nothing, out takes it out, and in
-  puts it back over the tables as they are then. A PARAM is always
-  live; a TRY or FINALLY is while it handles an exception that is not
-  out already. out cannot fail and does nothing on a node that is not
-  live. in returns 0, or -1 with PyErr set and the node's effect not
-  applied. Defined below, after the region exchanges they call.
-
-  lists also answers for a winder, which a generator's yield lists
-  among the effects, and counts it in *winders. The winder test sits
-  in the arm of the kind switch that no kind with an effect reaches,
-  so a node with an effect, live or not, costs a walk nothing for the
-  winders it looks for.
-
-  Callers: the effect list functions here, and the keep of a node for
-  a continuation (out).
-*/
-KOS_OP_INLINE int kos_dyn_effect_lists(
-    const KosDynNode *node,
-    int *winders);
-
-static inline void kos_dyn_effect_out(KosContext *ctx, KosDynNode *node);
-
-static inline int kos_dyn_effect_in(KosContext *ctx, KosDynNode *node);
+/* The effect a node holds outside itself (KOS_DYN_CAP_EFFECT): a
+   PARAM's cells in the context's table, the handled exception a TRY
+   or FINALLY put on the thread when it took a raise, a GEN's open
+   step of its generator. A span that rests off the chain moves
+   intact, and only the nodes carrying the cap act: the node's leave
+   takes its effect out, and its enter puts it back over the tables as
+   they are then (kos_dyn_leave, kos_dyn_enter). A generator's yield
+   lists them with the span's winders (KOS_DYN_CAP_WINDS), which it
+   leaves first. */
 
 
 static inline KosDynNode **kos_dyn_effects_items(KosDynEffects *fx) {
@@ -1002,17 +872,7 @@ static inline KosDynNode *kos_dyn_skip_from(KosDynNode *top) {
 
 
 /**
-   A winder: a node a transfer runs whose wind is not its effect, a
-   dyn-wind or a dyn-with. A PARAM's effect is its wind.
-*/
-static inline int kos_dyn_node_winder(const KosDynNode *node) {
-  return (KosDynNode_CAPS(node) & (KOS_DYN_CAP_WINDS | KOS_DYN_CAP_EFFECT))
-      == KOS_DYN_CAP_WINDS;
-}
-
-
-/**
-   List the live effects and the winders of the nodes from top down to
+   List the nodes that hold an effect and the winders from top down to
    stop, innermost first, by a walk over the skip links that changes
    nothing: what a generator's yield takes out and leaves. The walk
    fills the room the list has as it counts; a list that needs more is
@@ -1027,6 +887,7 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
     KosDynNode *top,
     KosDynNode *stop) {
 
+  const uint32_t acts = KOS_DYN_CAP_EFFECT | KOS_DYN_CAP_WINDS;
   KosDynNode *first = kos_dyn_skip_from(top);
   KosDynNode **items = kos_dyn_effects_items(fx);
   size_t room = fx->cap ? (size_t) fx->cap : 2u;
@@ -1034,7 +895,10 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
   int winders = 0;
 
   for (KosDynNode *n = first; n && n != stop; n = KosDynNode_SKIP(n)) {
-    if (kos_dyn_effect_lists(n, &winders)) {
+    uint32_t caps = KosDynNode_CAPS(n);
+
+    if (caps & acts) {
+      winders += (caps & KOS_DYN_CAP_WINDS) != 0;
       if (count < room)
         items[count] = n;
       count++;
@@ -1048,9 +912,7 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
       return -1;
     items = kos_dyn_effects_items(fx);
     for (KosDynNode *n = first; at < count; n = KosDynNode_SKIP(n)) {
-      int again = 0;
-
-      if (kos_dyn_effect_lists(n, &again))
+      if (KosDynNode_CAPS(n) & acts)
         items[at++] = n;
     }
   }
@@ -1060,14 +922,19 @@ static KOS_NOINLINE int kos_dyn_effects_collect_winds(
 
 
 /**
-   Take every listed effect out, innermost first.
+   Take every listed effect out, innermost first. Kept out of line,
+   as kos_dyn_effects_in is: a span with nothing listed is the common
+   yield and step, and pays for neither loop.
 */
-static void kos_dyn_effects_out(KosContext *ctx, KosDynEffects *fx) {
+static KOS_NOINLINE void kos_dyn_effects_out(
+    KosContext *ctx,
+    KosDynEffects *fx) {
 
   KosDynNode **items = kos_dyn_effects_items(fx);
 
+  /* no winder is listed here: each leave answers NORMAL */
   for (size_t i = 0; i < fx->count; i++)
-    kos_dyn_effect_out(ctx, items[i]);
+    (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER);
 }
 
 
@@ -1077,14 +944,16 @@ static void kos_dyn_effects_out(KosContext *ctx, KosDynEffects *fx) {
    list. On a refusal the effects already back are taken out again and
    the list stands. Returns 0, or -1 with PyErr set.
 */
-static int kos_dyn_effects_in(KosContext *ctx, KosDynEffects *fx) {
+static KOS_NOINLINE int kos_dyn_effects_in(
+    KosContext *ctx,
+    KosDynEffects *fx) {
 
   KosDynNode **items = kos_dyn_effects_items(fx);
 
   for (size_t i = fx->count; i; i--) {
-    if (kos_dyn_effect_in(ctx, items[i - 1]) < 0) {
+    if (kos_dyn_enter(ctx, items[i - 1]).kind != KOS_RES_NORMAL) {
       for (; i < fx->count; i++)
-        kos_dyn_effect_out(ctx, items[i]);
+        (void) kos_dyn_leave(ctx, items[i], KOS_XFER_EVENT_TRANSFER);
       return -1;
     }
   }
@@ -1121,11 +990,14 @@ static inline void kos_exc_slot_copy(KosExcSlot *dst, const KosExcSlot *src) {
 /**
    The owner takes over as the handler: saved takes the handler-visible
    state the thread shows, for the caller to install the owner's
-   exception in its place.
+   exception in its place. node, the slot's owner, holds an effect
+   outside itself from here (KOS_DYN_CAP_EFFECT): this is the one
+   place that sets it for a node with a slot.
 */
-static inline void kos_exc_slot_displace(KosExcSlot *slot) {
+static inline void kos_exc_slot_displace(KosDynNode *node, KosExcSlot *slot) {
   KosExc_Fetch(&slot->saved);
   slot->state = KOS_EXC_HANDLING;
+  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
 }
 
 
@@ -1134,13 +1006,23 @@ static inline void kos_exc_slot_displace(KosExcSlot *slot) {
    the way POP_EXCEPT restores the previous handled exception in
    CPython. A slot that holds nothing changes nothing. An empty saved
    state clears the thread's, which is right: the owner's exception
-   stops being visible when the owner is done.
+   stops being visible when the owner is done. An owner at rest
+   (kos_exc_slot_out) gave the displaced state back as it went there,
+   and what it holds is its own exception, which is let go. node, the
+   slot's owner, holds no effect outside itself from here
+   (KOS_DYN_CAP_EFFECT): this is the one place that clears it.
 */
-static inline void kos_exc_slot_leave(KosExcSlot *slot) {
-  if (slot->state != KOS_EXC_NONE) {
+static inline void kos_exc_slot_leave(KosDynNode *node, KosExcSlot *slot) {
+
+  if (slot->state == KOS_EXC_NONE)
+    return;
+
+  if (slot->state == KOS_EXC_HANDLING)
     KosExc_Install(&slot->saved);
-    slot->state = KOS_EXC_NONE;
-  }
+  else
+    KosExc_Clear(&slot->saved);
+  slot->state = KOS_EXC_NONE;
+  KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
 }
 
 
@@ -1168,9 +1050,14 @@ static int kos_dyn_ob_take_raised(KosDynNode *node) {
    finally block inside the except block: sys.exc_info(), a bare raise
    and logging.exception in it see the exception. The state displaced
    goes to slot, and is given back when the call is done, by any route
-   (kos_exc_slot_leave). A leave with no exception displaces nothing.
+   (kos_exc_slot_leave). While it is displaced node holds an effect
+   outside itself (KOS_DYN_CAP_EFFECT), as a TRY that took a raise
+   does. A leave with no exception displaces nothing.
 */
-static void kos_dyn_ob_handle(KosObligation *ob, KosExcSlot *slot) {
+static void kos_dyn_ob_handle(
+    KosDynNode *node,
+    KosObligation *ob,
+    KosExcSlot *slot) {
 
   KosExcState handling;
 
@@ -1179,8 +1066,32 @@ static void kos_dyn_ob_handle(KosObligation *ob, KosExcSlot *slot) {
 
   KosExc_Init(&handling);
   KosExc_Copy(&handling, &ob->u.exc);
-  kos_exc_slot_displace(slot);
+  kos_exc_slot_displace(node, slot);
   KosExc_Install(&handling);
+}
+
+
+/**
+   Copy what src holds into dst, which holds nothing, by references of
+   dst's own. The bytes the embedding record lends are not touched.
+*/
+static void kos_dyn_ob_copy(KosObligation *dst, const KosObligation *src) {
+
+  switch (src->kind) {
+    case KOS_OB_VALUE:
+      dst->u.value = Py_XNewRef(src->u.value);
+      break;
+    case KOS_OB_EXCEPTION:
+      KosExc_Copy(&dst->u.exc, &src->u.exc);
+      break;
+    case KOS_OB_RETURN:
+      dst->u.ret.value = Py_XNewRef(src->u.ret.value);
+      dst->u.ret.path = src->u.ret.path;
+      break;
+    default:
+      break;
+  }
+  dst->kind = src->kind;
 }
 
 
@@ -1257,22 +1168,29 @@ static inline void kos_exc_slot_in(KosContext *ctx, KosExcSlot *slot) {
 }
 
 
-/* The slot of a TRY or FINALLY region */
-static inline KosExcSlot *kos_dyn_region_slot(KosDynNode *node) {
-  return KosDynNode_IS_TRY(node)
-      ? KosDynTry_EXC(node) : KosDynFinally_EXC(node);
-}
-
-
 /**
-   A TRY or FINALLY region leaving the chain gives back the
-   handler-visible exception it displaced when it consumed a raise. A
-   region that consumed nothing changes nothing. Every path off the
-   chain runs this: the fast pops, and the uninstall the raise walk
-   and the return and break teardowns go through.
+   A template's copy of a live slot goes to rest as kos_exc_slot_out
+   takes a live one there, with handled in the thread's place: handled
+   holds the handler-visible state above the owner at the capture,
+   which is the owner's own exception, and the two are exchanged. The
+   copy is FROZEN with its own exception, and handled holds what the
+   owner displaced, the state the next owner down shows. Only a
+   HANDLING slot acts; the live slot the copy came from is untouched.
 */
-static void kos_dyn_region_leave_exc(KosDynNode *node) {
-  kos_exc_slot_leave(kos_dyn_region_slot(node));
+static inline void kos_exc_slot_capture(
+    KosExcSlot *slot,
+    KosExcState *handled) {
+
+  KosExcState own;
+
+  if (slot->state != KOS_EXC_HANDLING)
+    return;
+
+  KosExc_Init(&own);
+  KosExc_Move(&own, handled);
+  KosExc_Move(handled, &slot->saved);
+  KosExc_Move(&slot->saved, &own);
+  slot->state = KOS_EXC_FROZEN;
 }
 
 
@@ -1291,23 +1209,15 @@ static void kos_dyn_region_leave_exc(KosDynNode *node) {
 /* === Obligations === */
 
 
-/* The extent of a WIND or a WITH, or NULL for any other kind */
-static inline KosExtent *kos_dyn_node_extent(const KosDynNode *node) {
+KosObligation *kos_dyn_node_ob(KosDynNode *node) {
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_WIND:
-      return KosDynWind_EXTENT(node);
+      return KosDynWind_OB(node);
     case KOS_DYN_WITH:
-      return KosDynWith_EXTENT(node);
+      return KosDynWith_OB(node);
     default:
       return NULL;
   }
-}
-
-
-KosObligation *kos_dyn_node_ob(KosDynNode *node) {
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  return ext ? &ext->ob : NULL;
 }
 
 
@@ -1452,290 +1362,109 @@ static KosOpResult kos_dyn_ob_resume_exception(KosObligation *ob) {
 }
 
 
-/* === The extent contract === */
-
-
 /**
-   The handled-exception slot of an extent's node: where the call its
-   leave makes keeps the state it displaced.
+   What a WIND or a WITH stored goes on, its node off the chain and
+   freed: ob was taken from the node by its kind's unlink
+   (kos_dynwind_unlink, kos_dyn_with_unlink) and is consumed.
+
+   Under KOS_XFER_EVENT_NONE, a plain pop or a leave the return into
+   the node finished, a VALUE goes onto the revealed block, an
+   EXCEPTION is raised again, and a RETURN is handed to out_return
+   for the eval loop to resume; with no out_return a RETURN is a
+   fault. Under KOS_XFER_EVENT_RAISE an EXCEPTION is chained as the
+   context of the exception in flight and anything else is discarded.
+   Under any other event a walk or a transfer crossed the node, and
+   everything is discarded.
+
+   :return: EVAL_NORMAL, or EVAL_RAISE
 */
-static inline KosExcSlot *kos_dyn_extent_slot(KosDynNode *node) {
-  return KosDynNode_KIND(node) == KOS_DYN_WITH
-      ? KosDynWith_EXC(node) : KosDynWind_EXC(node);
-}
+static KosOpResult kos_dyn_ob_resume(
+    KosContext *ctx,
+    KosObligation *ob,
+    KosXferEvent ev,
+    KosObligation *out_return) {
 
-
-/**
-   The call in flight is gone and left nothing to take. An __exit__ or
-   an after segment gives back the handler-visible state it displaced;
-   what the node stored stays for the unlink to chain or discard.
-*/
-static inline void kos_dyn_extent_aborted(KosDynNode *node, KosExtent *ext) {
-
-  kos_exc_slot_leave(kos_dyn_extent_slot(node));
-  KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
-}
-
-
-KosOpResult kos_dyn_extent_enter(KosContext *ctx, KosDynNode *node) {
-
-  KosExtent *ext;
-
-  if (KosDynNode_KIND(node) == KOS_DYN_PARAM) {
-    if (kos_dyn_param_wind(ctx, (KosDynParam *) node) < 0)
-      return EVAL_RAISE();
-    return EVAL_NORMAL();
-  }
-
-  ext = kos_dyn_node_extent(node);
-  if (! ext) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "kos_dyn_extent_enter: node kind %u has no enter",
-                 (unsigned) KosDynNode_KIND(node));
-    return EVAL_RAISE();
-  }
-
-  /* the enter runs once */
-  if (KosExtent_PHASE(ext) == KOS_EXTENT_LEFT || KosExtent_ENTERED(ext))
-    return EVAL_NORMAL();
-  if (KosExtent_PHASE(ext) == KOS_EXTENT_ENTERING)
-    return EVAL_REPROLOGUE();  /* the enter call is in flight */
-
-  return KosDynNode_IS_WIND(node)
-      ? kos_dyn_wind_call_enter(ctx, (KosDynWind *) node)
-      : kos_dyn_with_call_enter(ctx, (KosDynWith *) node);
-}
-
-
-KosOpResult kos_dyn_extent_leave(KosContext *ctx, KosDynNode *node) {
-
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  if (! ext) {
-    PyErr_Format(PyExc_RuntimeError,
-                 "kos_dyn_extent_leave: node kind %u has no leave",
-                 (unsigned) KosDynNode_KIND(node));
-    return EVAL_RAISE();
-  }
-
-  switch (KosExtent_PHASE(ext)) {
-    case KOS_EXTENT_LEFT:
+  switch (ob->kind) {
+    case KOS_OB_EXCEPTION:
+      if (ev == KOS_XFER_EVENT_NONE || ev == KOS_XFER_EVENT_RAISE) {
+        /* the leave that ran under this exception is done, or died:
+           propagation continues, chained under whatever superseded it */
+        return kos_dyn_ob_resume_exception(ob);
+      }
+      kos_dyn_ob_clear(ob);
       return EVAL_NORMAL();
 
-    case KOS_EXTENT_ENTERING:
-    case KOS_EXTENT_LEAVING:
-      /* A call in flight sat in a frame above this node. The node is
-         dyn_top, so that frame is gone (it raised, or the walk crossed
-         it) and the call is dead: nothing to wait for and, for an
-         enter, never entered. An __exit__ that raised has replaced
-         the exception it was handling. */
-      kos_dyn_extent_aborted(node, ext);
+    case KOS_OB_RETURN:
+      if (ev != KOS_XFER_EVENT_NONE) {
+        /* a raise or a transfer crossed the return: it is void */
+        kos_dyn_ob_clear(ob);
+        return EVAL_NORMAL();
+      }
+      if (! out_return) {
+        kos_dyn_ob_clear(ob);
+        PyErr_SetString(PyExc_SystemError,
+                        "a stored return was unlinked with no one to"
+                        " resume it");
+        return EVAL_RAISE();
+      }
+      *out_return = *ob;
       return EVAL_NORMAL();
+
+    case KOS_OB_VALUE: {
+      PyObject *deliver = ob->u.value;
+      int pushed = 0;
+
+      /* under any other event a return, a raise or a transfer crossed
+         the extent, and the body value is not the value of anything */
+      if (deliver && ev == KOS_XFER_EVENT_NONE)
+        pushed = KosContext_StackPushRef(ctx, deliver);
+      Py_XDECREF(deliver);
+      return pushed < 0 ? EVAL_RAISE() : EVAL_NORMAL();
+    }
 
     default:
-      break;
+      return EVAL_NORMAL();
   }
-
-  if (! KosExtent_ENTERED(ext)) {
-    /* never entered: nothing to run. A dyn-with's or dyn-wind's copy
-       that a transfer attached and has not yet entered arrives this
-       way. */
-    KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
-    return EVAL_NORMAL();
-  }
-
-  return KosDynNode_IS_WIND(node)
-      ? kos_dyn_wind_call_leave(ctx, (KosDynWind *) node)
-      : kos_dyn_with_call_leave(ctx, (KosDynWith *) node);
 }
 
 
-/**
-   Whether node is a TRY or FINALLY region holding its own handled
-   exception off the thread: frozen with a generator's span, or kept
-   for a continuation.
-*/
-static int kos_dyn_region_frozen(KosDynNode *node) {
-
-  if (KosDynNode_IS_TRY(node))
-    return KosDynTry_EXC(node)->state == KOS_EXC_FROZEN;
-  if (KosDynNode_IS_FINALLY(node))
-    return KosDynFinally_EXC(node)->state == KOS_EXC_FROZEN;
-  return 0;
-}
-
-
-void kos_dyn_install_regions(
-    KosContext *ctx,
-    KosDynNode *top,
-    const KosDynNode *stop) {
-
-  if (! top || top == stop)
-    return;
-
-  kos_dyn_install_regions(ctx, KosDynNode_PARENT(top), stop);
-  if (kos_dyn_region_frozen(top))
-    kos_exc_slot_in(ctx, kos_dyn_region_slot(top));
-}
+/* === The extent contract === */
 
 
 int kos_dyn_span_handles(const KosDynNode *top) {
 
-  const uint32_t region = KOS_DYN_CAP_INTERCEPT | KOS_DYN_CAP_EFFECT;
+  const uint32_t handling = KOS_DYN_CAP_CATCH | KOS_DYN_CAP_EFFECT;
 
   for (const KosDynNode *n = top;
        n && ! (KosDynNode_CAPS(n) & KOS_DYN_CAP_GEN);
        n = KosDynNode_PARENT(n)) {
-    if ((KosDynNode_CAPS(n) & region) == region
-        && kos_dyn_region_slot((KosDynNode *) n)->state == KOS_EXC_HANDLING)
+    if ((KosDynNode_CAPS(n) & handling) == handling)
       return 1;
   }
   return 0;
 }
 
 
-KOS_OP_INLINE int kos_dyn_effect_lists(
-    const KosDynNode *node,
-    int *winders) {
+KosOpResult kos_dyn_return_into_top(
+    KosContext *ctx,
+    KosObligation *stored_return) {
 
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-      return 1;
-    case KOS_DYN_TRY:
-      return KosDynTry_EXC(node)->state == KOS_EXC_HANDLING;
-    case KOS_DYN_FINALLY:
-      return KosDynFinally_EXC(node)->state == KOS_EXC_HANDLING;
-    default:
-      /* no kind left here carries an effect: one a transfer runs is a
-         winder, a dyn-wind or a dyn-with */
-      if (KosDynNode_CAPS(node) & KOS_DYN_CAP_WINDS) {
-        (*winders)++;
-        return 1;
-      }
-      return 0;
-  }
-}
-
-
-static inline void kos_dyn_effect_out(KosContext *ctx, KosDynNode *node) {
-
-  /* A span at rest moves intact, so a kind whose effect is the node
-     rides it as it is: a plain WITH's __enter__ stays done. PARAM's
-     effect is the cells it swapped into the context's table, which the
-     consumer shares; that leaves with the node. A TRY's or FINALLY's
-     effect is the handled exception it installed on the thread, which
-     the consumer shares the same way. A dyn-wind and a dyn-with are
-     not effects: a generator's yield leaves them and its next step
-     enters them (kos_dyn_gen_wind_out_next). */
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-      kos_dyn_param_unwind(ctx, (KosDynParam *) node);
-      break;
-    case KOS_DYN_TRY:
-    case KOS_DYN_FINALLY:
-      kos_exc_slot_out(ctx, kos_dyn_region_slot(node));
-      break;
-    default:
-      break;
-  }
-}
-
-
-static inline int kos_dyn_effect_in(KosContext *ctx, KosDynNode *node) {
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-      return kos_dyn_param_wind(ctx, (KosDynParam *) node);
-    case KOS_DYN_TRY:
-    case KOS_DYN_FINALLY:
-      kos_exc_slot_in(ctx, kos_dyn_region_slot(node));
-      return 0;
-    default:
-      return 0;
-  }
-}
-
-
-int kos_dyn_extent_settle(KosContext *ctx, KosDynNode *node) {
-
-  KosExtent *ext = kos_dyn_node_extent(node);
-  int wind = KosDynNode_IS_WIND(node);
-
-  if (! ext)
-    return 0;
-
-  switch (KosExtent_PHASE(ext)) {
-    case KOS_EXTENT_ENTERING:
-      if ((wind ? kos_dyn_wind_call_done(ctx)
-                : kos_dyn_with_enter_done(ctx, (KosDynWith *) node)) < 0)
-        return -1;
-      KosExtent_ENTERED(ext) = 1;
-      KosExtent_PHASE(ext) = KOS_EXTENT_IDLE;
-      return 0;
-
-    case KOS_EXTENT_LEAVING:
-      /* a WITH whose result could not be classified stays in flight
-         for the raise walk to abort */
-      if ((wind ? kos_dyn_wind_call_done(ctx)
-                : kos_dyn_with_leave_done(ctx, (KosDynWith *) node)) < 0)
-        return -1;
-      /* the after segment is done handling; a with gave its state
-         back as its result was classified */
-      if (wind)
-        kos_exc_slot_leave(KosDynWind_EXC(node));
-      KosExtent_PHASE(ext) = KOS_EXTENT_LEFT;
-      return 0;
-
-    default:
-      return 0;
-  }
-}
-
-
-void kos_dyn_extent_abort(KosDynNode *node) {
-
-  KosExtent *ext = kos_dyn_node_extent(node);
-
-  if (ext && (KosExtent_PHASE(ext) == KOS_EXTENT_ENTERING
-              || KosExtent_PHASE(ext) == KOS_EXTENT_LEAVING))
-    kos_dyn_extent_aborted(node, ext);
-}
-
-
-int kos_dyn_extent_in_flight(const KosDynNode *node) {
-
-  const KosExtent *ext = kos_dyn_node_extent(node);
-
-  return ext && (KosExtent_PHASE(ext) == KOS_EXTENT_ENTERING
-                 || KosExtent_PHASE(ext) == KOS_EXTENT_LEAVING);
-}
-
-
-KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return) {
   KosDynNode *top = KosContext_DYN_TOP(ctx);
-  int was_leave;
+  int left;
 
   if (! top || ! KosDynNode_HAS_CAP(top, KOS_DYN_CAP_LEAVES))
-    return EVAL_NORMAL();
-  if (! kos_dyn_extent_in_flight(top))
     return EVAL_NORMAL();
   if (kos_xfer_goal_waits_on(ctx, top))
     return EVAL_NORMAL();
 
-  was_leave =
-      KosExtent_PHASE(kos_dyn_node_extent(top)) == KOS_EXTENT_LEAVING;
-
-  if (kos_dyn_extent_settle(ctx, top) < 0)
+  /* the enter or leave was the running frame's own, not a transfer's */
+  left = kos_dyn_return_into(ctx, top, KOS_XFER_EVENT_NONE);
+  if (left < 0)
     return EVAL_RAISE();
-  if (! was_leave)
+  if (! left)
     return EVAL_NORMAL();
 
-  /* the leave was the running frame's own, not a transfer's: a with
-     says where that frame goes on */
-  if (KosDynNode_IS_WITH(top))
-    kos_dyn_with_exit_resume(ctx, (KosDynWith *) top);
-
-  return kos_dyn_unlink_top_take(ctx, KOS_XFER_EVENT_NONE, 0, out_return);
+  return kos_dyn_unlink_top_take(ctx, KOS_XFER_EVENT_NONE, stored_return);
 }
 
 
@@ -1745,7 +1474,7 @@ KosOpResult kos_dyn_settle_top(KosContext *ctx, KosObligation *out_return) {
 /**
    Release kind-specific payload and PyObject refs, then return the struct to
    the freelist or PyMem_Free. Does not walk parent links. Callers:
-   kos_dyn_uninstall_handler, kos_dynchain_free, error paths after failed
+   kos_dyn_free_top, kos_dynchain_free, error paths after failed
    push.
 */
 void kos_dynnode_free(KosDynNode *node) {
@@ -1886,31 +1615,99 @@ static void kos_clone_fill_ns(
 
 
 /**
-   Deep-clone a chain suffix from top down to (but not including) stop,
-   top down in one pass, recording what the pass meets in shape. See
-   dynchain.h. On failure, frees the partial clone.
+   Capture a chain from top down to its root as a continuation's
+   template: each live node is copied by kos_dyn_capture, top down in
+   one pass that counts the frames it meets. See dynchain.h. On
+   failure, frees the partial copy.
 
-   For an attach, each node is completed while the pass holds it. The
-   frames are met topmost first, so each takes its depth from the
-   count met so far. A frame's back link is the next frame below it,
-   and a segment's back the slot of the next segment below it, so the
-   frame or segment met last waits open for the next one, and the
-   lowest stays open for the seam. Split points wait for their
-   registers the same way: each frame, block or namespace met is the
-   one live at every split point recorded since the last such. A run
-   of nodes with no namespace waits for the next namespace met.
+   handled is the handler-visible state above the node the pass is
+   at: each region handling an exception takes it into its copy and
+   gives it what the region displaced (kos_dyn_capture).
 */
-KosDynNode *kos_dyn_clone_segment(
+KosDynNode *kos_dyn_capture_segment(
+    KosDynNode *top,
+    KosExcState *handled,
+    unsigned *out_frames) {
+
+  KosDynNode *first = NULL;
+  KosDynNode *prev = NULL;
+  /* the topmost copy with no skip-bit copy below it yet: it and the
+     copies under it, down to prev, wait for one */
+  KosDynNode *run = NULL;
+  unsigned frames = 0;
+
+  for (KosDynNode *node = top; node; node = KosDynNode_PARENT(node)) {
+    KosDynNode *copy = kos_dyn_capture(node, handled);
+
+    if (! copy) {
+      SAYF("[xfer] capture_segment failed node=%p kind=%u",
+           (void *) node, (unsigned) KosDynNode_KIND(node));
+      goto fail;
+    }
+    if (prev) {
+      KosDynNode_PARENT(prev) = copy;
+      kos_dynnode_note_parent(prev);
+    } else {
+      first = copy;
+    }
+
+    /* a copy is made with no skip link, and one that never meets a
+       skip-bit copy below it keeps none */
+    if (KosDynNode_CAPS(copy) & KOS_DYN_CAP_SKIP) {
+      for (KosDynNode *n = run; n && n != copy; n = KosDynNode_PARENT(n))
+        KosDynNode_SKIP(n) = copy;
+      run = copy;
+    } else if (! run) {
+      run = copy;
+    }
+
+    if (KosDynNode_IS_FRAME(copy))
+      frames++;
+
+    prev = copy;
+  }
+
+  /* the template owns no part of the live chain */
+  if (prev) {
+    KosDynNode_PARENT(prev) = NULL;
+    kos_dynnode_note_parent(prev);
+  }
+  *out_frames = frames;
+  return first;
+
+fail:
+  kos_dynchain_free(first, NULL);
+  *out_frames = 0;
+  return NULL;
+}
+
+
+/**
+   Apply a template's suffix from top down to (but not including)
+   stop, as the copy an invoke attaches: each template node is copied
+   by kos_dyn_apply, top down in one pass, and shape records what the
+   pass met. See dynchain.h. On failure, frees the partial copy.
+
+   Each node is completed while the pass holds it. The frames are met
+   topmost first, so each takes its depth from the count met so far. A
+   frame's back link is the next frame below it, and a segment's back
+   the slot of the next segment below it, so the frame or segment met
+   last waits open for the next one, and the lowest stays open for the
+   seam. Split points wait for their registers the same way: each
+   frame, block or namespace met is the one live at every split point
+   recorded since the last such. A run of nodes with no namespace
+   waits for the next namespace met.
+*/
+KosDynNode *kos_dyn_apply_segment(
     KosDynNode *top,
     KosDynNode *stop,
     int fresh_ids,
-    int for_attach,
     unsigned top_depth,
     KosCloneShape *shape) {
 
   KosDynNode *prev = NULL;
-  /* the topmost clone with no skip-bit clone below it yet: it and the
-     clones under it, down to prev, wait for one */
+  /* the topmost copy with no skip-bit copy below it yet: it and the
+     copies under it, down to prev, wait for one */
   KosDynNode *run = NULL;
   size_t cap = 0;
   size_t open_frame = 0;
@@ -1921,85 +1718,81 @@ KosDynNode *kos_dyn_clone_segment(
 
   for (KosDynNode *node = top; node && node != stop;
        node = KosDynNode_PARENT(node)) {
-    KosDynNode *cloned = kos_dyn_clone(node);
+    KosDynNode *copy = kos_dyn_apply(node);
 
-    if (! cloned) {
-      SAYF("[xfer] clone_segment failed node=%p kind=%u",
+    if (! copy) {
+      SAYF("[xfer] apply_segment failed node=%p kind=%u",
            (void *) node, (unsigned) KosDynNode_KIND(node));
       goto fail;
     }
-    /* a new instance: the clone base took the source's id */
+    /* a new instance: the copy took the template node's id */
     if (fresh_ids)
-      KosDynNode_NODE_ID(cloned) = 0;
-    /* a region holding its handled exception: the attach installs it */
-    if (for_attach && kos_dyn_region_frozen(cloned))
-      shape->frozen = 1;
+      KosDynNode_NODE_ID(copy) = 0;
     if (prev) {
-      KosDynNode_PARENT(prev) = cloned;
+      KosDynNode_PARENT(prev) = copy;
       kos_dynnode_note_parent(prev);
     } else {
-      shape->top.top = cloned;
+      shape->top.top = copy;
     }
 
-    /* a clone is made with no skip link, and one that never meets a
-       skip-bit clone below it keeps none: the attach repairs those */
-    if (KosDynNode_CAPS(cloned) & KOS_DYN_CAP_SKIP) {
-      for (KosDynNode *n = run; n && n != cloned; n = KosDynNode_PARENT(n))
-        KosDynNode_SKIP(n) = cloned;
-      run = cloned;
-      shape->tail = cloned;
+    /* a copy is made with no skip link, and one that never meets a
+       skip-bit copy below it keeps none: the attach repairs those */
+    if (KosDynNode_CAPS(copy) & KOS_DYN_CAP_SKIP) {
+      for (KosDynNode *n = run; n && n != copy; n = KosDynNode_PARENT(n))
+        KosDynNode_SKIP(n) = copy;
+      run = copy;
+      shape->tail = copy;
     } else if (! run) {
-      run = cloned;
+      run = copy;
     }
 
-    if (for_attach && KosDynNode_HAS_CAP(cloned, KOS_DYN_CAP_WINDS)
-        && kos_clone_add_piece(shape, &cap, cloned, prev) < 0)
+    /* a split point: a node with an enter of its own, which a
+       transfer runs with only the nodes outside it on the chain. The
+       node says so itself (kos_dyn_node_has_enter). */
+    if (kos_dyn_node_has_enter(copy)
+        && kos_clone_add_piece(shape, &cap, copy, prev) < 0)
       goto fail;
 
-    if (KosDynNode_IS_FRAME(cloned)) {
-      if (for_attach) {
-        KosDynFrame_DEPTH(cloned) = (uint16_t) (top_depth - shape->frames);
-        if (shape->open_frame)
-          KosDynFrame_BACK_FRAME(shape->open_frame) = cloned;
-        shape->open_frame = cloned;
-        for (; open_frame < shape->piece_count; open_frame++)
-          shape->pieces[open_frame].regs.frame = cloned;
-      }
+    if (KosDynNode_IS_FRAME(copy)) {
+      KosDynFrame_DEPTH(copy) = (uint16_t) (top_depth - shape->frames);
+      if (shape->open_frame)
+        KosDynFrame_BACK_FRAME(shape->open_frame) = copy;
+      shape->open_frame = copy;
+      for (; open_frame < shape->piece_count; open_frame++)
+        shape->pieces[open_frame].regs.frame = copy;
       if (! shape->top.frame)
-        shape->top.frame = cloned;
+        shape->top.frame = copy;
       shape->frames++;
     }
 
-    if (KosDynNode_STACK(cloned)) {
-      KosSegment **slot = &KosDynNode_STACK(cloned);
+    if (KosDynNode_STACK(copy)) {
+      KosSegment **slot = &KosDynNode_STACK(copy);
 
-      if (for_attach) {
-        if (shape->open_segment)
-          KosSegment_BACK(shape->open_segment) = slot;
-        shape->open_segment = *slot;
-        for (; open_block < shape->piece_count; open_block++)
-          shape->pieces[open_block].regs.block = slot;
-      }
+      if (shape->open_segment)
+        KosSegment_BACK(shape->open_segment) = slot;
+      shape->open_segment = *slot;
+      for (; open_block < shape->piece_count; open_block++)
+        shape->pieces[open_block].regs.block = slot;
       if (! shape->top.block)
         shape->top.block = slot;
     }
 
-    if (KosDynNode_NS(cloned)) {
-      PyObject *ns = KosDynNode_NS(cloned);
+    if (KosDynNode_NS(copy)) {
+      PyObject *ns = KosDynNode_NS(copy);
 
       if (shape->ns_open) {
-        kos_clone_fill_ns(shape->ns_open, cloned, ns);
+        kos_clone_fill_ns(shape->ns_open, copy, ns);
         shape->ns_open = NULL;
       }
       for (; open_ns < shape->piece_count; open_ns++)
         shape->pieces[open_ns].regs.ns = ns;
       if (! shape->top.ns)
         shape->top.ns = ns;
-    } else if (for_attach && ! shape->ns_open) {
-      shape->ns_open = cloned;
+    } else if (! shape->ns_open) {
+      shape->ns_open = copy;
     }
 
-    prev = cloned;
+    prev = copy;
   }
 
   if (prev) {
@@ -2008,8 +1801,8 @@ KosDynNode *kos_dyn_clone_segment(
   }
   shape->bottom = prev;
 
-  /* the clones still waiting reach below the clone: the attach repairs
-     them, from the lowest skip-bit clone or from the top */
+  /* the copies still waiting reach below the copy: the attach repairs
+     them, from the lowest skip-bit copy or from the top */
   if (! shape->tail)
     shape->tail = shape->top.top;
 
@@ -2028,6 +1821,7 @@ fail:
   memset(shape, 0, sizeof(*shape));
   return NULL;
 }
+
 
 
 /**
@@ -2079,10 +1873,12 @@ void kos_dyn_settle_clone(KosContext *ctx, KosCloneShape *shape) {
    Write frame, operand-segment slot, and namespace onto the context's
    live registers.
 
-   Call only from kos_dyn_resync_after_push, kos_dyn_resync_after_pop, or
-   kos_dyn_resync_chain after dyn_top is already correct. When the
-   frame pointer changes and flush is non-zero, flushes live pc and acting_pc
-   onto the outgoing frame before loading code and PCs from the new frame.
+   Call only after dyn_top is already correct. Callers:
+   kos_dyn_resync_after_push, kos_dyn_resync_after_pop,
+   kos_dyn_resync_chain, kos_live_regs_apply and
+   kos_dyn_gen_install_winding. When the frame pointer changes and flush
+   is non-zero, flushes live pc and acting_pc onto the outgoing frame
+   before loading code and PCs from the new frame.
    Pass flush=0 when the outgoing frame is about to be freed (return path) so
    the write is skipped. When only block or namespace change, updates those
    slots without clobbering live PCs.
@@ -2124,7 +1920,8 @@ static void kos_dyn_resync_apply(
    Walks parent links from start toward older nodes. Stops when all three
    pointers are resolved or the chain ends. Any output pointer may be NULL to
    skip that result. Used by kos_dyn_resync_after_pop when a popped node
-   owned one or more live slots, and by the same walk logic as rebuild.
+   owned one or more live slots, and by the full rebuild
+   (kos_dyn_resync_chain).
 */
 static void kos_dyn_resync_from(
     KosDynNode *start,
@@ -2176,8 +1973,7 @@ static void kos_dyn_resync_from(
    Frame nodes replace frame, code, block, and namespace; other nodes update
    only the slots they carry. Passes flush=1 to kos_dyn_resync_apply so the
    outgoing frame's PCs are saved before the new frame is loaded. Do not use
-   after splices, gen install, or
-   xfer INSTALL/PUSH; use kos_dyn_resync_chain instead.
+   after splices or gen install; use kos_dyn_resync_chain instead.
 */
 static void kos_dyn_resync_after_push(
     KosContext *ctx,
@@ -2516,9 +2312,10 @@ static void kos_dyn_stamp_span(
    Full chain walk: recompute live frame, block, and namespace on ctx from dyn_top.
 
    Use when incremental push or pop retarget does not apply:
-   kos_dyn_gen_install, koskari_eval entry, tail koscall frame
-   replacement, opcode paths that assign a segment after push, or any
-   time dyn_top was published without new_top == parent(removed). A
+   kos_dyn_gen_install, koskari_eval entry, a generator's freeze and
+   wind-out, a transfer goal dropping a split point that refused its
+   apply or given up while winding in, or any time dyn_top was
+   published without new_top == parent(removed). A
    transfer attaching a continuation's copy does not need it: the clone
    recorded the registers each piece leaves live, and the attach loads
    them (kos_live_regs_apply). Walks from
@@ -2531,41 +2328,18 @@ void kos_dyn_resync_chain(KosContext *ctx) {
 
   KOS_TRACE_EVENTS_INC(KOS_TE_LIVE_REBUILD);
 
-  KosDynFrame *ft = NULL;
-  KosSegment **bl = NULL;
-  PyObject *ns = NULL;
-  KosDynNode *node;
+  KosDynFrame *ft;
+  KosSegment **bl;
+  PyObject *ns;
 
   KOS_TRACE_EVAL_SYNC_BEGIN();
 
   if (! ctx)
     goto done;
 
-  node = KosContext_DYN_TOP(ctx);
-  while (node) {
-    if (! bl && KosDynNode_STACK(node))
-      bl = &KosDynNode_STACK(node);
-
-    /* under the owned fill, any carried ns is the live value */
-    if (! ns && KosDynNode_NS(node))
-      ns = KosDynNode_NS(node);
-
-    if (! ft && KosDynNode_IS_FRAME(node)) {
-      ft = (KosDynFrame *) node;
-      SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=%p (%s)\n",
-           (void *) KosContext_DYN_TOP(ctx), (void *) node,
-           kos_dynnode_kind_name(KosDynNode_KIND(node)));
-    }
-
-    if (ft && bl && ns)
-      break;
-
-    node = KosDynNode_PARENT(node);
-  }
-
-  if (! ft)
-    SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=NULL (no frame)\n",
-         (void *) KosContext_DYN_TOP(ctx));
+  kos_dyn_resync_from(KosContext_DYN_TOP(ctx), &ft, &bl, &ns);
+  SAYF("[gen] rebuild_live_from_chain dyn_top=%p -> frame_top=%p\n",
+       (void *) KosContext_DYN_TOP(ctx), (void *) ft);
 
   kos_dyn_resync_apply(ctx, ft, bl, ns, 1);
 
@@ -2581,28 +2355,38 @@ done:
    work (PARAM, WITH, WIND) runs it explicitly around the push; the push
    itself only links.
 
+   A node that does not introduce its own namespace takes an owned
+   reference to the live one, so on pop the revealed node always
+   answers the namespace question. Frames keep their exact semantics
+   (a placeholder frame's NULL ns stays NULL until its real namespace
+   is bound).
+
    kos_dyn_resync_after_push updates ctx; the frame-crossing flush runs in
    kos_dyn_resync_apply when the pushed node is a frame.
 */
-int kos_dyn_push(KosContext *ctx, KosDynNode *node) {
+void kos_dyn_push(KosContext *ctx, KosDynNode *node) {
   // CONTEXT: dirty, touches context directly
-  if (! node)
-    return -1;
-
-  kos_dyn_prepare_push(ctx, node);
+  if (! KosDynNode_IS_FRAME(node) && ! KosDynNode_NS(node)) {
+    PyObject *live_ns = KosContext_NAMESPACE(ctx);
+    if (live_ns) {
+      Py_INCREF(live_ns);
+      KosDynNode_NS(node) = live_ns;
+    }
+  }
 
   KosContext_DYN_TOP(ctx) = node;
   kos_dyn_resync_after_push(ctx, node);
-  return 0;
 }
 
 
 /**
-   Flush live PCs, set dyn_top to new_top, retarget live fields on ctx.
+   Set dyn_top to new_top and retarget live fields on ctx. A parent pop
+   flushes no PCs; the full rebuild, taken for any other new_top,
+   flushes the live PCs onto the outgoing frame.
 
    Central commit for pops and any dyn_top publish that is not a push. Captures
    the old dyn_top as removed and calls kos_dyn_resync_after_pop. Use for
-   kos_dyn_uninstall_handler, fast kos_dyn_pop_* paths, gen install, and
+   kos_dyn_free_top, fast kos_dyn_pop_* paths, gen install, and
    manual splices.
    Do not use for kos_dyn_push; use kos_dyn_resync_after_push via push instead.
 */
@@ -2617,195 +2401,190 @@ void kos_dyn_commit_dyn_top(KosContext *ctx, KosDynNode *new_top) {
 
 
 /**
-   kos_dyn_unlink_top with a slot for a detached RETURN obligation: the
-   hook passes one, so a return stored on the node it settled resumes
-   through the caller; every other caller passes NULL and a RETURN
-   under KOS_XFER_EVENT_NONE is a fault.
+   Take node, which is dyn_top, off the chain and free it: its parent
+   becomes dyn_top. The node has left already (kos_dyn_leave), and a
+   kind with something to do once it is gone does it after this
+   (kos_dyn_unlink_top).
+*/
+static void kos_dyn_free_top(KosContext *ctx, KosDynNode *node) {
+
+  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
+  KosDynNode_PARENT(node) = NULL;
+  kos_dynnode_free(node);
+}
+
+
+/**
+   kos_dyn_unlink_top with a slot for a stored return: the return into
+   dyn_top passes one (kos_dyn_return_into_top), so a return stored on
+   the node whose leave finished resumes through the caller; every
+   other caller passes NULL, and a stored return under
+   KOS_XFER_EVENT_NONE is then a fault. Generic dispatch over the node
+   kinds: a kind with something to do once its node is gone has its
+   own unlink, and the node of any other kind leaves and is freed
+   (kos_dyn_release_top).
 */
 static KosOpResult kos_dyn_unlink_top_take(
     KosContext *ctx,
     KosXferEvent ev,
-    int allow_barrier,
     KosObligation *out_return) {
 
   KosDynNode *node = KosContext_DYN_TOP(ctx);
-  KosDynNode *parent;
-  KosObligation ob;
-  KosAfterFree after = { NULL, NULL };
-
-  /* detached state, acted on once the node is gone */
-  PyObject *deliver = NULL;   /* a stored VALUE: a body value */
-
-  ob.kind = KOS_OB_NONE;
 
   if (! node) {
     PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
     return EVAL_RAISE();
   }
-  if (! allow_barrier && KosDynNode_HAS_CAP(node, KOS_DYN_CAP_BARRIER)) {
-    PyErr_SetString(PyExc_RuntimeError, "cannot unwind past barrier node");
-    return EVAL_RAISE();
-  }
 
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
-    KosObligation *slot;
-
-    if (ev == KOS_XFER_EVENT_TRANSFER
-        && ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-      /* a transfer does not run a local extent: a call in flight is
-         discharged, and nothing else of it runs */
-      kos_dyn_extent_abort(node);
-    } else {
-      KosOpResult r = kos_dyn_extent_leave(ctx, node);
-      if (r.kind != KOS_RES_NORMAL)
-        return r;
-    }
-
-    /* the extent is left: what it stored is taken off the node */
-    slot = kos_dyn_node_ob(node);
-    ob = *slot;
-    slot->kind = KOS_OB_NONE;
-  } else {
-    KosOpResult r = kos_dyn_uninstall_handler(ctx, node, &after);
-    if (r.kind != KOS_RES_NORMAL)
-      return r;
-  }
-
-  parent = KosDynNode_PARENT(node);
-  if (after.fn) {
-    /* The work after the free runs Python, and so may the free: the
-       exception in flight, if any, is held across the commit and the
-       free, and is pending again when fn runs. */
-    PyObject *typ = NULL, *val = NULL, *tb = NULL;
-
-    PyErr_Fetch(&typ, &val, &tb);
-    kos_dyn_commit_dyn_top(ctx, parent);
-    KosDynNode_PARENT(node) = NULL;
-    kos_dynnode_free(node);
-    PyErr_Restore(typ, val, tb);
-    after.fn(after.arg);
-    Py_DECREF(after.arg);
-  } else {
-    kos_dyn_commit_dyn_top(ctx, parent);
-    KosDynNode_PARENT(node) = NULL;
-    kos_dynnode_free(node);
-  }
-
-  /* Step 5: act on the obligation by kind and event. */
-  switch (ob.kind) {
-    case KOS_OB_EXCEPTION:
-      if (ev == KOS_XFER_EVENT_NONE || ev == KOS_XFER_EVENT_RAISE) {
-        /* the leave that ran under this exception is done, or died:
-           propagation continues, chained under whatever superseded it */
-        return kos_dyn_ob_resume_exception(&ob);
-      }
-      kos_dyn_ob_clear(&ob);
-      return EVAL_NORMAL();
-
-    case KOS_OB_RETURN:
-      if (ev != KOS_XFER_EVENT_NONE) {
-        /* a raise or a transfer crossed the return: it is void */
-        kos_dyn_ob_clear(&ob);
-        return EVAL_NORMAL();
-      }
-      if (! out_return) {
-        kos_dyn_ob_clear(&ob);
-        PyErr_SetString(PyExc_SystemError,
-                        "a stored return was unlinked with no one to"
-                        " resume it");
-        return EVAL_RAISE();
-      }
-      *out_return = ob;
-      return EVAL_NORMAL();
-
-    case KOS_OB_VALUE:
-      deliver = ob.u.value;
-      break;
-
-    case KOS_OB_SWALLOWED:
-      /* __exit__ consumed the raise: None stands in for the body value
-         at the with's resume pc, whatever event brought the raise */
-      if (KosContext_StackPushRef(ctx, Py_None) < 0)
-        return EVAL_RAISE();
-      return EVAL_NORMAL();
-
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      return kos_dynwind_unlink(ctx, (KosDynWind *) node, ev, out_return);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_unlink(ctx, (KosDynWith *) node, ev, out_return);
+    case KOS_DYN_GEN:
+      return kos_dyngen_unlink(ctx, (KosDynGen *) node);
     default:
-      break;
-  }
-
-  if (deliver) {
-    if (ev != KOS_XFER_EVENT_NONE) {
-      /* a return, raise, or transfer crossed the extent: the body
-         value is not the value of anything */
-      Py_DECREF(deliver);
+      /* a node of any other kind has nothing to do once it is gone */
+      kos_dyn_release_top(ctx, node, ev);
       return EVAL_NORMAL();
-    }
-    if (KosContext_StackPushRef(ctx, deliver) < 0) {
-      Py_DECREF(deliver);
-      return EVAL_RAISE();
-    }
-    Py_DECREF(deliver);
   }
-  return EVAL_NORMAL();
 }
 
 
-KosOpResult kos_dyn_unlink_top(
-    KosContext *ctx,
-    KosXferEvent ev,
-    int allow_barrier) {
+KosOpResult kos_dyn_unlink_top(KosContext *ctx, KosXferEvent ev) {
 
-  return kos_dyn_unlink_top_take(ctx, ev, allow_barrier, NULL);
+  return kos_dyn_unlink_top_take(ctx, ev, NULL);
 }
 
 
 /* === Generic dispatch: switch-based per-kind handlers === */
 
 
-/**
-   Run the pop handler for a node being popped off the chain.  Types with
-   no pop action return EVAL_NORMAL() immediately via the default case.
-   A kind whose work must wait until the node is freed puts it in after
-   (zeroed by the caller; NULL for a caller that never pops such a
-   kind).
+/* kos_dyn_enter, kos_dyn_leave and kos_dyn_return_into fold into their
+   callers, so a caller pays the switch and no call. dynchain.h
+   declares each without inline, which makes these the external
+   definitions as well. */
 
-   A GEN is a generator's span boundary. A flattened one, with the
-   consumer below it, is left with its generator finished once the GEN
-   is gone; the root of a generator's own context is the driver
-   boundary, which no transfer leaves.
 
-   :return: EVAL_NORMAL on success, EVAL_RAISE on error,
-     EVAL_AWAIT or EVAL_REPROLOGUE when async started
-*/
-static KosOpResult kos_dyn_uninstall_handler(
-    KosContext *ctx,
-    KosDynNode *node,
-    KosAfterFree *after) {
+int kos_dyn_node_has_enter(KosDynNode *node) {
 
   switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_GEN:
-      if (! KosDynNode_PARENT(node)) {
-        PyErr_SetString(PyExc_SystemError,
-                        "transfer would leave a generator context");
-        return EVAL_RAISE();
-      }
-      if (after) {
-        after->fn = kos_dyngen_finish_owner;
-        after->arg = Py_NewRef(KosDynGen_OWNER(node));
-      }
-      return EVAL_NORMAL();
+    case KOS_DYN_FRAME:
+      return kos_dynframe_has_enter((KosDynFrame *) node);
+    case KOS_DYN_TRY:
+      return kos_dyntry_has_enter((KosDynTry *) node);
+    case KOS_DYN_FINALLY:
+      return kos_dynfinally_has_enter((KosDynFinally *) node);
     case KOS_DYN_PARAM:
-      kos_dyn_param_unwind(ctx, (KosDynParam *) node);
-      return EVAL_NORMAL();
-    case KOS_DYN_FOREACH:
-      kos_dyn_foreach_unwind(ctx, (KosDynForeach *) node);
+      return kos_dynparam_has_enter((KosDynParam *) node);
+    case KOS_DYN_WIND:
+      return kos_dynwind_has_enter((KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_has_enter((KosDynWith *) node);
+    case KOS_DYN_GEN:
+      return kos_dyngen_has_enter((KosDynGen *) node);
+    default:
+      /* a node of any other kind is whole as it stands */
+      return 0;
+  }
+}
+
+
+inline __attribute__((always_inline))
+KosOpResult kos_dyn_enter(KosContext *ctx, KosDynNode *node) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      if (kos_dynframe_enter(ctx, (KosDynFrame *) node) < 0)
+        return EVAL_RAISE();
       return EVAL_NORMAL();
     case KOS_DYN_TRY:
+      kos_dyntry_enter(ctx, (KosDynTry *) node);
+      return EVAL_NORMAL();
     case KOS_DYN_FINALLY:
-      kos_dyn_region_leave_exc(node);
+      kos_dynfinally_enter(ctx, (KosDynFinally *) node);
+      return EVAL_NORMAL();
+    case KOS_DYN_PARAM:
+      if (kos_dynparam_enter(ctx, (KosDynParam *) node) < 0)
+        return EVAL_RAISE();
+      return EVAL_NORMAL();
+    case KOS_DYN_WIND:
+      return kos_dynwind_enter(ctx, (KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_enter(ctx, (KosDynWith *) node);
+    case KOS_DYN_GEN:
+      if (kos_dyngen_enter(ctx, (KosDynGen *) node) < 0)
+        return EVAL_RAISE();
       return EVAL_NORMAL();
     default:
+      /* a node of any other kind is whole as it stands */
       return EVAL_NORMAL();
+  }
+}
+
+
+inline __attribute__((always_inline))
+KosOpResult kos_dyn_leave(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent ev) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_TRY:
+      kos_dyntry_leave(ctx, (KosDynTry *) node);
+      return EVAL_NORMAL();
+    case KOS_DYN_FINALLY:
+      kos_dynfinally_leave(ctx, (KosDynFinally *) node);
+      return EVAL_NORMAL();
+    case KOS_DYN_PARAM:
+      kos_dynparam_leave(ctx, (KosDynParam *) node);
+      return EVAL_NORMAL();
+    case KOS_DYN_FOREACH:
+      kos_dynforeach_leave(ctx, (KosDynForeach *) node);
+      return EVAL_NORMAL();
+    case KOS_DYN_WIND:
+      return kos_dynwind_leave(ctx, (KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_leave(ctx, (KosDynWith *) node, ev);
+    case KOS_DYN_GEN:
+      return kos_dyngen_leave((KosDynGen *) node);
+    default:
+      /* a node of any other kind does nothing outside itself */
+      return EVAL_NORMAL();
+  }
+}
+
+
+inline __attribute__((always_inline))
+int kos_dyn_return_into(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent ev) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      return kos_dynwind_return_into(ctx, (KosDynWind *) node);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_return_into(ctx, (KosDynWith *) node, ev);
+    default:
+      /* no other kind has a call that returns into it */
+      return 0;
+  }
+}
+
+
+void kos_dyn_wound_out(KosDynNode *node) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_WIND:
+      kos_dynwind_wound_out((KosDynWind *) node);
+      break;
+    case KOS_DYN_WITH:
+      kos_dyn_with_wound_out((KosDynWith *) node);
+      break;
+    default:
+      /* no other kind is a winder */
+      break;
   }
 }
 
@@ -2814,114 +2593,41 @@ static KosOpResult kos_dyn_uninstall_handler(
 
 
 /**
-   What a kept node's leaving does outside itself, by kind, run while
-   it is still dyn_top: a PARAM puts the outer cells back, a FOREACH
-   finishes the request of a step in flight, and a TRY or FINALLY that
-   is handling an exception freezes as it does with a generator's
-   span, taking its own exception off the thread into itself and
-   giving back the one it displaced. A copy of the region is handling
-   that exception again once it is attached
-   (kos_dyn_install_regions). A GEN never comes here: the capture
-   refused it. Callers: kos_dyn_unlink_top_keep.
+   A node off the chain becomes a node of a continuation's template,
+   in place: by kind, it is left as its capture would have made its
+   copy. A frame gives up a holder's cache slot and the links below
+   it; a node that introduces a namespace has it revealed, as the copy
+   that shares it would; a WIND or a WITH whose thunk a goal waits on
+   (KOS_DYNF_GOAL_WAIT) is a dud, and either gives up the wait, which
+   ended as the node came off the chain; a GEN takes a reference to
+   its owner, as its copy holds one, and finishes its generator, as
+   it does when it is freed. The node was asked to leave first
+   (kos_dyn_leave), so nothing of it is on the thread. Callers:
+   kos_dyn_unlink_top_keep.
+
+   :return: 0, or -1 with the error set when a frame's resume could not
+       be captured; the node is the caller's either way
 */
-static void kos_dyn_keep_leave(KosContext *ctx, KosDynNode *node) {
-
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_EFFECT))
-    kos_dyn_effect_out(ctx, node);
-  else if (KosDynNode_KIND(node) == KOS_DYN_FOREACH)
-    kos_dyn_foreach_keep(ctx, (KosDynForeach *) node);
-}
-
-
-/**
-   What a node kept for a continuation gives up once it is off the
-   chain, by kind: what its clone would not have carried. A goal's wait
-   on the node ended with its leave. A frame gives up a holder's
-   cache slot and the links below it; a node that introduces a
-   namespace has it revealed, as the clone that shares it would.
-   Callers: kos_dyn_unlink_top_keep.
-*/
-KOS_OP_INLINE void kos_dyn_keep_node(KosDynNode *node) {
-
-  KosDynNode_FLAGS(node) &= ~KOS_DYNF_GOAL_WAIT;
+KOS_OP_INLINE int kos_dyn_keep_node(KosDynNode *node) {
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_FRAME:
-      kos_dynframe_keep((KosDynFrame *) node);
-      break;
+      return kos_dynframe_keep((KosDynFrame *) node);
     case KOS_DYN_NS:
+      kos_dynns_keep((KosDynNs *) node);
+      return 0;
     case KOS_DYN_COLLECT:
-      KosNamespace_TrackChain(KosDynNode_NS(node));
-      break;
-    default:
-      break;
-  }
-}
-
-
-/**
-   Unlink dyn_top and hand it to the caller. See dynchain.h. A node
-   with a thunk of its own (KOS_DYN_CAP_WINDS) runs it and stays on
-   the chain until it is done; a local one (a plain with) discharges a
-   call in flight; either way what it stored for its completion is
-   detached and, once the node is off the chain, discarded, as a
-   transfer discards it. Any other kind does what its leaving does
-   outside itself. Then the parent becomes dyn_top and the node is the
-   caller's.
-*/
-KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
-
-  KosDynNode *node = KosContext_DYN_TOP(ctx);
-  KosObligation ob;
-
-  ob.kind = KOS_OB_NONE;
-
-  if (! node) {
-    PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
-    return EVAL_RAISE();
-  }
-
-  if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_LEAVES)) {
-    if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_WINDS)) {
-      KosOpResult r = kos_dyn_extent_leave(ctx, node);
-      if (r.kind != KOS_RES_NORMAL)
-        return r;
-    } else {
-      kos_dyn_extent_abort(node);
-    }
-    {
-      KosObligation *slot = kos_dyn_node_ob(node);
-
-      ob = *slot;
-      slot->kind = KOS_OB_NONE;
-    }
-  } else {
-    kos_dyn_keep_leave(ctx, node);
-  }
-
-  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
-  KosDynNode_PARENT(node) = NULL;
-  kos_dyn_keep_node(node);
-  *out_kept = node;
-  kos_dyn_ob_clear(&ob);
-  return EVAL_NORMAL();
-}
-
-
-int kos_dyn_node_capturable(KosDynNode *node) {
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_FRAME:
-      return kos_dynframe_capturable((KosDynFrame *) node);
+      kos_dyncollect_keep((KosDynCollect *) node);
+      return 0;
     case KOS_DYN_WIND:
-      return kos_dynwind_capturable((KosDynWind *) node);
+      kos_dynwind_keep((KosDynWind *) node);
+      return 0;
     case KOS_DYN_WITH:
-      return kos_dyn_with_capturable((KosDynWith *) node);
+      kos_dyn_with_keep((KosDynWith *) node);
+      return 0;
     case KOS_DYN_GEN:
-      kos_raise_prompt_unreachable(
-          NULL, "generator",
-          "cannot capture a continuation across a %s boundary");
-      return -1;
+      kos_dyngen_keep((KosDynGen *) node);
+      return 0;
     default:
       return 0;
   }
@@ -2929,146 +2635,140 @@ int kos_dyn_node_capturable(KosDynNode *node) {
 
 
 /**
-   Whether a live node is still in the phase its template clone
+   Unlink dyn_top and hand it to the caller. See dynchain.h. The node
+   leaves as a transfer leaves it (kos_dyn_leave): one with a thunk of
+   its own (KOS_DYN_CAP_WINDS) runs it and stays on the chain until it
+   is done. A PARAM puts the outer cells back, a FOREACH finishes the
+   request of a step in flight, and a TRY or FINALLY that is handling
+   an exception freezes as it does with a generator's span; a copy of
+   the region is handling that exception again once it is entered
+   (kos_dyn_enter).
+
+   A wind or a with whose thunk is in flight is asked like any other
+   node, and its leave runs nothing: what the thunk is handling goes
+   to rest in the node, which keeps its phase and what it stored for
+   its completion. The thunk's frame is already kept above it, and
+   the call is the continuation's from here on: a copy of the node
+   takes the return of the thunk's copy. One a goal waits on is kept
+   as a dud (KOS_DYNF_DUD), the goal being no part of the
+   continuation. Then the parent becomes dyn_top and the node is the
+   caller's, also when the keep fails and the answer is EVAL_RAISE.
+
+   A flattened GEN leaves with its generator finished, as it does
+   when it is freed: its keep finishes it once the node is off the
+   chain and holds its owner (kos_dyngen_keep). The generator stays
+   finished until a copy of the GEN is entered (kos_dyn_enter).
+*/
+KosOpResult kos_dyn_unlink_top_keep(KosContext *ctx, KosDynNode **out_kept) {
+
+  KosDynNode *node = KosContext_DYN_TOP(ctx);
+  KosOpResult r;
+  int kept;
+
+  if (! node) {
+    PyErr_SetString(PyExc_RuntimeError, "cannot pop from empty dynamic chain");
+    return EVAL_RAISE();
+  }
+
+  r = kos_dyn_leave(ctx, node, KOS_XFER_EVENT_TRANSFER);
+  if (r.kind != KOS_RES_NORMAL)
+    return r;
+
+  kos_dyn_commit_dyn_top(ctx, KosDynNode_PARENT(node));
+  KosDynNode_PARENT(node) = NULL;
+  kept = kos_dyn_keep_node(node);
+  *out_kept = node;
+  return kept < 0 ? EVAL_RAISE() : EVAL_NORMAL();
+}
+
+
+/**
+   Whether a live node is still in the phase its template copy
    recorded at capture. Identity says the two are one region; phase
    says the region is still where the capture left it. A TRY running
    its handler, a FINALLY handling a raise, a WIND inside a thunk, a
-   loop whose else clause has started, a for-each with a step in flight
-   (the iteration cap), or a WITH past its body is not the state the
-   continuation describes, so an invoke leaves it and attaches the
-   template's copy instead. Kinds with no phase match on identity.
-   Callers: kos_chain_common_ancestor.
+   loop or a for-each whose else clause has started, or a WITH past
+   its body is not the state the continuation describes, so an invoke
+   leaves it and attaches the template's copy instead. What a node
+   carries in its caps is part of its phase for every kind, and is
+   compared here: an exception being handled (KOS_DYN_CAP_EFFECT), a
+   loop region still open (KOS_DYN_CAP_LOOP_REGION). The rest is the
+   kind's own answer, and a kind with no case has no more to compare.
+   A WIND or a WITH whose copy was made with a call in flight answers
+   KOS_SAME_PHASE_IF_ABOVE_MATCHES for a live node with such a call
+   in flight: the caller knows whether the pair above the two
+   matched, the node does not.
+   Callers: the seam search (seam_pair_matches), and its reference
+   under KOS_DEBUG_PATCH_DYN_CACHES.
 */
-int kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
+KosSamePhase kos_dyn_node_same_phase(KosDynNode *live, KosDynNode *tmpl) {
 
   if (KosDynNode_CAPS(live) != KosDynNode_CAPS(tmpl))
-    return 0;
+    return KOS_SAME_PHASE_NO;
 
   switch (KosDynNode_KIND(live)) {
     case KOS_DYN_TRY:
-      return KosDynTry_ENABLED(live) == KosDynTry_ENABLED(tmpl)
-          && (KosDynTry_EXC(live)->state != KOS_EXC_NONE)
-             == (KosDynTry_EXC(tmpl)->state != KOS_EXC_NONE);
-
+      return kos_dyntry_same_phase((KosDynTry *) live, (KosDynTry *) tmpl);
     case KOS_DYN_FINALLY:
-      return KosDynFinally_ENABLED(live) == KosDynFinally_ENABLED(tmpl)
-          && KosDynFinally_HANDLING_RAISE(live)
-             == KosDynFinally_HANDLING_RAISE(tmpl)
-          && KosDynFinally_HANDLING_CONTROL(live)
-             == KosDynFinally_HANDLING_CONTROL(tmpl)
-          && (KosDynFinally_EXC(live)->state != KOS_EXC_NONE)
-             == (KosDynFinally_EXC(tmpl)->state != KOS_EXC_NONE);
-
+      return kos_dynfinally_same_phase(
+          (KosDynFinally *) live, (KosDynFinally *) tmpl);
     case KOS_DYN_WIND:
-      /* a template WIND is always idle (its clone resets the phase, to
-         be entered by the ENTERING replay); the live one matches only
-         while its body runs */
-      /* one that never ran a before segment matches no template, as
-         it did while entering that way left it in no phase of its own */
-      return KosDynWind_ENTERED(live)
-          && KosDynWind_PHASE(live) == KOS_EXTENT_IDLE
-          && KosDynWind_BEFORE(live);
-
+      return kos_dynwind_same_phase(
+          (KosDynWind *) live, (KosDynWind *) tmpl);
     case KOS_DYN_WITH:
-      /* likewise always idle as a template; the live one matches while
-         its body runs: entered, and no enter or exit in flight or
-         awaited */
-      return KosDynWith_ENTERED(live)
-          && KosDynWith_PHASE(live) == KOS_EXTENT_IDLE
-          && KosDynWith_OB(live)->kind == KOS_OB_NONE;
-
+      return kos_dyn_with_same_phase(
+          (KosDynWith *) live, (KosDynWith *) tmpl);
     default:
-      /* a loop region's enabled state is a capability, compared above */
-      return 1;
+      return KOS_SAME_PHASE_YES;
   }
 }
 
 
 /**
-   Offer a control transit to dyn_top without unlinking: PASS, CONSUMED,
-   or ERROR. Central dispatch for exception, return, break and
-   continue semantics (TRY/FINALLY except/finally PCs, GEN node).
-   Callers: the raise walk (kos_dyn_unwind_raise), and kos_dyn_walk for
-   a walk that offers its event.
-   An abort's seek for its prompt does not come here (kos_prompt_seek).
-
-   TRY: CONSUMED when RAISE, enabled, PyErr set, and extent has except_pc.
-   FINALLY: CONSUMED when RAISE, RETURN, BREAK or CONTINUE and finally
-   enabled. A transfer never comes here and never runs a finally body:
-   its LEAVING unlinks the region.
+   Offer a local signal to the node at dyn_top, without unlinking it:
+   a raise, a return, or a loop's break or continue. One switch on the
+   kind; a kind with no case passes every signal. val and path are
+   what a return, break or continue carries. PASS leaves val with the
+   caller and *out unwritten. On CONSUMED the kind has taken the
+   signal over and on ERROR it failed trying: either way the walk is
+   over, *out is its answer and val is consumed. A LOOP or a FOREACH
+   takes the break or continue that was found for it, and a break
+   ends its region: it is the one case that pops its node. Callers:
+   the raise walk (kos_dyn_unwind_raise), kos_dyn_walk for a walk
+   that offers its event, and kos_dyn_unwind_to_loop for the loop a
+   break or continue reached. An abort's seek for its prompt does not
+   come here (kos_prompt_seek).
 */
-KosHandleResult kos_dyn_handle(KosContext *ctx, KosDynNode *node,
-                               KosXferEvent event) {
+KosHandleResult kos_dyn_handle(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosPendingReturnKind path,
+    KosOpResult *out) {
 
   KOS_TRACE_EVENTS_INC(KOS_TE_DYN_HANDLE_ENTER);
 
   switch (KosDynNode_KIND(node)) {
     case KOS_DYN_TRY:
-      if (event == KOS_XFER_EVENT_RAISE) {
-        /* Node-authoritative: a live (enabled) TRY consumes; its
-           handler pc was fixed from the extent table at push time. */
-        int en = KosDynTry_ENABLED((KosDynTry *) node);
-        int py = PyErr_Occurred() ? 1 : 0;
-        KosDynFrame *frame = KosContext_FRAME(ctx);
-        if (! en || ! py || ! frame) {
-          SAYF("[xfer] kos_dyn_handle TRY RAISE skip enabled=%d pyerr=%d frame=%p\n",
-               en, py, (void *) frame);
-          return KOS_HANDLE_PASS;
-        }
-        return KOS_HANDLE_CONSUMED;
-      }
-      return KOS_HANDLE_PASS;
+      return kos_dyntry_handle(ctx, (KosDynTry *) node, event, out);
     case KOS_DYN_FINALLY:
-      /* Every control transit out of the body runs the finally block:
-         a raise, a return, and a loop's break or continue alike. */
-      if (KosDynFinally_ENABLED((KosDynFinally *) node)
-          && (event == KOS_XFER_EVENT_RAISE
-              || event == KOS_XFER_EVENT_RETURN
-              || event == KOS_XFER_EVENT_BREAK
-              || event == KOS_XFER_EVENT_CONTINUE))
-        return KOS_HANDLE_CONSUMED;
-      return KOS_HANDLE_PASS;
+      return kos_dynfinally_handle(
+          ctx, (KosDynFinally *) node, event, val, path, out);
     case KOS_DYN_GEN:
-      if (event == KOS_XFER_EVENT_RETURN
-          || event == KOS_XFER_EVENT_RAISE)
-        return KOS_HANDLE_CONSUMED;
-      return KOS_HANDLE_PASS;
+      return kos_dyngen_handle(ctx, (KosDynGen *) node, event, out);
+    case KOS_DYN_WIND:
+      return kos_dynwind_handle(ctx, (KosDynWind *) node, event, out);
+    case KOS_DYN_WITH:
+      return kos_dyn_with_handle(ctx, (KosDynWith *) node, event, out);
+    case KOS_DYN_LOOP:
+      return kos_dynloop_handle(ctx, (KosDynLoop *) node, event, val, out);
+    case KOS_DYN_FOREACH:
+      return kos_dynforeach_handle(
+          ctx, (KosDynForeach *) node, event, val, out);
     default:
       return KOS_HANDLE_PASS;
   }
-}
-
-
-/**
-   Handler PC for a TRY or FINALLY region, merged with extent table lookup on
-   the current frame. Callers: kos_dyn_unwind_raise when routing RAISE
-   into except/finally.
-*/
-KosOp *kos_dynnode_raise_handler_pc_for_try_finally(
-    KosContext *ctx,
-    KosDynNode *region) {
-
-  /* Node-authoritative: the handler pc was fixed from the extent table
-     at push time; no runtime extent lookup. */
-  (void) ctx;
-  if (KosDynNode_IS_TRY(region))
-    return KosDynTry_HANDLER_PC((KosDynTry *) region);
-  return KosDynFinally_HANDLER_PC((KosDynFinally *) region);
-}
-
-
-/**
-   The resume instruction for nodes that may swallow exceptions (WITH).
-   Used when a pop cleared PyErr and execution should continue at a
-   catch label.
-*/
-KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node) {
-
-  if (! node || ! KosDynNode_HAS_CAP(node, KOS_DYN_CAP_CATCH))
-    return NULL;
-  if (KosDynNode_IS_WITH(node))
-    return KosDynWith_RESUME_PC((KosDynWith *) node);
-  return NULL;
 }
 
 
@@ -3076,72 +2776,216 @@ KosOp *kos_dynnode_catch_resume_pc(KosDynNode *node) {
 
 
 /**
-   Allocate a copy of node.  Returns NULL on error or if the node kind
-   does not support cloning.
+   What every kind's copy takes from its source once the kind has made
+   it, for a capture and for an apply alike: the namespace fill
+   and the operand segment. Frees the copy and returns NULL when the
+   segment cannot be copied.
 */
-static KosDynNode *kos_dyn_clone_dispatch(KosDynNode *node) {
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_FRAME:
-      return (KosDynNode *) kos_dynframe_clone((KosDynFrame *) node);
-    case KOS_DYN_PROMPT:
-      return (KosDynNode *) kos_dynprompt_clone((KosDynPrompt *) node);
-    case KOS_DYN_WIND:
-      return (KosDynNode *) kos_dynwind_clone((KosDynWind *) node);
-    case KOS_DYN_TRY:
-      return (KosDynNode *) kos_dyntry_clone((KosDynTry *) node);
-    case KOS_DYN_FINALLY:
-      return (KosDynNode *) kos_dynfinally_clone((KosDynFinally *) node);
-    case KOS_DYN_LOOP:
-      return (KosDynNode *) kos_dynloop_clone((KosDynLoop *) node);
-    case KOS_DYN_FOREACH:
-      return (KosDynNode *) kos_dynforeach_clone((KosDynForeach *) node);
-    case KOS_DYN_NS:
-      return (KosDynNode *) kos_dynns_clone((KosDynNs *) node);
-    case KOS_DYN_CC:
-      return (KosDynNode *) kos_dyncc_clone((KosDynCC *) node);
-    case KOS_DYN_PARAM:
-      return (KosDynNode *) kos_dynparam_clone((KosDynParam *) node);
-    case KOS_DYN_WITH:
-      return (KosDynNode *) kos_dyn_with_clone((KosDynWith *) node);
+static KosDynNode *kos_dyn_copy_fill(KosDynNode *cloned, KosDynNode *node) {
 
-    case KOS_DYN_GEN:
-      kos_raise_prompt_unreachable(
-          NULL, "generator",
-          "cannot capture a continuation across a %s boundary");
-      return NULL;
-    case KOS_DYN_COLLECT:
-      return (KosDynNode *) kos_dyncollect_clone((KosDynCollect *) node);
-    default:
-      PyErr_Format(PyExc_RuntimeError,
-                   "kos_dyn_clone: unknown node kind %u",
-                   (unsigned) KosDynNode_KIND(node));
-      return NULL;
-  }
-}
-
-
-KosDynNode *kos_dyn_clone(KosDynNode *node) {
-  if (! node)
+  if (! cloned)
     return NULL;
 
-  KosDynNode *cloned = kos_dyn_clone_dispatch(node);
-
-  /* Filled namespaces are copied generically: a per-kind clone that
+  /* Filled namespaces are copied generically: a per-kind copy that
      attached no ns of its own (every non-introducing kind) carries
      the same live-ns fill its source held. Introducing kinds handle
      their own (frame goes through KosNamespace_Reveal). */
-  if (cloned && ! KosDynNode_NS(cloned) && KosDynNode_NS(node))
+  if (! KosDynNode_NS(cloned) && KosDynNode_NS(node))
     KosDynNode_NS(cloned) = KosNamespace_Reveal(KosDynNode_NS(node));
 
-  /* Segment copy is centralized here for clones built through this
-     dispatcher; kos_dynframe_clone copies its own segment so a direct
-     caller (kos_frame_clone) stays faithful too. */
-  if (cloned && kos_dyn_clone_copy_segment(cloned, node) < 0) {
+  /* Segment copy is centralized here for copies built through either
+     verb; a frame's copy has taken its own already (kos_dynframe_copy). */
+  if (kos_dyn_clone_copy_segment(cloned, node) < 0) {
     kos_dynnode_free(cloned);
     return NULL;
   }
 
   return cloned;
+}
+
+
+KosDynNode *kos_dyn_capture(KosDynNode *node, KosExcState *handled) {
+
+  KosDynNode *copy;
+
+  if (! node)
+    return NULL;
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      copy = (KosDynNode *) kos_dynframe_capture((KosDynFrame *) node);
+      break;
+    case KOS_DYN_PROMPT:
+      copy = (KosDynNode *) kos_dynprompt_capture((KosDynPrompt *) node);
+      break;
+    case KOS_DYN_WIND:
+      copy = (KosDynNode *) kos_dynwind_capture(
+          (KosDynWind *) node, handled);
+      break;
+    case KOS_DYN_TRY:
+      copy = (KosDynNode *) kos_dyntry_capture((KosDynTry *) node, handled);
+      break;
+    case KOS_DYN_FINALLY:
+      copy = (KosDynNode *) kos_dynfinally_capture(
+          (KosDynFinally *) node, handled);
+      break;
+    case KOS_DYN_LOOP:
+      copy = (KosDynNode *) kos_dynloop_capture((KosDynLoop *) node);
+      break;
+    case KOS_DYN_FOREACH:
+      copy = (KosDynNode *) kos_dynforeach_capture((KosDynForeach *) node);
+      break;
+    case KOS_DYN_NS:
+      copy = (KosDynNode *) kos_dynns_capture((KosDynNs *) node);
+      break;
+    case KOS_DYN_COLLECT:
+      copy = (KosDynNode *) kos_dyncollect_capture((KosDynCollect *) node);
+      break;
+    case KOS_DYN_CC:
+      copy = (KosDynNode *) kos_dyncc_capture((KosDynCC *) node);
+      break;
+    case KOS_DYN_PARAM:
+      copy = (KosDynNode *) kos_dynparam_capture((KosDynParam *) node);
+      break;
+    case KOS_DYN_WITH:
+      copy = (KosDynNode *) kos_dyn_with_capture(
+          (KosDynWith *) node, handled);
+      break;
+    case KOS_DYN_GEN:
+      copy = (KosDynNode *) kos_dyngen_capture((KosDynGen *) node);
+      break;
+    default:
+      PyErr_Format(PyExc_RuntimeError,
+                   "kos_dyn_capture: unknown node kind %u",
+                   (unsigned) KosDynNode_KIND(node));
+      return NULL;
+  }
+
+  return kos_dyn_copy_fill(copy, node);
+}
+
+
+KosDynNode *kos_dyn_apply(KosDynNode *node) {
+
+  KosDynNode *copy;
+
+  if (! node)
+    return NULL;
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_FRAME:
+      copy = (KosDynNode *) kos_dynframe_apply((KosDynFrame *) node);
+      break;
+    case KOS_DYN_PROMPT:
+      copy = (KosDynNode *) kos_dynprompt_apply((KosDynPrompt *) node);
+      break;
+    case KOS_DYN_WIND:
+      copy = (KosDynNode *) kos_dynwind_apply((KosDynWind *) node);
+      break;
+    case KOS_DYN_TRY:
+      copy = (KosDynNode *) kos_dyntry_apply((KosDynTry *) node);
+      break;
+    case KOS_DYN_FINALLY:
+      copy = (KosDynNode *) kos_dynfinally_apply((KosDynFinally *) node);
+      break;
+    case KOS_DYN_LOOP:
+      copy = (KosDynNode *) kos_dynloop_apply((KosDynLoop *) node);
+      break;
+    case KOS_DYN_FOREACH:
+      copy = (KosDynNode *) kos_dynforeach_apply((KosDynForeach *) node);
+      break;
+    case KOS_DYN_NS:
+      copy = (KosDynNode *) kos_dynns_apply((KosDynNs *) node);
+      break;
+    case KOS_DYN_COLLECT:
+      copy = (KosDynNode *) kos_dyncollect_apply((KosDynCollect *) node);
+      break;
+    case KOS_DYN_CC:
+      copy = (KosDynNode *) kos_dyncc_apply((KosDynCC *) node);
+      break;
+    case KOS_DYN_PARAM:
+      copy = (KosDynNode *) kos_dynparam_apply((KosDynParam *) node);
+      break;
+    case KOS_DYN_WITH:
+      copy = (KosDynNode *) kos_dyn_with_apply((KosDynWith *) node);
+      break;
+    case KOS_DYN_GEN:
+      copy = (KosDynNode *) kos_dyngen_apply((KosDynGen *) node);
+      break;
+    default:
+      PyErr_Format(PyExc_RuntimeError,
+                   "kos_dyn_apply: unknown node kind %u",
+                   (unsigned) KosDynNode_KIND(node));
+      return NULL;
+  }
+
+  return kos_dyn_copy_fill(copy, node);
+}
+
+
+int kos_dyn_restore(KosContext *ctx, KosDynNode *live, KosDynNode *copy) {
+
+  KosSegment *seg;
+  KosSegment *old;
+
+  switch (KosDynNode_KIND(live)) {
+    case KOS_DYN_FRAME:
+      if (kos_dynframe_restore(
+              ctx, (KosDynFrame *) live, (KosDynFrame *) copy) < 0)
+        return -1;
+      break;
+    case KOS_DYN_FOREACH:
+      kos_dynforeach_restore(ctx, (KosDynForeach *) live);
+      break;
+    default:
+      /* a node of any other kind is the extent it was at the capture:
+         only the operands it held differ */
+      break;
+  }
+
+  /* The operands the copy holds go back on the live node. The node's
+     segment slot keeps its address, so every unwind cache aimed at it
+     stays valid, and the segment put there inherits the displaced
+     one's back link. An embedded segment cannot leave its node: the
+     copy's is copied out, and the live node's is emptied and left
+     dormant, as a spill leaves it. */
+  seg = KosDynNode_STACK(copy);
+  if (! seg)
+    return 0;
+  if (KosSegment_IS_INLINE(seg)) {
+    seg = KosStack_DeepCopy(seg);
+    if (! seg)
+      return -1;
+  } else {
+    KosDynNode_STACK(copy) = NULL;
+  }
+
+  old = KosDynNode_STACK(live);
+  KosSegment_BACK(seg) = old ? KosSegment_BACK(old) : NULL;
+  if (old) {
+    KosStack_Clear(&KosDynNode_STACK(live));
+    if (! KosSegment_IS_INLINE(old))
+      KosStack_Release(old);
+  }
+  KosDynNode_STACK(live) = seg;
+  return 0;
+}
+
+
+void kos_dyn_piece_linked(
+    KosContext *ctx,
+    KosDynNode *node,
+    KosDynNode *bottom) {
+
+  switch (KosDynNode_KIND(node)) {
+    case KOS_DYN_GEN:
+      kos_dyngen_piece_linked(ctx, (KosDynGen *) node, bottom);
+      break;
+    default:
+      /* a node of any other kind keeps nothing of what is linked
+         onto it */
+      break;
+  }
 }
 
 
@@ -3217,116 +3061,37 @@ static KosContinuation *kos_continuation_create(
 
 
 /**
-   Clone segment_top..stop and wire KosContinuation. Caller
-   supplies whether the capture is delimited (a shift) or not (call/cc),
-   the sought prompt tag (NULL for the default tag and for call/cc) and
-   no_frame_err text.
-*/
-static KosContinuation *kos_continuation_capture_segment(
-    KosContext *ctx,
-    KosDynNode *segment_top,
-    KosDynNode *stop,
-    KosOp *resume_pc,
-    int delimited,
-    PyObject *tag,
-    const char *no_frame_err) {
-
-  KosCloneShape shape;
-  KosDynNode *captured_chain;
-  KosContinuation *k;
-  PyObject *token;
-
-  /* a delimited template's nodes are new instances, and so is each
-     copy attached from it; call/cc clones keep their source's id */
-  captured_chain = kos_dyn_clone_segment(segment_top, stop, delimited, 0, 0,
-                                         &shape);
-  if (! captured_chain && segment_top != stop) {
-    /* a clone that refused names the boundary; the construct and the
-       prompt are known here */
-    kos_capture_note(tag, delimited ? "shift" : "call/cc");
-    return NULL;
-  }
-  /* the template owns no part of the live chain below it */
-  if (captured_chain)
-    KosDynNode_PARENT(shape.bottom) = NULL;
-
-  if (! shape.top.frame) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    PyErr_SetString(PyExc_RuntimeError, no_frame_err);
-    return NULL;
-  }
-
-  token = (PyObject *) KosContext_EnsureToken(ctx);
-  if (! token) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    return NULL;
-  }
-  k = kos_continuation_create(
-      captured_chain,
-      resume_pc,
-      delimited,
-      token);
-  if (! k) {
-    if (captured_chain)
-      kos_dynchain_free(captured_chain, NULL);
-    return NULL;
-  }
-  /* what an invoke's depth check needs, counted once here */
-  KosContinuation_FRAMES(k) = shape.frames;
-  return k;
-}
-
-
-/**
    The nearest prompt carrying tag, for an abort or the abort a shift
    makes. One walk from dyn_top, for the two caps that decide it: a
-   generator's node denies (no abort crosses one), and a barrier, a
-   PROMPT, is the match when its tag agrees, crossed when it does not,
-   so the walk goes on to the parent. Every other node is crossed.
-   Reachability is implied by the walk itself. Returns NULL with an
-   exception set. With capturing set, for a shift, each node crossed
-   before the prompt is also one the continuation will hold, and one
-   that cannot be (kos_dyn_node_capturable) fails the seek: that walk
-   visits every node. An abort asks nothing of the nodes it crosses,
-   and both deciding caps are skip bits' company (a barrier and a
-   generator's node each carry INTERCEPT), so its walk follows the
+   barrier, a PROMPT, is the match when its tag agrees, crossed when
+   it does not, so the walk goes on to the parent; and the root of a
+   generator's own context, a GEN with nothing beneath it, denies,
+   the prompt being beyond the Python caller that steps the
+   generator. A flattened GEN, with its consumer beneath it, is
+   crossed as every other node is: the abort leaves it, which
+   finishes its generator, and a shift keeps it. Reachability is
+   implied by the walk itself. Returns NULL with an exception set.
+   Nothing is asked of the nodes it crosses, and a barrier and a
+   generator's node each carry a skip bit, so the walk follows the
    skip links.
 */
 static KosDynPrompt *kos_prompt_seek(
     KosContext *ctx,
     PyObject *tag,
-    const char *operation,
-    int capturing) {
+    const char *operation) {
 
-  KosDynNode *node = capturing
-      ? KosContext_DYN_TOP(ctx)
-      : kos_dyn_skip_from(KosContext_DYN_TOP(ctx));
+  KosDynNode *node = kos_dyn_skip_from(KosContext_DYN_TOP(ctx));
 
   while (node) {
     if (KosDynNode_HAS_CAP(node, KOS_DYN_CAP_BARRIER)) {
       if (KosDynPrompt_TAG((KosDynPrompt *) node) == tag)
         return (KosDynPrompt *) node;
-    } else if (KosDynNode_IS_GEN(node)) {
+    } else if (KosDynNode_IS_GEN(node) && ! KosDynNode_PARENT(node)) {
       kos_raise_prompt_unreachable(
-          NULL, "generator", "cannot abort across a %s boundary");
-      kos_capture_note(tag, operation);
+          tag, operation, "generator", "cannot abort across a %s boundary");
       return NULL;
     }
-
-    if (! capturing) {
-      node = KosDynNode_SKIP(node);
-      continue;
-    }
-
-    /* a node the capture will keep: what its clone would refuse is
-       refused here, while every node is still on the chain */
-    if (kos_dyn_node_capturable(node) < 0) {
-      kos_capture_note(tag, operation);
-      return NULL;
-    }
-    node = KosDynNode_PARENT(node);
+    node = KosDynNode_SKIP(node);
   }
 
   kos_raise_prompt_not_found(tag, operation);
@@ -3339,13 +3104,13 @@ static KosDynPrompt *kos_prompt_seek(
    Callers: opcode ABORT.
 */
 KosDynPrompt *kos_abort_prompt(KosContext *ctx, PyObject *tag) {
-  return kos_prompt_seek(ctx, tag, "abort", 0);
+  return kos_prompt_seek(ctx, tag, "abort");
 }
 
 
 /**
-   Delimited shift: locate the prompt, check that every node up to it
-   can be captured, and build the KosContinuation the abort fills. See
+   Delimited shift: locate the prompt and build the KosContinuation
+   the abort fills. See
    dynchain.h. Callers: opcode SHIFT.
 */
 int kos_shift_capture(
@@ -3354,7 +3119,7 @@ int kos_shift_capture(
     KosContinuation **out_k,
     KosDynPrompt **out_prompt) {
 
-  KosDynPrompt *prompt = kos_prompt_seek(ctx, tag, "shift", 1);
+  KosDynPrompt *prompt = kos_prompt_seek(ctx, tag, "shift");
   KosDynNode *bottom;
   KosContinuation *k;
   PyObject *token;
@@ -3377,7 +3142,8 @@ int kos_shift_capture(
      in the frame, so no resume pc is recorded. */
   KosContext_FlushLiveRegsToFrame(ctx);
 
-  bottom = kos_dyn_clone((KosDynNode *) prompt);
+  /* a prompt holds no exception slot */
+  bottom = kos_dyn_capture((KosDynNode *) prompt, NULL);
   if (! bottom)
     return -1;
   KosDynNode_NODE_ID(bottom) = 0;
@@ -3401,7 +3167,14 @@ int kos_shift_capture(
 */
 int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
 
+  unsigned frames;
+  KosExcState handled;
+  KosDynNode *segment_top;
+  KosDynNode *captured_chain;
+  KosContinuation *k;
+  PyObject *token;
   KosDynCC *cc = kos_dyn_find_cc(ctx);
+
   if (! cc) {
     PyErr_SetString(PyExc_RuntimeError, "CAPTURE_CC: no CC block on dynamic chain");
     return -1;
@@ -3409,26 +3182,51 @@ int kos_capture_cc(KosContext *ctx, KosContinuation **out_k) {
 
   /* Capture from the CC block's parent down to root. On invoke we
    * install this segment and resume at resume_pc in its innermost frame. */
-  KosDynNode *segment_top = KosDynNode_PARENT(cc);
+  segment_top = KosDynNode_PARENT(cc);
   if (! segment_top) {
     PyErr_SetString(PyExc_RuntimeError, "CAPTURE_CC: CC block has no parent");
     return -1;
   }
 
-  {
-    KosContinuation *k = kos_continuation_capture_segment(
-        ctx,
-        segment_top,
-        NULL,
-        KosDynCC_RESUME_PC(cc),
-        0,
-        NULL,
-        "CAPTURE_CC: no frame in captured segment");
+  /* What the handlers above segment_top show: nothing above it handles
+     an exception, so this is the handled exception of the region
+     innermost on the chain, which the pass gives to that region's copy
+     and replaces with the one below (kos_exc_slot_capture). */
+  KosExc_Init(&handled);
+  if (kos_exc_on_thread(ctx))
+    KosExc_Fetch(&handled);
+  else
+    KosExc_Copy(&handled, KosContext_EXC_INFO(ctx));
 
-    if (! k)
-      return -1;
-    *out_k = k;
+  /* the template's nodes keep their source's id */
+  captured_chain = kos_dyn_capture_segment(segment_top, &handled, &frames);
+  KosExc_Clear(&handled);
+  if (! captured_chain)
+    return -1;
+
+  if (! frames) {
+    kos_dynchain_free(captured_chain, NULL);
+    PyErr_SetString(PyExc_RuntimeError,
+                    "CAPTURE_CC: no frame in captured segment");
+    return -1;
   }
+
+  token = (PyObject *) KosContext_EnsureToken(ctx);
+  if (! token) {
+    kos_dynchain_free(captured_chain, NULL);
+    return -1;
+  }
+
+  k = kos_continuation_create(
+      captured_chain, KosDynCC_RESUME_PC(cc), 0, token);
+  if (! k) {
+    kos_dynchain_free(captured_chain, NULL);
+    return -1;
+  }
+
+  /* what an invoke's depth check needs, counted once here */
+  KosContinuation_FRAMES(k) = frames;
+  *out_k = k;
   return 0;
 }
 
@@ -3705,7 +3503,8 @@ int kos_continuation_traverse(
 
 
 /**
-   Module init: param sentinel singleton for parameterize unset markers.
+   Module init: param sentinel singleton for parameterize unset markers,
+   and the dud capture's type.
 */
 int koskari_dynchain_init(PyObject *mod) {
   (void) mod;
@@ -3713,6 +3512,9 @@ int koskari_dynchain_init(PyObject *mod) {
   Py_CLEAR(_param_sentinel_unset);
   _param_sentinel_unset = Py_BuildValue("(s)", "<param was unset>");
   if (! _param_sentinel_unset)
+    return -1;
+
+  if (PyType_Ready(&KosResumeDudType) < 0)
     return -1;
   return 0;
 }

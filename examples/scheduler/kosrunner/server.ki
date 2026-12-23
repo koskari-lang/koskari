@@ -282,7 +282,7 @@ def get-server [config]:
     var server (_servers.get key)
     unless server:
         set! server (HttpServer config.host config.port)
-        (set! (item _servers key) server)
+        (set! _servers[key] server)
 
     server
 

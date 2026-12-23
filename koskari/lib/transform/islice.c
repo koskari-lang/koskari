@@ -75,11 +75,6 @@ static int islice_bound(
 
 /* === the step's CPS resumes ===
 
-   No frame-carrying capture: replaying a captured step would
-   re-consume source elements, so continuation capture across a live
-   islice-step frame refuses by name (see the kos_transform_stage call
-   site below and kos_dynframe_clone's resume refusal).
-
    The walk is carried by the counters rather than by a resume per
    element: SKIP runs the discard loop and only leaves it for a fetch
    that suspends, DISCARD drops that element and hops back into the
@@ -89,8 +84,7 @@ static int islice_bound(
 
 /* the resume kinds: one static record per resume function, its
    name and lifecycle; the step clear releases the record's busy mark
-   and pending value when the frame is torn down mid-step, and no
-   clone (a step in flight refuses capture by name) */
+   and pending value when the frame is torn down mid-step */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_discard(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_emit(

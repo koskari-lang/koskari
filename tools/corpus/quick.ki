@@ -380,7 +380,7 @@ def cmd_verify [options]:
 
     var single (== (len stages) 1)
     when (and single (in? stages[0] errors)):
-        var only (item stages 0)
+        var only stages[0]
         print (json.dumps #{"error": errors[only] "stage": only})
         return 1
 

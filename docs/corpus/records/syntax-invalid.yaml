@@ -135,6 +135,8 @@ tags:
   - reader
   - index-bracket
   - "pragma:reader/index-brackets"
+  - subscript
+  - item
   - invalid
   - surprising
   - pitfall
@@ -154,6 +156,8 @@ tags:
   - reader
   - index-bracket
   - "pragma:reader/index-brackets"
+  - subscript
+  - item
   - invalid
 notes: "corrective: supply a key, seq[0]. an attached group with nothing in it is rejected at read time"
 ---
@@ -404,3 +408,80 @@ tags:
   - invalid
   - metaprogramming
 notes: "a registered matcher head at the top of a rule is always that matcher, so a malformed one is refused when the rule is defined; VALUE takes a slot name. corrective: (define-syntax h (syntax-match [(h (LITERAL 1)) 1])) to match the literal 1, or (VALUE x) to bind any value"
+---
+id: reader-index-bracket-getitem-call-invalid-009
+feature: reader/index-bracket
+source: (seq.__getitem__ 0)
+verify:
+  read: ((attr seq __getitem__) 0)
+  eval: "1"
+  invalid: "calling __getitem__ by name is the Python method reached by hand. it runs and returns the item, and it is not how a subscript is written: the bracket suffix takes every subscript."
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - getitem
+  - invalid
+  - pitfall
+notes: "corrective: seq[0]; fixture seq is (1, 2, 3)"
+---
+id: reader-index-bracket-setitem-call-invalid-010
+feature: reader/index-bracket
+source: |-
+  (var d (dict))
+  (d.__setitem__ "k" 1)
+  d["k"]
+verify:
+  read: (begin (var d (dict)) ((attr d __setitem__) "k" 1) (item d "k"))
+  eval: "1"
+  invalid: "calling __setitem__ by name is the Python method reached by hand. it runs and stores the item, and it is not how a store to a subscript is written: a subscript is a place, so set! takes it."
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - setitem
+  - invalid
+  - pitfall
+  - mutate
+notes: "corrective: (set! d[\"k\"] 1)"
+---
+id: reader-index-bracket-delitem-call-invalid-011
+feature: reader/index-bracket
+source: |-
+  (var d #{"a": 1 "b": 2})
+  (d.__delitem__ "a")
+  (list d)
+verify:
+  read: (begin (var d (#dict (#tuple "a" 1) (#tuple "b" 2))) ((attr d __delitem__) "a") (list d))
+  eval: list:["b"]
+  invalid: "calling __delitem__ by name is the Python method reached by hand. it runs and deletes the item, and it is not how a delete of a subscript is written: a subscript is a place, so del! takes it."
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - delitem
+  - invalid
+  - pitfall
+  - mutate
+notes: "corrective: (del! d[\"a\"])"

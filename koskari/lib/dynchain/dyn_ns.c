@@ -39,19 +39,19 @@ static KosDynNs *kos_dynns_new(
 
   kos_dynnode_init(ns_node, KOS_DYN_NS, parent, 0);
   KosDynNode_NS(ns_node) = ns;  /* caller transferred ownership */
+  kos_dynnode_use_inline_segment(ns_node);
   return ns_node;
 }
 
 
 /**
-   Clone for a continuation segment: the clone shares the node's
-   namespace. Two holders of a never-revealed namespace would each
-   report its contents to the collector, so the share reveals it (the
-   frame clone does the same), and the collector tracks it itself.
+   The copy of a live NS node that a continuation's template holds:
+   the copy shares the node's namespace. Two holders of a
+   never-revealed namespace would each report its contents to the
+   collector, so the share reveals it (a frame's copy does the same),
+   and the collector tracks it itself. Callers: kos_dyn_capture.
 */
-static KosDynNs *kos_dynns_clone(KosDynNs *ns_node) {
-  if (! ns_node)
-    return NULL;
+static KosDynNs *kos_dynns_capture(KosDynNs *ns_node) {
 
   PyObject *ns = KosNamespace_Reveal(KosDynNode_NS(ns_node));
   KosDynNs *clone = kos_dynnode_clone_base(ns_node);
@@ -61,6 +61,34 @@ static KosDynNs *kos_dynns_clone(KosDynNs *ns_node) {
   }
   KosDynNode_NS(clone) = ns;  /* owned */
   return clone;
+}
+
+
+/**
+   The copy of a template's NS node that an application attaches: the
+   copy shares the node's namespace, revealed as kos_dynns_capture
+   reveals it. Callers: kos_dyn_apply.
+*/
+static KosDynNs *kos_dynns_apply(KosDynNs *ns_node) {
+
+  PyObject *ns = KosNamespace_Reveal(KosDynNode_NS(ns_node));
+  KosDynNs *clone = kos_dynnode_clone_base(ns_node);
+  if (! clone) {
+    Py_DECREF(ns);
+    return NULL;
+  }
+  KosDynNode_NS(clone) = ns;  /* owned */
+  return clone;
+}
+
+
+/**
+   An NS node kept for a continuation is captured in place: its
+   namespace is revealed to the collector, since the continuation can
+   be stored back into scope. Callers: kos_dyn_keep_node.
+*/
+static void kos_dynns_keep(KosDynNs *ns_node) {
+  KosNamespace_TrackChain(KosDynNode_NS(ns_node));
 }
 
 
@@ -95,10 +123,7 @@ KosDynNs *kos_dyn_push_ns(
   if (! ns_node)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) ns_node) < 0) {
-    kos_dynns_free(ns_node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) ns_node);
   return ns_node;
 }
 

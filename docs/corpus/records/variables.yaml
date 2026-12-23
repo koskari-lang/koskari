@@ -663,7 +663,7 @@ notes: bind! y to attr ref for obj.value; reading y auto-dereferences; obj.value
 id: variable-bind-item-003
 feature: macro/compile/bind!
 source: |-
-  (begin (bind! r (item seq 0)) r)
+  (begin (bind! r seq[0]) r)
   
 verify:
   read: (begin (bind! r (item seq 0)) r)
@@ -1248,7 +1248,7 @@ notes: set! on the name holding a ref REBINDS it; it does not write through. v i
 id: variable-byref-list-writeback-001
 feature: special/compile/lambda
 source: |-
-  (begin (var xs #[1 2 3 4]) (def bump [&n] (set! n (+ n 1))) (bump &(item xs 2)) xs)
+  (begin (var xs #[1 2 3 4]) (def bump [&n] (set! n (+ n 1))) (bump &xs[2]) xs)
   
 verify:
   eval: "list:[1,2,4,4]"
@@ -1608,7 +1608,7 @@ notes: the block after global reads through the class layout, so the superclass 
 ---
 id: runtime-koskari-vars-function-001
 feature: runtime/koskari-vars
-source: (item (call (lambda [n] (koskari-vars)) 7) "n")
+source: (call (lambda [n] (koskari-vars)) 7)["n"]
 verify:
   eval: "7"
 references:
@@ -1623,7 +1623,7 @@ notes: called with no argument koskari-vars returns the calling frame's namespac
 ---
 id: runtime-koskari-vars-tail-position-002
 feature: runtime/koskari-vars
-source: (begin (def g [n] (var twice (* n 2)) (koskari-vars)) (item (g 4) "twice"))
+source: (begin (def g [n] (var twice (* n 2)) (koskari-vars)) (g 4)["twice"])
 verify:
   eval: "8"
 references:
@@ -1638,7 +1638,7 @@ notes: the koskari-vars call is in tail position in g, and still returns g's nam
 ---
 id: runtime-koskari-vars-object-003
 feature: runtime/koskari-vars
-source: (item (koskari-vars obj) "value")
+source: (koskari-vars obj)["value"]
 verify:
   eval: "99"
 references:
@@ -1652,7 +1652,7 @@ notes: with an argument koskari-vars returns the object's __dict__; obj fixture 
 ---
 id: runtime-koskari-vars-apply-004
 feature: runtime/koskari-vars
-source: "(begin (def h [n] (apply koskari-vars #[])) (item (h 3) \"n\"))"
+source: "(begin (def h [n] (apply koskari-vars #[])) (h 3)[\"n\"])"
 verify:
   eval: "3"
 references:
@@ -1667,7 +1667,7 @@ notes: invoked through apply with no arguments, koskari-vars still returns the n
 ---
 id: runtime-koskari-vars-callback-005
 feature: runtime/koskari-vars
-source: "(list (map (lambda [x] (item (koskari-vars) \"x\")) #[1 2 3]))"
+source: "(list (map (lambda [x] (koskari-vars)[\"x\"]) #[1 2 3]))"
 verify:
   eval: list:[1,2,3]
 references:

@@ -3,7 +3,8 @@
 Python and Scheme habits that compile and then misbehave in Koskari.
 Each table row: the reflex, what it does, what to write. The sections
 on [silent errors](#silently-wrong) and [raising errors](#raises) come
-after the native builtins below.
+after the native builtins below, and after them the reflexes that
+[run correctly and are still not written](#runs-but-is-not-written).
 
 ## Native builtins versus their python namesakes
 
@@ -178,6 +179,30 @@ chain and counts its elements.
 | `(max xs key: (lambda ...))`, and `min` | `TypeError` comparing coroutines: `max` and `min` do not wrap the key | `key: (demand f)`; `sorted` wraps its key itself |
 | `(#dict "a" 1)` | `ValueError`: items are pairs | `(#dict #("a" 1))` or `(#dict a: 1)` |
 | `(it.close)`, `(it.throw exc)`, `(it.send v)` on a Koskari generator | `AttributeError`: a function with a `yield` makes an async generator, which has none of the three | `(iter-close it)`, `(iter-throw it exc)`, `(iter-send it v)` |
+
+## Runs, but is not written
+
+These run and return the right answer. Each has a direct form, and
+Koskari code uses the direct form. A dunder method is never called by
+name where a form or a builtin reaches it.
+
+| Reflex | Write |
+|---|---|
+| `(xs.__getitem__ 0)` | `xs[0]` |
+| `((f).__getitem__ 0)` | `(f)[0]` |
+| `(d.__setitem__ k v)` | `(set! d[k] v)` |
+| `(d.__delitem__ k)` | `(del! d[k])` |
+| `(item xs 0)` | `xs[0]` |
+| `(item tbl (compute-key))` | `tbl[(compute-key)]` |
+| `(item grid row column)` | `grid[row column]` |
+| `(set-item d k v)` | `(set! d[k] v)` |
+| `(xs.__len__)` | `(len xs)` |
+| `(xs.__contains__ x)` | `(in? x xs)` |
+
+The bracket suffix takes every subscript: a literal key, a computed
+key, several keys, the result of a call, and a subscript that is
+stored to, deleted or updated in place. See
+[Subscripts use the bracket suffix](writing-ki-files.md#subscripts-use-the-bracket-suffix).
 
 ## Head position versus value
 

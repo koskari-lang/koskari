@@ -160,7 +160,7 @@ feature: builtin/demand
 source: |-
   (begin
     (var rows #[#{"k": 2} #{"k": 1}])
-    (rows.sort key: {(item %1 "k")})
+    (rows.sort key: {%1["k"]})
     rows)
   
 verify:

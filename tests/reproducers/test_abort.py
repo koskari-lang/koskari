@@ -147,6 +147,18 @@ def aborting_generator []:
 
 def across_generator []:
     (reset (list (aborting_generator)))
+
+def winding_generator [log]:
+    (dyn-wind
+      (before: (log.append "before"))
+      (body: (begin (yield 1) (yield (abort 9))))
+      (after: (log.append "after")))
+
+def across_stepped_generator []:
+    var log #[]
+    var g (winding_generator log)
+    var r (reset (begin (for-each [x g] (log.append x)) "end"))
+    #[r log (next g "finished")]
 """
 
 
@@ -296,6 +308,16 @@ class TestAbort(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("cannot abort across a generator boundary", str(exc))
         self.assertEqual("abort", exc.operation)
         self.assertEqual("generator", exc.boundary)
+
+
+    async def test_abort_across_a_stepped_generator(self):
+        # the for-each steps the generator on the reset's own chain:
+        # the abort leaves the generator's dyn-wind, which the second
+        # step had entered again, and the generator is finished
+        mod = await self.load()
+        self.assertEqual(
+            [9, ["before", "after", 1, "before", "after"], "finished"],
+            await mod["across_stepped_generator"]())
 
 
 # The end.

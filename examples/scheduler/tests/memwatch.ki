@@ -50,9 +50,9 @@ class TestMemwatch [SchedulerAsyncTestCase]:
         var runs (js.store.list-runs job: "memwatch")
         (self.assertEqual (len runs) 2)
 
-        var detail (js.store.run-detail (item (item runs 0) "run_id"))
-        (self.assertEqual (item detail "status") "success")
-        var output (item detail "output")
+        var detail (js.store.run-detail runs[0]["run_id"])
+        (self.assertEqual detail["status"] "success")
+        var output detail["output"]
         (self.assertIn "rss=" output)
         (self.assertIn "blocks=" output)
         ;; the second sample has a baseline to measure against, so it

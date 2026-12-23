@@ -33,15 +33,36 @@ not run on the transfer. Extents the continuation re-enters are entered
 outermost first, each `dyn-wind` before thunk and `dyn-with` enter running
 before anything inside it; when one raises, nothing inside it sees the
 exception, and it reaches the call of the continuation as the extents
-already entered unwind.
+already entered unwind. A copy of an `except` body that the `call/cc`
+was written in, or of a `finally` body running for an exception, is
+handling that exception again: an `except` clause's name is still
+bound, a bare `raise` raises the exception, and when the copy's `try`
+ends the handled exception is that of the `except` body around it, or
+none.
 
 **Errors:** A `with`, `dyn-with` or `dyn-wind` inside the captured region
-is captured with it. A capture taken from inside one of their calls while it runs, the body of
-`__enter__` or `__exit__` or a before or after thunk, is refused, as is a
-capture that would cross a generator: `KoskariPromptUnreachable`, with the
-`boundary` attribute naming what refused (`enter`, `exit`, `before`,
-`after` or `generator`) and `operation` set to `call/cc`. The same applies
-to [`let/cc`](compile-let-cc.md) and [`capture/cc`](compile-capture-cc.md).
+is captured with it. A capture taken from inside one of their calls
+while it runs, the body of `__enter__` or `__exit__` or a before or
+after thunk, succeeds, and the continuation can be called for as long as
+that call is running: the call goes on from the capture, and is neither
+left nor made again. Called once that call has returned, the
+continuation finishes the call again and the form goes on with what it
+held: an `__enter__` or a before thunk enters the body, and an
+`__exit__` or an after thunk leaves the form with the body's value, or
+with the exception the body raised, which it handles again. A before or
+after thunk, or a `dyn-with`'s `__enter__` or `__exit__`, that a
+transfer ran returns to that transfer, and a continuation captured
+inside it is refused once the call is over: `KoskariPromptUnreachable`,
+with the `boundary` attribute naming the call (`enter`, `exit`, `before`
+or `after`) and `operation` set to `apply`. The error is raised inside
+the continuation, where the `dyn-with` or `dyn-wind` stood; the extent
+of the call has been left by then. The same applies to
+[`let/cc`](compile-let-cc.md) and [`capture/cc`](compile-capture-cc.md).
+A capture inside a generator, or inside the function of a lazy iterator
+such as `map`, succeeds. Calling such a continuation while that
+generator or iterator is in the middle of another step raises the error
+a second `next` on it would raise; see
+[Continuations and generators](../../guide/dynamic-extents.md#continuations-and-generators).
 Invoking the continuation while the evaluation that captured it is not
 running -- it has returned, or it is suspended on an `await` -- raises
 `KoskariContinuationDead`; each top-level form of a module is its own

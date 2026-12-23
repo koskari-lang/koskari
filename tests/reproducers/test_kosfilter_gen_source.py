@@ -69,6 +69,9 @@ def consume [it]:
 def grab [x]:
     (shift k x)
 
+def regrab [x]:
+    (shift k (k (> x 1)))
+
 def capture-attempt [m]:
     (reset (consume m))
 """
@@ -143,17 +146,28 @@ class TestKosFilterGenSource(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(KoskariSyncViolation):
             list(f)
 
-    async def test_capture_across_filter_frame_refused(self):
+    async def test_capture_across_filter_frame(self):
         """
         a continuation captured while the filter's frame program is
-        live is refused with an error naming the native program
+        live holds the step: the shift aborts to the reset with its
+        value, and the filter can be stepped again
         """
         mod = await self.load("kfgs_capture")
         v = vars(mod)
         f = KosFilter(v["grab"], v["gen-plain"]())
-        with self.assertRaises(RuntimeError) as ctx:
-            await v["capture-attempt"](f)
-        self.assertIn("native frame 'filter-step'", str(ctx.exception))
+        self.assertEqual(await v["capture-attempt"](f), 1)
+        self.assertEqual(await v["capture-attempt"](f), 2)
+
+    async def test_resume_across_filter_frame(self):
+        """
+        a continuation captured across the filter's frame program and
+        called resumes the step: the value it is given is the verdict
+        on the element the step holds
+        """
+        mod = await self.load("kfgs_capture_resume")
+        v = vars(mod)
+        f = KosFilter(v["regrab"], v["gen-plain"]())
+        self.assertEqual(await v["capture-attempt"](f), 9)
 
     async def test_rejected_first_element_then_reuse(self):
         """

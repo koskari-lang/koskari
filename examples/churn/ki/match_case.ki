@@ -32,7 +32,7 @@ def churn_match_case [n]:
     var acc 0
     var count (len SUBJECTS)
     for-each [i (range n)]:
-        var v (item SUBJECTS (% i count))
+        var v SUBJECTS[(% i count)]
         var r None
         match v:
             case Point[x: 0 y: 0]:

@@ -25,11 +25,11 @@ import json
 
 
 def ids [result]:
-    (list-each [entry (json.loads result)] (item entry "corpus_id"))
+    (list-each [entry (json.loads result)] entry["corpus_id"])
 
 
 def paths [result]:
-    (list-each [entry (json.loads result)] (item entry "path"))
+    (list-each [entry (json.loads result)] entry["path"])
 
 
 def emit [tag value]:
@@ -63,11 +63,21 @@ def emit [tag value]:
 ; row and in ex-map, and only ex-map is under functions/
 (emit "xs_functions" (ids (search_examples "xs" feature_path: "functions/" limit: 1)))
 
+; an underscore is a token character: a dunder name is one token, and
+; is not the builtin whose name it contains
+(emit "dunder" (ids (search_examples "__getitem__" limit: 10)))
+(emit "getitem" (ids (search_examples "getitem" limit: 10)))
+
 ; get_example resolves reference paths against the docs table
-(emit "get_refs" (item (json.loads (get_example "ex-while")) "references_resolved"))
+(emit "get_refs" (json.loads (get_example "ex-while"))["references_resolved"])
 
 ; doc vs program routing
 (emit "docs_loops" (paths (search_docs "loops" kind: "doc" limit: 10)))
+
+; pages of equal score: the agents section first, then the shorter page;
+; a page holding more of the query still ranks ahead of both
+(emit "docs_tie" (paths (search_docs "subscript" kind: "doc" limit: 10)))
+(emit "docs_score" (paths (search_docs "subscript filler" kind: "doc" limit: 10)))
 (emit "prog_greet" (paths (search_docs "greetings" kind: "example" limit: 10)))
 (emit "ref_prog" (json.loads (get_reference "examples/hello.ki")))
 

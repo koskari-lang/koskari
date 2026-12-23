@@ -36,11 +36,7 @@
 */
 
 
-/* === the step's CPS resumes ===
-
-   No frame-carrying capture: replaying a captured step would step the
-   source again, so continuation capture across a live step frame
-   refuses by name. */
+/* === the step's CPS resumes === */
 
 
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_iter_resume_step(

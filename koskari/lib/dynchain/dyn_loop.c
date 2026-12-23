@@ -25,7 +25,8 @@
 
 
 /**
-   LOOP region: break/continue PCs and optional continue result.
+   LOOP region: break/continue PCs and the result, which starts as
+   None.
 */
 KosDynLoop *kos_dynloop_new(
     KosDynNode *parent,
@@ -40,17 +41,35 @@ KosDynLoop *kos_dynloop_new(
   kos_dynnode_init(node, KOS_DYN_LOOP, parent, KOS_DYN_CAP_LOOP_REGION);
   KosDynLoop_BREAK_PC(node) = break_pc;
   KosDynLoop_CONTINUE_PC(node) = continue_pc;
-  KosDynLoop_RESULT(node) = NULL;
+  KosDynLoop_RESULT(node) = Py_NewRef(Py_None);
   kos_dynnode_use_inline_segment((KosDynNode *) node);
   return node;
 }
 
 
 /**
-   Clone PCs and RESULT ref for capture; the enabled state travels
-   with the capabilities the base clone copies.
+   The copy of a live LOOP that a continuation's template holds: the
+   PCs and a reference to the result. The enabled state travels with
+   the capabilities the base copy takes. Callers: kos_dyn_capture.
 */
-KosDynLoop *kos_dynloop_clone(KosDynLoop *node) {
+static KosDynLoop *kos_dynloop_capture(KosDynLoop *node) {
+  KosDynLoop *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynLoop_BREAK_PC(clone) = KosDynLoop_BREAK_PC(node);
+  KosDynLoop_CONTINUE_PC(clone) = KosDynLoop_CONTINUE_PC(node);
+  KosDynLoop_RESULT(clone) = KosDynLoop_RESULT(node);
+  Py_XINCREF(KosDynLoop_RESULT(clone));
+  return clone;
+}
+
+
+/**
+   The copy of a template's LOOP that an application attaches: the PCs
+   and a reference to the result. The enabled state travels with the
+   capabilities the base copy takes. Callers: kos_dyn_apply.
+*/
+static KosDynLoop *kos_dynloop_apply(KosDynLoop *node) {
   KosDynLoop *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;
@@ -103,16 +122,13 @@ KosDynLoop *kos_dyn_push_loop(
                                      continue_pc);
   if (! node)
     return NULL;
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynloop_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 
 
 /**
-   Pop LOOP when top. Callers: opcode POP_LOOP, kos_dyn_unwind_to_loop.
+   Pop LOOP when top. Callers: opcode POP_LOOP, kos_dynloop_handle.
 */
 int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node) {
   if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
@@ -127,6 +143,50 @@ int kos_dyn_pop_loop(KosContext *ctx, KosDynLoop *node) {
     kos_dynloop_free(node);
   }
   return 0;
+}
+
+
+/**
+   A break or a continue reaches the LOOP it is for, which is
+   dyn_top: every node above it has left. A continue is the region
+   record's (kos_dyn_region_continue); the node stays. A break ends
+   the region: the node is popped, val is pushed as the value of the
+   loop, and the frame goes on at the break pc. Any other signal
+   passes. val is consumed.
+   Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynloop_handle(
+    KosContext *ctx,
+    KosDynLoop *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosOpResult *out) {
+
+  KosOp *break_pc;
+
+  switch (event) {
+    case KOS_XFER_EVENT_CONTINUE:
+      kos_dyn_region_continue(ctx, (KosDynNode *) node, val);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    case KOS_XFER_EVENT_BREAK:
+      /* read before the pop, which frees the node */
+      break_pc = KosDynLoop_BREAK_PC(node);
+      if (kos_dyn_pop_loop(ctx, node) < 0
+          || KosContext_StackPushRef(ctx, val) < 0) {
+        Py_DECREF(val);
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_CONSUMED;
+      }
+      Py_DECREF(val);
+      KosContext_SET_PC(ctx, break_pc);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    default:
+      return KOS_HANDLE_PASS;
+  }
 }
 
 

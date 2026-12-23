@@ -45,11 +45,6 @@ static int compress_keeps(PyObject *selector) {
 
 /* === the step's CPS resumes ===
 
-   No frame-carrying capture: replaying a captured step would
-   re-consume source elements, so continuation capture across a live
-   compress-step frame refuses by name (see the kos_transform_stage
-   call site below and kos_dynframe_clone's resume refusal).
-
    The row is carried by base.idx rather than by a resume per source:
    FETCH runs the loop and only leaves it for a source that suspends,
    and DELIVER files that source's element and hops back in. */
@@ -57,8 +52,7 @@ static int compress_keeps(PyObject *selector) {
 
 /* the resume kinds: one static record per resume function, its
    name and lifecycle; the step clear releases the record's busy mark
-   and pending value when the frame is torn down mid-step, and no
-   clone (a step in flight refuses capture by name) */
+   and pending value when the frame is torn down mid-step */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult compress_resume_deliver(
     KosContext *ctx, void *state, PyObject *value);
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult compress_resume_fetch(

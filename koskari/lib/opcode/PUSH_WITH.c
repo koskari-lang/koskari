@@ -68,7 +68,7 @@ KOS_OP_HANDLER(PUSH_WITH) {
   }
 
   /* AWAIT: __enter__ returned an awaitable and the node stays pending;
-     the revive settles it with the awaited value and continues into
+     the revive finishes the enter with the awaited value and continues into
      the body. */
   if (wr.kind == KOS_RES_AWAIT)
     return wr;
@@ -77,7 +77,7 @@ KOS_OP_HANDLER(PUSH_WITH) {
      Do not touch the pc here -- the current frame is now the callee's,
      so threading on runs it; this frame's pc already sits past
      PUSH_WITH, so the with body runs once the callee returns and its
-     return settles the node. A goal pushed by the install is the
+     return finishes the enter. A goal pushed by the install is the
      prologue's to drain. */
   if (wr.kind != KOS_RES_NORMAL) {
     if (wr.kind == KOS_RES_REPROLOGUE

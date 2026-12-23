@@ -59,8 +59,8 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         var job (self.job-firing js (lambda [] (mnemonic "DOC-1234 reindexed")))
         (job.run cause: "schedule")
 
-        var row (item (js.store.list-runs job: "labelled") 0)
-        (self.assertEqual (item row "mnemonic") "DOC-1234 reindexed")
+        var row (js.store.list-runs job: "labelled")[0]
+        (self.assertEqual row["mnemonic"] "DOC-1234 reindexed")
 
 
     @coroutine-fn
@@ -69,8 +69,8 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         var job (self.job-firing js (lambda [] 1))
         (job.run cause: "schedule")
 
-        var row (item (js.store.list-runs job: "labelled") 0)
-        (self.assertIsNone (item row "mnemonic"))
+        var row (js.store.list-runs job: "labelled")[0]
+        (self.assertIsNone row["mnemonic"])
 
 
     @coroutine-fn
@@ -82,8 +82,8 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         var job (self.job-firing js twice)
         (job.run cause: "schedule")
 
-        var row (item (js.store.list-runs job: "labelled") 0)
-        (self.assertEqual (item row "mnemonic") "final")
+        var row (js.store.list-runs job: "labelled")[0]
+        (self.assertEqual row["mnemonic"] "final")
 
 
     @coroutine-fn
@@ -96,9 +96,9 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         (job.run cause: "schedule")
 
         ;; the label is worth the most on the run that failed
-        var row (item (js.store.list-runs job: "labelled") 0)
-        (self.assertEqual (item row "status") "failed")
-        (self.assertEqual (item row "mnemonic") "DOC-1234 reindexed")
+        var row (js.store.list-runs job: "labelled")[0]
+        (self.assertEqual row["status"] "failed")
+        (self.assertEqual row["mnemonic"] "DOC-1234 reindexed")
 
 
     @coroutine-fn
@@ -116,7 +116,7 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         (await (asyncio.gather *: (list js._inflight) return_exceptions: True))
 
         var got (set (list-each [r (js.store.list-runs job: "labelled")]
-            (item r "mnemonic")))
+            r["mnemonic"]))
         (self.assertEqual got (set #["first" "second"]))
 
 
@@ -127,15 +127,15 @@ class TestRunMnemonic [SchedulerAsyncTestCase]:
         var job (self.job-firing js (lambda [] (mnemonic (next labels))))
         (job.run cause: "schedule")
 
-        var first (item (js.store.list-runs job: "labelled") 0)
-        (js.retrigger (item first "run_id"))
+        var first (js.store.list-runs job: "labelled")[0]
+        (js.retrigger first["run_id"])
 
         ;; the replay computes its own label rather than carrying the
         ;; original's over -- a mnemonic belongs to the run, not the trigger
         var rows (js.store.list-runs job: "labelled")
         (self.assertEqual (len rows) 2)
-        (self.assertEqual (item (item rows 0) "mnemonic") "replay")
-        (self.assertEqual (item (item rows 1) "mnemonic") "original")
+        (self.assertEqual rows[0]["mnemonic"] "replay")
+        (self.assertEqual rows[1]["mnemonic"] "original")
 
 
 class TestStoreMigration [SchedulerAsyncTestCase]:
@@ -168,8 +168,8 @@ class TestStoreMigration [SchedulerAsyncTestCase]:
         (self.addAsyncCleanup (coroutine-fn store.close))
 
         var row (store.get-run "old-1")
-        (self.assertIsNone (item row "mnemonic"))
-        (self.assertEqual (item row "status") "success")
+        (self.assertIsNone row["mnemonic"])
+        (self.assertEqual row["status"] "success")
 
 
 class TestStamp [SchedulerAsyncTestCase]:

@@ -24,8 +24,8 @@ class TestWebhookInput [SchedulerAsyncTestCase]:
             json: #{"ref": "main" "count": "5"})
         (self.assertEqual resp.status_code 200)
         var body (resp.json)
-        (self.assertEqual (item body "ref") "main")
-        (self.assertEqual (item body "count") 5)
+        (self.assertEqual body["ref"] "main")
+        (self.assertEqual body["count"] 5)
 
 
     @coroutine-fn
@@ -35,7 +35,7 @@ class TestWebhookInput [SchedulerAsyncTestCase]:
                 #{"ref": ref "force": force}))
         var resp (self.http.post "/webhook/deploy" json: #{"ref": "main"})
         (self.assertEqual resp.status_code 200)
-        (self.assertEqual (item (resp.json) "force") False)
+        (self.assertEqual (resp.json)["force"] False)
 
 
     @coroutine-fn
@@ -69,7 +69,7 @@ class TestWebhookInput [SchedulerAsyncTestCase]:
             (lambda [payload] #{"got": payload}))
         var resp (self.http.post "/webhook/echo" json: #{"any": "shape"})
         (self.assertEqual resp.status_code 200)
-        (self.assertEqual (item (resp.json) "got") #{"any": "shape"})
+        (self.assertEqual (resp.json)["got"] #{"any": "shape"})
 
 
     @coroutine-fn
@@ -88,15 +88,15 @@ class TestWebhookInput [SchedulerAsyncTestCase]:
 
         var runs (self.js.store.list-runs)
         (self.assertEqual (len runs) 1)
-        var runid (item (item runs 0) "run_id")
+        var runid runs[0]["run_id"]
 
         ;; the coerced kwargs were persisted with the trigger
         var trig (self.js.store.get-trigger runid)
-        (self.assertEqual (item trig "kwargs") #{"ref": "v1.2"})
+        (self.assertEqual trig["kwargs"] #{"ref": "v1.2"})
 
         ;; and replay feeds them back through the same named channel
         var out (self.js.retrigger runid)
-        (self.assertTrue (item out "ok"))
+        (self.assertTrue out["ok"])
         (self.assertEqual seen #["v1.2" "v1.2"])
         (self.assertEqual (len (self.js.store.list-runs)) 2)
 

@@ -457,18 +457,126 @@ KOS_OP_INLINE KosIterRequestStatus kos_transform_next_or_defer(
 }
 
 
-/* A provider step kind taking its delivery as it is. No clone: a
-   capture across the step refuses by name. */
-#define KOS_TRANSFORM_STEP_KIND_AS_IS(ident, label, fnp)                \
-  static const KosResumeKind ident = {                                  \
-    (label), (fnp), kos_transform_step_clear, NULL, NULL, 0,            \
-    kos_transform_step_traverse, NULL, 0 }
+/* === a step in a continuation ===
 
-/* A provider step kind taking a call's result, settled first. */
-#define KOS_TRANSFORM_STEP_KIND(ident, label, fnp)                      \
+   A step frame's state is the transform, and what the step holds
+   between its resumes is on the transform too: the value in flight,
+   the position in a step that fetches more than once, a row being
+   filled. A clone of the state would carry none of it, so the step
+   kinds have no clone. A continuation holds a step through the kind's
+   capture, and the kind's apply puts it on the transform again
+   (KosResumeKind). What outlives a step -- how far each source has
+   run, closed, a provider's running fields -- is the transform's and
+   no part of a capture: a step resumed from one goes on from where
+   the sources are. The sources themselves are recorded, by identity:
+   a step's resumes finish a source through the transform's request
+   for it, so a capture is applied only to a transform that holds the
+   sources it held, and one that has moved on, retired one or let go
+   of them refuses. A source whose iterable had not been asked for its
+   iterator at the capture is recorded as not acquired: no fetch was
+   made of it, and it is whichever source the transform holds in that
+   position at the apply. */
+
+
+/**
+   A step's capture: what a continuation holds for a step frame in
+   place of the transform. Made once and never changed.
+*/
+typedef struct KosTransformCapture {
+  KosResumeCapture head;  /* the step kind that made it */
+  PyObject *transform;  /* the transform whose step it is, owned */
+  PyObject *sources;    /* a tuple of the transform's source iterators
+                           as the step held them, None for a slot
+                           that held none and Ellipsis for one not
+                           yet acquired, owned */
+  PyObject *pending;    /* base.pending as the step held it, owned, or
+                           NULL. For a provider whose step fills a
+                           row, a tuple of the elements filed so far,
+                           the capture's own */
+  uint16_t idx;         /* base.idx */
+} KosTransformCapture;
+
+
+/**
+   A capture of t's step, made by the step kind kind. pending is
+   stolen, and may be NULL.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *kos_transform_capture_new(
+    const KosResumeKind *kind,
+    KosTransform *t,
+    PyObject *pending);
+
+
+/**
+   The first act of a step kind's apply: the transform a capture names,
+   with base.idx as the step held it and the transform's step open.
+   The step is opened for a frame on ctx's chain, as
+   kos_transform_step and kos_transform_stage open one: a transform
+   with a step open elsewhere refuses as it refuses a second step,
+   and so does one whose sources are not the ones the capture
+   recorded. The value in flight is left for the caller to put back.
+
+   :return: the transform, borrowed from the capture, or NULL with the
+       refusal set
+*/
+KosTransform *kos_transform_capture_open(
+    KosContext *ctx,
+    PyObject *capture);
+
+
+/* The capture and apply of a step kind whose step holds no more than
+   base.pending, by reference, and base.idx. */
+PyObject *kos_transform_step_capture(const KosResumeKind *kind, void *state);
+void *kos_transform_step_apply(KosContext *ctx, PyObject *capture);
+
+/* The capture and apply of a step kind whose step fills a row of one
+   element per source in base.pending, up to base.idx (zip,
+   zip-longest): the capture takes the elements filed so far, and each
+   apply gives the transform a row of its own holding them. */
+PyObject *kos_transform_row_capture(const KosResumeKind *kind, void *state);
+void *kos_transform_row_apply(KosContext *ctx, PyObject *capture);
+
+
+/**
+   A row of size slots holding the elements of filed, a tuple, at its
+   first positions, the rest empty for the step to fill.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *kos_transform_row_from(PyObject *filed, Py_ssize_t size);
+
+
+/* A provider step kind. settlep is 1 for a kind taking a call's
+   result, settled first, and 0 for one taking its delivery as it is.
+   capturep and applyp are the kind's capture and apply. */
+#define KOS_TRANSFORM_STEP_KIND_OF(ident, label, fnp, settlep,          \
+                                   capturep, applyp)                    \
   static const KosResumeKind ident = {                                  \
-    (label), (fnp), kos_transform_step_clear, NULL, NULL, 1,            \
-    kos_transform_step_traverse, NULL, 0 }
+    (label), (fnp), kos_transform_step_clear, NULL, NULL, (settlep),    \
+    kos_transform_step_traverse, NULL, 0, (capturep), (applyp) }
+
+/* A provider step kind taking its delivery as it is, whose step holds
+   no more than base.pending and base.idx. */
+#define KOS_TRANSFORM_STEP_KIND_AS_IS(ident, label, fnp)                \
+  KOS_TRANSFORM_STEP_KIND_OF(ident, label, fnp, 0,                      \
+                             kos_transform_step_capture,                \
+                             kos_transform_step_apply)
+
+/* A provider step kind taking a call's result, settled first, whose
+   step holds no more than base.pending and base.idx. */
+#define KOS_TRANSFORM_STEP_KIND(ident, label, fnp)                      \
+  KOS_TRANSFORM_STEP_KIND_OF(ident, label, fnp, 1,                      \
+                             kos_transform_step_capture,                \
+                             kos_transform_step_apply)
+
+/* A provider step kind taking its delivery as it is, whose step fills
+   a row in base.pending up to base.idx. */
+#define KOS_TRANSFORM_ROW_STEP_KIND(ident, label, fnp)                  \
+  KOS_TRANSFORM_STEP_KIND_OF(ident, label, fnp, 0,                      \
+                             kos_transform_row_capture,                 \
+                             kos_transform_row_apply)
 
 
 /**

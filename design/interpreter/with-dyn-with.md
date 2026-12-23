@@ -8,7 +8,7 @@ transfer-goal rules.
 **See also:** [OPCODES.md](../OPCODES.md) (opcode reference), [extent-wind-unwind.md](extent-wind-unwind.md)
 (extent contract and unlink), [execution-invariants.md](execution-invariants.md).
 
-WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_extent_enter` / `kos_dyn_extent_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `settle` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
+WITH nodes (`with`, local to its body, and `dyn-with`, which continuation transfers run, told apart by `KOS_DYN_CAP_WINDS`, which only a dyn-with carries) answer the same extent contract as WIND: `kos_dyn_enter` / `kos_dyn_leave` answer NORMAL, REPROLOGUE, AWAIT, or RAISE, `return_into` takes a returned `__enter__` / `__exit__` result off the block, and the node leaves the chain only through `kos_dyn_unlink_top`.
 
 
 ## Goal
@@ -225,8 +225,8 @@ node to `KOS_WITH_PHASE_PENDING_EXIT_AWAIT` and calls `exit` through
 the node on the chain. The exit result must **not** become the
 with-expression value.
 
-- **Sync completion:** The exit result settled in one step and was pushed. The node's leave settles it at once
-  (`kos_dyn_extent_settle` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
+- **Sync completion:** The exit result settled in one step and was pushed. The node's leave classifies it at once
+  (`kos_dyn_return_into` pops it; a swallow leaves a SWALLOWED obligation), and the unlink
   (`kos_dyn_unlink_top`) drops the owned segment, pops the WITH node, sets
   the frame PC to `resume_pc`, and pushes the stored body value (`None`
   after a swallow).
@@ -235,7 +235,7 @@ with-expression value.
   in its obligation slot. The evaluator returns `KOS_RES_AWAIT`. The driver
   sends the await result and re-enters `koskari_eval`. On re-entry,
   **revive** runs before the next opcode: `revive_await` pushes the send
-  value, then `kos_dyn_settle_top` settles the node at `dyn_top` (pops that
+  value, then `kos_dyn_return_into_top` finishes the leave of the node at `dyn_top` (pops that
   value, applies swallow) and unlinks it, which drops the segment, pops the
   node, sets the PC, and pushes the body value, `None` after a swallow (or
   re-raises the stored exception when `__exit__` did not swallow).
@@ -275,9 +275,10 @@ The VM always uses the Python convention:
 A `with` node carries no `KOS_DYN_CAP_WINDS`, and a transfer runs nothing
 of it. A continuation transfer (delimited or undelimited) that LEAVES
 through an active `with` is not refused: the goal unlinks the node with
-`KOS_XFER_EVENT_TRANSFER`, which does not ask it to leave, so `exit` does
-not run (a call of its in flight is aborted). A shift's abort leaves a
-`with` in the region this way. A transfer that ATTACHES a segment
+`KOS_XFER_EVENT_TRANSFER`, under which its leave runs nothing, so `exit`
+does not run. A shift's abort leaves a `with` in the region this way; one
+whose `enter` or `exit` is in flight is kept in its phase with what it
+stored. A transfer that ATTACHES a segment
 containing a `with` does not run `enter`: the node is not a split point,
 so ENTERING never reaches it.
 
@@ -285,12 +286,17 @@ WITH nodes are cloneable and may be captured in a chain segment. A copy of
 a `with` is the extent its body already entered: it keeps the entered
 state, and runs `exit` when that copy's body leaves it locally (completes,
 raises, returns, breaks or continues). A `with` whose `enter` or `exit` is
-in flight refuses capture with `KoskariPromptUnreachable`.
+in flight is copied whole, in that phase with what it stored: it matches
+the live node while that same call runs, and a copy of it attached once
+the call is over takes the return of the call's copy and completes. A
+call a transfer made, a `dyn-with`'s, returns to that transfer: its copy
+is a dud (`KOS_DYNF_DUD`), which raises `KoskariPromptUnreachable` where
+a transfer comes to enter it.
 
 ### Rule 2: `dyn-with` participates in transfer goals
 
 A `dyn-with` node answers the extent contract like a wind: when a goal
-LEAVES through it, `kos_dyn_extent_leave` runs `exit` (the no-exception
+LEAVES through it, `kos_dyn_leave` runs `exit` (the no-exception
 form; a transfer is not a raise); when a goal ATTACHES a segment containing
 it, ENTERING runs `enter` and re-binds `name` if present, with only the
 extents outside it on the chain. A copy of a `dyn-with` starts not
@@ -298,7 +304,7 @@ entered, and the transfer enters it afresh.
 
 **Suspension:** `enter` / `exit` may suspend (auto-await). The leave or
 enter answers AWAIT, the goal waits on the node, the driver receives
-`KOS_RES_AWAIT`, and on the next `koskari_eval` the revive settles the node
+`KOS_RES_AWAIT`, and on the next `koskari_eval` the revive returns into the node
 and the prologue's goal drive continues from the node it waited on. See
 [extent-wind-unwind.md](extent-wind-unwind.md) for the contract and
 [EVALUATOR.md §6](../EVALUATOR.md) for the driver.

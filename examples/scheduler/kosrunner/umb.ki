@@ -50,8 +50,8 @@ def parse-servers [spec port login passcode connect-headers]:
             var p port
             when (in? ":" e):
                 var parts (e.rsplit ":" 1)
-                set! host (item parts 0)
-                set! p (int (item parts 1))
+                set! host parts[0]
+                set! p (int parts[1])
             (out.append (ConnectionParameters
                 host: host
                 port: p
@@ -187,7 +187,7 @@ class UmbJob [Job]:
         ;; passed when the config actually names one
         var extra #{}
         when c.connection_class:
-            (set! (item extra "connection_class") c.connection_class)
+            (set! extra["connection_class"] c.connection_class)
 
         (Client
             (parse-servers c.servers c.port c.login c.passcode
@@ -253,7 +253,7 @@ class UmbJob [Job]:
         var corr (or (msg.headers.get "correlation-id")
             (msg.headers.get "message-id"))
         when corr:
-            (set! (item headers "correlation-id") corr)
+            (set! headers["correlation-id"] corr)
 
         (self.send body dest content-type: ctype headers: headers)
 

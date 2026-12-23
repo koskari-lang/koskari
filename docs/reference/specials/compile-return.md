@@ -42,7 +42,7 @@ written in carries on after it. In a resumed delimited continuation, a
 `return` in the `reset`'s body gives that copy's value to the `(k ...)`
 call.
 
-**Consuming multiple values:** index the returned tuple with `(item result 0)`,
+**Consuming multiple values:** index the returned tuple with `result[0]`,
 or destructure it with [`var`](compile-var.md) over a pattern or with
 [`let-values`](../macros/compile-let-values.md):
 

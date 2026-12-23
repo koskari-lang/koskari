@@ -42,11 +42,25 @@ static KosDynCC *kos_dyncc_new(KosDynNode *parent, KosOp *resume_pc) {
 
 
 /**
-   Clone resume_pc for continuation templates.
+   The copy of a live CC node that a continuation's template holds:
+   the same resume_pc. Callers: kos_dyn_capture.
 */
-static KosDynCC *kos_dyncc_clone(KosDynCC *cc) {
-  if (! cc)
+static KosDynCC *kos_dyncc_capture(KosDynCC *cc) {
+
+  KosDynCC *clone = kos_dynnode_clone_base_minor(cc);
+  if (! clone)
     return NULL;
+
+  KosDynCC_RESUME_PC(clone) = KosDynCC_RESUME_PC(cc);
+  return clone;
+}
+
+
+/**
+   The copy of a template's CC node that an application attaches: the
+   same resume_pc. Callers: kos_dyn_apply.
+*/
+static KosDynCC *kos_dyncc_apply(KosDynCC *cc) {
 
   KosDynCC *clone = kos_dynnode_clone_base_minor(cc);
   if (! clone)
@@ -78,10 +92,7 @@ KosDynCC *kos_dyn_push_cc(KosContext *ctx, KosOp *resume_pc) {
   if (! cc)
     return NULL;
 
-  if (kos_dyn_push(ctx, (KosDynNode *) cc) < 0) {
-    kos_dyncc_free(cc);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) cc);
   return cc;
 }
 

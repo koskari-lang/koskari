@@ -266,8 +266,14 @@ static void stepper_spend(KosIterStepper *st) {
     islots->ki_finish(st->provider, 1);
   st->awaiting = 0;
 
-  /* the finish recycles a durable context; an owned one, or one whose
-     recycle was refused, still holds what the step left */
+  /* the step is over: a continuation captured in it is dead, as at a
+     yield to Python. The finish recycles a generator's context only
+     while the chain is on it, and a close whose cleanup yielded froze
+     the span off. */
+  Py_CLEAR(KosContext_TOKEN(st->ctx));
+
+  /* a context the finish did not recycle still holds what the step
+     left */
   KosContext_ReleaseChain(st->ctx);
 }
 
@@ -446,8 +452,7 @@ static PyObject *stepper_finish_yield(KosIterStepper *st, PyObject *val) {
    Outcomes: 1 with *still set -- the awaitable yielded again (hand
    *still to the event loop); 0 -- completed or failed, awaiting
    cleared, with the completion in *hsend or the failure in the
-   httyp/htexc pair for the eval ingress; -1 -- hard failure (PyErr
-   set, provider finished). send_val is consumed.
+   httyp/htexc pair for the eval ingress. send_val is consumed.
 */
 static int stepper_resume_await(
     KosIterStepper *st,
@@ -622,13 +627,9 @@ static PyObject *stepper_drive(
       int rr = stepper_resume_await(
           st, send_val, &still, &hsend, &httyp, &htexc);
       send_val = NULL;
-      if (rr > 0) {
+      if (rr) {
         Py_XDECREF(throw_exc);
         return still;
-      }
-      if (rr < 0) {
-        Py_XDECREF(throw_exc);
-        return NULL;
       }
       eval_pending = 1;
     } else {
@@ -757,6 +758,10 @@ static PyObject *stepper_drive(
 
       case KOS_RES_YIELD:
         st->drive_mode = 0;
+        /* the step is one evaluation: a continuation captured in it
+           is dead once the step is back in Python, with its value or
+           with a close it ignored */
+        Py_CLEAR(KosContext_TOKEN(st->ctx));
         if (st->closing) {
           islots->ki_finish(st->provider, 1);
           Py_XDECREF(res.val);
@@ -1190,8 +1195,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult stepper_await_resume(
   RESULT_ENTRY(ctx, r, kind, provider);
 }
 
-KOS_RESUME_KIND_AS_IS(stepper_await_kind, "await step",
-                      stepper_await_resume, NULL, NULL);
+KOS_RESUME_KIND_AS_IS_DUD(stepper_await_kind, "await step",
+                          stepper_await_resume);
 
 
 /* === The stepper's methods called by name ===
@@ -1834,6 +1839,9 @@ static PyObject *pyiter_step_run(
     switch (res.kind) {
       case KOS_RES_YIELD:
         islots->ki_finish(v->provider, 0);
+        /* the step is one evaluation: a continuation captured in it
+           is dead once Python has the value */
+        Py_CLEAR(KosContext_TOKEN(v->ctx));
         return res.val;
 
       case KOS_RES_RETURN:

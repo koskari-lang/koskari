@@ -150,8 +150,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult await_revive_resume(
   RESULT_FRAME_RETURN(ctx, value, NULL);
 }
 
-KOS_RESUME_KIND_AS_IS(kos_await_revive_resume_kind, "await",
-                      await_revive_resume, NULL, NULL);
+KOS_RESUME_KIND_AS_IS_DUD(kos_await_revive_resume_kind, "await",
+                          await_revive_resume);
 
 
 KOS_PRESERVE_NONE KosOpResult kos_await_python(

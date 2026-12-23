@@ -39,9 +39,9 @@ syntax pragma:
       var fixed:
         list-each [s settings]:
           ;; a pragma key is a pure key, never a gensym
-          var key (item s "key").datum.base
+          var key s["key"].datum.base
           ;; the values are the caller's code, emitted in their Datums
-          var vals (item s "values")
+          var vals s["values"]
           `#(',key (values ,@vals))
 
       `(setq __pragma__ (.rebuild __pragma__ ,@fixed))
@@ -93,7 +93,7 @@ def help-pragma-key [key]:
     unless handler:
       raise (ValueError f"Unknown pragma key: {key}")
 
-    pager (kos_help_text_object (item handler 0)
+    pager (kos_help_text_object handler[0]
            heading: f"Pragma key {key}")
 
 
@@ -128,7 +128,7 @@ let [[default-pragma None]]:
         set! default-pragma (ModulePragma)
       set! p default-pragma
 
-    if (None? key) p (item p (str key))
+    if (None? key) p p[(str key)]
 
 
 syntax active-pragma:

@@ -275,8 +275,8 @@ define [environ-ref key: None default: None]:
   else:
     (DynamicRef key
       { (environ.get key default) }
-      { (set! (item environ key) %1) }
-      { (del! (item environ key)) })
+      { (set! environ[key] %1) }
+      { (del! environ[key]) })
 
 
 syntax define-parameter:
@@ -451,13 +451,13 @@ syntax lazy:
             set! bound (second bound)
         else:
           ;; [TARGET as: BIND] binds BIND
-          set! bound (item (list (unpack form)) -1)
+          set! bound (list (unpack form))[-1]
 
       else:
         var name (str form)
         when (.startswith name "."):
           ;; a relative name binds its leaf, under the name's marks
-          var leaf (symbol (item (.rsplit name "." 1) -1))
+          var leaf (symbol (.rsplit name "." 1)[-1])
           set! bound:
             if (is (type form) gensym):
               (gensym leaf marks: form.marks)
@@ -475,7 +475,7 @@ syntax lazy:
           var form member.datum
           var bound form
           when (pair? form):
-            set! bound (item (list (unpack form)) -1)
+            set! bound (list (unpack form))[-1]
           set! bound (datum bound)
           `(begin
              (var ,bound)

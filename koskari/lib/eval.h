@@ -602,7 +602,7 @@ KOS_PRESERVE_NONE KosOpResult kos_await_python(
    Resume a return stored on a node whose leave went asynchronous,
    now that the node has left the chain: re-enter the return path the
    obligation names with its value. ob is a KOS_OB_RETURN obligation
-   handed back by kos_dyn_settle_top; it is consumed. The answer has
+   handed back by kos_dyn_return_into_top; it is consumed. The answer has
    been through the raise ingress or the await tag as a walk's would.
 */
 KosOpResult KosEval_ResumeReturn(KosContext *ctx, KosObligation *ob);
@@ -1522,6 +1522,33 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
 #define KosContext_StackPopTailPtr(ctx, count, dest) \
   kos_stack_pop_tail_ptr_fast(KosContext_BLOCK(ctx), (count), (dest))
 
+
+/**
+   A continue arrives at the LOOP or FOREACH it is for, which is
+   dyn_top: result is kept as the region's result, the frame's
+   operands are cleared and the frame goes on at the continue pc. The
+   node stays. A NULL result means None: the region already holds None
+   on every pass but the first after a valued continue, so that pass
+   alone touches a refcount. result is consumed. Callers: the CONTINUE
+   instruction for a region at dyn_top, kos_dynloop_handle,
+   kos_dynforeach_handle.
+*/
+static inline void kos_dyn_region_continue(
+    KosContext *ctx,
+    KosDynNode *region,
+    PyObject *result) {
+
+  PyObject **home = &KosDynRegion_RESULT(region);
+
+  if (result)
+    Py_XSETREF(*home, result);
+  else if (*home != Py_None)
+    Py_XSETREF(*home, Py_NewRef(Py_None));
+
+  kos_stack_clear_fast(KosContext_BLOCK(ctx));
+  KosContext_SET_PC(ctx, KosDynRegion_CONTINUE_PC(region));
+}
+
 #define KosContext_SetSuspensionEvent(ctx, ev) \
   ((void)(KosContext_SUSPENSION_EVENT(ctx) = (ev)))
 
@@ -1551,13 +1578,6 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
     KosContext_FLAGS(kos_ctx_mark_dr_) &= ~KOS_CTX_RUNNING; \
     KosContext_FLAGS(kos_ctx_mark_dr_) |= KOS_CTX_DEAD; \
   } while (0)
-
-#define kos_frame_new(code, ns, stack, parent) \
-  kos_dynframe_new((parent), (code), (ns), (stack))
-
-#define kos_frame_clone(frame) kos_dynframe_clone(frame)
-
-#define kos_frame_free(frame) kos_dynframe_free(frame)
 
 
 /**
@@ -1747,13 +1767,6 @@ int KosContext_Recycle(KosContext *ctx);
 */
 void KosContext_ReleaseChain(KosContext *ctx);
 
-
-/* === Frame management === */
-
-/**
-  kos_frame_new, kos_frame_clone, and kos_frame_free are macros in this
-  header (wrappers around kos_dynframe_*).
-*/
 
 /* === Drive loop === */
 

@@ -47,14 +47,14 @@ def spin [state]:
     var n 0
     while (not (state.get "stop")):
         set! n (+ n 1)
-        (state.__setitem__ "n" n)
+        (set! state["n"] n)
     "stopped"
 
 def spin-catching [state]:
     try:
         (spin state)
     except [e Interrupt]:
-        (state.__setitem__ "caught" e)
+        (set! state["caught"] e)
         "caught"
 
 def spin-adding [state add callback deadline]:
@@ -62,7 +62,7 @@ def spin-adding [state add callback deadline]:
     (add callback None)
     while (and (not (state.get "flag")) (< (time.monotonic) deadline)):
         set! n (+ n 1)
-    (state.__setitem__ "seen" (state.get "flag"))
+    (set! state["seen"] (state.get "flag"))
     n
 """
 

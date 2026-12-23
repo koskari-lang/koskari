@@ -53,9 +53,30 @@ KosDynForeach *kos_dynforeach_new(
 
 
 /**
-   Clone iterator and result refs for continuation capture.
+   The copy of a live FOREACH that a continuation's template holds:
+   the PCs, a reference to the result, and the request with a
+   reference to its iterator. Callers: kos_dyn_capture.
 */
-KosDynForeach *kos_dynforeach_clone(KosDynForeach *node) {
+static KosDynForeach *kos_dynforeach_capture(KosDynForeach *node) {
+  KosDynForeach *clone = kos_dynnode_clone_base(node);
+  if (! clone)
+    return NULL;
+  KosDynForeach_BREAK_PC(clone) = KosDynForeach_BREAK_PC(node);
+  KosDynForeach_CONTINUE_PC(clone) = KosDynForeach_CONTINUE_PC(node);
+  KosDynForeach_RESULT(clone) = KosDynForeach_RESULT(node);
+  Py_XINCREF(KosDynForeach_RESULT(clone));
+  *KosDynForeach_REQ(clone) = *KosDynForeach_REQ(node);
+  Py_XINCREF(KosDynForeach_REQ(clone)->iter);
+  return clone;
+}
+
+
+/**
+   The copy of a template's FOREACH that an application attaches: the
+   PCs, a reference to the result, and the request with a reference to
+   its iterator. Callers: kos_dyn_apply.
+*/
+static KosDynForeach *kos_dynforeach_apply(KosDynForeach *node) {
   KosDynForeach *clone = kos_dynnode_clone_base(node);
   if (! clone)
     return NULL;
@@ -114,16 +135,14 @@ KosDynForeach *kos_dyn_push_foreach(
                                            continue_pc);
   if (! node)
     return NULL;
-  if (kos_dyn_push(ctx, (KosDynNode *) node) < 0) {
-    kos_dynforeach_free(node);
-    return NULL;
-  }
+  kos_dyn_push(ctx, (KosDynNode *) node);
   return node;
 }
 
 
 /**
-   Pop FOREACH when top. Callers: opcode POP_FOREACH, kos_dyn_unwind_to_loop.
+   Pop FOREACH when top. Callers: opcode POP_FOREACH,
+   kos_dynforeach_handle.
 */
 int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
   if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) node) {
@@ -141,53 +160,85 @@ int kos_dyn_pop_foreach(KosContext *ctx, KosDynForeach *node) {
 }
 
 
-void kos_dyn_foreach_end_step(KosDynForeach *node, KosDynFrame *frame) {
-
-  const KosResumeKind *kind = KosDynFrame_RESUME_KIND(frame);
-
-  /* a step kind with no abandon is a step instruction's, whose
-     iterator the region holds */
-  if (! kind || ! kind->steps || kind->abandon)
-    return;
-
-  if (kos_dynframe_take_step(frame))
-    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
-  KosDynFrame_FLAGS(frame) |= KOS_FRAME_STEP_COPIED;
-}
-
-
 /**
-   The region leaves the chain by an unlink (a transfer, or the raise
-   walk once the step resume has declined). A step still in flight is
+   A FOREACH leaves a chain, freed or kept. A step still in flight is
    recorded on the loop's frame, the live frame at this point, as its
    resume: the frame halted inside this region deferring the step, and
    anything else that halts the frame sits in a frame or region above.
-   The region owns the iterator, so it finishes the request and clears
-   the frame's resume; a transfer that follows then finds a frame with
-   no halt to serve.
+   The frame says whether the step was its own to end
+   (kos_dynframe_end_region_step); the region owns the iterator, so it
+   finishes the request, the iterator being told the step is over
+   either way. The resume stays
+   the frame's: a frame kept next carries it into its copies, which
+   resume the step, and a frame that stays on the chain has it cleared
+   by whoever resumes it (the transfer's restore or its delivery). The
+   raise walk offers the failure to the frame's resume before it
+   reaches the region, so it finds none here. Callers: kos_dyn_leave.
 */
-void kos_dyn_foreach_unwind(KosContext *ctx, KosDynForeach *node) {
+static void kos_dynforeach_leave(KosContext *ctx, KosDynForeach *node) {
   KosDynFrame *frame = KosContext_FRAME(ctx);
 
-  if (frame && KosDynFrame_RESUME_KIND(frame)) {
-    kos_dyn_foreach_end_step(node, frame);
-    kos_dynframe_clear_resume(frame);
-  }
+  if (frame && kos_dynframe_end_region_step(frame))
+    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
 }
 
 
 /**
-   The region leaves the chain kept for a continuation. A step still
-   in flight has its request finished, as kos_dyn_foreach_unwind does,
-   since the iterator is told the step is over either way. The resume
-   it left on the loop's frame stays: that frame is kept next, and the
-   step in flight is what its copies resume.
+   A FOREACH of the seam's run stays on the chain through an
+   application: a step still in flight is the one the run's frame, the
+   live frame at this point, waits on, and it ends here with no
+   delivery, before that frame gives its resume up for the copy's. The
+   iterator is not restored: it streams on from where it is. Callers:
+   kos_dyn_restore.
 */
-static void kos_dyn_foreach_keep(KosContext *ctx, KosDynForeach *node) {
-  KosDynFrame *frame = KosContext_FRAME(ctx);
+static void kos_dynforeach_restore(KosContext *ctx, KosDynForeach *node) {
 
-  if (frame)
-    kos_dyn_foreach_end_step(node, frame);
+  if (kos_dynframe_end_region_step(KosContext_FRAME(ctx)))
+    kos_dyn_iter_request_finish_req(KosDynForeach_REQ(node), 0);
+}
+
+
+/**
+   A break or a continue reaches the FOREACH it is for, which is
+   dyn_top: every node above it has left. A continue is the region
+   record's (kos_dyn_region_continue); the node stays. A break ends
+   the region: the node is popped, val is pushed as the value of the
+   for-each, and the frame goes on at the break pc. Any other signal
+   passes. val is consumed.
+   Callers: kos_dyn_handle.
+*/
+static KosHandleResult kos_dynforeach_handle(
+    KosContext *ctx,
+    KosDynForeach *node,
+    KosXferEvent event,
+    PyObject *val,
+    KosOpResult *out) {
+
+  KosOp *break_pc;
+
+  switch (event) {
+    case KOS_XFER_EVENT_CONTINUE:
+      kos_dyn_region_continue(ctx, (KosDynNode *) node, val);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    case KOS_XFER_EVENT_BREAK:
+      /* read before the pop, which frees the node */
+      break_pc = KosDynForeach_BREAK_PC(node);
+      if (kos_dyn_pop_foreach(ctx, node) < 0
+          || KosContext_StackPushRef(ctx, val) < 0) {
+        Py_DECREF(val);
+        *out = EVAL_RAISE();
+        return KOS_HANDLE_CONSUMED;
+      }
+      Py_DECREF(val);
+      KosContext_SET_PC(ctx, break_pc);
+      *out = EVAL_NORMAL();
+      return KOS_HANDLE_CONSUMED;
+
+    default:
+      return KOS_HANDLE_PASS;
+  }
 }
 
 

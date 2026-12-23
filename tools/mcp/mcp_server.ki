@@ -204,16 +204,32 @@ def snapshot-git-ref [rows]:
         ""
 
 
+def page-order [row]:
+    """
+    Sort key for a documentation or program table: the pages written
+    for agents first, then a shorter page ahead of a longer one
+
+    A token search ranks a row by how many query tokens it holds and
+    keeps table order between equal scores. A long page holds most
+    words, so in table order it would sit ahead of the short page that
+    is about them.
+    """
+
+    #((!= (row.get "section") "agents") (len (or (row.get "content") "")))
+
+
 def load-tables! []:
     """
     Load every baked parquet view into STATE and log the snapshot
 
     Called once at startup before serving, for every transport mode.
+    The documentation and program tables are kept in page-order, which
+    is the order a search leaves rows of equal score in.
     """
 
     set! STATE["corpus"] (load-parquet (view-path CORPUS_VIEW))
-    set! STATE["docs"] (load-parquet (view-path DOCS_VIEW))
-    set! STATE["programs"] (load-parquet (view-path PROGRAMS_VIEW))
+    set! STATE["docs"] (sorted (load-parquet (view-path DOCS_VIEW)) key: page-order)
+    set! STATE["programs"] (sorted (load-parquet (view-path PROGRAMS_VIEW)) key: page-order)
     set! STATE["git_ref"] (snapshot-git-ref (corpus-table))
 
     (logger.info
@@ -357,11 +373,12 @@ def tokenize [text]:
     """
     Lowercase and split text into content tokens
 
-    The token class keeps hyphens so hyphenated form names (for-each,
-    error-handling) tokenize as a single unit rather than fragments.
+    The token class keeps hyphens and underscores, so a hyphenated form
+    name (for-each, error-handling) and a Python name (__getitem__,
+    exc_info) each tokenize as a single unit rather than fragments.
     """
 
-    (re.findall "[a-z0-9-]+" (.lower (str (or text ""))))
+    (re.findall "[a-z0-9_-]+" (.lower (str (or text ""))))
 
 
 def row-search-text [row columns]:

@@ -223,7 +223,7 @@ value    ;; 101
 
 `&result` in the formals marks the parameter as by-ref. `&value` at the
 call is the ref reader shorthand; any ref-valued expression works there,
-such as `(add-a value &(item xs 0))`. By-ref is allowed on positional and
+such as `(add-a value &xs[0])`. By-ref is allowed on positional and
 keyword parameters only, never on the `*` or `**` parameters.
 
 ## Assignment macros

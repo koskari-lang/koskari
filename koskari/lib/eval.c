@@ -377,7 +377,7 @@ static KosOpResult revive_await(
   {
     /* the awaited value may complete a node's pending leave; a return
        stored on that node is handed back for the entry phase to resume */
-    KosOpResult sr = kos_dyn_settle_top(ctx, out_return);
+    KosOpResult sr = kos_dyn_return_into_top(ctx, out_return);
     if (sr.kind != KOS_RES_NORMAL)
       return sr;
   }
@@ -867,7 +867,8 @@ own_fail:
    PyErr / KOS_RES_RAISE converges on: post-opcode results
    (apply_kos_op_result), the prologue's pending PyErr
    (kos_eval_prologue), revive-throw (eval_phase_entry
-   KOS_MODE_EXCEPTION), the settle hook, and transfer goal step
+   KOS_MODE_EXCEPTION), a return into a WIND or WITH, and transfer goal
+   step
    failures (kos_eval_drain_goal, kos_eval_goal_thread).
    eval_event_await raises its refusal under demand through here. An
    AWAIT answered here is raw, and those two apply it; nothing else
@@ -2471,11 +2472,129 @@ static int iter_pending_traverse(void *state, visitproc visit, void *arg) {
 }
 
 
-/* No clone: the record is the one request's, so a capture across the
-   frame is refused, as a provider's own step refuses it. */
-KOS_RESUME_KIND_AS_IS_OWNING(iter_pending_kind, "iter",
-                             iter_pending_resume, iter_pending_clear,
-                             NULL, iter_pending_traverse);
+/* What a continuation holds of a request waiting on its source's
+   iterator: the record's request and async kind, and the capture the
+   waiting request's kind made of its state, whose header names that
+   kind. */
+typedef struct KosIterPendingCapture {
+  KosResumeCapture head;  /* iter_pending_kind, which made it */
+  /* the held record, its holder's own, which capture keeps alive */
+  KosIterRequest *req;
+  const KosResumeKind *async_resume;
+  PyObject *capture;
+} KosIterPendingCapture;
+
+
+static int iter_pending_capture_traverse(
+    PyObject *self,
+    visitproc visit,
+    void *arg) {
+
+  Py_VISIT(((KosIterPendingCapture *) self)->capture);
+  return 0;
+}
+
+
+static int iter_pending_capture_clear(PyObject *self) {
+
+  Py_CLEAR(((KosIterPendingCapture *) self)->capture);
+  return 0;
+}
+
+
+static void iter_pending_capture_dealloc(PyObject *self) {
+
+  PyObject_GC_UnTrack(self);
+  (void) iter_pending_capture_clear(self);
+  Py_TYPE(self)->tp_free(self);
+}
+
+
+/* Readied in koskari_eval_init and bound to no name: a continuation's
+   template is the one holder of an instance. */
+static PyTypeObject KosIterPendingCaptureType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  .tp_name = "koskari.lib.IterPendingCapture",
+  .tp_basicsize = sizeof(KosIterPendingCapture),
+  .tp_itemsize = 0,
+  .tp_dealloc = iter_pending_capture_dealloc,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_doc = "what a continuation holds of a request waiting on its"
+            " source's iterator",
+  .tp_traverse = iter_pending_capture_traverse,
+  .tp_clear = iter_pending_capture_clear,
+};
+
+
+/* The kind's capture: the waiting request's state is captured through
+   its own kind. A waiting kind with no capture answers a dud standing
+   for it, whose apply refuses by its name. */
+static PyObject *iter_pending_capture(
+    const KosResumeKind *kind,
+    void *state) {
+
+  KosIterPending *rec = (KosIterPending *) state;
+  KosIterPendingCapture *c;
+  PyObject *capture;
+
+  if (unlikely(! rec->resume->capture))
+    return kos_resume_dud_capture(rec->resume, rec->state);
+
+  capture = rec->resume->capture(rec->resume, rec->state);
+  if (! capture)
+    return NULL;
+
+  c = PyObject_GC_New(KosIterPendingCapture, &KosIterPendingCaptureType);
+  if (! c) {
+    Py_DECREF(capture);
+    return NULL;
+  }
+
+  c->head.kind = kind;
+  c->req = rec->req;
+  c->async_resume = rec->async_resume;
+  c->capture = capture;
+  PyObject_GC_Track((PyObject *) c);
+  return (PyObject *) c;
+}
+
+
+/* The kind's apply: the waiting request's capture is applied through
+   its own kind, which opens its step, and the request waits in a
+   record again. */
+static void *iter_pending_apply(KosContext *ctx, PyObject *capture) {
+
+  KosIterPendingCapture *c = (KosIterPendingCapture *) capture;
+  const KosResumeKind *resume = KosResumeCapture_KIND(c->capture);
+  KosIterPending *rec = PyMem_Malloc(sizeof(KosIterPending));
+  void *state;
+
+  if (! rec) {
+    PyErr_NoMemory();
+    return NULL;
+  }
+
+  state = resume->apply(ctx, c->capture);
+  if (! state) {
+    PyMem_Free(rec);
+    return NULL;
+  }
+
+  rec->req = c->req;
+  rec->resume = resume;
+  rec->async_resume = c->async_resume;
+  rec->state = state;
+  return rec;
+}
+
+
+/* No clone: the record is the one request's. A continuation holds it
+   through capture and apply, as it holds the waiting request's. */
+static const KosResumeKind iter_pending_kind = {
+  "iter", iter_pending_resume, iter_pending_clear, NULL, NULL, 0,
+  iter_pending_traverse, NULL, 0, iter_pending_capture,
+  iter_pending_apply };
 
 
 /* KosContext_NextResumeRequest for a source not yet acquired: out of
@@ -3373,7 +3492,7 @@ static KosOpResult eval_event_yield(
    await iterator the eager step stored on ctx (kos_demand_refuse_await).
    A value it answers completes the await where it stood
    and evaluation goes on: *recovered is set and the answer is
-   REPROLOGUE, or what resuming a return stored on a settled leave
+   REPROLOGUE, or what resuming a return stored on a finished leave
    answered, which has been through its event. An error it raises, the
    violation left uncaught included, is set for the raise ingress. Out
    of line: a refusal is never on a hot path.
@@ -3986,7 +4105,8 @@ KosOpResult KosEval_ResumeReturn(KosContext *ctx, KosObligation *ob) {
 
 
 /**
-   Run the WIND/WITH settle hook after a CONTROL_RETURNED delivery.
+   Return into the WIND or WITH at dyn_top after a CONTROL_RETURNED
+   delivery.
 
    Inline early exit: a frame-topped chain has no hook work. The hook
    belongs to the WITH or WIND node that is current once its installed
@@ -4006,12 +4126,13 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
 
   resume_return.kind = KOS_OB_NONE;
   KOS_TRACE_POST_OP_WRAP(control_returned,
-      r = kos_dyn_settle_top(ctx, &resume_return));
+      r = kos_dyn_return_into_top(ctx, &resume_return));
   if (r.kind == KOS_RES_RAISE)
     return eval_event_raise(ctx);
 
-  /* The unlink handed back a return that was stored on the node it
-     settled: the node is gone, so the return continues from there. */
+  /* The unlink handed back a return that was stored on the node whose
+     leave finished: the node is gone, so the return continues from
+     there. */
   if (resume_return.kind == KOS_OB_RETURN)
     return KosEval_ResumeReturn(ctx, &resume_return);
 
@@ -4025,7 +4146,7 @@ static KosOpResult kos_eval_post_opcode_control_returned_after_hook(
    thread function hands to kos_eval_resume_live, or through the
    pending slot when a WIND or WITH node above it has hook work, which
    the next prologue pass delivers; a bytecode parent takes it on its
-   stack. Then kos_dyn_settle_top (WIND/WITH). val is a new ref;
+   stack. Then kos_dyn_return_into_top (WIND/WITH). val is a new ref;
    ownership is consumed by this function.
 */
 static inline KosOpResult eval_parent_return_deliver_impl(
@@ -4438,8 +4559,9 @@ KOS_PRESERVE_NONE KosOpResult kos_eval_prologue(
        meant for. Only ahead of a drive: while the goal waits on a
        running thunk the slot belongs to the thunk's code. A goal whose
        thunk has just returned may find the thunk's result there, staged
-       because the frame under its node carries a resume: the settle
-       takes it, and the drive drops whatever the settle leaves. */
+       because the frame under its node carries a resume: the return
+       into the node takes it, and the drive drops whatever that
+       leaves. */
     if (will_drive) {
       KosOpResult xfer;
 
@@ -4803,6 +4925,9 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_rec_frame, "frame");
   STR_CONST(str_koskari_trace, "__koskari_trace__");
   STR_CONST(str_koskari_native, "koskari.native");
+
+  if (PyType_Ready(&KosIterPendingCaptureType) < 0)
+    return -1;
 
   if (PyType_Ready(&KosContextType) < 0)
     return -1;

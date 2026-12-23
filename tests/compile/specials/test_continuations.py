@@ -25,8 +25,6 @@ import asyncio
 import gc
 import weakref
 
-from koskari.exceptions import KoskariPromptUnreachable
-
 from . import SpecialsTestCase
 
 
@@ -285,6 +283,126 @@ class TestUndelimitedSeam(SpecialsTestCase):
         self.assertEqual(log, [11, 110, 210])
 
 
+    async def test_wind_without_before_is_never_shared(self):
+        """
+        a dyn-wind with no before segment matches no capture: an invoke
+        from the frame that captured, above the wind, leaves it and
+        enters its copy, so its after runs on every re-entry
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0]]
+          (let [[inner (lambda []
+                         (let/cc k (setq saved k))
+                         (setq n (+ n 1))
+                         (call record (+ "body" (str n)))
+                         (cond ((< n 3) (call saved 0)) (else: nil))
+                         n)]]
+            (dyn-wind
+              (call inner)
+              (call record "after"))))
+        """
+        log = []
+        expr, mod = self.compile_expr(src_str, record=log.append, str=str)
+        result = await expr()
+        self.assertEqual(result, 3)
+        self.assertEqual(
+            log, ["body1", "after", "body2", "after", "body3", "after"])
+
+
+    async def test_wind_with_before_below_the_capture_frame_is_shared(self):
+        """
+        the same shape with a before segment: the wind both points sit
+        inside runs neither thunk on the re-entries
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0]]
+          (let [[inner (lambda []
+                         (let/cc k (setq saved k))
+                         (setq n (+ n 1))
+                         (call record (+ "body" (str n)))
+                         (cond ((< n 3) (call saved 0)) (else: nil))
+                         n)]]
+            (dyn-wind
+              (call record "before")
+              (call inner)
+              (call record "after"))))
+        """
+        log = []
+        expr, mod = self.compile_expr(src_str, record=log.append, str=str)
+        result = await expr()
+        self.assertEqual(result, 3)
+        self.assertEqual(
+            log, ["before", "body1", "body2", "body3", "after"])
+
+
+    async def test_deep_try_frames_shared_below_the_seam(self):
+        """
+        captured and invoked at the bottom of a recursion with a try in
+        every frame: each frame and its try are shared, the recursion
+        returns once, and no handler runs
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0] [rec nil]]
+          (begin
+            (setq rec
+              (lambda [d]
+                (try
+                  (cond
+                    ((> d 0) (+ 1 (call rec (- d 1))))
+                    (else:
+                      (begin
+                        (let/cc k (setq saved k))
+                        (setq n (+ n 1))
+                        (call record n)
+                        (cond ((< n 3) (call saved 0)) (else: nil))
+                        n)))
+                  ([e ValueError] -1))))
+            (call rec 100)))
+        """
+        log = []
+        expr, mod = self.compile_expr(
+            src_str, record=log.append, ValueError=ValueError)
+        result = await expr()
+        self.assertEqual(result, 103)
+        self.assertEqual(log, [1, 2, 3])
+
+
+    async def test_deep_try_frames_left_above_the_seam(self):
+        """
+        captured before a recursion with a try in every frame and
+        invoked at its bottom: every frame and try of the recursion is
+        left, and the operands pending at the capture come back
+        """
+
+        src_str = """
+        (let [[saved nil] [n 0] [rec nil] [got nil]]
+          (begin
+            (setq rec
+              (lambda [d]
+                (try
+                  (cond
+                    ((> d 0) (+ 1 (call rec (- d 1))))
+                    (else:
+                      (begin
+                        (cond ((< n 3) (call saved n)) (else: nil))
+                        0)))
+                  ([e ValueError] -1))))
+            (setq got (+ 1000 (let/cc k (setq saved k) 0)))
+            (setq n (+ n 1))
+            (call record got)
+            (call rec 100)))
+        """
+        log = []
+        expr, mod = self.compile_expr(
+            src_str, record=log.append, ValueError=ValueError)
+        result = await expr()
+        self.assertEqual(result, 100)
+        self.assertEqual(log, [1000, 1001, 1002])
+
+
 class TestNestedUndelimitedVoidsOuter(SpecialsTestCase):
     """
     A goal waiting on a wind's after thunk is void once an inner
@@ -504,23 +622,18 @@ class TestWaitingGoalThunkDeliveries(SpecialsTestCase):
         self.assertIsNone(ref())
 
 
-class TestCaptureRefusalsAreTyped(SpecialsTestCase):
+class TestCaptureIsNotRefused(SpecialsTestCase):
     """
-    A capture that cannot be taken raises KoskariPromptUnreachable
-    naming what stood in the way: a generator, or a with or dyn-wind
-    whose call is in flight. A with or dyn-wind at rest inside the
-    region is captured. Never a bare RuntimeError
+    A capture is taken wherever it is made: inside a generator, and
+    inside a with or dyn-wind whose call is in flight, where it can be
+    applied for as long as that call lasts. A continuation that cannot
+    be applied is refused at the application
     """
 
-    async def test_let_cc_inside_a_generator(self):
+    async def test_let_cc_inside_a_generator_is_captured(self):
         expr, mod = self.compile_expr("((lambda [] (yield (let/cc k 2))))")
         gen = await expr()
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await gen.__anext__()
-        self.assertEqual("generator", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
-        self.assertIsNone(caught.exception.tag)
-        self.assertIsInstance(caught.exception, RuntimeError)
+        self.assertEqual(await gen.__anext__(), 2)
 
 
     async def test_call_cc_inside_a_running_exit(self):
@@ -537,10 +650,7 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
 
         expr, mod = self.compile_expr(
             "(with [(call make_mgr)] 1)", make_mgr=Mgr)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual("exit", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
+        self.assertEqual(await expr(), 1)
 
 
     async def test_call_cc_inside_a_running_after_thunk(self):
@@ -551,10 +661,7 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
           (call/cc (lambda [k] (k 1))))
         """
         expr, mod = self.compile_expr(src)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual("after", caught.exception.boundary)
-        self.assertEqual("call/cc", caught.exception.operation)
+        self.assertEqual(await expr(), 4)
 
 
     async def test_shift_inside_a_running_exit_under_reset(self):
@@ -569,13 +676,20 @@ class TestCaptureRefusalsAreTyped(SpecialsTestCase):
 
             __exit__ = exit_fn
 
-        expr, mod = self.compile_expr(
-            "(reset (with [(call make_mgr)] 5))", make_mgr=Mgr)
-        with self.assertRaises(KoskariPromptUnreachable) as caught:
-            await expr()
-        self.assertEqual("exit", caught.exception.boundary)
-        self.assertEqual("shift", caught.exception.operation)
-        self.assertIsNone(caught.exception.tag)
+        # the shift is taken with the __exit__ in flight; its
+        # continuation finishes that call, and the with gives the body
+        # value it held
+        src = """
+        (let [[captured nil]]
+          (begin
+            (setq captured (reset (with [(call make_mgr)] 5)))
+            (call log "shifted")
+            (call captured 9)))
+        """
+        log = []
+        expr, mod = self.compile_expr(src, make_mgr=Mgr, log=log.append)
+        self.assertEqual(await expr(), 5)
+        self.assertEqual(log, ["shifted"])
 
 
 # The end.
