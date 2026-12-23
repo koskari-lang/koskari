@@ -164,8 +164,7 @@ static KosHandleResult kos_dyntry_handle(
   KosExc_Init(&raised);
   kos_eval_note_crossed_frame(ctx);
   KosExc_TakeRaised(&raised);
-  kos_exc_slot_displace(KosDynTry_EXC(node));
-  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+  kos_exc_slot_displace((KosDynNode *) node, KosDynTry_EXC(node));
   KosExc_Install(&raised);
 
   *out = EVAL_REPROLOGUE();

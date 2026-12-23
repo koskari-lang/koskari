@@ -186,8 +186,7 @@ static KosHandleResult kos_dynfinally_handle(
       KosExc_Init(&raised);
       kos_eval_note_crossed_frame(ctx);
       KosExc_TakeRaised(&raised);
-      kos_exc_slot_displace(KosDynFinally_EXC(node));
-      KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+      kos_exc_slot_displace((KosDynNode *) node, KosDynFinally_EXC(node));
       KosExc_Clear(KosDynFinally_HANDLING(node));
       KosExc_Copy(KosDynFinally_HANDLING(node), &raised);
       KosExc_Install(&raised);

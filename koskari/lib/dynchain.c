@@ -1043,11 +1043,14 @@ static inline void kos_exc_slot_copy(KosExcSlot *dst, const KosExcSlot *src) {
 /**
    The owner takes over as the handler: saved takes the handler-visible
    state the thread shows, for the caller to install the owner's
-   exception in its place.
+   exception in its place. node, the slot's owner, holds an effect
+   outside itself from here (KOS_DYN_CAP_EFFECT): this is the one
+   place that sets it for a node with a slot.
 */
-static inline void kos_exc_slot_displace(KosExcSlot *slot) {
+static inline void kos_exc_slot_displace(KosDynNode *node, KosExcSlot *slot) {
   KosExc_Fetch(&slot->saved);
   slot->state = KOS_EXC_HANDLING;
+  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
 }
 
 
@@ -1058,14 +1061,21 @@ static inline void kos_exc_slot_displace(KosExcSlot *slot) {
    state clears the thread's, which is right: the owner's exception
    stops being visible when the owner is done. An owner at rest
    (kos_exc_slot_out) gave the displaced state back as it went there,
-   and what it holds is its own exception, which is let go.
+   and what it holds is its own exception, which is let go. node, the
+   slot's owner, holds no effect outside itself from here
+   (KOS_DYN_CAP_EFFECT): this is the one place that clears it.
 */
-static inline void kos_exc_slot_leave(KosExcSlot *slot) {
+static inline void kos_exc_slot_leave(KosDynNode *node, KosExcSlot *slot) {
+
+  if (slot->state == KOS_EXC_NONE)
+    return;
+
   if (slot->state == KOS_EXC_HANDLING)
     KosExc_Install(&slot->saved);
-  else if (slot->state == KOS_EXC_FROZEN)
+  else
     KosExc_Clear(&slot->saved);
   slot->state = KOS_EXC_NONE;
+  KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
 }
 
 
@@ -1093,7 +1103,7 @@ static int kos_dyn_ob_take_raised(KosDynNode *node) {
    finally block inside the except block: sys.exc_info(), a bare raise
    and logging.exception in it see the exception. The state displaced
    goes to slot, and is given back when the call is done, by any route
-   (kos_dyn_ob_handled). While it is displaced node holds an effect
+   (kos_exc_slot_leave). While it is displaced node holds an effect
    outside itself (KOS_DYN_CAP_EFFECT), as a TRY that took a raise
    does. A leave with no exception displaces nothing.
 */
@@ -1109,24 +1119,8 @@ static void kos_dyn_ob_handle(
 
   KosExc_Init(&handling);
   KosExc_Copy(&handling, &ob->u.exc);
-  kos_exc_slot_displace(slot);
-  KosDynNode_CAPS(node) |= KOS_DYN_CAP_EFFECT;
+  kos_exc_slot_displace(node, slot);
   KosExc_Install(&handling);
-}
-
-
-/**
-   The call a leave made is done, or dead: the state it displaced is
-   given back, unless the node gave it back already as it was asked to
-   leave with the call in flight (kos_exc_slot_leave), and node holds
-   no effect outside itself. A call that handled nothing displaced
-   nothing.
-*/
-static inline void kos_dyn_ob_handled(KosDynNode *node, KosExcSlot *slot) {
-  if (slot->state != KOS_EXC_NONE) {
-    kos_exc_slot_leave(slot);
-    KosDynNode_CAPS(node) &= ~KOS_DYN_CAP_EFFECT;
-  }
 }
 
 

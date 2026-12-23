@@ -231,7 +231,7 @@ KosOpResult kos_dyn_wind_call_enter(KosContext *ctx, KosDynWind *node) {
    done, or chains it under whatever the segment, or the attempt to
    run it, raised. The segment runs as that exception's handler, and
    the state it displaced is given back when the segment is done
-   (kos_dynwind_return_into, by kos_dyn_ob_handled), or goes back as
+   (kos_dynwind_return_into, by kos_exc_slot_leave), or goes back as
    the node is asked to leave with the segment in flight
    (kos_dynwind_leave).
    A wind with no after segment runs nothing, and the exception stays
@@ -484,7 +484,7 @@ static int kos_dynwind_finish_leave(KosContext *ctx, KosDynWind *node) {
   if (kos_dyn_wind_call_done(ctx) < 0)
     return -1;
 
-  kos_dyn_ob_handled((KosDynNode *) node, KosDynWind_EXC(node));
+  kos_exc_slot_leave((KosDynNode *) node, KosDynWind_EXC(node));
   KosDynWind_PHASE(node) = KOS_EXTENT_LEFT;
   return 1;
 }
@@ -517,13 +517,13 @@ static int kos_dynwind_return_into(KosContext *ctx, KosDynWind *node) {
    segment in flight is dead, its frame gone with the winding that
    failed: the handler-visible state it displaced goes back, or went
    back already when the node was asked to leave, and the exception
-   it was handling is the node's no longer (kos_dyn_ob_handled). What
+   it was handling is the node's no longer (kos_exc_slot_leave). What
    the node stored stays. Callers: kos_dyn_wound_out.
 */
 static void kos_dynwind_wound_out(KosDynWind *node) {
 
   if (kos_dynwind_in_flight(node))
-    kos_dyn_ob_handled((KosDynNode *) node, KosDynWind_EXC(node));
+    kos_exc_slot_leave((KosDynNode *) node, KosDynWind_EXC(node));
   KosDynWind_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWind_ENTERED(node) = 0;
 }

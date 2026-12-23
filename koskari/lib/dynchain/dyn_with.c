@@ -358,7 +358,7 @@ static int kos_dyn_with_classify_exit(KosDynWith *node, PyObject *result) {
   int handling = (ob->kind == KOS_OB_EXCEPTION);
   int swallow = 0;
 
-  kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
+  kos_exc_slot_leave((KosDynNode *) node, KosDynWith_EXC(node));
 
   if (handling) {
     swallow = PyObject_IsTrue(result);
@@ -800,13 +800,13 @@ static int kos_dyn_with_return_into(
    in flight is dead, its frame gone with the winding that failed: the
    handler-visible state it displaced goes back, or went back already
    when the node was asked to leave, and the exception it was handling
-   is the node's no longer (kos_dyn_ob_handled). What the node stored
+   is the node's no longer (kos_exc_slot_leave). What the node stored
    stays. Callers: kos_dyn_wound_out.
 */
 static void kos_dyn_with_wound_out(KosDynWith *node) {
 
   if (kos_dyn_with_in_flight(node))
-    kos_dyn_ob_handled((KosDynNode *) node, KosDynWith_EXC(node));
+    kos_exc_slot_leave((KosDynNode *) node, KosDynWith_EXC(node));
   KosDynWith_PHASE(node) = KOS_EXTENT_IDLE;
   KosDynWith_ENTERED(node) = 0;
 }

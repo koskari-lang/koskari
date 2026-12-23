@@ -168,7 +168,7 @@ typedef enum KosDynFlags {
    __exit__ runs under. PARAM and GEN carry it for life; a TRY or
    FINALLY takes it when it takes a raise (kos_dyn_handle) and keeps
    it, as its copies do; a WIND or a WITH carries it from the start of
-   such a call to its return (kos_dyn_ob_handle, kos_dyn_ob_handled) */
+   such a call to its return (kos_dyn_ob_handle, kos_exc_slot_leave) */
 #define KOS_DYN_CAP_EFFECT                   (1u << 3)
 
 /**
