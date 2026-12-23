@@ -1,12 +1,13 @@
 # Scratch slots: compiler-owned locals shared by non-overlapping uses
 
-**Status:** design, 2026-10-14; set aside for the matcher 2026-10-15.
+**Status:** rejected, 2026-12-23. Design of 2026-10-14; set aside for
+the matcher 2026-10-15.
 A token shared by two forms in one frame is rewritten by the second
 before a continuation captured in the first resumes, since a resumed
 frame shares its locals, so the matcher keeps a gensym local per
 distinct slot, uncleared, until its walk state moves onto the operand
 stack as entries addressed by depth
-([archive/matcher-bytecode.md](../archive/matcher-bytecode.md) section 13), which a
+([matcher-bytecode.md](matcher-bytecode.md) section 13), which a
 continuation copies. The tiers stand for a consumer whose extent no
 continuation can leave.
 
@@ -98,5 +99,5 @@ Against it, the schema change across the `MATCH_*` family and the
 measurement after tiers 1 and 2 says the retention or the clone
 semantics are worth it.
 
-Ref: [archive/matcher-bytecode.md](../archive/matcher-bytecode.md) section 12.5 for the
+Ref: [matcher-bytecode.md](matcher-bytecode.md) section 12.5 for the
 measured namespace layout this replaces.
