@@ -138,14 +138,19 @@ IGNORED_BY_ACLOSE = (
     "async generator ignored GeneratorExit")
 
 
+# A finalizer's report carries the generator as its object before 3.14,
+# and from 3.14 a message naming the generator and no object
+if sys.version_info >= (3, 14):
+    CLOSING = ("Exception ignored while closing generator", type(None))
+else:
+    CLOSING = (None, AsyncGenerator)
+
+
 IGNORED = (
-    RuntimeError,
-    "async generator ignored GeneratorExit",
-    None,
-    AsyncGenerator)
+    RuntimeError, "async generator ignored GeneratorExit") + CLOSING
 
 
-CLEANUP_FAILED = (ValueError, "cleanup failed", None, AsyncGenerator)
+CLEANUP_FAILED = (ValueError, "cleanup failed") + CLOSING
 
 
 class Pending:
@@ -186,18 +191,22 @@ def finalized(obj):
 class Unraisables:
     """
     Collects sys.unraisablehook reports for the extent of a block, each
-    as the exception type and message, the hook message, and the type
-    of the object, so no report keeps the object alive
+    as the exception type and message, the hook message up to the repr
+    it ends in, and the type of the object, so no report keeps the
+    object alive
     """
 
     def __init__(self):
         self.seen = []
 
     def record(self, u):
+        message = u.err_msg
+        if message is not None:
+            message = message.partition(" <")[0]
         self.seen.append((
             type(u.exc_value),
             str(u.exc_value),
-            u.err_msg,
+            message,
             type(u.object)))
 
     def __enter__(self):
@@ -749,11 +758,12 @@ class TestAsyncGenFinalize(unittest.IsolatedAsyncioTestCase):
             del agen
             await self.settle()
         self.assertEqual(log, ["fin-start"])
+        # the dropped coroutine's report takes the finalizer's form
+        form = (None, coro_type) if CLOSING[0] is None else CLOSING
         self.assertEqual(
             reports.seen,
             [(KoskariSyncViolation,
-              "async suspension is not allowed in demand",
-              None, coro_type)])
+              "async suspension is not allowed in demand") + form])
         self.assertEqual(self.handled, [])
 
     async def test_mid_await_in_a_cycle_runs_its_cleanup_and_is_reported(self):

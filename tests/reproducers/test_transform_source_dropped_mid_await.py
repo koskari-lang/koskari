@@ -105,12 +105,13 @@ class TestTransformSourceDroppedMidAwait(unittest.IsolatedAsyncioTestCase):
 
     def record(self, u):
         """
-        Keep each report as the exception type and message and the type
-        of the object reported against
+        Keep each report as the exception type and message, the hook
+        message, and the type of the object reported against
         """
 
-        self.seen.append(
-            (type(u.exc_value), str(u.exc_value), type(u.object)))
+        self.seen.append((
+            type(u.exc_value), str(u.exc_value), u.err_msg,
+            type(u.object)))
 
     def assert_ignored_by(self, owner_type):
         """
@@ -118,11 +119,20 @@ class TestTransformSourceDroppedMidAwait(unittest.IsolatedAsyncioTestCase):
         suspend
         """
 
-        expected = (
-            RuntimeError,
-            "async generator ignored GeneratorExit",
-            owner_type)
-        self.assertEqual(self.seen, [expected])
+        self.assertEqual(len(self.seen), 1)
+        exc_type, text, message, object_type = self.seen[0]
+        self.assertEqual(
+            (exc_type, text),
+            (RuntimeError, "async generator ignored GeneratorExit"))
+        if sys.version_info >= (3, 14):
+            # the report names the object in its message and passes
+            # none
+            self.assertIs(object_type, type(None))
+            self.assertTrue(message.startswith(
+                "Exception ignored while closing generator "))
+        else:
+            self.assertIsNone(message)
+            self.assertIs(object_type, owner_type)
 
     def step_to_await(self, transform):
         """

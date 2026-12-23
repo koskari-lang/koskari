@@ -397,15 +397,6 @@ traced. Design the rule under which the value carries across every
 path that reads a generator's end, with `yield-from` evaluating to it.
 Ref: [interpreter/generator-return-value.md](interpreter/generator-return-value.md).
 
-### Unraisable reports in CPython 3.14's form (investigate)
-
-From 3.14 CPython's generator finalizer reports a failed close with a
-message naming the generator ("Exception ignored while closing
-generator ...") and no `object`. Koskari's own reports pass the object
-and no message on every version. Match the 3.14 form behind the
-version gate and split the tests that read a report's `object`.
-Ref: `kos_close_report` (`koskari/lib/eval/eval_iter.c`); `tests/lib/test_kosmap.py` (`test_suspending_cleanup_is_reported`).
-
 ---
 
 ## Recorded proposals (evaluate / implement)

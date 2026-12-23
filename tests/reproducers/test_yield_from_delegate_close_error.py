@@ -142,7 +142,15 @@ class TestYieldFromDelegateCloseErrorNoLoop(unittest.TestCase):
         report = seen[0]
         self.assertIsInstance(report.exc_value, ValueError)
         self.assertIn("delegate close failed", str(report.exc_value))
-        self.assertEqual(report.object.__name__, "outer")
+        if sys.version_info >= (3, 14):
+            # the report names the generator in its message and passes
+            # no object
+            self.assertIsNone(report.object)
+            self.assertTrue(report.err_msg.startswith(
+                "Exception ignored while closing generator "))
+            self.assertIn("outer", report.err_msg)
+        else:
+            self.assertEqual(report.object.__name__, "outer")
 
 
 # The end.

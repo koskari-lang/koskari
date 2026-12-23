@@ -398,4 +398,20 @@ static inline void kos_raise_stop_instance(PyObject *exc) {
 }
 
 
+/* === Unraisable reports from a finalizer === */
+
+
+/* Report the raised exception as one a generator's finalizer could
+   not propagate, as CPython's does on 3.15: PyErr_FormatUnraisable
+   with a message naming the generator and no object, one message for
+   a failed close and one for a failed finalizer hook.
+   https://github.com/python/cpython/blob/v3.15.0/Objects/genobject.c */
+#define KOS_UNRAISABLE_CLOSING(obj)                                     \
+  PyErr_FormatUnraisable(                                               \
+      "Exception ignored while closing generator %R", (obj))
+#define KOS_UNRAISABLE_FINALIZING(obj)                                  \
+  PyErr_FormatUnraisable(                                               \
+      "Exception ignored while finalizing generator %R", (obj))
+
+
 // The end.

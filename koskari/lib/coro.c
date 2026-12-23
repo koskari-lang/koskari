@@ -316,7 +316,7 @@ static void coroutine_finalize(PyObject *self) {
   if (result)
     Py_DECREF(result);
   else
-    PyErr_WriteUnraisable(self);
+    KOS_UNRAISABLE_CLOSING(self);
 
   PyErr_Restore(typ, val, tb);
 }

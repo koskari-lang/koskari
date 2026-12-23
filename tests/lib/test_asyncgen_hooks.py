@@ -71,11 +71,19 @@ define [consume source]:
 """
 
 
+# A finalizer's report carries the generator as its object before 3.14,
+# and from 3.14 a message naming the generator and no object
+if sys.version_info >= (3, 14):
+    CLOSING = ("Exception ignored while closing generator", type(None))
+    FINALIZING = (
+        "Exception ignored while finalizing generator", type(None))
+else:
+    CLOSING = (None, AsyncGenerator)
+    FINALIZING = (None, AsyncGenerator)
+
+
 IGNORED = (
-    RuntimeError,
-    "async generator ignored GeneratorExit",
-    None,
-    AsyncGenerator)
+    RuntimeError, "async generator ignored GeneratorExit") + CLOSING
 
 
 class Pending:
@@ -90,18 +98,22 @@ class Pending:
 class Unraisables:
     """
     Collects sys.unraisablehook reports for the extent of a block, each
-    as the exception type and message, the hook message, and the type
-    of the object, so no report keeps the object alive
+    as the exception type and message, the hook message up to the repr
+    it ends in, and the type of the object, so no report keeps the
+    object alive
     """
 
     def __init__(self):
         self.seen = []
 
     def record(self, u):
+        message = u.err_msg
+        if message is not None:
+            message = message.partition(" <")[0]
         self.seen.append((
             type(u.exc_value),
             str(u.exc_value),
-            u.err_msg,
+            message,
             type(u.object)))
 
     def __enter__(self):
@@ -313,7 +325,7 @@ class TestAsyncGenHooksNoLoop(unittest.TestCase):
         self.assertEqual(log, [])
         self.assertEqual(
             reports.seen,
-            [(ValueError, "refused", None, AsyncGenerator)])
+            [(ValueError, "refused") + FINALIZING])
 
     def test_no_hooks_close_synchronously_and_report(self):
         """

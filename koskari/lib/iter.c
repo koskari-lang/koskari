@@ -316,7 +316,7 @@ static void asyncgen_call_finalizer(KosPyAsyncGen *agen) {
   if (res)
     Py_DECREF(res);
   else
-    PyErr_WriteUnraisable((PyObject *) agen);
+    KOS_UNRAISABLE_FINALIZING((PyObject *) agen);
   Py_DECREF(finalizer);
   PyErr_Restore(typ, val, tb);
 }

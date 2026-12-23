@@ -217,7 +217,7 @@ void kos_close_report(
     return;
 
   PyErr_Restore(typ, val, tb);
-  PyErr_WriteUnraisable(obj);
+  KOS_UNRAISABLE_CLOSING(obj);
 }
 
 

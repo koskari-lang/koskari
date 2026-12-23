@@ -1875,8 +1875,10 @@ int kos_close_drive(
 
 /**
    Report a close error held by kos_close_drive through
-   sys.unraisablehook against obj, the object whose close owed it.
-   No-op when nothing is held.
+   sys.unraisablehook for obj, the object whose close owed it, in the
+   form CPython's generator finalizer uses on the running version: obj
+   as the report's object before 3.14, a message naming obj and no
+   object from 3.14. No-op when nothing is held.
 
    :param obj: borrowed
    :param typ: stolen
