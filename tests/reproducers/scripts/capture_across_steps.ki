@@ -47,7 +47,7 @@ def gen-same-step [log]:
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     (log.append n)
     when (< n 2):
-        ((box.__getitem__ 0) (+ n 1))
+        (box[0] (+ n 1))
     yield n
     yield "end"
 
@@ -58,7 +58,7 @@ def gen-later [box log]:
     (log.append #["first" n])
     yield #["a" n]
     when (< n 1):
-        ((box.__getitem__ 0) (+ n 1))
+        (box[0] (+ n 1))
     yield #["b" n]
 
 
@@ -66,7 +66,7 @@ def gen-later-guarded [box log]:
     ;; as gen-later, recording what the application answers
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     yield #["a" n]
-    (log.append (attempt (lambda [] ((box.__getitem__ 0) (+ n 1)))))
+    (log.append (attempt (lambda [] (box[0] (+ n 1)))))
     yield #["b" n]
 
 
@@ -82,7 +82,7 @@ def gen-foreign [box]:
     ;; applies its continuation from the far side of a Python call
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     when (< n 1):
-        (pycall apply-to (box.__getitem__ 0) 1)
+        (pycall apply-to box[0] 1)
     yield #["a" n]
 
 
@@ -136,7 +136,7 @@ def gen-ignores-close [box log]:
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     yield #["a" n]
     when (== n 1):
-        (log.append (attempt (lambda [] ((box.__getitem__ 1) 99))))
+        (log.append (attempt (lambda [] (box[1] 99))))
     try:
         yield #["b" n]
     finally:
@@ -151,7 +151,7 @@ def gen-ignores-abandon [box log]:
     var n (call/cc (lambda [k] (begin (box.append k) 0)))
     yield #["a" n]
     when (== n 1):
-        (log.append (attempt (lambda [] ((box.__getitem__ 1) 99))))
+        (log.append (attempt (lambda [] (box[1] 99))))
     try:
         when (== n 0):
             (await (asyncio.sleep 0))
@@ -300,7 +300,7 @@ def from-consumer-resting []:
     var a (next g)
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     var b (next g)
     #[a b (list g) log]
 
@@ -314,7 +314,7 @@ def from-consumer-finished []:
         (seen.append x)
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     #[seen log]
 
 
@@ -341,7 +341,7 @@ def holder [g box fut]:
     ;; that Python made, and applies the continuation there
     var a (next g)
     (await fut)
-    ((box.__getitem__ 0) 9)
+    (box[0] 9)
 
 
 def splat-over-generator []:
@@ -351,7 +351,7 @@ def splat-over-generator []:
     var xs #[0 *: (gen-rest box log)]
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     xs
 
 
@@ -373,7 +373,7 @@ def python-stepped-finished []:
     var box #[]
     var log #[]
     var xs (list (gen-rest box log))
-    #[xs (attempt (lambda [] ((box.__getitem__ 0) 7)))]
+    #[xs (attempt (lambda [] (box[0] 7)))]
 
 
 def python-close-ignored []:
@@ -385,7 +385,7 @@ def python-close-ignored []:
     (log.append (step_then_aclose g))
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 1)
+        (box[0] 1)
     log
 
 
@@ -398,7 +398,7 @@ def python-abandon-ignored []:
     (log.append (step_suspend_close g))
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 1)
+        (box[0] 1)
     log
 
 
@@ -409,10 +409,10 @@ def python-stepped-map []:
     var log #[]
     def step [x]:
         when (== x 2):
-            (log.append (attempt (lambda [] ((box.__getitem__ 0) 9))))
+            (log.append (attempt (lambda [] (box[0] 9))))
         (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
     var xs (list (map step #[1 2 3]))
-    #[xs log (attempt (lambda [] ((box.__getitem__ 0) 9)))]
+    #[xs log (attempt (lambda [] (box[0] 9)))]
 
 
 ;; === a defer awaited from Koskari ===
@@ -432,7 +432,7 @@ def defer-awaited []:
     var n (await (defer captured-in-a-defer box))
     (log.append n)
     when (< n 1):
-        ((box.__getitem__ 0) 1)
+        (box[0] 1)
     log
 
 
@@ -448,7 +448,7 @@ def yield-from-from-consumer []:
         (seen.append x)
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     #[seen log]
 
 
@@ -474,7 +474,7 @@ def resting-delegate-not-closed []:
     var a (next g)
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 1)
+        (box[0] 1)
     #[a (list g) log]
 
 
@@ -507,7 +507,7 @@ def yield-from-close-in-flight []:
     (log.append "closed")
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     log
 
 
@@ -537,7 +537,7 @@ def yield-from-throw-into-a-copy []:
     (out.append (iter-throw g (ValueError "t")))
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     (out.append (iter-throw g (IndexError "u")))
     (out.append (next g))
     out
@@ -553,7 +553,7 @@ def map-consumer-restored []:
     def step [x]:
         when (and (== x 2) (not applied)):
             (applied.append 1)
-            ((box.__getitem__ 0) 100)
+            (box[0] 100)
         (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
     var m (map step #[1 2 3 4])
     var a (next m)
@@ -572,7 +572,7 @@ def filter-over-list []:
         (out.append x)
         when (and (== x 3) (not done)):
             (done.append 1)
-            ((box.__getitem__ 0) True)
+            (box[0] True)
     out
 
 
@@ -583,7 +583,7 @@ def map-over-generator []:
     def step [x]:
         when (and (== x 3) (not applied)):
             (applied.append 1)
-            ((box.__getitem__ 0) 20)
+            (box[0] 20)
         (call/cc (lambda [k] (begin (when (== x 1) (box.append k)) x)))
     for-each [x (map step (src4))]:
         (out.append x)
@@ -599,7 +599,7 @@ def generator-feeds-map []:
         (out.append x)
         when (and (== (len out) 2) (not done)):
             (done.append 1)
-            ((box.__getitem__ 0) 7)
+            (box[0] 7)
     out
 
 
@@ -615,7 +615,7 @@ def zip-row-restored []:
         (out.append (list row))
         when (and (== (len out) 2) (not done)):
             (done.append 1)
-            ((box.__getitem__ 0) 7)
+            (box[0] 7)
     out
 
 
@@ -630,7 +630,7 @@ def batched-partial-restored []:
         (out.append (list b))
         when (and (== (len out) 2) (not done)):
             (done.append 1)
-            ((box.__getitem__ 0) 7)
+            (box[0] 7)
     out
 
 
@@ -646,7 +646,7 @@ def map-row-restored []:
         (out.append v)
         when (and (== (len out) 3) (not done)):
             (done.append 1)
-            ((box.__getitem__ 0) 7)
+            (box[0] 7)
     out
 
 
@@ -661,7 +661,7 @@ def chain-moved-on []:
         for-each [x (chain (gen-rest box log) #["c" "d"])]:
             (out.append x)
             when (== x "c"):
-                ((box.__getitem__ 0) 7)
+                (box[0] 7)
     except [e ValueError]:
         (out.append (str e))
     out
@@ -677,7 +677,7 @@ def zip-longest-retired []:
         for-each [row (zip-longest (gen-rest box log) #["p" "q" "r"])]:
             (out.append (list row))
             when (== (len out) 3):
-                ((box.__getitem__ 0) 7)
+                (box[0] 7)
     except [e ValueError]:
         (out.append (str e))
     out
@@ -693,7 +693,7 @@ def closed-filter []:
     try:
         (out.append (next fl))
         (iter-close fl)
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     except [e ValueError]:
         (out.append (str e))
     out
@@ -713,7 +713,7 @@ def filter-busy [box log]:
 
 
 def is-b [x]:
-    (== (x.__getitem__ 0) "b")
+    (== x[0] "b")
 
 
 def filter-step-restored-beneath []:
@@ -736,7 +736,7 @@ def gen-three-steps [box log]:
     (log.append n)
     yield #["y" n]
     when (< n 1):
-        ((box.__getitem__ 0) (+ n 1))
+        (box[0] (+ n 1))
     yield "z"
 
 
@@ -777,7 +777,7 @@ def take-applied [make]:
             (out.append x)
             when (and (== (len out) 2) (not done)):
                 (done.append 1)
-                ((box.__getitem__ 0) 10)
+                (box[0] 10)
             when (== (len out) 8):
                 (raise (KeyError "enough"))
     except [e KeyError]:
@@ -855,7 +855,7 @@ def iter-method-under-filter []:
     for-each [x (filter keep-all (Handing box calls))]:
         (out.append x)
         when (and (== x 2) (< (len calls) 2)):
-            ((box.__getitem__ 0) 0)
+            (box[0] 0)
     #[out calls]
 
 
@@ -868,7 +868,7 @@ def iter-method-after-the-filter-ended []:
     for-each [x (filter keep-all (Handing box calls))]:
         (out.append x)
     when (< (len calls) 2):
-        ((box.__getitem__ 0) 0)
+        (box[0] 0)
     #[out calls]
 
 
@@ -881,7 +881,7 @@ def iter-method-under-zip []:
     for-each [row (zip #["a" "b" "c"] (Handing box calls))]:
         (out.append (list row))
         when (and (== (len out) 2) (< (len calls) 2)):
-            ((box.__getitem__ 0) 0)
+            (box[0] 0)
     #[out calls]
 
 
@@ -895,7 +895,7 @@ def iter-method-under-chain []:
     for-each [x (chain #["a"] (Handing box calls) #["z"])]:
         (out.append x)
         when (and (== x "z") (< (len calls) 2)):
-            ((box.__getitem__ 0) 0)
+            (box[0] 0)
     #[out calls]
 
 
@@ -910,7 +910,7 @@ def iter-method-after-a-close []:
         (out.append (next fl))
         (iter-close fl)
         when (< (len calls) 2):
-            ((box.__getitem__ 0) 0)
+            (box[0] 0)
     except [e ValueError]:
         (out.append (str e))
     #[out calls]
@@ -931,7 +931,7 @@ def gen-wound-later [box log]:
           (yield #["a" n])
           (when (< n 1)
             (log.append "applying")
-            ((box.__getitem__ 0) (+ n 1)))
+            (box[0] (+ n 1)))
           (yield #["b" n])))
       (after: (log.append "out")))
 
@@ -989,7 +989,7 @@ def refusal-between-winds []:
               (out.append x)))
           (after: (log.append "outer out")))
         (log.append "calling")
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     except [e ValueError]:
         (log.append (str e))
     #[out log]
@@ -1004,7 +1004,7 @@ def gen-captures-and-ends [box]:
 
 def gen-applies [box]:
     ;; applies the continuation the source before it captured
-    ((box.__getitem__ 0) 7)
+    (box[0] 7)
     yield "unreached"
 
 
@@ -1027,8 +1027,8 @@ def chain-moved-on-in-its-step []:
 
 
 def handled []:
-    ;; the handled exception sys.exception shows
-    (repr (sys.exception))
+    ;; the handled exception sys.exc_info shows
+    (repr (sys.exc_info)[1])
 
 
 def apply-once [f]:
@@ -1040,7 +1040,7 @@ def apply-once [f]:
     (log.append #["back" (handled)])
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     log
 
 
@@ -1056,7 +1056,7 @@ def apply-in-handler [f]:
             (raise (TypeError "applier"))
         except [t TypeError]:
             (log.append #["applier" (handled)])
-            ((box.__getitem__ 0) 5)
+            (box[0] 5)
     (log.append #["end" (handled)])
     log
 
@@ -1126,7 +1126,7 @@ def exc-shared-outer []:
         (log.append #["outer" (handled)])
         when (not done):
             (done.append 1)
-            ((box.__getitem__ 0) 5)
+            (box[0] 5)
     (log.append #["after" (handled)])
     log
 
@@ -1154,7 +1154,7 @@ def exc-in-generator []:
     (log.append #["consumer" (handled)])
     when (< (len out) 3):
         (out.append "applying")
-        ((box.__getitem__ 0) 7)
+        (box[0] 7)
     (out.append (next it))
     (log.append #["consumer" (handled)])
     (out.append (next it None))
@@ -1230,7 +1230,7 @@ def loop-in-after []:
           (var n (call/cc (lambda [k] (begin (box.append k) 0))))
           (log.append n)
           (when (< n 2)
-            ((box.__getitem__ 0) (+ n 1))))))
+            (box[0] (+ n 1))))))
     log
 
 
@@ -1248,7 +1248,7 @@ class ExitLoop [object]:
         var n (call/cc (lambda [k] (begin (box.append k) 0)))
         (self.log.append n)
         when (< n 2):
-            ((box.__getitem__ 0) (+ n 1))
+            (box[0] (+ n 1))
         False
 
 
@@ -1273,14 +1273,14 @@ def loop-in-applied-after []:
       (body:
         (when (not done)
           (done.append 1)
-          ((outer.__getitem__ 0) 7)))
+          (outer[0] 7)))
       (after:
         (begin
           (var box #[])
           (var n (call/cc (lambda [k] (begin (box.append k) 0))))
           (log.append #["out" n])
           (when (< n 2)
-            ((box.__getitem__ 0) (+ n 1))))))
+            (box[0] (+ n 1))))))
     log
 
 
@@ -1295,7 +1295,7 @@ def gen-loop-in-after [log]:
           (var n (call/cc (lambda [k] (begin (box.append k) 0))))
           (log.append #["out" n])
           (when (< n 2)
-            ((box.__getitem__ 0) (+ n 1))))))
+            (box[0] (+ n 1))))))
     (log.append "past")
     yield 2
 
@@ -1326,7 +1326,7 @@ def after-returned [log times]:
     (log.append #["past" v])
     when (< (len done) times):
         (done.append 1)
-        ((box.__getitem__ 0) (len done))
+        (box[0] (len done))
     "end"
 
 
@@ -1351,7 +1351,7 @@ def before-returned [log]:
       (after: (log.append "out")))
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     "end"
 
 
@@ -1386,7 +1386,7 @@ def exit-returned [log]:
     (log.append "past")
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     "end"
 
 
@@ -1428,7 +1428,7 @@ def applied-after-the-exit-of-a-raise-returned []:
     (log.append #["past" r (handled)])
     when (not done):
         (done.append 1)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     log
 
 
@@ -1474,10 +1474,10 @@ def later-run [log]:
           (var n (call/cc (lambda [k] (begin (in-after.append k) 0))))
           (log.append #["out" n])
           (when (and done (== n 0))
-            ((in-after.__getitem__ 0) 9)))))
+            (in-after[0] 9)))))
     when (not done):
         (done.append 1)
-        ((in-body.__getitem__ 0) 1)
+        (in-body[0] 1)
     "end"
 
 
@@ -1501,14 +1501,14 @@ def after-of-an-application [log]:
       (body:
         (when (not done)
           (done.append 1)
-          ((outer.__getitem__ 0) 7)))
+          (outer[0] 7)))
       (after:
         (begin
           (var n (call/cc (lambda [k] (begin (box.append k) 0))))
           (log.append #["out" n]))))
     when (== (len done) 1):
         (done.append 2)
-        ((box.__getitem__ 0) 5)
+        (box[0] 5)
     "end"
 
 
