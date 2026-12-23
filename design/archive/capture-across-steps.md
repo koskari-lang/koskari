@@ -1,5 +1,11 @@
 # Continuation capture across a step in flight
 
+## Status
+
+Implemented in 0.4.0, archived 2026-12-23. The node verbs and caps the
+contract is built on are stated in
+[../interpreter/dynnode-reunification.md](../interpreter/dynnode-reunification.md).
+
 A `call/cc` capture crosses a generator, a `yield-from`, a transform's
 step frame and a request waiting on its source's iterator. Each is a
 case of the one contract this note gives for a step in flight under
@@ -9,7 +15,7 @@ capture and application. For 0.4.0.
 stepping), §5.7 (generator node), §6.4 (capture and application), §6.6
 (winding across a yield), §8.2 (resumes);
 [FLATTENING.md](../FLATTENING.md);
-[generator-return-value.md](generator-return-value.md).
+[generator-return-value.md](../interpreter/generator-return-value.md).
 
 ## A step in flight
 

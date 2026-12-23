@@ -6,9 +6,7 @@ code is ignorant of a node's kind, and a continuation's capture never
 refuses. This note states that model: the caps and verbs of each node
 kind and of the frame resumes, as `koskari/lib` implements them.
 
-**See also:** [capture-across-steps.md](capture-across-steps.md) (the
-capture and apply contract this note extends);
-[extent-wind-unwind.md](extent-wind-unwind.md);
+**See also:** [extent-wind-unwind.md](extent-wind-unwind.md);
 [with-dyn-with.md](with-dyn-with.md);
 [transfer-on-the-chain.md](transfer-on-the-chain.md) (a draft that
 builds on this model);

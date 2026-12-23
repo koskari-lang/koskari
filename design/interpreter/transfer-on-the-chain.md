@@ -9,9 +9,7 @@ that handler, takes the handler's return, and goes on. A continuation
 captured inside the handler then holds the transfer.
 
 **See also:** [dynnode-reunification.md](dynnode-reunification.md) (the
-node verbs and caps); [capture-across-steps.md](capture-across-steps.md)
-(the capture and apply contract);
-[extent-wind-unwind.md](extent-wind-unwind.md);
+node verbs and caps); [extent-wind-unwind.md](extent-wind-unwind.md);
 [EVALUATOR.md](../EVALUATOR.md) §5 (control transit), §6 (transfer
 goals), §8.2 (resumes).
 

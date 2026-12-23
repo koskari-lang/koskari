@@ -380,15 +380,6 @@ Gaps per [documentation-goals.md](documentation-goals.md):
 
 ## To design (broader)
 
-### Generators captured by `call/cc` (0.4.0)
-
-A `call/cc` whose capture would cross a generator is refused with
-`KoskariPromptUnreachable`. Lift the refusal so a generator is restored
-as a `map` step is, in a 0.4.0 branch of its own. The limit that stays:
-once a step has returned to Python, a continuation captured inside that
-step is dead.
-Ref: [EVALUATOR.md](EVALUATOR.md) §5.7, §6.4.
-
 ### The transfer on the chain (design draft)
 
 A transfer that runs a wind or unwind handler waits on it through a
