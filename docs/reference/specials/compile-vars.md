@@ -11,7 +11,7 @@ Python's `vars(obj)` does.
 **Behaviour:**
 
 - `(vars)` emits `LOCALS` (argument 0) and pushes the current frame's
-  namespace. The namespace is a mapping, so `(item (vars) "x")` reads the
+  namespace. The namespace is a mapping, so `(vars)["x"]` reads the
   binding `x`.
 - `(vars OBJ)` emits `OBJECT_VARS` and pushes `OBJ.__dict__`. An object
   without a `__dict__` raises `TypeError`.

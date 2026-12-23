@@ -7,8 +7,9 @@
 OBJ, compute `current OP VALUE`, and store the result back. Equivalent to
 augmented assignment on a subscript (`d[k] += 1`).
 
-Normally written as **`(inplace OP (item OBJ KEY) VALUE)`** -- the
-**`compile/inplace`** macro extension expands item forms to this special.
+Normally written as **`(inplace OP OBJ[KEY] VALUE)`** -- the
+**`compile/inplace`** macro extension expands a subscript to this
+special.
 
 **Behaviour:** One fused row reads the current item, applies the
 operator (the `PyNumber_InPlace*` API, so mutable values such as lists and
@@ -33,8 +34,8 @@ form evaluates to None.
 **Examples:**
 
 ```koskari
-(inplace + (item vec 0) 1)
-(inplace - (item counts key) step)
+(inplace + vec[0] 1)
+(inplace - counts[key] step)
 
 ;; Direct use
 (inplace-item + table key delta)

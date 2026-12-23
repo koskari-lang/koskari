@@ -87,11 +87,11 @@ source: |-
     def __init__ [self cells]:
       (set-attr self cells cells)
     def __getitem__ [self index]:
-      (item self.cells index)
+      self.cells[index]
     def __setitem__ [self index value]:
-      (set-item self.cells index value)
+      (set! self.cells[index] value)
 verify:
-  read: (class Row () (begin (def __init__ [self cells] (set-attr self cells cells)) (def __getitem__ [self index] (item (attr self cells) index)) (def __setitem__ [self index value] (set-item (attr self cells) index value)))))
+  read: (class Row () (begin (def __init__ [self cells] (set-attr self cells cells)) (def __getitem__ [self index] (item (attr self cells) index)) (def __setitem__ [self index value] (set! (item (attr self cells) index) value)))))
 references:
   - reference/layouts/layout-class.md
   - reference/macros/compile-class.md

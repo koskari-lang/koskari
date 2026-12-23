@@ -34,12 +34,12 @@ class TestWebhookReply [SchedulerAsyncTestCase]:
             jobset: self.js)                              ; wait defaults True
         var resp (self.http.post "/webhook/ping" json: #{"a": 1})
         (self.assertEqual resp.status_code 200)
-        (self.assertEqual (item (resp.json) "echo") #{"a": 1})
+        (self.assertEqual (resp.json)["echo"] #{"a": 1})
 
         var runs (self.js.store.list-runs)
         (self.assertEqual (len runs) 1)
-        (self.assertEqual (item (item runs 0) "status") "success")
-        (self.assertEqual (item (item runs 0) "cause") "webhook")
+        (self.assertEqual runs[0]["status"] "success")
+        (self.assertEqual runs[0]["cause"] "webhook")
 
 
     @coroutine-fn
@@ -57,13 +57,13 @@ class TestWebhookReply [SchedulerAsyncTestCase]:
         var resp (self.http.post "/webhook/slow" json: #{"n": 7})
         (self.assertEqual resp.status_code 200)
         var body (resp.json)
-        (self.assertEqual (item body "status") "started")
-        var runid (item body "run_id")
+        (self.assertEqual body["status"] "started")
+        var runid body["run_id"]
         (self.assertTrue runid)
 
         ;; the background task is waiting on the gate: the run is still open
         var row (self.js.store.get-run runid)
-        (self.assertEqual (item row "status") "running")
+        (self.assertEqual row["status"] "running")
 
         ;; release and drain, then it finishes as success with its log captured --
         ;; proving the capture buffer moved into the task's own context
@@ -71,8 +71,8 @@ class TestWebhookReply [SchedulerAsyncTestCase]:
         (await (asyncio.gather *: (list self.js._inflight)))
 
         var detail (self.js.store.run-detail runid)
-        (self.assertEqual (item detail "status") "success")
-        (self.assertIn "handling" (item detail "output"))
+        (self.assertEqual detail["status"] "success")
+        (self.assertIn "handling" detail["output"])
 
 
     @coroutine-fn

@@ -75,7 +75,7 @@ class AdminJob [Job]:
         def do-retrigger [runid ctx]:
             var trig (js.store.get-trigger runid)
             unless (None? trig):
-                var job (js.jobs.get (item trig "job"))
+                var job (js.jobs.get trig["job"])
                 unless (None? job):
                     (require-trigger! js.access ctx job)
             (js.retrigger runid)

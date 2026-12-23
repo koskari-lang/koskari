@@ -176,7 +176,7 @@ its own:
 | Name | Ref |
 |---|---|
 | `Ref` | Every ref; the base of the kinds below |
-| `ItemRef` | A subscript, from `(ref (item OBJ KEY))` |
+| `ItemRef` | A subscript, from `(ref OBJ[KEY])` |
 | `AttributeRef` | An attribute, from `(ref (attr OBJ NAME))` |
 | `DynamicRef` | Getter and setter functions, from `(ref (dynamic GETFN ...))` |
 | `ConstantRef` | A value that refuses stores, from `(ref (constant VALUE))` |
@@ -188,7 +188,7 @@ its own:
 ```koskari
 var xs #[1 2 3]
 (ref? &xs)                         ; True
-(ItemRef? (ref (item xs 0)))       ; True
+(ItemRef? (ref xs[0]))             ; True
 (ConstantRef? (ref (constant 5)))  ; True
 (ref? 5)                           ; False
 ```

@@ -32,6 +32,6 @@ fixed slot.
 (inplace // total divisor)
 
 ;; Item and attribute places (macro extension)
-(inplace + (item vec 0) 1)
+(inplace + vec[0] 1)
 (inplace * (attr obj scale) 2)
 ```

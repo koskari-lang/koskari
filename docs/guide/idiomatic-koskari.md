@@ -8,16 +8,34 @@ below is behaviour-equivalent, and the second spelling is the idiom.
 The rule: prefer the direct form over the same result built from
 primitives.
 
-## Slicing
+## Subscripts
 
-`item-slice` slices a sequence. Building a `slice` object and handing it
-to `item` is the assembled version.
+A bracket suffix on the value reads an item. Calling `__getitem__` by
+name, or writing out the `item` form the suffix reads as, is the
+assembled version.
 
 ```koskari
-(item seq (slice 1 None))    ; assembled
+(row.__getitem__ "name")     ; assembled
+(item row "name")            ; assembled
+row["name"]                  ; idiom
+
+(d.__setitem__ k v)          ; assembled
+(set! d[k] v)                ; idiom
+```
+
+The suffix takes a computed key, several keys and the result of a
+call: `tbl[(compute-key)]`, `grid[row column]`, `(line.split)[0]`.
+
+## Slicing
+
+`item-slice` slices a sequence. Building a `slice` object and
+subscripting with it is the assembled version.
+
+```koskari
+seq[(slice 1 None)]          ; assembled
 (item-slice seq 1)           ; idiom
 
-(item seq (slice None n))    ; assembled
+seq[(slice None n)]          ; assembled
 (item-slice seq stop: n)     ; idiom, naming the bound
 ```
 
@@ -40,8 +58,8 @@ pattern rather than indexing each position.
 
 ```koskari
 ; assembled
-var fn (item pair 0)
-var args (item pair 1)
+var fn pair[0]
+var args pair[1]
 
 ; idiom
 var [fn args] pair
@@ -51,8 +69,8 @@ The pattern takes a `*:` rest, which replaces a head plus a slice:
 
 ```koskari
 ; assembled
-var name (item argv 0)
-var rest (item argv (slice 1 None))
+var name argv[0]
+var rest (item-slice argv 1)
 
 ; idiom
 var [name *: rest] argv

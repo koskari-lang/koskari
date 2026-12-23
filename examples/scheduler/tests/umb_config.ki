@@ -14,7 +14,7 @@ class TestUmbServers [SchedulerAsyncTestCase]:
     def test-bare-host-takes-config-port [self]:
         var servers (parse-servers "bus.example.com" 61612 "" "" #{})
         (self.assertEqual (len servers) 1)
-        var first (item servers 0)
+        var first servers[0]
         (self.assertEqual first.host "bus.example.com")
         (self.assertEqual first.port 61612)
 
@@ -22,7 +22,7 @@ class TestUmbServers [SchedulerAsyncTestCase]:
     @coroutine-fn
     def test-explicit-port-wins [self]:
         var servers (parse-servers "bus.example.com:61613" 61612 "" "" #{})
-        var first (item servers 0)
+        var first servers[0]
         (self.assertEqual first.port 61613)
 
 
@@ -31,8 +31,8 @@ class TestUmbServers [SchedulerAsyncTestCase]:
         var servers (parse-servers "a.example.com, b.example.com:61616 "
             61612 "" "" #{})
         (self.assertEqual (len servers) 2)
-        var first (item servers 0)
-        var second (item servers 1)
+        var first servers[0]
+        var second servers[1]
         (self.assertEqual first.host "a.example.com")
         (self.assertEqual first.port 61612)
         (self.assertEqual second.host "b.example.com")

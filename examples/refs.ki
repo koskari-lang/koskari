@@ -69,7 +69,7 @@ set! r2 99
 ; --- Refs to places that have no name of their own --------------------------
 
 var xs #[1 2 3 4]
-var cell &(item xs 2)
+var cell &xs[2]
 (print "cell points into xs, reads:" (deref cell))  ; -> 3
 set! (deref cell) 100
 (print "xs after (set! (deref cell) 100):" xs)      ; -> [1, 2, 100, 4]
@@ -91,7 +91,7 @@ bind! alias &total
 set! alias 42
 (print "total after set! alias 42:" total) ; -> 42
 
-bind! first &(item xs 0)
+bind! first &xs[0]
 set! first 1000
 (print "xs after set! first 1000:" xs)     ; -> [1000, 2, 100, 4]
 

@@ -22,7 +22,7 @@ class ChurnGrid []:
         ;; seed live cells so dict.get hits both present and absent keys
         for-each [[x y] (product (range 0 w) (range 0 h))]:
             when (== 0 (% (+ x y) 3)):
-                set! (item self.data #(x y)) tmp
+                set! self.data[#(x y)] tmp
                 set! tmp (^ tmp (& (<< tmp 5) MASK32))
 
 

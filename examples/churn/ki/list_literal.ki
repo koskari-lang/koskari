@@ -14,7 +14,7 @@ def churn_list_literal [n x: 1]:
         var spread #[0 *: pair i 7]
         set! x (& (+ (* x 1664525) (len mixed) (len run) (len spread))
                   MASK32)
-        set! acc (^ acc x (item run 12) (item spread 3) (item mixed 2))
+        set! acc (^ acc x run[12] spread[3] mixed[2])
     (& acc MASK32)
 
 

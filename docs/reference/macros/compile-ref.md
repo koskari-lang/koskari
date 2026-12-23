@@ -29,7 +29,7 @@ var total 6
 var xs #[1 2 3]
 
 var r &total
-var ri (ref (item xs 0))
+var ri (ref xs[0])
 (deref r)              ;; 6
 (deref ri)             ;; 1
 (set! (deref ri) 10)   ;; xs is now #[10 2 3]
@@ -40,8 +40,8 @@ The computed arms:
 ```koskari
 var store #{"n": 1}
 
-var rd (ref (dynamic (lambda [] (item store "n"))
-                        (lambda [v] (set-item store "n" v))))
+var rd (ref (dynamic (lambda [] store["n"])
+                        (lambda [v] (set! store["n"] v))))
 (deref rd)             ;; 1
 (set! (deref rd) 9)
 (deref rd)             ;; 9

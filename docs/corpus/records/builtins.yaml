@@ -978,7 +978,7 @@ tags:
 ---
 id: builtin-itemref-predicate-true-001
 feature: builtin/ItemRef?
-source: (ItemRef? (ref (item seq 0)))
+source: (ItemRef? (ref seq[0]))
 verify:
   read: (ItemRef? (ref (item seq 0)))
   expand: (ItemRef? (ref (item seq 0)))
@@ -1074,7 +1074,7 @@ tags:
 ---
 id: builtin-constantref-predicate-false-001
 feature: builtin/ConstantRef?
-source: (ConstantRef? (ref (item seq 0)))
+source: (ConstantRef? (ref seq[0]))
 verify:
   read: (ConstantRef? (ref (item seq 0)))
   expand: (ConstantRef? (ref (item seq 0)))
@@ -1460,7 +1460,7 @@ tags:
 ---
 id: builtin-ref-predicate-alias-001
 feature: builtin/ref?
-source: (ref? (ref (item seq 0)))
+source: (ref? (ref seq[0]))
 verify:
   read: (ref? (ref (item seq 0)))
   expand: (ref? (ref (item seq 0)))
@@ -2918,7 +2918,7 @@ tags:
 ---
 id: builtin-build-dict-duplicate-key-001
 feature: builtin/#dict
-source: "(item (#dict #(\"a\" 1) #(\"a\" 2)) \"a\")"
+source: "(#dict #(\"a\" 1) #(\"a\" 2))[\"a\"]"
 verify:
   read: (item (#dict (#tuple "a" 1) (#tuple "a" 2)) "a")
   expand: (item (#dict (#tuple "a" 1) (#tuple "a" 2)) "a")

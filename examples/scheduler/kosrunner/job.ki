@@ -250,7 +250,7 @@ class Job []:
                 result: result
                 error: err
                 log: (when buf ("\n".join buf))
-                mnemonic: (item label 0))
+                mnemonic: label[0])
 
         result
 
@@ -354,7 +354,7 @@ class JobSet []:
 
 
     def register [self name job]:
-        set! (item self.jobs name) job
+        set! self.jobs[name] job
         set! job.jobset self
         set! job.name name
         (logger.info "registered job: %s" name)

@@ -44,12 +44,12 @@ class TestWebhookReadback [WebhookReadbackTestCase]:
         (self.webhook self.server "slow" handler jobset: self.js wait: False)
 
         var resp (self.http.post "/webhook/slow" json: #{"n": 7})
-        var runid (item (resp.json) "run_id")
+        var runid (resp.json)["run_id"]
 
         ;; still waiting on the gate: the read-back sees it open
         var open-resp (self.http.get f"/webhook/slow/{runid}")
         (self.assertEqual open-resp.status_code 200)
-        (self.assertEqual (item (open-resp.json) "status") "running")
+        (self.assertEqual (open-resp.json)["status"] "running")
 
         (gate.set)
         (await (asyncio.gather *: (list self.js._inflight)))
@@ -57,11 +57,11 @@ class TestWebhookReadback [WebhookReadbackTestCase]:
         ;; and closed, with the run's own result and captured output
         var done-resp (self.http.get f"/webhook/slow/{runid}")
         var body (done-resp.json)
-        (self.assertEqual (item body "status") "success")
+        (self.assertEqual body["status"] "success")
         ;; the stored result artifact wraps the handler's value, the same
         ;; shape /admin/runs/{id} serves
-        (self.assertEqual (item (item body "result") "result") #{"done": True})
-        (self.assertIn "working on" (item body "output"))
+        (self.assertEqual body["result"]["result"] #{"done": True})
+        (self.assertIn "working on" body["output"])
 
 
     @coroutine-fn
@@ -82,7 +82,7 @@ class TestWebhookReadback [WebhookReadbackTestCase]:
         ;; fire `other`, then try to read its run through `ping`'s door
         (self.http.post "/webhook/other" json: #{})
         var runs (self.js.store.list-runs job: "other")
-        var runid (item (item runs 0) "run_id")
+        var runid runs[0]["run_id"]
 
         var mine (self.http.get f"/webhook/other/{runid}")
         (self.assertEqual mine.status_code 200)
@@ -105,7 +105,7 @@ class TestWebhookReadbackToken [WebhookReadbackTestCase]:
             headers: #{"X-Kosrunner-Token": TOKEN})
         (self.assertEqual resp.status_code 200)
         var runs (self.js.store.list-runs job: "guarded")
-        (item (item runs 0) "run_id")
+        runs[0]["run_id"]
 
 
     @coroutine-fn
@@ -114,7 +114,7 @@ class TestWebhookReadbackToken [WebhookReadbackTestCase]:
         var resp (self.http.get f"/webhook/guarded/{runid}"
             headers: #{"X-Kosrunner-Token": TOKEN})
         (self.assertEqual resp.status_code 200)
-        (self.assertEqual (item (resp.json) "status") "success")
+        (self.assertEqual (resp.json)["status"] "success")
 
 
     @coroutine-fn

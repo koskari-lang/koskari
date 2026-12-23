@@ -219,7 +219,7 @@ define-syntax syntax:
 
       else:
         ;; the transformer form is the last part, after any docstring
-        var form (item parts -1)
+        var form parts[-1]
         var src `(,(car form) ,name.datum ,@(cdr form))
         var expr ((c.full_compile src).as_expression (vars c.module))
 

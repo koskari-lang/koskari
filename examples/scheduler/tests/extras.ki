@@ -46,13 +46,13 @@ class TestVarietiesRequireTheirExtra [SchedulerAsyncTestCase]:
         """
 
         var saved (sys.modules.get name)
-        (set! (item sys.modules name) None)
+        (set! sys.modules[name] None)
 
         def restore []:
             if (None? saved):
                 (sys.modules.pop name None)
             else:
-                (set! (item sys.modules name) saved)
+                (set! sys.modules[name] saved)
 
         (self.addCleanup (demand restore))
 

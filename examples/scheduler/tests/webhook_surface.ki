@@ -60,22 +60,22 @@ class TestSurfaceProjection [SchedulerAsyncTestCase]:
         def by-name [rows]:
             var out #{}
             for-each [r rows]:
-                (set! (item out (item r "name")) r)
+                (set! out[r["name"]] r)
             out
 
         var op (by-name (self.js.visible-jobs OPERATOR))
-        (self.assertEqual (item (item op "deploy") "type") "webhook")
-        (self.assertTrue (item (item op "deploy") "may_trigger"))
-        (self.assertTrue (item (item op "deploy") "may_control"))
+        (self.assertEqual op["deploy"]["type"] "webhook")
+        (self.assertTrue op["deploy"]["may_trigger"])
+        (self.assertTrue op["deploy"]["may_control"])
 
         var dev (by-name (self.js.visible-jobs DEV))
-        (self.assertTrue (item (item dev "deploy") "may_trigger"))
-        (self.assertFalse (item (item dev "deploy") "may_control"))
-        (self.assertFalse (item (item dev "web") "may_trigger"))
+        (self.assertTrue dev["deploy"]["may_trigger"])
+        (self.assertFalse dev["deploy"]["may_control"])
+        (self.assertFalse dev["web"]["may_trigger"])
 
         var anon (by-name (self.js.visible-jobs None))
-        (self.assertFalse (item (item anon "deploy") "may_trigger"))
-        (self.assertFalse (item (item anon "deploy") "may_control"))
+        (self.assertFalse anon["deploy"]["may_trigger"])
+        (self.assertFalse anon["deploy"]["may_control"])
 
 
     @coroutine-fn
@@ -93,7 +93,7 @@ class TestSurfaceProjection [SchedulerAsyncTestCase]:
     @coroutine-fn
     def test-dashboard-links-last-run [self]:
         (self.http.post "/webhook/deploy" json: #{"ref": "v1"})
-        var runid (item (item (self.js.store.list-runs) 0) "run_id")
+        var runid (self.js.store.list-runs)[0]["run_id"]
         (self.assertIn f"/ui/runs/{runid}" (self.page-text "/ui"))
 
 
@@ -131,7 +131,7 @@ class TestSurfaceProjection [SchedulerAsyncTestCase]:
         (self.assertEqual self.seen #["v2"])
         var runs (self.js.store.list-runs)
         (self.assertEqual (len runs) 1)
-        (self.assertEqual (item (item runs 0) "cause") "manual")
+        (self.assertEqual runs[0]["cause"] "manual")
 
 
     @coroutine-fn
@@ -163,7 +163,7 @@ class TestSurfaceProjection [SchedulerAsyncTestCase]:
     @coroutine-fn
     def test-run-page-hides-retrigger [self]:
         (self.http.post "/webhook/deploy" json: #{"ref": "v1"})
-        var runid (item (item (self.js.store.list-runs) 0) "run_id")
+        var runid (self.js.store.list-runs)[0]["run_id"]
         var url f"/ui/runs/{runid}"
         (self.assertIn "retrigger" (self.page-text url headers: (ident DEV)))
         (self.assertNotIn "retrigger" (self.page-text url))

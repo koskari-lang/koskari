@@ -601,7 +601,7 @@ notes: capture current continuation as k; call k immediately with 99
 id: special-globals-item-002
 feature: special/compile/globals
 source: |-
-  (item (globals) "z")
+  (globals)["z"]
   
 verify:
   read: (item (globals) "z")
@@ -635,7 +635,7 @@ notes: compile/globals returns a ModuleNamespace; type/str confirms the runtime 
 id: special-vars-scope-item-002
 feature: special/compile/vars
 source: |-
-  (let [[x 5]] (item (vars) "x"))
+  (let [[x 5]] (vars)["x"])
   
 verify:
   read: (let ((x 5)) (item (vars) "x"))
@@ -652,7 +652,7 @@ notes: item access on local namespace inside a let frame; reads back x=5
 id: special-vars-module-scope-003
 feature: special/compile/vars
 source: |-
-  (item (vars) "z")
+  (vars)["z"]
   
 verify:
   read: (item (vars) "z")
@@ -1744,7 +1744,7 @@ feature: special/compile/return
 source: |-
   begin:
     def stats [xs]:
-      return count: (len xs) first: (item xs 0)
+      return count: (len xs) first: xs[0]
     (dict (stats #[10 20 30]))
 verify:
   eval: "{\"count\": 3, \"first\": 10}"
@@ -1761,7 +1761,7 @@ notes: keyword arguments to return produce a values object labelling each result
 ---
 id: special-yield-multiple-values-001
 feature: special/compile/yield
-source: (item (list (call (lambda [a b c] (yield a b c)) 1 2 3)) 0)
+source: (list (call (lambda [a b c] (yield a b c)) 1 2 3))[0]
 verify:
   read: (item (list (call (lambda [a b c] (yield a b c)) 1 2 3)) 0)
   expand: (item (list (call (lambda [a b c] (yield a b c)) 1 2 3)) 0)
@@ -1783,7 +1783,7 @@ source: |-
   begin:
     def gen []:
       yield 3 8
-    var [lo hi] (item (list (gen)) 0)
+    var [lo hi] (list (gen))[0]
     #(lo hi)
 verify:
   eval: "tuple:(3,8)"
@@ -1806,8 +1806,8 @@ feature: special/compile/yield
 source: |-
   begin:
     def stats [xs]:
-      yield count: (len xs) first: (item xs 0)
-    (dict (item (list (stats #[10 20 30])) 0))
+      yield count: (len xs) first: xs[0]
+    (dict (list (stats #[10 20 30]))[0])
 verify:
   eval: "{\"count\": 3, \"first\": 10}"
 references:
@@ -2103,7 +2103,7 @@ notes: "Repeating -' nests: a macro-generating template writes -'-'name, the out
 ---
 id: special-vars-function-scope-004
 feature: special/compile/vars
-source: (begin (def f1 [a] (var scale 2) (vars)) (item (f1 10) "scale"))
+source: (begin (def f1 [a] (var scale 2) (vars)) (f1 10)["scale"])
 verify:
   eval: "2"
 references:
@@ -2413,7 +2413,7 @@ source: |-
   (import-from sys exc_info)
   
   (def handled []
-    (define e (item (exc_info) 1))
+    (define e (exc_info)[1])
     (if (is e None) "none" (str e)))
   
   (def holder []
@@ -2659,7 +2659,7 @@ source: |-
   (import sys)
   
   (def seen []
-    (repr (item (sys.exc_info) 1)))
+    (repr (sys.exc_info)[1]))
   
   (def leaves [log fail]
     (try

@@ -769,6 +769,8 @@ tags:
   - reader
   - index-bracket
   - "pragma:reader/index-brackets"
+  - subscript
+  - item
   - index
 notes: requires reader/index-brackets (baseline on). a [ ] group attached with no space desugars to (item VALUE KEY); fixture seq is (1, 2, 3)
 ---
@@ -788,6 +790,8 @@ tags:
   - reader
   - index-bracket
   - "pragma:reader/index-brackets"
+  - subscript
+  - item
   - index
 notes: requires reader/index-brackets (baseline on). groups chain left to right, so grid[1][0] nests as (item (item grid 1) 0) rather than taking two keys
 ---
@@ -808,6 +812,8 @@ tags:
   - reader
   - index-bracket
   - "pragma:reader/index-brackets"
+  - subscript
+  - item
   - index
 notes: requires reader/index-brackets (baseline on). several keys in one group read as (item d 1 2), which item takes as the single tuple key #(1 2), as Python does for d[1, 2]. the same holds where the access is a place, in set!, inplace, del!, take!, ref and bind!
 ---
@@ -1822,3 +1828,185 @@ tags:
   - metaprogramming
   - local-binding
 notes: a let body scopes a syntax the same way a function body does
+---
+id: reader-index-bracket-computed-key-006
+feature: reader/index-bracket
+source: |-
+  (var tbl #{"a": 1 "b": 2})
+  (def compute-key [] "b")
+  tbl[(compute-key)]
+verify:
+  read: (begin (var tbl (#dict (#tuple "a" 1) (#tuple "b" 2))) (def compute-key [] "b") (item tbl (compute-key)))
+  eval: "2"
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+notes: requires reader/index-brackets (baseline on). the group holds any expression, so a computed key takes the suffix as a literal key does
+---
+id: reader-index-bracket-call-result-007
+feature: reader/index-bracket
+source: |-
+  (var line "alpha beta")
+  (line.split)[0]
+verify:
+  read: (begin (var line "alpha beta") (item ((attr line split)) 0))
+  eval: '"alpha"'
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+notes: requires reader/index-brackets (baseline on). the suffix attaches to a parenthesized call and subscripts its result
+---
+id: reader-index-bracket-string-key-008
+feature: reader/index-bracket
+source: |-
+  (var row #{"name": "ada" "born": 1815})
+  row["name"]
+verify:
+  read: (begin (var row (#dict (#tuple "name" "ada") (#tuple "born" 1815))) (item row "name"))
+  eval: '"ada"'
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+notes: requires reader/index-brackets (baseline on). a dict lookup by string key is a subscript like any other
+---
+id: reader-index-bracket-set-place-009
+feature: reader/index-bracket
+source: |-
+  (var counts #{"a": 1})
+  (set! counts["a"] (+ counts["a"] 1))
+  counts["a"]
+verify:
+  read: (begin (var counts (#dict (#tuple "a" 1))) (set! (item counts "a") (+ (item counts "a") 1)) (item counts "a"))
+  eval: "2"
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+  - mutate
+notes: requires reader/index-brackets (baseline on). a subscript is a store target for set!, which expands to set-item
+---
+id: reader-index-bracket-del-place-010
+feature: reader/index-bracket
+source: |-
+  (var d #{"a": 1 "b": 2})
+  (del! d["a"])
+  (list d)
+verify:
+  read: (begin (var d (#dict (#tuple "a" 1) (#tuple "b" 2))) (del! (item d "a")) (list d))
+  eval: list:["b"]
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+  - mutate
+notes: requires reader/index-brackets (baseline on). a subscript is a place for del!, which expands to del-item
+---
+id: reader-index-bracket-inplace-place-011
+feature: reader/index-bracket
+source: |-
+  (var counts #{"a": 1})
+  (inplace + counts["a"] 5)
+  counts["a"]
+verify:
+  read: (begin (var counts (#dict (#tuple "a" 1))) (inplace + (item counts "a") 5) (item counts "a"))
+  eval: "6"
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+  - mutate
+notes: requires reader/index-brackets (baseline on). a subscript is a place for inplace, which expands to inplace-item
+---
+id: reader-index-bracket-dot-chain-012
+feature: reader/index-bracket
+source: |-
+  (var words #["ab" "cd"])
+  (words[1].upper)
+verify:
+  read: (begin (var words (#list "ab" "cd")) ((attr (item words 1) upper)))
+  eval: '"CD"'
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+notes: requires reader/index-brackets (baseline on). a dot suffix chains onto the subscript, and the enclosing parentheses make the method a call
+---
+id: reader-index-bracket-expression-key-013
+feature: reader/index-bracket
+source: seq[(- (len seq) 1)]
+verify:
+  read: (item seq (- (len seq) 1))
+  expand: (item seq (- (len seq) 1))
+  eval: "3"
+references:
+  - reference/grammar.md
+  - agents/writing-ki-files.md
+stability: evolving
+tags:
+  - reader
+  - index-bracket
+  - pragma:reader/index-brackets
+  - index
+  - subscript
+  - item
+  - idiom
+notes: requires reader/index-brackets (baseline on). an arithmetic expression is a key like any other; fixture seq is (1, 2, 3)

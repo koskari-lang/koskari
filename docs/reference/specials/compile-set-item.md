@@ -5,6 +5,9 @@
 
 **Use-case:** Set the item at KEY in OBJ to VAL. The form evaluates to None.
 
+Normally written as **`(set! OBJ[KEY] VAL)`** -- `set!` over a
+subscript expands to this special.
+
 **Behaviour:** When KEY and VAL are both feeders (a constant or a
 symbol), compiles OBJ, KEY, VAL and emits ITEM_STORE; the compress
 pipeline folds the feeders ahead of the row, the value, then the key,
@@ -24,5 +27,8 @@ body the VAR rows lower to their FAST twins. Then CONST None.
 **Examples:**
 
 ```koskari
+(set! vec[0] 99)
+
+;; Direct use
 (set-item vec 0 99)
 ```

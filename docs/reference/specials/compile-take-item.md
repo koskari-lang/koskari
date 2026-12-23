@@ -5,6 +5,9 @@
 
 **Use-case:** Get the item at KEY in OBJ, delete it, and return the value.
 
+Normally written as **`(take! OBJ[KEY])`** -- `take!` over a subscript
+expands to this special.
+
 **Behaviour:** Compiles OBJ, then KEY, then emits ITEM_TAKE, folded and
 shaped as compile/item is (ITEM_CONST_TAKE, VAR_ITEM_VAR_TAKE,
 VAR_ITEM_TAKE, and so on). Errors if the key is missing (like `item`
@@ -16,6 +19,9 @@ None).
 **Examples:**
 
 ```koskari
+(take! d["key"])
+(take! tbl[(compute-key)])
+
+;; Direct use
 (take-item d "key")
-(take-item tbl (compute-key))
 ```

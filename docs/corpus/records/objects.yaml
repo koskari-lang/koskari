@@ -1694,7 +1694,7 @@ notes: dir returns a Python list of attribute names
 id: object-dir-first-002
 feature: special/compile/dir
 source: |-
-  (item (dir 42) 0)
+  (dir 42)[0]
   
 verify:
   read: (item (dir 42) 0)
@@ -1745,7 +1745,7 @@ notes: vars returns the __dict__ of an object; obj fixture has count=5 and value
 id: object-vars-item-002
 feature: special/compile/vars
 source: |-
-  (item (vars obj) "count")
+  (vars obj)["count"]
   
 verify:
   read: (item (vars obj) "count")

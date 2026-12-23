@@ -71,7 +71,7 @@ has a variable name:
 
 ```koskari
 (var xs #[1 2 3 4])
-(var cell &(item xs 2))
+(var cell &xs[2])
 (deref cell)
 ; -> 3
 (set! (deref cell) 100)
@@ -103,7 +103,7 @@ at a slot once, and from then on the code reads like ordinary variable
 access while writing back to the original slot.
 
 ```koskari
-(bind! head &(item xs 0))
+(bind! head &xs[0])
 (set! head 1000)
 xs
 ; -> #[1000 2 100 4]

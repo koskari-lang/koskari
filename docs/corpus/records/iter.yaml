@@ -129,7 +129,7 @@ tags:
 ---
 id: iter-set-item-store-001
 feature: special/compile/set-item
-source: "(begin (var lst #[1 2 3]) (set-item lst 1 99) (item lst 1))"
+source: "(begin (var lst #[1 2 3]) (set-item lst 1 99) lst[1])"
 verify:
   eval: "99"
 references:
@@ -161,7 +161,7 @@ notes: "item-slice on list with stop: keyword; requires koskari.builtins at eval
 ---
 id: iter-item-slice-tuple-step-001
 feature: macro/compile/item-slice
-source: "(item (item-slice #(0 1 2 3 4 5) start: 1 step: 2) 0)"
+source: "(item-slice #(0 1 2 3 4 5) start: 1 step: 2)[0]"
 verify:
   eval: "1"
 references:
@@ -333,7 +333,7 @@ notes: "the #{ } reader macro lowers each `KEY: VALUE` entry into a
 ---
 id: iter-literal-list-eval-001
 feature: "reader/#list"
-source: "(item #[10 20 30] 1)"
+source: "#[10 20 30][1]"
 verify:
   eval: "20"
 references:
@@ -349,7 +349,7 @@ notes: "list literal #[...] evaluates to Python list for item access"
 ---
 id: iter-literal-dict-eval-001
 feature: "reader/#dict"
-source: "(item #{\"key\" : 10 \"key2\" : 20} \"key\")"
+source: "#{\"key\" : 10 \"key2\" : 20}[\"key\"]"
 verify:
   eval: "10"
 references:
@@ -511,7 +511,7 @@ notes: seq=(1,2,3) fixture; index 2 returns 3
 id: iter-slice-macro-indexing-003
 feature: macro/compile/slice
 source: |-
-  (item seq (slice 1 None))
+  seq[(slice 1 None)]
   
 verify:
   read: (item seq (slice 1 None))
@@ -530,7 +530,7 @@ notes: "slice used as index into seq; (slice 1 None) is seq[1:]; seq=(1,2,3) fix
 id: iter-build-slice-indexing-003
 feature: runtime/build-slice
 source: |-
-  (item seq (build-slice 0 2))
+  seq[(build-slice 0 2)]
   
 verify:
   read: (item seq (build-slice 0 2))
@@ -1800,7 +1800,7 @@ notes: "a koskari lambda as a list.sort key must be demand-wrapped: list.sort is
 id: iter-sorted-key-koskari-lambda-003
 feature: builtin/sorted
 source: |-
-  (sorted #[#{"k": 2} #{"k": 1}] key: {(item %1 "k")})
+  (sorted #[#{"k": 2} #{"k": 1}] key: {%1["k"]})
   
 verify:
   read: "(sorted (#list (#dict (#tuple \"k\" 2)) (#dict (#tuple \"k\" 1))) key: (gensym-thunk (item %1 \"k\")))"
