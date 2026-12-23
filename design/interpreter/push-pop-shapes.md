@@ -19,14 +19,12 @@ What `PUSH_LOOP` runs today, in order:
 
 1. `kos_dynloop_new`: a node from the freelist, `kos_dynnode_init`
    (parent, kind, flags, caps, id, stack NULL, ns NULL), the two
-   targets, `enabled`, `result`, `kos_dynnode_use_inline_segment`.
-2. `kos_dyn_push`, which is `kos_dyn_prepare_push` then
+   targets, `enabled`, `result` as None,
+   `kos_dynnode_use_inline_segment`.
+2. `kos_dyn_push`, which is the namespace fill then
    `kos_dyn_resync_after_push`:
-   - `kos_dyn_prepare_push`: `kos_dyn_ensure_region_segment`, a switch
-     on the kind that attaches the inline segment for PARAM, NS, WIND,
-     and COLLECT and does nothing for the kinds whose `_new` already
-     attached one; then the namespace fill, an incref of the live
-     namespace into the node when it carries none.
+   - the namespace fill: an incref of the live namespace into the node
+     when it carries none.
    - `kos_dyn_resync_after_push`: the sync trace bracket; the frame
      branch (a frame takes its own registers, a region takes the live
      frame); the namespace fallback branch; the segment branch (own
@@ -35,7 +33,6 @@ What `PUSH_LOOP` runs today, in order:
      slot); then `kos_dyn_resync_apply`, which compares the frame
      against the live one, finds it equal for every region, and stores
      block and namespace.
-3. In the handler, an incref of None into the result.
 
 What `POP_LOOP` runs: the top check, an incref of the result,
 `kos_dyn_pop_loop`, which is `kos_dyn_commit_dyn_top` then the free.
@@ -86,42 +83,7 @@ Does: the bodies of `kos_dyn_push`, `kos_dyn_resync_after_push`, and
 `kos_dyn_resync_after_pop` in `dynchain.c`.
 
 Does not: any constructor, any `_clone` constructor,
-`kos_dyn_ensure_region_segment`, `kos_dyn_clone_copy_segment`, any
-handler, any node field, any opcode.
-
-## The constructor and clone question, spelled out
-
-During the discussion a further step was proposed and then withdrawn:
-making PARAM, NS, WIND, and COLLECT attach their inline segment in
-`_new`, as LOOP, FOREACH, TRY, FINALLY, PROMPT, and WITH do, so that
-`kos_dyn_ensure_region_segment` and its kind switch could be deleted
-from the push. It is recorded here so it is not re-proposed without
-these facts:
-
-- The switch costs one kind compare and a branch per push. Deleting it
-  is tidiness, not a measured saving.
-- `kos_dyn_clone_copy_segment(cloned, src)` copies the source node's
-  operand values into a continuation clone, and it returns without
-  copying when the clone already has a segment
-  (`if (KosDynNode_STACK(cloned) || ! seg) return 0;`). Every kind's
-  `_capture` and `_apply` therefore leaves `stack` NULL. This is how continuation
-  capture works today and is not affected by changing `_new`, which the
-  two copies (`kos_dyn_capture`, `kos_dyn_apply`) never call.
-- The comment on `kos_dyncollect_new` says the deferred attach is so "a
-  clone built through this constructor" arrives stackless. The two copies
-  use `kos_dyncollect_capture` and `kos_dyncollect_apply`, so the stated reason no longer holds;
-  whether an older path still reaches `_new` for a clone has not been
-  checked.
-
-If that step is ever taken, it consists of exactly: adding
-`kos_dynnode_use_inline_segment` to `kos_dynparam_new`, `kos_dynns_new`,
-`kos_dynwind_new`, and `kos_dyncollect_new`; deleting
-`kos_dyn_ensure_region_segment` and its call in `kos_dyn_prepare_push`;
-rewriting the `kos_dyncollect_new` comment; and confirming by test that
-a continuation captured inside each of the four regions still carries
-the region's operand values (the copy contract above is untouched, so
-this is a check, not a change). It is not part of the idea in this
-note and should not ride along with it.
+`kos_dyn_clone_copy_segment`, any handler, any node field, any opcode.
 
 ## Measurement
 

@@ -631,59 +631,6 @@ static void kos_dyn_debug_check_walk(
 
 
 /**
-   Region kinds own an operand segment; transfer bookmarks (cc,
-   prompt, gen) own none and stay transparent.
-   The compiler emits bookmark pushes mid-expression -- PUSH_CC inside
-   an open call window, OBJECT_NEXT between operand loads -- so their
-   extents legitimately straddle operand windows on the enclosing
-   segment and must not capture them. Block-structured regions
-   (PUSH_X body POP_X) isolate their body's operands on their own
-   segment. Frame, try, finally, loop, foreach and with allocate in
-   their constructors; this covers param, ns, wind and collect.
-*/
-static void kos_dyn_ensure_region_segment(KosDynNode *node) {
-
-  if (KosDynNode_STACK(node))
-    return;
-
-  switch (KosDynNode_KIND(node)) {
-    case KOS_DYN_PARAM:
-    case KOS_DYN_NS:
-    case KOS_DYN_WIND:
-    case KOS_DYN_COLLECT:
-      kos_dynnode_use_inline_segment(node);
-      break;
-    default:
-      break;
-  }
-}
-
-
-/**
-   Shared push preparation: attach the region segment and run the
-   namespace owned fill. A node that does not introduce its own
-   namespace carries an owned reference to the live one, so on pop the
-   revealed node always answers the namespace question. Frames keep
-   their exact semantics (a placeholder frame's NULL ns stays NULL
-   until its real namespace is bound).
-*/
-static void kos_dyn_prepare_push(KosContext *ctx, KosDynNode *node) {
-
-  kos_dyn_ensure_region_segment(node);
-
-  if (! KosDynNode_IS_FRAME(node) && ! KosDynNode_NS(node)) {
-    PyObject *live_ns = KosContext_NAMESPACE(ctx);
-    if (live_ns) {
-      Py_INCREF(live_ns);
-      KosDynNode_NS(node) = live_ns;
-    }
-  }
-}
-
-
-
-
-/**
    Copy a source node's segment onto a stackless clone: into the
    clone's embedded storage when it fits, a heap deep copy otherwise.
    Copies are born with back NULL. No-op when the clone already has a
@@ -2408,12 +2355,24 @@ done:
    work (PARAM, WITH, WIND) runs it explicitly around the push; the push
    itself only links.
 
+   A node that does not introduce its own namespace takes an owned
+   reference to the live one, so on pop the revealed node always
+   answers the namespace question. Frames keep their exact semantics
+   (a placeholder frame's NULL ns stays NULL until its real namespace
+   is bound).
+
    kos_dyn_resync_after_push updates ctx; the frame-crossing flush runs in
    kos_dyn_resync_apply when the pushed node is a frame.
 */
 void kos_dyn_push(KosContext *ctx, KosDynNode *node) {
   // CONTEXT: dirty, touches context directly
-  kos_dyn_prepare_push(ctx, node);
+  if (! KosDynNode_IS_FRAME(node) && ! KosDynNode_NS(node)) {
+    PyObject *live_ns = KosContext_NAMESPACE(ctx);
+    if (live_ns) {
+      Py_INCREF(live_ns);
+      KosDynNode_NS(node) = live_ns;
+    }
+  }
 
   KosContext_DYN_TOP(ctx) = node;
   kos_dyn_resync_after_push(ctx, node);

@@ -47,6 +47,7 @@ KosDynWind *kos_dynwind_new(
   KosDynWind_ENTERED(wind) = 0;
   KosDynWind_PHASE(wind) = KOS_EXTENT_IDLE;
   kos_exc_slot_init(KosDynWind_EXC(wind));
+  kos_dynnode_use_inline_segment(wind);
   return wind;
 }
 

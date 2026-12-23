@@ -39,6 +39,7 @@ static KosDynNs *kos_dynns_new(
 
   kos_dynnode_init(ns_node, KOS_DYN_NS, parent, 0);
   KosDynNode_NS(ns_node) = ns;  /* caller transferred ownership */
+  kos_dynnode_use_inline_segment(ns_node);
   return ns_node;
 }
 

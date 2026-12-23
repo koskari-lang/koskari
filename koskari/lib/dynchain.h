@@ -206,8 +206,13 @@ typedef enum KosDynFlags {
 /* a generator span's root marker. Carried by GEN. */
 #define KOS_DYN_CAP_GEN                      (1u << 9)
 
-/* the node owns an operand segment. Carried by every kind but PROMPT,
-   CC and GEN. */
+/* the node owns an operand segment, which its constructor attaches.
+   Carried by every kind but PROMPT, CC and GEN. The compiler emits
+   those three's pushes mid-expression -- PUSH_CC inside an open call
+   window, OBJECT_NEXT between operand loads -- so their extents
+   straddle operand windows on the enclosing segment and must not
+   capture them. A block-structured region (PUSH_X body POP_X)
+   isolates its body's operands on its own segment. */
 #define KOS_DYN_CAP_MAJOR                    (1u << 10)
 
 /* a call/cc block. Carried by CC. */
@@ -862,9 +867,9 @@ struct KosDynNode {
      repaired when it is attached. */
   KosDynNode *skip;
   /* Owned operand segment. Region kinds always own one (aimed at the
-     embedded iseg at construction or push, heap after a spill); NULL
-     marks a transfer bookmark (CC, PROMPT, GEN), which inherits the
-     enclosing extent's segment. */
+     embedded iseg by the constructor, or by the copy of a source's
+     values; heap after a spill); NULL marks a transfer bookmark (CC,
+     PROMPT, GEN), which inherits the enclosing extent's segment. */
   KosSegment *stack;
   /* Namespace (reference owned): the node's own scope when it has
      KOS_DYN_CAP_OWNS_NS, otherwise a fill of the live namespace taken

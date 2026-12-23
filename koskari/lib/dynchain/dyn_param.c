@@ -75,6 +75,7 @@ static KosDynParam *kos_dynparam_new_from_bindings(
 
   KosDynParam_BINDINGS(node) = cells;
   KosDynParam_SAVED(node) = NULL;
+  kos_dynnode_use_inline_segment((KosDynNode *) node);
 
   return node;
 }
