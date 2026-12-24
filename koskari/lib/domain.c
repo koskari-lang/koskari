@@ -67,9 +67,12 @@ typedef struct {
 
 
 struct KosTlsState {
-  /* the thread state whose dict holds the capsule; NULL once that
-     capsule is gone. Compared against the current thread state to
-     accept the thread slot's record without a dict lookup. */
+  /* the thread state that last took the record from its dict, the
+     one that allocated it at first; NULL once the capsule is gone.
+     Compared against the current thread state to accept the thread
+     slot's record without a dict lookup. Thread states can share one
+     dict (Pyodide gives each promising task its caller's), so the
+     dict's record changes owner as each resolves it. */
   PyThreadState *owner;
   /* one count for the capsule, one for the thread slot that names it,
      and one per drive holding the record across its run */
@@ -86,7 +89,8 @@ struct KosTlsState {
 
 /* the calling OS thread's record, a C thread-local slot: one TLS load
    on the fast path, checked against the current thread state by its
-   owner field since a thread state can change on one OS thread. The
+   owner field since a thread state can change on one OS thread, and
+   since thread states sharing a dict share its record. The
    initial-exec model keeps that load off __tls_get_addr. */
 static _Thread_local KosTlsState *tls_state_slot KOS_TLS_INITIAL_EXEC;
 
@@ -204,9 +208,13 @@ static void tls_state_capsule_free(PyObject *capsule) {
    state. Otherwise the slot's record, if any, belongs to another thread
    state or to a capsule already destroyed: it leaves the slot, the
    current thread state's dict supplies the record, adopted into the
-   slot with its own count, and the stale record is released last, so a
-   finalizer its release runs sees the slot settled and takes no count
-   of its own. The key lookup cannot raise: the key is an interned str.
+   slot with its own count and with the current thread state as its
+   owner, and the stale record is released last, so a finalizer its
+   release runs sees the slot settled and takes no count of its own.
+   The dict's record may have been made under another thread state that
+   shares the dict and has since been deleted with the dict left alive,
+   so its owner is never trusted across an adoption. The key lookup
+   cannot raise: the key is an interned str.
    Every call counts as one resolution (tls_resolve).
 */
 static KosTlsState *tls_state_current(void) {
@@ -234,6 +242,7 @@ static KosTlsState *tls_state_current(void) {
       PyErr_Clear();
     } else {
       s->refs++;
+      s->owner = ts;
       tls_state_slot = s;
     }
   }
