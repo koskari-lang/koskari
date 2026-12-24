@@ -427,14 +427,14 @@ def special_await(compiler, caps):
 def special_yield_from(compiler, called_by, expr):
     """
     Compile (compile/yield-from EXPR). Evaluates EXPR, then yields from TOS via
-    YIELD_FROM.
+    YIELD_FROM, which leaves the delegate's return value as the value of
+    the form.
     """
 
     frag = compiler.fragment(called_by.datum)
     frag.position(called_by.position)
     frag.merge(compiler.full_compile(expr.datum))
     frag.instruction(OpCode.YIELD_FROM, 0)
-    frag.instruction(OpCode.CONST, None)
     return frag
 
 

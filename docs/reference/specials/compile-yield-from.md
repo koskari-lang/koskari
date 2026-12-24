@@ -9,8 +9,14 @@ produced value through the current async generator, analogous to Python's
 only forward an entire sequence (for example `(items data)` for
 `dict.items()`).
 
-**Behaviour:** Compiles `EXPR` onto the stack, emits `YIELD_FROM` with operand
-`0`, then emits `CONST None`, so the form's value is `None`. At runtime the
+**Behaviour:** Compiles `EXPR` onto the stack and emits `YIELD_FROM` with
+operand `0`. The form's value is the delegate's return value, as Python's
+`yield from` evaluates to it: what a Koskari or Python generator gave to
+`return`, the value of the `StopIteration` a sync iterator raised, and `None`
+for an async delegate and for a delegate that returns nothing. A
+generator whose last form is a `yield-from`
+therefore returns its delegate's return value; end it with `(return None)`
+to return nothing. At runtime the
 delegate may be any iterator: a Koskari generator or transform, a Python sync
 or async iterator or generator, or an instance of a class written in Koskari.
 An operand that is not an iterator is called when it is callable, and
@@ -58,4 +64,16 @@ lookup at the caller without resuming the generator.
 ;; Same consumer-visible values as:
 (for-each [pair (items data)]
   (yield pair))
+```
+
+```koskari
+(def inner []
+  (yield 1)
+  (return "done"))
+
+(def outer []
+  (var result (yield-from (inner)))
+  (yield result))
+
+(list (outer))   ; [1, "done"]
 ```

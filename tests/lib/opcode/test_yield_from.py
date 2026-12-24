@@ -145,8 +145,9 @@ class TestYieldFrom(CevalTest):
 
     async def test_yield_from_sync_generator_values_and_return(self):
         """
-        YIELD_FROM on a Python sync generator yields values; sync generator
-        return value is not surfaced on the hosting stack or StopAsyncIteration.
+        YIELD_FROM on a Python sync generator yields values, then pushes
+        the generator's return value, which RETURN 1 hands on as the
+        StopAsyncIteration value
         """
 
         def py_gen():
@@ -158,7 +159,7 @@ class TestYieldFrom(CevalTest):
         code_obj, ns = build_expr([
             ["CONST", gen],
             ["YIELD_FROM", 0],
-            ["RETURN", 0],
+            ["RETURN", 1],
         ])
         expr = make_callable(code_obj, ns)
         agen = expr()
@@ -172,7 +173,7 @@ class TestYieldFrom(CevalTest):
             with self.assertRaises(StopAsyncIteration) as ctx:
                 await anext(agen)
             final = self._stop_async_iteration_final(ctx)
-            self.assertIs(final, None)
+            self.assertEqual(final, 99)
 
         await run()
 
@@ -269,8 +270,9 @@ class TestYieldFrom(CevalTest):
 
     async def test_yield_from_koskari_async_gen_values_and_return(self):
         """
-        YIELD_FROM on a Koskari async gen yields each value; inner RETURN
-        payload is not left on the hosting stack (not surfaced as SAI .value).
+        YIELD_FROM on a Koskari async gen yields each value, then pushes
+        the inner RETURN payload, which RETURN 1 hands on as the
+        StopAsyncIteration value
         """
 
         inner_code, inner_ns = build_expr([
@@ -287,7 +289,7 @@ class TestYieldFrom(CevalTest):
         code_obj, ns = build_expr([
             ["CONST", inner_gen],
             ["YIELD_FROM", 0],
-            ["RETURN", 0],
+            ["RETURN", 1],
         ])
         expr = make_callable(code_obj, ns)
         agen = expr()
@@ -303,7 +305,7 @@ class TestYieldFrom(CevalTest):
             with self.assertRaises(StopAsyncIteration) as ctx:
                 await anext(agen)
             final = self._stop_async_iteration_final(ctx)
-            self.assertIs(final, None)
+            self.assertEqual(final, 42)
 
         await run()
 
@@ -524,8 +526,8 @@ class TestYieldFrom(CevalTest):
     async def test_yield_from_sync_generator_empty_return_value(self):
         """
         YIELD_FROM on a sync generator that returns without yielding
-        completes without surfacing the generator return value on the
-        hosting frame (StopAsyncIteration final is None).
+        pushes the generator's return value, which RETURN 1 hands on as
+        the StopAsyncIteration value
         """
 
         def empty_gen():
@@ -537,7 +539,7 @@ class TestYieldFrom(CevalTest):
         code_obj, ns = build_expr([
             ["CONST", g],
             ["YIELD_FROM", 0],
-            ["RETURN", 0],
+            ["RETURN", 1],
         ])
         expr = make_callable(code_obj, ns)
         agen = expr()
@@ -546,16 +548,17 @@ class TestYieldFrom(CevalTest):
         async def run():
             with self.assertRaises(StopAsyncIteration) as ctx:
                 await anext(agen)
-            self.assertIs(self._stop_async_iteration_final(ctx), None)
+            self.assertEqual(self._stop_async_iteration_final(ctx), 7)
 
         await run()
 
 
-    async def test_yield_from_completion_then_return_underrun(self):
+    async def test_yield_from_completion_pushes_one_value(self):
         """
         After YIELD_FROM completes on an exhausted delegate, the hosting
-        frame stack must not hold a value for RETURN 1 to pop; doing so
-        must raise stack underrun.
+        frame stack holds one value, the delegate's return value: None
+        for a plain iterator, which RETURN 1 pops, and a second pop
+        raises stack underrun
         """
 
         code_obj, ns = build_expr([
@@ -563,15 +566,23 @@ class TestYieldFrom(CevalTest):
             ["YIELD_FROM", 0],
             ["RETURN", 1],
         ])
-        expr = make_callable(code_obj, ns)
-        agen = expr()
+        agen = make_callable(code_obj, ns)()
 
-        async def run():
-            with self.assertRaises(RuntimeError) as ctx:
-                await anext(agen)
-            self.assertIn("stack underrun", str(ctx.exception).lower())
+        with self.assertRaises(StopAsyncIteration) as ctx:
+            await anext(agen)
+        self.assertIs(self._stop_async_iteration_final(ctx), None)
 
-        await run()
+        code_obj, ns = build_expr([
+            ["CONST", iter(())],
+            ["YIELD_FROM", 0],
+            ["POP", 1],
+            ["RETURN", 1],
+        ])
+        agen = make_callable(code_obj, ns)()
+
+        with self.assertRaises(RuntimeError) as ctx:
+            await anext(agen)
+        self.assertIn("stack underrun", str(ctx.exception).lower())
 
 
     async def test_yield_from_raises_type_error_on_non_iterable(self):

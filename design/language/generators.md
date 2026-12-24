@@ -19,11 +19,11 @@ Generators are created when a function contains `yield` or `yield-from`:
 - Defaults to `None` if no value
 
 **`yield-from`**: Delegate to another generator
-- Syntax: `(yield-from EXPR)` or `(yield-from EXPR send: VALUE)`
+- Syntax: `(yield-from EXPR)`
 - Delegates to iterable/generator
 - Yields each value from iterable
-- When exhausted, continues execution
-- Optional `send:` keyword for generator.send()
+- When exhausted, continues execution with the delegate's return value
+  as the form's value
 
 ### Generator Features
 

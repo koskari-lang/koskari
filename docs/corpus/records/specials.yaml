@@ -2728,6 +2728,64 @@ tags:
   - pragma:reader/dot-attrs
 notes: "closing a generator suspended in a yield-from closes the delegate first: GeneratorExit is raised at the delegate's yield and its finally runs, then the delegating generator's own finally runs. The closed generator is finished, so the next step gives the default. requires reader/dot-attrs (baseline on) for log.append and it.aclose"
 ---
+id: special-yield-from-value-002
+feature: special/compile/yield-from
+source: |-
+  (def inner []
+    (yield 1)
+    (return "done"))
+  
+  (def outer []
+    (var result (yield-from (inner)))
+    (yield result))
+  
+  (list (outer))
+verify:
+  eval: list:[1,"done"]
+references:
+  - reference/specials/compile-yield-from.md
+  - reference/specials/compile-yield.md
+stability: evolving
+tags:
+  - special
+  - yield-from
+  - yield
+  - generator
+  - return
+notes: "a yield-from evaluates to its delegate's return value, as Python's yield from does: inner yields 1 and returns \"done\", so outer re-yields 1 and then yields the value of the delegation"
+---
+id: special-yield-from-value-last-form-003
+feature: special/compile/yield-from
+source: |-
+  (def inner []
+    (yield 1)
+    (return "done"))
+  
+  (def outer []
+    (yield-from (inner)))
+  
+  (def spent []
+    (var it (outer))
+    (next it)
+    (try
+      (next it)
+      ([StopIteration as: stop] stop.value)))
+  
+  (spent)
+verify:
+  eval: '"done"'
+references:
+  - reference/specials/compile-yield-from.md
+stability: evolving
+tags:
+  - special
+  - yield-from
+  - generator
+  - return
+  - try
+  - pragma:reader/dot-attrs
+notes: "a function returns the value of its last form, so a generator whose last form is a yield-from returns its delegate's return value; (return None) after it returns nothing. The value reaches next as the StopIteration's value. requires reader/dot-attrs (baseline on) for stop.value"
+---
 id: special-dyn-wind-yield-outer-left-012
 feature: special/compile/dyn-wind
 source: |-
