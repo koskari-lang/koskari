@@ -106,18 +106,6 @@ syntax unassigned?:
       (not (ref location))
 
 
-syntax default!:
-  """
-  Assigns value to a storage location if that location is not already
-  assigned to a truthy value of its own.
-  """
-
-  syntax-rules []:
-    case (default! location value):
-      unless (and (ref location) location):
-        set! location value
-
-
 syntax del!:
   """
   Clears a binding, or deletes an attribute, or item.

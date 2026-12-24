@@ -160,7 +160,6 @@ list_head_specials:
   - decorate-subject
   - decr!
   - def
-  - default!
   - defer
   - defer?
   - define

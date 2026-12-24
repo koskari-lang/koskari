@@ -354,36 +354,6 @@ tags:
   - predicate
 notes: koskari/bootstrap/_variables.ki; assigned slot
 ---
-id: variable-default-empty-001
-feature: macro/compile/default!
-source: (begin (var port) (default! port 8080) port)
-verify:
-  eval: "8080"
-references:
-  - reference/macros/index.md
-stability: evolving
-tags:
-  - variable
-  - macro
-  - default!
-  - default-value
-notes: koskari/bootstrap/_variables.ki; fills empty or falsy binding
----
-id: variable-default-keeps-truthy-001
-feature: macro/compile/default!
-source: (begin (var port 3000) (default! port 8080) port)
-verify:
-  eval: "3000"
-references:
-  - reference/macros/index.md
-stability: evolving
-tags:
-  - variable
-  - macro
-  - default!
-  - default-value
-notes: koskari/bootstrap/_variables.ki; skips when location already truthy
----
 id: variable-parameterq-default-001
 feature: macro/compile/parameterq
 source: (parameterq missing-key 42)
@@ -765,25 +735,6 @@ tags:
   - delq
   - mutate
 notes: "compile/delq: delete x from the frame; form evaluates to None"
----
-id: variable-default-idempotent-003
-feature: macro/compile/default!
-source: |-
-  (begin (var port) (default! port 3000) (default! port 9999) port)
-  
-verify:
-  read: (begin (var port) (default! port 3000) (default! port 9999) port)
-  expand: (begin (var port) (default! port 3000) (default! port 9999) port)
-  eval: "3000"
-references:
-  - reference/macros/index.md
-stability: evolving
-tags:
-  - variable
-  - macro
-  - default!
-  - default-value
-notes: second default! skips since first set port to truthy 3000; result stays 3000
 ---
 id: variable-letstar-chain-003
 feature: macro/compile/let*

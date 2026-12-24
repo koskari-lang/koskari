@@ -238,7 +238,6 @@
    "define"
    "defer?"
    "defer"
-   "default!"
    "def"
    "decr!"
    "decorate-subject"

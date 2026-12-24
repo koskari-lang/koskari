@@ -15,7 +15,7 @@ the REPL shows the expansion of any of them.
 | [`take!`](compile-take.md) | Read a name, attribute, or subscript and clear it |
 | [`bind!`](compile-bind.md) | Bind a name to a ref, typed by the target shape |
 | [`ref`](compile-ref.md) | A ref to a name, attribute, subscript, or parameter |
-| [`unassigned?`, `default!`](compile-default-and-compile-unassigned.md) | Whether a location holds a value; store one unless it already does |
+| [`unassigned?`](compile-unassigned.md) | Whether a location holds a value |
 | [`let*`](compile-letstar.md) | Sequential `let`, each binding seeing the ones before |
 | [`let-values`](compile-let-values.md) | `let` with unpacking |
 | [`labels`](compile-labels.md), [`flet`](compile-flet.md) | Local functions for a body, mutually recursive and not |

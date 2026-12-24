@@ -176,7 +176,7 @@ lists each of those with all its pages.
 | [`take!`](macros/compile-take.md) | Read a name, attribute, or subscript and clear it |
 | [`bind!`](macros/compile-bind.md) | Bind a name to a ref, typed by the target shape |
 | [`ref`](macros/compile-ref.md) | A ref to a name, attribute, subscript, or parameter |
-| [`unassigned?`, `default!`](macros/compile-default-and-compile-unassigned.md) | Whether a location holds a value; store one unless it already does |
+| [`unassigned?`](macros/compile-unassigned.md) | Whether a location holds a value |
 | [`let*`](macros/compile-letstar.md) | Sequential `let`, each binding seeing the ones before |
 | [`let-values`](macros/compile-let-values.md) | `let` with unpacking |
 | [`labels`](macros/compile-labels.md), [`flet`](macros/compile-flet.md) | Local functions for a body, mutually recursive and not |
