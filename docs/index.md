@@ -6,6 +6,8 @@ expands through macros, and compiles to bytecode that runs beside ordinary
 Python. Any Python module imports, any Python class can be subclassed, and
 objects pass in both directions.
 
+This documentation describes Koskari {{ release }}.
+
 ## Where to start
 
 **[Quickstart](quickstart.md)**: install, open the REPL, run a file, and

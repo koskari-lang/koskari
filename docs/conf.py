@@ -134,7 +134,13 @@ myst_enable_extensions = [
     'colon_fence',
     'deflist',
     'linkify',
+    'substitution',
 ]
+
+# {{ release }} in a page is the version this build documents.
+myst_substitutions = {
+    'release': release,
+}
 
 myst_fence_as_directive = [
     'mermaid',

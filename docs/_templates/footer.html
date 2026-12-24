@@ -1,0 +1,9 @@
+{#
+  Adds the version these pages document to the footer of every page.
+#}
+{% extends "!footer.html" %}
+
+{% block extrafooter %}
+<p class="koskari-version">Koskari {{ release|e }}</p>
+{{ super() }}
+{% endblock %}
