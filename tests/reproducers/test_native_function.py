@@ -36,6 +36,8 @@ from koskari import lib
 from koskari.lib import demand, demand_call
 from koskari.module import load_module_source_async, new_module
 
+from tests import needs_native_stack
+
 
 pytestmark = pytest.mark.phase_reproducers
 
@@ -591,6 +593,7 @@ class TestDemandCallFromKoskari(unittest.IsolatedAsyncioTestCase):
         mod = await load_demand()
         self.assertEqual(await mod["count_down"](200000), "done")
 
+    @needs_native_stack
     async def test_nested_calls_stay_on_one_evaluator(self):
         mod = await load_demand()
         self.assertEqual(await mod["nested"](5000), 5000)

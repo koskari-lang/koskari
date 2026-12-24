@@ -34,6 +34,8 @@ import pytest
 from koskari.lib import KoskariSyncViolation, demand, demand_call, map as kmap
 from koskari.module import init_module, load_module_async, new_module
 
+from tests import needs_threads
+
 
 pytestmark = pytest.mark.phase_reproducers
 
@@ -225,6 +227,7 @@ class TestDemandEntrances(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await body(), ASYNC)
 
 
+    @needs_threads
     async def test_a_new_event_loop_is_outside_demand(self):
         ns = await self.load()
         collect = ns['collect']

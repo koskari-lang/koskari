@@ -33,6 +33,8 @@ from koskari.cli.host import run_file_async
 from koskari.lib import KoskariSyncViolation, demand_call
 from koskari.module import new_module
 
+from tests import needs_native_stack
+
 
 pytestmark = pytest.mark.phase_reproducers
 
@@ -238,6 +240,7 @@ class TestYieldFromClass(unittest.IsolatedAsyncioTestCase):
     # === depth, and delegates of other kinds at one site ===
 
 
+    @needs_native_stack
     async def test_nested_delegation_stays_on_one_evaluator(self):
         ns = await self.load()
         self.assertEqual(await ns['collect'](await ns['nest'](2000)), [1, 2, 3])
