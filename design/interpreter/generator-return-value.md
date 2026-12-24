@@ -39,8 +39,8 @@ supplies the value:
 | a python generator's send slot, `PYGEN_RETURN` | the result in hand |
 | a provider's step, `KOS_ITER_EXHAUSTED` | the payload, or None when there is none |
 | a plain python sync iterator's next slot | the StopIteration's value (`iter_next_sync` with keep), None for a clean end |
-| a request's answer, StopIteration pending | the exception's value (`yf_end_value`) |
-| a request's answer, StopAsyncIteration pending | None |
+| an answer delivered to an element kind, StopIteration pending | the exception's value (`iter_method_failed`) |
+| an answer delivered to an element kind, StopAsyncIteration pending | None |
 
 A generator whose last form is `(yield-from X)` returns X's return
 value through the last-expression rule, where Python's returns None.

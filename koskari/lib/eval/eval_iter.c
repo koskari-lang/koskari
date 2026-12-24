@@ -426,10 +426,11 @@ static inline PyObject *iter_step_end(int is_async) {
 
 
 /**
-   What a method's failure in hand is to the step that called it, the
-   error pending: EXHAUSTED when it is end, the step's end exception,
-   with *out a StopIteration's value; ERROR for any other, and for
-   every failure when end is NULL.
+   What a failure is to the step it ends, the error pending: a
+   method's failure in hand, or a failure delivered to the frame that
+   asked. EXHAUSTED when it is end, the step's end exception, with
+   *out a StopIteration's value; ERROR for any other, and for every
+   failure when end is NULL.
 */
 static KOS_NOINLINE KosIterRequestStatus iter_method_failed(
     PyObject *end,

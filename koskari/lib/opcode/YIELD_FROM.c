@@ -34,12 +34,12 @@
    frames; every other delegate through the request
    (KosContext_SendResumeRequest), whose answer reaches the element
    kind in hand, through installed frames or at the revive of an
-   awaited step. Every element is
-   re-yielded as the delegating generator's own with the drive kind
-   set for the send that answers it; the end releases the delegate,
-   pushes its return value as the value of the yield-from, and threads
-   to the next instruction. A GeneratorExit thrown at a
-   waiting drive closes the delegate (KosContext_CloseResumeRequest),
+   awaited step. Every element is re-yielded as the delegating
+   generator's own with the drive kind set for the send that answers
+   it; the end releases the delegate, pushes its return value as the
+   value of the yield-from, and threads to the next instruction. A
+   GeneratorExit thrown at a waiting drive closes the delegate
+   (KosContext_CloseResumeRequest),
    with the close awaited where it awaits, and is then raised at the
    delegating frame, the object thrown and no other. That is every
    close of the delegating generator:
@@ -78,7 +78,7 @@
    a request. Nor does a failing dyn-wind or dyn-with action at the
    generator's yield, which the throw kind takes too, nor a
    GeneratorExit the delegate's own step raised, which propagates
-   with the delegate left open (yf_release_failed).
+   with the delegate left open.
 */
 static void yield_from_close_delegate(PyObject *delegate) {
 
@@ -313,12 +313,17 @@ static inline void yf_set_phase(
 /* The delegation is over: release the delegate, push result (owned),
    the delegate's return value, as the value of the yield-from, and
    thread on to the instruction after the YIELD_FROM, where the frame's
-   pc already is. The delegating frame is the current one at every
+   pc already is. A NULL result is an end with no return value, and
+   None is pushed. The delegating frame is the current one at every
    end. A thread function's tail. */
 #define YF_FINISH(ctx, delegate, result)                                \
   do {                                                                  \
+    PyObject *kos_yf_result_ = (result);                                \
+                                                                        \
     Py_DECREF(delegate);                                                \
-    if (unlikely(KosContext_StackPUSH((ctx), (result)) < 0))            \
+    if (! kos_yf_result_)                                               \
+      kos_yf_result_ = Py_NewRef(Py_None);                              \
+    if (unlikely(KosContext_StackPUSH((ctx), kos_yf_result_) < 0))      \
       RESULT_RAISE();                                                   \
     KOS_THREAD_NEXT(ctx);                                               \
   } while (0)
@@ -329,42 +334,6 @@ static inline void yf_set_phase(
    where no step answers, so nothing is the end. */
 static inline int yf_is_end(PyObject *end) {
   return end && PyErr_ExceptionMatches(end);
-}
-
-
-/**
-   The delegate's end is pending (yf_is_end): take it, and return the
-   delegate's return value (new reference), as Python's yield from
-   evaluates to it. A sync end's value is the StopIteration's; an async
-   delegate has no return value, and its end gives None. NULL with an
-   exception set when the value could not be read.
-*/
-static PyObject *yf_end_value(PyObject *end) {
-
-  PyObject *result = NULL;
-
-  if (end == PyExc_StopIteration) {
-    if (PyGen_FetchStopIterationValue(&result) < 0)
-      return NULL;
-    return result;
-  }
-  PyErr_Clear();
-  return Py_NewRef(Py_None);
-}
-
-
-/**
-   A delivery of NULL with an exception pending that is not the
-   delegate's end, at any phase: a failure delivered to the delegating
-   frame while it waited, or the failure of a step, the other
-   protocol's end and a GeneratorExit among it. It propagates with the
-   delegate released and not closed, as Python's yield from leaves a
-   delegate whose own step raised. A GeneratorExit thrown at the
-   delegating generator is no failure: the throw kind closes the
-   delegate through a request.
-*/
-static inline void yf_release_failed(PyObject *delegate) {
-  Py_DECREF(delegate);
 }
 
 
@@ -392,7 +361,7 @@ static KOS_NOINLINE void yf_thrown_back(KosContext *ctx, PyObject *end) {
 #define YF_DRIVE_ENTRY(ctx, delegate, value)                            \
   do {                                                                  \
     if (! (value) && PyErr_Occurred()) {                                \
-      yf_release_failed(delegate);                                      \
+      Py_DECREF(delegate);                                              \
       RESULT_RAISE();                                                   \
     }                                                                   \
   } while (0)
@@ -542,7 +511,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_next(
     case KOS_IREQ_DELIVERED:
       YF_EMIT(ctx, frame, &yf_drive_next_kind, delegate, out);
     case KOS_IREQ_EXHAUSTED:
-      YF_FINISH(ctx, delegate, out ? out : Py_NewRef(Py_None));
+      YF_FINISH(ctx, delegate, out);
     default:
       Py_DECREF(delegate);
       RESULT_RAISE();
@@ -554,9 +523,9 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_next(
    The drive of a provider: one step through its suite, the value sent
    with it, with no request. An element in hand is re-yielded and the
    end finishes the delegation with its payload, the provider's return
-   value, or None where it has none. A step that
-   installed frames is answered at the provider element kind, and the
-   frame it left current is threaded into.
+   value, or None where it has none. A step that installed frames is
+   answered at the provider element kind, and the frame it left
+   current is threaded into.
 */
 static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_provider(
     KosContext *ctx, void *state, PyObject *value) {
@@ -579,7 +548,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_drive_provider(
       YF_EMIT(ctx, frame, &yf_drive_provider_kind, delegate, out);
     case KOS_ITER_EXHAUSTED:
       kos_iter_finish(delegate, islots, 1);
-      YF_FINISH(ctx, delegate, out ? out : Py_NewRef(Py_None));
+      YF_FINISH(ctx, delegate, out);
     case KOS_ITER_INSTALLED:
     case KOS_ITER_INSTALLED_VALUE:
       yf_set_phase(frame, &yf_element_provider_kind, delegate);
@@ -644,7 +613,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
                       "yield-from throw with no exception");
       RESULT_RAISE();
     }
-    yf_release_failed(delegate);
+    Py_DECREF(delegate);
     RESULT_RAISE();
   }
 
@@ -696,15 +665,17 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
 /* The delegate's answer to a request, delivered to the delegating
    frame: the step is over, so a provider is finished, unless the
    frame is a continuation's copy that had no step of it open
-   (kos_frame_step_over). An element is
-   re-yielded with drive set; the end, end pending, ends the
-   delegation with its value (yf_end_value); any other failure, the
-   other protocol's end among it, propagates (yf_release_failed). A
-   thread function's tail. */
+   (kos_frame_step_over). An element is re-yielded with drive set;
+   the end, end pending, ends the delegation with its value, a
+   StopIteration's, an async end having none (iter_method_failed); any
+   other failure, the other protocol's end among it, propagates with
+   the delegate released and not closed, as Python's yield from leaves
+   a delegate whose own step raised. A thread function's tail. */
 #define YF_ELEMENT(ctx, state, value, drive, end)                       \
   do {                                                                  \
     PyObject *kos_ye_delegate_ = (PyObject *) (state);                  \
     KosDynFrame *kos_ye_frame_ = KosContext_FRAME(ctx);                 \
+    PyObject *kos_ye_result_ = NULL;                                    \
                                                                         \
     if (! (value) && ! PyErr_Occurred()) {                              \
       (void) kos_dynframe_take_step(kos_ye_frame_);                     \
@@ -718,13 +689,10 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult yf_throw(
     if (value)                                                          \
       YF_EMIT((ctx), kos_ye_frame_, (drive), kos_ye_delegate_,          \
               (value));                                                 \
-    if (yf_is_end(end)) {                                               \
-      PyObject *kos_ye_result_ = yf_end_value(end);                     \
-                                                                        \
-      if (likely(kos_ye_result_))                                       \
-        YF_FINISH((ctx), kos_ye_delegate_, kos_ye_result_);             \
-    }                                                                   \
-    yf_release_failed(kos_ye_delegate_);                                \
+    if (iter_method_failed((end), &kos_ye_result_)                      \
+        == KOS_IREQ_EXHAUSTED)                                          \
+      YF_FINISH((ctx), kos_ye_delegate_, kos_ye_result_);               \
+    Py_DECREF(kos_ye_delegate_);                                        \
     RESULT_RAISE();                                                     \
   } while (0)
 
@@ -958,7 +926,8 @@ KOS_ELECTOR(yield_from_elect) {
   NULL, a plain next, as the first step. Every later delivery to this
   frame while the delegation is in flight runs the phase the
   suspension set, never this handler: the pc stays past the
-  instruction, and the end of the delegation threads on from there.
+  instruction, and the end of the delegation pushes the delegate's
+  return value and threads on from there.
   One cache slot: KOS_CACHE_ELECTOR.
 */
 KOS_OP_HANDLER(YIELD_FROM) {

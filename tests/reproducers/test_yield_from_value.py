@@ -60,6 +60,20 @@ SRC = """
   (return got))
 
 
+(class Tally []
+  (def __init__ [self]
+    (set-attr self count 0))
+
+  (def __iter__ [self]
+    self)
+
+  (def __next__ [self]
+    (set-attr self count (+ self.count 1))
+    (when (> self.count 2)
+      (raise (StopIteration "tallied")))
+    self.count))
+
+
 (def outer [delegate box]
   (box.append (yield-from delegate))
   (return "outer"))
@@ -114,8 +128,9 @@ class Counted:
     A plain iterator that ends by raising StopIteration with a value
     """
 
-    def __init__(self):
+    def __init__(self, value="counted"):
         self.count = 0
+        self.value = value
 
 
     def __iter__(self):
@@ -125,8 +140,26 @@ class Counted:
     def __next__(self):
         self.count += 1
         if self.count > 2:
-            raise StopIteration("counted")
+            raise StopIteration(self.value)
         return self.count
+
+
+class Echoer:
+    """
+    An iterator with a send method and no generator behind it, which
+    ends at its first send by raising StopIteration with the value sent
+    """
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        return 1
+
+
+    def send(self, value):
+        raise StopIteration(value)
 
 
 def py_outer(delegate, box):
@@ -198,6 +231,8 @@ class TestYieldFromValueSync(unittest.TestCase):
             "python generator": (py_inner, py_inner, "done"),
             "python generator ending": (py_silent, py_silent, None),
             "iterator raising a value": (Counted, Counted, "counted"),
+            "koskari class raising a value": (
+                mod.Tally, lambda: Counted("tallied"), "tallied"),
             "iterator": (lambda: iter([1, 2]), lambda: iter([1, 2]), None),
         }
 
@@ -230,6 +265,7 @@ class TestYieldFromValueSync(unittest.TestCase):
         cases = {
             "koskari": (mod.echo, py_echo),
             "python generator": (py_echo, py_echo),
+            "class with a send method": (Echoer, Echoer),
         }
 
         for name, (make, make_twin) in cases.items():
