@@ -8,3 +8,41 @@ def g [box]:
     except [e BaseException]:
         box.append (repr e)
     (yield 2)
+
+
+;; an async generator whose cleanup calls act, a Python callable that
+;; reaches the awaitable being closed
+def cleanup [first act log]:
+    try:
+        (first)
+        (yield 1)
+    finally:
+        try:
+            log.append #["ok" (act)]
+        except [e BaseException]:
+            log.append #[(getattr (type e) "__name__") (str e)]
+
+
+;; the same, the cleanup closing the awaitable itself
+def cleanup_closing [box log]:
+    try:
+        (yield 1)
+    finally:
+        try:
+            log.append #["ok" (box[0].close)]
+        except [e BaseException]:
+            log.append #[(getattr (type e) "__name__") (str e)]
+
+
+;; a generator that answers its first close with a second element, so
+;; the close that follows runs the cleanup with no step in flight
+def stubborn [act log]:
+    try:
+        (yield 1)
+    except [e GeneratorExit]:
+        (yield 2)
+    finally:
+        try:
+            log.append #["ok" (act)]
+        except [e BaseException]:
+            log.append #[(getattr (type e) "__name__") (str e)]

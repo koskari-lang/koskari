@@ -54,7 +54,10 @@
 */
 typedef enum KosTransformBusy {
   KOS_TF_IDLE = 0,
-  KOS_TF_STEPPING,  /* a step runs, or is installed with no frame naming it */
+  /* a step runs, or is installed with no frame naming it; the demand
+     iterator's close holds it too, across its source's close
+     (demand_iter_close) */
+  KOS_TF_STEPPING,
   KOS_TF_STAGED,    /* a frame names the transform: one reference held */
   KOS_TF_STAGED_OWN, /* a frame on the transform's own context names
                         it: no reference held (kos_transform_staged) */

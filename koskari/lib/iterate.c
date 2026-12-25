@@ -238,8 +238,9 @@ typedef struct {
                              (yield is the element, return is
                              exhaustion), 1 value graft (the frame
                              return is the element) */
-  uint8_t running;        /* a drive is on the C stack: a re-entrant
-                             drive or close from the body is refused */
+  /* a drive or a close is on the C stack: a re-entrant drive or close
+     from the body or its cleanup is refused */
+  uint8_t running;
   uint8_t started;        /* the first drive has run: a send now feeds
                              the step in flight, not the primed state */
   PyObject **ret;         /* an am_send caller's result slot while its
@@ -1001,8 +1002,9 @@ static PyObject *stepper_close(PyObject *self) {
 
   KosIterStepper *st = (KosIterStepper *) self;
 
-  /* A close from the body this stepper is driving: refused before the
-     state the outer drive still uses is released. */
+  /* A close from the body this stepper is driving, or from the cleanup
+     a close of it is running: refused before the state the outer call
+     still uses is released. */
   if (st->running) {
     PyErr_SetString(PyExc_ValueError, "generator already executing");
     return NULL;
@@ -1015,11 +1017,17 @@ static PyObject *stepper_close(PyObject *self) {
      chain sits there) and raises what the close owes to this caller,
      once its state is released; otherwise the provider's own close
      runs its teardown (a provider another stepper is actively driving
-     declines internally). */
+     declines internally). Both run the provider's cleanup, which can
+     reach this stepper, so the running mark is held across each as a
+     drive holds it: a send, throw or close arriving from the cleanup
+     is refused, and the context and provider the close is using stay
+     the stepper's until it is done with them. */
   if (st->awaiting && st->ctx) {
     PyObject *typ, *val, *tb;
 
+    st->running = 1;
     stepper_abandon_drive(st, &typ, &val, &tb);
+    st->running = 0;
     stepper_release_state(st);
     if (typ) {
       PyErr_Restore(typ, val, tb);
@@ -1033,7 +1041,9 @@ static PyObject *stepper_close(PyObject *self) {
     if (KosIter_CheckSlots(st->provider, &islots)) {
       PyObject *ftyp, *fval, *ftb;
       PyErr_Fetch(&ftyp, &fval, &ftb);
+      st->running = 1;
       (void) islots->ki_close(st->provider);
+      st->running = 0;
       PyErr_Clear();
       PyErr_Restore(ftyp, fval, ftb);
     }

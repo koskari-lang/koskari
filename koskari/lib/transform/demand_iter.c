@@ -383,7 +383,10 @@ static KosIterStepResult demand_iter_throw(
 /**
    ki_close: with no evaluator to make the request in, the source is
    closed as what cannot be awaited is (kos_iter_close), and let go
-   of.
+   of. The source's close runs its cleanup, which can reach this
+   iterator, so the busy mark is held across it as a step holds it: a
+   step or a close arriving from the cleanup is refused, and the
+   source stays the iterator's until its close has returned.
 */
 static int demand_iter_close(PyObject *self) {
 
@@ -393,8 +396,11 @@ static int demand_iter_close(PyObject *self) {
     return 0;
 
   if (! t->closed && t->src.iter
-      && t->src.kind != KOS_IREQ_KIND_UNACQUIRED)
+      && t->src.kind != KOS_IREQ_KIND_UNACQUIRED) {
+    t->busy = KOS_TF_STEPPING;
     kos_iter_close(t->src.iter);
+    t->busy = KOS_TF_IDLE;
+  }
 
   return kos_transform_close(self);
 }
