@@ -205,87 +205,22 @@ static PyObject *kospartial_new(
 /* === repr === */
 
 
-/* The recursion guard and the fields held at entry follow CPython's
-   partial_repr. */
+/* The recursion guard follows CPython's partial_repr. The renderer
+   holds func, args and keywords for the walk, so a __setstate__ from
+   an element's repr releases nothing it still reads. */
 static PyObject *kospartial_repr(PyObject *self) {
 
   KosPartialObject *p = (KosPartialObject *) self;
+  const char *tn = Py_TYPE(self)->tp_name;
+  const char *dot = strrchr(tn, '.');
+  PyObject *result;
 
   int status = Py_ReprEnter(self);
   if (status != 0)
     return (status < 0) ? NULL : PyUnicode_FromString("...");
 
-  /* Each element's repr runs user code, and a __setstate__ from there
-     replaces the fields; render the ones held at entry */
-  PyObject *func = p->func;
-  PyObject *args = p->args;
-  PyObject *keywords = p->keywords;
-  Py_INCREF(func);
-  Py_INCREF(args);
-  Py_INCREF(keywords);
-
-  PyObject *result = NULL;
-  PyObject *parts = PyList_New(0);
-  if (! parts)
-    goto done;
-
-  {
-    PyObject *fr = PyObject_Repr(func);
-    if (! fr || PyList_Append(parts, fr) < 0) {
-      Py_XDECREF(fr);
-      goto done;
-    }
-    Py_DECREF(fr);
-  }
-
-  Py_ssize_t na = PyTuple_GET_SIZE(args);
-  for (Py_ssize_t i = 0; i < na; i++) {
-    PyObject *ar = PyObject_Repr(PyTuple_GET_ITEM(args, i));
-    if (! ar || PyList_Append(parts, ar) < 0) {
-      Py_XDECREF(ar);
-      goto done;
-    }
-    Py_DECREF(ar);
-  }
-
-  {
-    PyObject *k, *v;
-    Py_ssize_t pos = 0;
-    while (PyDict_Next(keywords, &pos, &k, &v)) {
-      PyObject *vr = PyObject_Repr(v);
-      if (! vr)
-        goto done;
-      PyObject *kv = PyUnicode_FromFormat("%S=%U", k, vr);
-      Py_DECREF(vr);
-      if (! kv || PyList_Append(parts, kv) < 0) {
-        Py_XDECREF(kv);
-        goto done;
-      }
-      Py_DECREF(kv);
-    }
-  }
-
-  {
-    PyObject *sep = PyUnicode_FromString(", ");
-    if (! sep)
-      goto done;
-    PyObject *joined = PyUnicode_Join(sep, parts);
-    Py_DECREF(sep);
-    if (! joined)
-      goto done;
-    {
-      const char *tn = Py_TYPE(self)->tp_name;
-      const char *dot = strrchr(tn, '.');
-      result = PyUnicode_FromFormat("%s(%U)", dot ? dot + 1 : tn, joined);
-    }
-    Py_DECREF(joined);
-  }
-
-done:
-  Py_XDECREF(parts);
-  Py_DECREF(keywords);
-  Py_DECREF(args);
-  Py_DECREF(func);
+  result = KosUtils_ReprCallForm(
+      dot ? dot + 1 : tn, p->func, p->args, p->keywords, 0);
   Py_ReprLeave(self);
   return result;
 }
@@ -305,89 +240,14 @@ static PyObject *kospartial_kos_repr(
     PyObject *Py_UNUSED(ignored)) {
 
   KosPartialObject *p = (KosPartialObject *) self;
+  PyObject *result;
 
   int status = Py_ReprEnter(self);
   if (status != 0)
     return (status < 0) ? NULL : PyUnicode_FromString("...");
 
-  /* As kospartial_repr: render the fields held at entry */
-  PyObject *func = p->func;
-  PyObject *args = p->args;
-  PyObject *keywords = p->keywords;
-  Py_INCREF(func);
-  Py_INCREF(args);
-  Py_INCREF(keywords);
-
-  PyObject *result = NULL;
-  PyObject *parts = PyList_New(0);
-  if (! parts)
-    goto done;
-
-  {
-    PyObject *head = PyUnicode_FromString("partial");
-    if (! head || PyList_Append(parts, head) < 0) {
-      Py_XDECREF(head);
-      goto done;
-    }
-    Py_DECREF(head);
-  }
-
-  {
-    PyObject *fr = KosUtils_Repr(func);
-    if (! fr || PyList_Append(parts, fr) < 0) {
-      Py_XDECREF(fr);
-      goto done;
-    }
-    Py_DECREF(fr);
-  }
-
-  Py_ssize_t na = PyTuple_GET_SIZE(args);
-  for (Py_ssize_t i = 0; i < na; i++) {
-    PyObject *ar = KosUtils_Repr(PyTuple_GET_ITEM(args, i));
-    if (! ar || PyList_Append(parts, ar) < 0) {
-      Py_XDECREF(ar);
-      goto done;
-    }
-    Py_DECREF(ar);
-  }
-
-  {
-    PyObject *k, *v;
-    Py_ssize_t pos = 0;
-    while (PyDict_Next(keywords, &pos, &k, &v)) {
-      PyObject *kwd = PyUnicode_FromFormat("%U:", k);
-      if (! kwd || PyList_Append(parts, kwd) < 0) {
-        Py_XDECREF(kwd);
-        goto done;
-      }
-      Py_DECREF(kwd);
-
-      PyObject *vr = KosUtils_Repr(v);
-      if (! vr || PyList_Append(parts, vr) < 0) {
-        Py_XDECREF(vr);
-        goto done;
-      }
-      Py_DECREF(vr);
-    }
-  }
-
-  {
-    PyObject *sep = PyUnicode_FromString(" ");
-    if (! sep)
-      goto done;
-    PyObject *joined = PyUnicode_Join(sep, parts);
-    Py_DECREF(sep);
-    if (! joined)
-      goto done;
-    result = PyUnicode_FromFormat("(%U)", joined);
-    Py_DECREF(joined);
-  }
-
-done:
-  Py_XDECREF(parts);
-  Py_DECREF(keywords);
-  Py_DECREF(args);
-  Py_DECREF(func);
+  result = KosUtils_ReprCallForm(
+      "partial", p->func, p->args, p->keywords, 1);
   Py_ReprLeave(self);
   return result;
 }

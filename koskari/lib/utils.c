@@ -685,6 +685,118 @@ PyObject *KosUtils_Repr(PyObject *obj) {
 }
 
 
+/**
+   Append text to parts and release it. A NULL text is the failure of
+   the call that was to make it. Returns 0, or -1 with PyErr set.
+*/
+static int kos_utils_repr_append(PyObject *parts, PyObject *text) {
+
+  int rc;
+
+  if (! text)
+    return -1;
+
+  rc = PyList_Append(parts, text);
+  Py_DECREF(text);
+  return rc;
+}
+
+
+PyObject *KosUtils_ReprCallForm(
+    const char *name,
+    PyObject *func,
+    PyObject *args,
+    PyObject *keywords,
+    int kos_form) {
+
+  PyObject *(*repr)(PyObject *) = kos_form ? KosUtils_Repr : PyObject_Repr;
+  PyObject *result = NULL;
+  PyObject *head = NULL;
+  PyObject *parts = NULL;
+  PyObject *sep = NULL;
+  PyObject *joined = NULL;
+  PyObject *key = NULL;
+  PyObject *value = NULL;
+  Py_ssize_t pos = 0;
+  Py_ssize_t i;
+
+  /* Each element's repr runs user code, which can replace the fields
+     the caller read these from. The three are held for the walk, and
+     the held tuple keeps its items. */
+  Py_XINCREF(func);
+  Py_INCREF(args);
+  Py_XINCREF(keywords);
+
+  /* the name is copied before any element's repr runs: it can belong
+     to a type that the repr renames */
+  head = PyUnicode_FromString(name);
+  if (! head)
+    goto done;
+
+  parts = PyList_New(0);
+  if (! parts)
+    goto done;
+
+  if (kos_form && PyList_Append(parts, head) < 0)
+    goto done;
+
+  if (func && kos_utils_repr_append(parts, repr(func)) < 0)
+    goto done;
+
+  for (i = 0; i < PyTuple_GET_SIZE(args); i++) {
+    if (kos_utils_repr_append(parts, repr(PyTuple_GET_ITEM(args, i))) < 0)
+      goto done;
+  }
+
+  /* key and value are held across the value's repr, as dict_repr
+     does: that repr can delete the entry or empty the dict, and the
+     walk goes on over whatever the dict holds by then */
+  while (keywords && PyDict_Next(keywords, &pos, &key, &value)) {
+    PyObject *text;
+    PyObject *part = NULL;
+
+    Py_INCREF(key);
+    Py_INCREF(value);
+
+    text = repr(value);
+    if (text) {
+      part = PyUnicode_FromFormat(
+          kos_form ? "%S: %U" : "%S=%U", key, text);
+      Py_DECREF(text);
+    }
+
+    Py_DECREF(value);
+    Py_DECREF(key);
+
+    if (kos_utils_repr_append(parts, part) < 0)
+      goto done;
+  }
+
+  sep = PyUnicode_FromString(kos_form ? " " : ", ");
+  if (! sep)
+    goto done;
+
+  joined = PyUnicode_Join(sep, parts);
+  if (! joined)
+    goto done;
+
+  if (kos_form)
+    result = PyUnicode_FromFormat("(%U)", joined);
+  else
+    result = PyUnicode_FromFormat("%U(%U)", head, joined);
+
+ done:
+  Py_XDECREF(joined);
+  Py_XDECREF(sep);
+  Py_XDECREF(parts);
+  Py_XDECREF(head);
+  Py_XDECREF(keywords);
+  Py_DECREF(args);
+  Py_XDECREF(func);
+  return result;
+}
+
+
 /* The container handlers are registered self-less and take the object
    as their self; one taken from the registry snapshot can be registered
    under another type or called bare, so each checks what it was given. */

@@ -27,16 +27,6 @@
 #include "lib.h"
 
 
-/* === string constants === */
-
-
-static PyObject *_str_values_paren = NULL;
-static PyObject *_str_comma_space = NULL;
-static PyObject *_str_close_paren = NULL;
-static PyObject *_str_equals = NULL;
-static PyObject *_str_empty = NULL;
-
-
 /* === helper function === */
 
 
@@ -219,64 +209,13 @@ static KosOpResult values_kos_vinstall(
 
 
 static PyObject *values_repr(PyObject *self) {
-  KosValues *s = (KosValues *) self;
-  PyObject *tmp = NULL;
-  Py_ssize_t count = 0, limit = 0;
-  PyObject *key = NULL, *value = NULL;
 
   /* "values()"
     "values(1, 2, 3)"
     "values(foo=4, bar=5)"
     "values(1, 2, 3, foo=4, bar=5)" */
-
-  PyObject *col = PyList_New(0);
-  if (! col)
-    return NULL;
-
-  PyList_Append(col, _str_values_paren);
-
-  limit = PyTuple_GET_SIZE(KosValues_ARGS(s));
-  for (count = 0; count < limit; count++) {
-    tmp = PyObject_Repr(PyTuple_GET_ITEM(KosValues_ARGS(s), count));
-    if (! tmp) {
-      Py_DECREF(col);
-      return NULL;
-    }
-    PyList_Append(col, tmp);
-    PyList_Append(col, _str_comma_space);
-    Py_DECREF(tmp);
-  }
-
-  count = 0;
-  if (KosValues_KWDS(s) && PyDict_Size(KosValues_KWDS(s))) {
-    while (PyDict_Next(KosValues_KWDS(s), &count, &key, &value)) {
-      tmp = PyObject_Repr(value);
-      if (! tmp) {
-        Py_DECREF(col);
-        return NULL;
-      }
-      PyList_Append(col, key);
-      PyList_Append(col, _str_equals);
-      PyList_Append(col, tmp);
-      PyList_Append(col, _str_comma_space);
-      Py_DECREF(tmp);
-    }
-  }
-
-  if (limit || count) {
-    /* we'll have a trailing _str_comma_space if we added
-      anything. Re-use its index for the close paren */
-    Py_INCREF(_str_close_paren);
-    PyList_SetItem(col, PyList_GET_SIZE(col) - 1, _str_close_paren);
-  } else {
-    /* otherwise, just close off as "values()" */
-    PyList_Append(col, _str_close_paren);
-  }
-
-  tmp = PyUnicode_Join(_str_empty, col);
-  Py_DECREF(col);
-
-  return tmp;
+  return KosUtils_ReprCallForm(
+      "values", NULL, KosValues_ARGS(self), KosValues_KWDS(self), 0);
 }
 
 
@@ -545,72 +484,14 @@ static PyObject *values_kos_repr(
         PyObject *self,
         PyObject *Py_UNUSED(ignored)) {
 
-  KosValues *s = (KosValues *) self;
+  PyObject *result;
 
   int status = Py_ReprEnter(self);
   if (status != 0)
     return (status < 0) ? NULL : PyUnicode_FromString("...");
 
-  PyObject *result = NULL;
-  PyObject *parts = PyList_New(0);
-  if (! parts)
-    goto done;
-
-  {
-    PyObject *head = PyUnicode_FromString("values");
-    if (! head || PyList_Append(parts, head) < 0) {
-      Py_XDECREF(head);
-      goto done;
-    }
-    Py_DECREF(head);
-  }
-
-  {
-    Py_ssize_t na = PyTuple_GET_SIZE(KosValues_ARGS(s));
-    for (Py_ssize_t i = 0; i < na; i++) {
-      PyObject *ar = KosUtils_Repr(PyTuple_GET_ITEM(KosValues_ARGS(s), i));
-      if (! ar || PyList_Append(parts, ar) < 0) {
-        Py_XDECREF(ar);
-        goto done;
-      }
-      Py_DECREF(ar);
-    }
-  }
-
-  if (KosValues_KWDS(s)) {
-    PyObject *k, *v;
-    Py_ssize_t pos = 0;
-    while (PyDict_Next(KosValues_KWDS(s), &pos, &k, &v)) {
-      PyObject *kwd = PyUnicode_FromFormat("%U:", k);
-      if (! kwd || PyList_Append(parts, kwd) < 0) {
-        Py_XDECREF(kwd);
-        goto done;
-      }
-      Py_DECREF(kwd);
-
-      PyObject *vr = KosUtils_Repr(v);
-      if (! vr || PyList_Append(parts, vr) < 0) {
-        Py_XDECREF(vr);
-        goto done;
-      }
-      Py_DECREF(vr);
-    }
-  }
-
-  {
-    PyObject *sep = PyUnicode_FromString(" ");
-    if (! sep)
-      goto done;
-    PyObject *joined = PyUnicode_Join(sep, parts);
-    Py_DECREF(sep);
-    if (! joined)
-      goto done;
-    result = PyUnicode_FromFormat("(%U)", joined);
-    Py_DECREF(joined);
-  }
-
-done:
-  Py_XDECREF(parts);
+  result = KosUtils_ReprCallForm(
+      "values", NULL, KosValues_ARGS(self), KosValues_KWDS(self), 1);
   Py_ReprLeave(self);
   return result;
 }
@@ -799,13 +680,6 @@ int koskari_values_init(PyObject *mod) {
   if (! mod)
     return -1;
 
-  /* Initialize string constants */
-  STR_CONST(_str_values_paren, "values(");
-  STR_CONST(_str_comma_space, ", ");
-  STR_CONST(_str_close_paren, ")");
-  STR_CONST(_str_equals, "=");
-  STR_CONST(_str_empty, "");
-
   if (PyType_Ready(KOS_EVALUATED_PYTYPE(KosValuesType)))
     return -1;
 
@@ -819,13 +693,6 @@ int koskari_values_init(PyObject *mod) {
 
 int koskari_values_clear(PyObject *mod) {
   (void)mod;
-
-  /* Clear string constants */
-  Py_CLEAR(_str_values_paren);
-  Py_CLEAR(_str_comma_space);
-  Py_CLEAR(_str_close_paren);
-  Py_CLEAR(_str_equals);
-  Py_CLEAR(_str_empty);
 
   return 0;
 }

@@ -83,6 +83,36 @@ PyObject *KosUtils_Repr(PyObject *obj);
 
 
 /**
+   The call form of a callable and its arguments, as the reprs of
+   partial and values write it.
+
+   With kos_form zero it is the Python form, ``name(func, arg, k=v)``:
+   each element by its repr, joined by a comma and a space. Otherwise
+   it is the Koskari form, ``(name func arg k: v)``: each element as
+   KosUtils_Repr writes it, joined by a space. A keyword's name is
+   written as its str.
+
+   func, args and keywords are held for the whole walk, and each key
+   and value across the value's repr, so an element's repr that
+   replaces the caller's fields or changes the dict releases nothing
+   still to be read. The recursion guard is the caller's.
+
+   :param name: the name the form opens with
+   :param func: the leading element, or NULL for none
+   :param args: a tuple of the positional elements
+   :param keywords: a dict of the keyword elements, or NULL for none
+   :param kos_form: nonzero for the Koskari form
+   :return: new unicode string, or NULL with an exception set
+*/
+PyObject *KosUtils_ReprCallForm(
+    const char *name,
+    PyObject *func,
+    PyObject *args,
+    PyObject *keywords,
+    int kos_form);
+
+
+/**
    Quote a str for printing: wrapped in double quotes, with each double
    quote inside escaped by a backslash.
 

@@ -791,4 +791,97 @@ class TestReprAcrossSetstate(unittest.TestCase):
                 self.assertEqual(p.args, ())
 
 
+def topping(n):
+    """
+    A keyword name built at run time, so that the dict holding it as a
+    key owns its only reference
+    """
+
+    return f"pizza_{n:040d}"
+
+
+class Emptier:
+    """
+    An element whose repr empties the keywords dict that holds it, then
+    allocates strings the size of a topping so that a released key is
+    handed out again
+    """
+
+    def __init__(self):
+        self.keywords = None
+        self.churn = None
+
+
+    def __repr__(self):
+        self.keywords.clear()
+        self.churn = [f"tacos_{n:040d}" for n in range(2000)]
+        return "<emptied>"
+
+
+def emptier_in_slice():
+    """
+    An Emptier and a slice that starts with it. The slice's stop tells
+    from its repr whether it had been released by then, which it is
+    once nothing holds the slice
+
+    :return: the Emptier and the slice
+    """
+
+    released = []
+
+    class Stop:
+        def __del__(self):
+            released.append(True)
+
+
+        def __repr__(self):
+            return "<released>" if released else "<held>"
+
+    emptier = Emptier()
+    return emptier, slice(emptier, Stop())
+
+
+class TestReprAcrossKeywordsChange(unittest.TestCase):
+    """
+    repr and __kos_repr__ hold each keyword's name and value while the
+    value renders, so a value's repr that empties the partial's keywords
+    cannot release what they are still reading
+    """
+
+    def test_repr_holds_name_across_value(self):
+        emptier = Emptier()
+        p = KosPartial(_swapped, **{topping(1): emptier})
+        emptier.keywords = p.keywords
+        self.assertEqual(
+            repr(p), f"partial({_swapped!r}, {topping(1)}=<emptied>)")
+        self.assertEqual(p.keywords, {})
+
+
+    def test_repr_holds_value_across_its_own_repr(self):
+        emptier, bound = emptier_in_slice()
+        p = KosPartial(_swapped, beer=bound)
+        del bound
+        emptier.keywords = p.keywords
+        self.assertEqual(
+            repr(p),
+            f"partial({_swapped!r}, beer=slice(<emptied>, <held>, None))")
+
+
+    def test_kos_repr_holds_value_across_its_own_repr(self):
+        emptier, bound = emptier_in_slice()
+        p = KosPartial(_swapped, beer=bound)
+        del bound
+        emptier.keywords = p.keywords
+        self.assertEqual(
+            p.__kos_repr__(),
+            f"(partial {_swapped!r} beer: slice(<emptied>, <held>, None))")
+
+
+    def test_kos_repr_of_name_that_is_no_str(self):
+        p = KosPartial(_swapped, pizza=1)
+        p.keywords[2] = "beer"
+        self.assertEqual(
+            p.__kos_repr__(), f'(partial {_swapped!r} pizza: 1 2: "beer")')
+
+
 # The end.
