@@ -344,6 +344,10 @@ static int datum_frame_clear(PyObject *self) {
 
 static void datum_frame_dealloc(PyObject *self) {
 
+  /* the clear can run a finalizer, and a collection started from one
+     must not find the frame; the dict base untracks again, which is a
+     no-op once untracked */
+  PyObject_GC_UnTrack(self);
   datum_frame_clear(self);
   PyDict_Type.tp_dealloc(self);
 }

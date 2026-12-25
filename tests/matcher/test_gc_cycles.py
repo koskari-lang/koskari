@@ -26,8 +26,8 @@ import weakref
 
 import pytest
 
-from koskari.lib import Datum, cons, demand, nil
-from koskari.matcher import CAPTURE, LITERAL, MATCH
+from koskari.lib import Datum, DatumFrame, cons, demand, nil
+from koskari.matcher import CAPTURE, LITERAL, MATCH, TEST_ANY, VALUE
 
 
 pytestmark = pytest.mark.phase_infra
@@ -77,6 +77,54 @@ class TestMatcherGCCycles(unittest.TestCase):
             r["sentinel"] = s
             return s
         self._assert_collected(build)
+
+
+class Collecting:
+    """
+    Runs a full collection from its finalizer and counts the runs
+    """
+
+    finalized = 0
+
+
+    def __del__(self):
+        gc.collect()
+        Collecting.finalized += 1
+
+
+class TestDatumFrameRelease(unittest.TestCase):
+    """
+    A frame releasing its captures and its source is no longer among
+    the collector's objects, so a collection started by a value's
+    finalizer leaves it alone
+    """
+
+    def setUp(self):
+        Collecting.finalized = 0
+
+
+    def test_capture_finalizer_collects(self):
+        frame = DatumFrame()
+        frame["x"] = Collecting()
+        del frame
+        self.assertEqual(Collecting.finalized, 1)
+
+
+    def test_match_capture_finalizer_collects(self):
+        matcher = demand(MATCH(VALUE("x")).build())
+        result = matcher(cons(Collecting(), nil))
+        self.assertIsInstance(result, DatumFrame)
+        del result
+        self.assertEqual(Collecting.finalized, 1)
+
+
+    def test_match_source_finalizer_collects(self):
+        matcher = demand(MATCH(TEST_ANY()).build())
+        result = matcher(cons(Collecting(), nil))
+        self.assertIsInstance(result, DatumFrame)
+        self.assertEqual(len(result), 0)
+        del result
+        self.assertEqual(Collecting.finalized, 1)
 
 
 # The end.
