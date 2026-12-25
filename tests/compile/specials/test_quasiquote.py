@@ -470,6 +470,150 @@ class TestQuasiquoteDottedPair(SpecialsTestCase):
             SpecialError, self.compile_expr, "`(a . ,@xs)", xs=nil)
 
 
+class TestQuasiquoteSpliceOrder(SpecialsTestCase):
+    """
+    Operands of a quasiquote run left to right, and a splice is iterated
+    where it is written. A constant splice after a generator splice
+    changes neither: each form is run as written, with ,@#("beer"), and
+    again with ,@(side) in its place, a call that returns the same tuple
+    """
+
+    def compile_logged(self, source):
+        """
+        Compile source with these names bound, each appending to a log
+        when it runs:
+
+        - (steps) a generator of "pizza", logging "steps" at its first step
+        - (after) returns "tacos", logging "after"
+        - (more) returns a list of "nachos", logging "more"
+        - (side) returns the tuple of "beer", logging nothing
+
+        :param source: the quasiquote form
+        :return: the compiled expression, and the log
+        """
+
+        log = []
+
+        def steps():
+            log.append("steps")
+            yield "pizza"
+
+        def after():
+            log.append("after")
+            return "tacos"
+
+        def more():
+            log.append("more")
+            return ["nachos"]
+
+        def side():
+            return ("beer",)
+
+        expr, mod = self.compile_expr(
+            source, steps=steps, after=after, more=more, side=side)
+        return expr, log
+
+
+    async def run_logged(self, source):
+        """
+        Evaluate source by compile_logged
+
+        :param source: the quasiquote form
+        :return: the repr of the result, and the log
+        """
+
+        expr, log = self.compile_logged(source)
+        result = await expr()
+        return kos_repr(result), log
+
+
+    async def check_both(self, source, value, log):
+        """
+        Run source, and source with its constant splice made a call, and
+        expect the same value and log of both
+        """
+
+        for form in (source, source.replace(',@#("beer")', ",@(side)")):
+            with self.subTest(form=form):
+                self.assertEqual(await self.run_logged(form), (value, log))
+
+
+    async def test_constant_splice_then_unquote(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") ,(after))',
+            '("pizza" "beer" "tacos")', ["steps", "after"])
+
+
+    async def test_two_constant_splices_then_unquote(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") ,@#("salsa") ,(after))',
+            '("pizza" "beer" "salsa" "tacos")', ["steps", "after"])
+
+
+    async def test_constant_splice_then_splice_of_a_call(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") ,@(more))',
+            '("pizza" "beer" "nachos")', ["steps", "more"])
+
+
+    async def test_constant_splice_then_unquote_tail(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") . ,(after))',
+            '("pizza" "beer" . "tacos")', ["steps", "after"])
+
+
+    async def test_constants_around_a_constant_splice(self):
+        await self.check_both(
+            '`(,@(steps) with ,@#("beer") and ,(after))',
+            '("pizza" with "beer" and "tacos")', ["steps", "after"])
+
+
+    async def test_constant_splice_then_unquote_in_a_sublist(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") (then ,(after)))',
+            '("pizza" "beer" (then "tacos"))', ["steps", "after"])
+
+
+    async def test_bracket_constant_splice_then_unquote(self):
+        await self.check_both(
+            '`[,@(steps) ,@#("beer") ,(after)]',
+            '["pizza" "beer" "tacos"]', ["steps", "after"])
+
+
+    async def test_unquote_before_and_after(self):
+        await self.check_both(
+            '`(,(after) ,@(steps) ,@#("beer") ,(after))',
+            '("tacos" "pizza" "beer" "tacos")', ["after", "steps", "after"])
+
+
+    async def test_constant_splice_last(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer"))',
+            '("pizza" "beer")', ["steps"])
+
+
+    async def test_constant_splice_then_constant_tail(self):
+        await self.check_both(
+            '`(,@(steps) ,@#("beer") . tacos)',
+            '("pizza" "beer" . tacos)', ["steps"])
+
+
+    async def test_constant_splice_first(self):
+        await self.check_both(
+            '`(,@#("beer") ,@(steps) ,(after))',
+            '("beer" "pizza" "tacos")', ["steps", "after"])
+
+
+    async def test_splice_of_a_number_raises_before_later_code(self):
+        for form in ('`(,@5 ,@#("beer") ,(after))', "`(,@5 ,(after))"):
+            with self.subTest(form=form):
+                expr, log = self.compile_logged(form)
+                with self.assertRaises(TypeError):
+                    await expr()
+                self.assertEqual(log, [])
+
+
+
 class TestQuasiquoteNested(SpecialsTestCase):
     """
     Nested quasi-quote: inner quasiquotes increment the nesting level so
