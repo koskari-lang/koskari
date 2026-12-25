@@ -338,4 +338,35 @@ class TestRecursionErrorTraceback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(set(ids)), len(ids))
 
 
+PYTHON_TAIL_SRC = """
+(def inner [text] (int text))
+(def outer [text] (+ 1 (inner text)))
+"""
+
+
+class TestPythonCalleeInTailPosition(unittest.IsolatedAsyncioTestCase):
+    """
+    A Python callable that raises when called in tail position leaves
+    the calling Koskari function in the traceback, though that
+    function's own caller is a Koskari frame
+    """
+
+    async def raise_it(self):
+        mod = new_module("tb_python_tail")
+        vars(mod)["__file__"] = "<tb_python_tail>"
+        await load_module_source_async(mod, PYTHON_TAIL_SRC, layout=False)
+        try:
+            await vars(mod)["outer"]("x")
+        except ValueError as exc:
+            return exc
+        self.fail("no exception")
+
+    async def test_calling_function_is_listed(self):
+        exc = await self.raise_it()
+        names = [frame.f_globals["__koskari_trace__"]["name"]
+                 for frame, _ in traceback.walk_tb(exc.__traceback__)
+                 if "__koskari_trace__" in frame.f_globals]
+        self.assertEqual(names, ["outer", "inner"])
+
+
 # The end.

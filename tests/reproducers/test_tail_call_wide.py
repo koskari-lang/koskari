@@ -33,6 +33,7 @@ where a read from the freed segment faults.
 import pytest
 
 from koskari.lib import KosPartial as partial
+from koskari.lib import demand_iter
 from tests.compile.specials import SpecialsTestCase
 
 
@@ -122,6 +123,63 @@ class TestTailCallWide(SpecialsTestCase):
         expr, _mod = self.compile_expr(src, sorted=sorted)
         self.assertEqual(await expr(),
                          (tuple(range(20)), [("a", 1), ("b", 2)]))
+
+
+
+class TestTailCallUnheldCaller(SpecialsTestCase):
+    """
+    Tail calls with keywords from a function that nothing holds but
+    the frame it runs in, so the frame's release frees its code
+    """
+
+    async def unheld(self, src, **values):
+        # the function's code went with the expression that made it
+        expr, _mod = self.compile_expr(src, **values)
+        return [await expr()]
+
+
+    async def call_unheld(self, box, **values):
+        # go's tail call hands the function its only other reference,
+        # the frame it then runs in, whose parent is a plain frame
+        src = """
+        (begin
+          (define [go] ((box.pop)))
+          (list (go)))
+        """
+        expr, _mod = self.compile_expr(src, box=box, list=list, **values)
+        return await expr()
+
+
+    async def test_python_callable_keywords_by_name(self):
+        box = await self.unheld(
+            "(lambda [] (dict alpha_key: 1 beta_key: 2))", dict=dict)
+        self.assertEqual(await self.call_unheld(box),
+                         ["alpha_key", "beta_key"])
+
+
+    async def test_python_callable_keywords_fast(self):
+        box = await self.unheld(
+            "(call (lambda [f] (lambda [] (f alpha_key: 1 beta_key: 2)))"
+            " dict)", dict=dict)
+        self.assertEqual(await self.call_unheld(box),
+                         ["alpha_key", "beta_key"])
+
+
+    async def test_python_method_keywords(self):
+        box = await self.unheld(
+            "(lambda [] (fmt.format alpha_key: 1 beta_key: 2))",
+            fmt="{alpha_key}{beta_key}")
+        self.assertEqual(await self.call_unheld(box), ["1", "2"])
+
+
+    async def test_demand_iter_keywords(self):
+        expr, _mod = self.compile_expr(
+            "(lambda [**: kw] (sorted (kw.items)))", sorted=sorted)
+        target = demand_iter(await expr(), decorate=True)
+        box = await self.unheld(
+            "(lambda [] (target alpha_key: 1 beta_key: 2))", target=target)
+        self.assertEqual(await self.call_unheld(box),
+                         [("alpha_key", 1), ("beta_key", 2)])
 
 
 # The end.

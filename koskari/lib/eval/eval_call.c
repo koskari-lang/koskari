@@ -63,21 +63,17 @@ KosOpResult KosContext_InstallCallFrame(
 
 
 /**
-   Tail-call preamble for a plain-Python callable: pop the frame when it
-   is dyn_top and its parent is a plain frame, the one parent that
-   takes a return on its stack; otherwise defer delivery to a normal
-   RETURN. Sets *tail_defer_return accordingly.
+   Give up the caller's frame for a plain-Python callee in tail
+   position, once the callee has returned: pop the frame when it is
+   dyn_top and its parent is a plain frame, the one parent that takes
+   a return on its stack; otherwise defer delivery to a normal RETURN.
+   Sets *tail_defer_return accordingly.
 
    :return: 0 on success, -1 on error
 */
-static int tail_prep_py_call(
-    KosContext *ctx,
-    int tail_call,
-    int *tail_defer_return) {
+static int tail_pop_py_caller(KosContext *ctx, int *tail_defer_return) {
 
   *tail_defer_return = 0;
-  if (! tail_call)
-    return 0;
 
   {
     KosDynFrame *frame = KosContext_FRAME(ctx);
@@ -100,29 +96,37 @@ static int tail_prep_py_call(
 
 
 /**
-   Deliver a value in hand onto the current frame's stack: push-or-await,
-   then, for a plain-Python callee in tail position (py_tail), map the
-   completion to CONTROL_RETURNED when tail_prep_py_call popped the
-   caller's frame or left a root frame in place, or to a deferred RETURN
-   when extents open above the frame kept it.  result consumed.
+   Complete the tail call of a plain Python callable, its result in
+   hand. The call was made from the caller's frame, which kept the
+   operands the call read: the window, and the keyword names and the
+   row, which are the frame's code's. The frame is given up here,
+   before the result settles, so an awaited result does not keep it;
+   the value is then pushed or awaited on the frame now current. The
+   completion is CONTROL_RETURNED when the caller's frame was popped
+   or is a root frame left in place, or a deferred RETURN when extents
+   open above the frame, or its parent, kept it. result consumed.
 */
-static KosOpResult deliver_call_value(
-    KosContext *ctx,
-    PyObject *result,
-    int py_tail,
-    int tail_defer_return) {
+static KosOpResult kos_py_tail_deliver(KosContext *ctx, PyObject *result) {
 
-  KosOpResult por = push_or_await(ctx, result, 0, 0);
-  if (por.kind == KOS_RES_NORMAL && py_tail) {
-    if (tail_defer_return) {
-      PyObject *rv = KosContext_StackPopRef(ctx);
-      if (! rv)
-        return EVAL_RAISE();
-      return EVAL_RETURN(rv);
-    }
-    return EVAL_CONTROL_RETURNED();
+  int tail_defer_return;
+  KosOpResult por;
+
+  if (tail_pop_py_caller(ctx, &tail_defer_return) < 0) {
+    Py_DECREF(result);
+    return EVAL_RAISE();
   }
-  return por;
+
+  por = push_or_await(ctx, result, 0, 0);
+  if (por.kind != KOS_RES_NORMAL)
+    return por;
+
+  if (tail_defer_return) {
+    PyObject *rv = KosContext_StackPopRef(ctx);
+    if (! rv)
+      return EVAL_RAISE();
+    return EVAL_RETURN(rv);
+  }
+  return EVAL_CONTROL_RETURNED();
 }
 
 
@@ -257,10 +261,11 @@ static KosOpResult kos_call_dispatch(
 /**
    The CALL* opcodes' entry, whose result goes on the current frame's
    stack: a value the dispatch reports in hand is pushed or awaited
-   there and an installed callee is left current. A plain Python
-   callable in tail position gives up the caller's frame before the
-   call when the frame's parent is a plain frame. Reached from the
-   class dispatch's legacy arm.
+   there and an installed callee is left current. A KosCallable that
+   completes in hand in tail position keeps the caller's frame, and
+   the RETURN following the TAIL_CALL retires it. Reached from the
+   class dispatch's legacy arm, which a plain Python callable never
+   takes.
 */
 static KosOpResult kos_call_push(
     KosContext *ctx,
@@ -271,26 +276,14 @@ static KosOpResult kos_call_push(
     int tail_call) {
 
   KosCallSlots *slots = NULL;
-  int py_tail = 0;
-  int tail_defer_return = 0;
   KosOpResult r;
 
-  /* A plain Python callable in tail position gives up the caller's
-     frame before the call when the parent is a plain frame; a
-     KosCallable that completes in hand keeps it, and the RETURN
-     following the TAIL_CALL retires it. */
-  if (! KosCallable_CheckSlots(callable, &slots)
-      && ! KosInstanceCall_Check(callable)) {
-    if (tail_prep_py_call(ctx, tail_call, &tail_defer_return) < 0)
-      return EVAL_RAISE();
-    py_tail = tail_call;
-  }
-
+  (void) KosCallable_CheckSlots(callable, &slots);
   r = kos_call_dispatch(ctx, slots, callable, args, nargs, kwnames,
                         tail_call);
   if (r.kind != KOS_RES_RETURN)
     return r;
-  return deliver_call_value(ctx, r.val, py_tail, tail_defer_return);
+  return push_or_await(ctx, r.val, 0, 0);
 }
 
 
@@ -455,17 +448,28 @@ KosOpResult KosContext_CallInto(
     KosDynFrame **frame_cache,
     int tail_call) {
 
-  KosDynFrame *frame = KosContext_InstallNativeFrame(
-      ctx, resume, state, frame_flags, frame_cache, tail_call);
+  KosDynFrame *frame;
   KosOpResult r;
 
-  if (! frame)
+  /* the reference is taken before the install: a tail call resets the
+     frame whose code the names were borrowed from */
+  if (tail_call)
+    Py_XINCREF(kwnames);
+
+  frame = KosContext_InstallNativeFrame(
+      ctx, resume, state, frame_flags, frame_cache, tail_call);
+  if (! frame) {
+    if (tail_call)
+      Py_XDECREF(kwnames);
     return EVAL_RAISE();
+  }
 
   /* The inner call is never a tail call: its return must reach this
      frame's resume. */
   r = KosContext_Call(
       ctx, callable, args, nargs, kwnames, 0, resume, state);
+  if (tail_call)
+    Py_XDECREF(kwnames);
   if (r.kind == KOS_RES_RESUME)
     return KosContext_StageResume(ctx, r.val);
   if (r.kind != KOS_RES_RETURN)
@@ -521,12 +525,12 @@ KosOpResult KosContext_SettleInto(
      through the whole install with no extra refcounting.
 
    Legacy classes (KosCallables other than KosFunction, and every
-   tail call the bind-before-reset arm declines) preserve the
-   steal-first ordering by spilling the window into an owned vector
-   before delegating to kos_call_push.  An instance whose __call__ is a
-   KosCallable re-enters the core on the target without a spill
-   (kos_call_invoke_instance).  Tail calls ride the same entry under
-   KOS_CALL_TAIL (see the flag notes below). */
+   tail call of a KosCallable the bind-before-reset arm declines)
+   preserve the steal-first ordering by spilling the window into an
+   owned vector before delegating to kos_call_push.  An instance whose
+   __call__ is a KosCallable re-enters the core on the target without
+   a spill (kos_call_invoke_instance).  Tail calls ride the same entry
+   under KOS_CALL_TAIL (see the flag notes below). */
 
 #define KOS_CALL_PLAIN            0x0u
 #define KOS_CALL_ARGV_WINDOW      0x1u
@@ -537,8 +541,10 @@ KosOpResult KosContext_SettleInto(
 #define KOS_CALL_WINDOW_UNDER     0x4u
 /* Tail call: the caller's frame is reused.  Exact non-yielding
    KosFunctions take the bind-before-reset subpath (the frame reset's
-   block-clear IS the window drop); everything else spills and keeps
-   kos_call_push's tail semantics. */
+   block-clear IS the window drop); a plain Python callable is called
+   from the window as any call is and gives up the frame once it has
+   returned; every other KosCallable spills and keeps kos_call_push's
+   tail semantics. */
 #define KOS_CALL_TAIL             0x8u
 /* Internal, set by kos_call_invoke when self_arg was injected: argv is
    the prepend buffer, not the block tail, so the steal-bind fast path
@@ -609,10 +615,11 @@ static KOS_NOINLINE KosOpResult kos_call_legacy_spill(
   }
 
   /* vals is the ownership ledger for the spilled window entries and
-     the vector the call reads: a tail call pops the caller's frame
-     before the callee runs, and the block storage argv points into
-     goes with it. A prepend buffer is the handler's own local, so it
-     stays valid, and the objects it names are held by vals. */
+     the vector the call reads: a tail call's install can reset or
+     free the caller's frame before the callee reads its arguments,
+     and the block storage argv points into goes with it. A prepend
+     buffer is the handler's own local, so it stays valid, and the
+     objects it names are held by vals. */
   {
     PyObject *target;
     PyObject *const *call_argv;
@@ -707,8 +714,9 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
      namespace is prepared FROM the still-intact window, then the frame
      reset's block-clear performs the window drop.  Requires the window
      to live in the reused frame's own block and non-yielding code;
-     anything else falls to the legacy spill below (which preserves
-     kos_call_push's tail semantics exactly). */
+     any other KosCallable falls to the legacy spill below (which
+     preserves kos_call_push's tail semantics exactly), and a plain
+     Python callable to its own class. */
   if (unlikely(flags & KOS_CALL_TAIL)) {
     KosDynFrame *frame = KosContext_FRAME(ctx);
 
@@ -797,7 +805,8 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
         }
       }
     }
-    goto legacy;
+    if (KosCallable_Check(callable) || KosInstanceCall_Check(callable))
+      goto legacy;
   }
 
   /* Class: exact KosFunction -- the dominant call target. */
@@ -903,7 +912,11 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
   }
 
   /* Class: plain Python callable -- vectorcall reading argv in place;
-     the result is pushed on the caller's block, so the window drops first. */
+     the result is pushed on the caller's block, so the window drops
+     first. In tail position the call is made the same way, from the
+     frame that holds the window and whose code holds the keyword
+     names, and the frame is given up after it, before the result
+     settles (kos_py_tail_deliver). */
   if (! KosCallable_Check(callable)) {
     PyObject *result = PyObject_Vectorcall(callable, argv, (size_t) nargs,
                                            kwnames);
@@ -911,14 +924,15 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
       kos_stack_drop_noerr_fast(caller_slot, window);
     if (flags & KOS_CALL_CALLABLE_OWNED)
       Py_DECREF(callable);
+    if (flags & KOS_CALL_TAIL)
+      return result ? kos_py_tail_deliver(ctx, result) : EVAL_RAISE();
     return kos_op_result_PUSH_OR_AWAIT(ctx, result);
   }
 
   /* Legacy classes: preserve steal-first ordering.  Spill the window
      into an owned vector (refs transfer out of the block), delegate,
-     release.  Tail flows arrive here too (py tails need
-     tail_prep_py_call; other-callable and deferred tails keep
-     kos_call_push's semantics). */
+     release.  A KosCallable's tail flows arrive here too and keep
+     kos_call_push's semantics. */
 legacy:
   if (window)
     return kos_call_legacy_spill(
@@ -1391,7 +1405,8 @@ static KosOpResult kos_call_dispatch_args(
 
 /**
    kos_call_push over a tuple and a dict, for CALL_STAR and
-   TAIL_CALL_STAR.
+   TAIL_CALL_STAR, which do reach it with a plain Python callable: in
+   tail position its result completes as kos_py_tail_deliver has it.
 */
 static KosOpResult kos_call_push_args(
     KosContext *ctx,
@@ -1401,22 +1416,20 @@ static KosOpResult kos_call_push_args(
     int tail_call) {
 
   KosCallSlots *slots = NULL;
-  int py_tail = 0;
-  int tail_defer_return = 0;
+  int python = ! KosCallable_CheckSlots(callable, &slots)
+      && ! KosInstanceCall_Check(callable);
   KosOpResult r;
-
-  if (! KosCallable_CheckSlots(callable, &slots)
-      && ! KosInstanceCall_Check(callable)) {
-    if (tail_prep_py_call(ctx, tail_call, &tail_defer_return) < 0)
-      return EVAL_RAISE();
-    py_tail = tail_call;
-  }
 
   r = kos_call_dispatch_args(ctx, slots, callable, args_tuple, kwds_dict,
                              tail_call);
   if (r.kind != KOS_RES_RETURN)
     return r;
-  return deliver_call_value(ctx, r.val, py_tail, tail_defer_return);
+
+  /* a plain Python callable in tail position was called from the
+     caller's frame, which is given up now */
+  if (python && tail_call)
+    return kos_py_tail_deliver(ctx, r.val);
+  return push_or_await(ctx, r.val, 0, 0);
 }
 
 
