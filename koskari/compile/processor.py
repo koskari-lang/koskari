@@ -517,7 +517,10 @@ class Aside:
     :param instructions: the aside's instruction rows
     :param nspec: the NamespaceSpec of a namespace of the aside's own,
         for an ASIDE_NS field, or None for an aside over the namespace
-        it is run in, for an ASIDE field
+        it is run in, for an ASIDE field. While the aside holds a
+        deferred function, the aside's ByteCodeFragment stands in for
+        that NamespaceSpec, until Compiler.complete_deferred finalizes
+        it; the processor never sees the fragment
     """
 
     __slots__ = ("instructions", "nspec")

@@ -40,8 +40,7 @@ from .pragma import (
     StrayHash)
 from .pragma.settings import CODE_PROTECTION
 from .processor import (
-    Aside, ByteCodeProcessor, carries_asides, find_asides,
-    merge_function_constant_needs)
+    Aside, ByteCodeProcessor, carries_asides, merge_function_constant_needs)
 
 
 class Compiled(ABC):
@@ -139,7 +138,9 @@ def rewrite_rows(instructions, choose, scopes):
 
     :param instructions: the compiler's own emission, where PUSH_NS
         and PUSH_COLLECT carry their NamespaceSpec as the operand and
-        the fused rows the processor mints later are not present yet
+        the fused rows the processor mints later are not present yet.
+        A scope's fragment standing in for its NamespaceSpec has been
+        replaced by then: Compiler.complete_deferred runs first
     :param choose: callable taking an atom and the open scopes,
         returning the atom to emit
     :param scopes: the spelling sets of the inline scopes open around
@@ -466,7 +467,9 @@ class ByteCodeFragment:
         Context manager that compiles a child scope with bound names.
         On entry, compiles all value expressions and yields a fragment for
         the body. On exit, emits value expressions (if any), then PUSH_NS with
-        nspec and names in the EXTRA row, body instructions, POP_NS.
+        nspec and names in the EXTRA row, body instructions, POP_NS. The
+        child fragment stands in for nspec while the scope holds a
+        deferred function, until Compiler.complete_deferred finalizes it.
 
         :param ns_name: name for the child namespace (e.g. source form)
         :param names: sequence of bound names, symbols
@@ -496,24 +499,10 @@ class ByteCodeFragment:
                 child.declare_var(name)
 
             yield child
-            # a function built inside the scope closes over its names
-            # through the scope's namespace, so the scope must capture
-            # them before its spec is built
-            merge_function_constant_needs(child, child.instructions)
-            nspec = child.as_namespace_spec()
-            child.resolution.register_scope_fragment(
-                child, tuple(f for f in compiler.lexical_stack if f is not child))
-
-            # A name the scope closes over is a closure need of the
-            # enclosing scope as well: the enclosing function captures
-            # the cell in its own slot at creation, and the scope's
-            # PUSH_NS resolves it from the frame. A namespace's parent
-            # link skips call frames, so the frame is the only place
-            # the scope can reach it.
-            for name in child.resolution.closure_names(child):
-                if name not in self.declares:
-                    self.request_var(
-                        name, position=child.request_positions.get(name))
+            # nspec is the child fragment itself, standing in for the
+            # scope's NamespaceSpec, when the scope holds a deferred
+            # function; Compiler.complete_deferred replaces it
+            nspec = self.close_scope(child)
 
             if names:
                 self.merge(valfrag)
@@ -521,10 +510,6 @@ class ByteCodeFragment:
             # the bound names stay atoms until lowering spells them
             self.instruction(
                 OpCode.PUSH_NS, (nspec, names if names else None, 0, 0))
-            if child.marked:
-                self.marked = True
-            if child.holds_deferred:
-                self.holds_deferred = True
             self.instructions.extend(child.instructions)
             self.instruction(OpCode.POP_NS, 0)
 
@@ -584,27 +569,10 @@ class ByteCodeFragment:
                 child.request_for_write(sym, position=position)
             self.annotation_bindings.extend(child.annotation_bindings)
 
-            # a function built inside the aside closes over its names
-            # through the aside's namespace, so the aside must capture
-            # them before its spec is built
-            merge_function_constant_needs(child, child.instructions)
-            nspec = child.as_namespace_spec()
-            child.resolution.register_scope_fragment(
-                child, tuple(f for f in compiler.lexical_stack if f is not child))
-
-            # as for a child namespace: what the aside closes over, the
-            # enclosing scope must hold for the aside's namespace to
-            # resolve
-            for sym in child.resolution.closure_names(child):
-                if sym not in self.declares:
-                    self.request_var(
-                        sym, position=child.request_positions.get(sym))
-
-            if child.marked:
-                self.marked = True
-            if child.holds_deferred:
-                self.holds_deferred = True
-            aside.nspec = nspec
+            # the child fragment itself, standing in for the aside's
+            # NamespaceSpec, when the aside holds a deferred function;
+            # Compiler.complete_deferred replaces it
+            aside.nspec = self.close_scope(child)
             aside.instructions = [*child.instructions, (OpCode.RETURN, 1)]
 
 
@@ -626,22 +594,80 @@ class ByteCodeFragment:
         child.collector_scope = True
         with compiler.resolution_scope(child):
             yield child
-            merge_function_constant_needs(child, child.instructions)
-            nspec = child.as_namespace_spec()
-            child.resolution.register_scope_fragment(
-                child, tuple(f for f in compiler.lexical_stack if f is not child))
-            for name in child.resolution.closure_names(child):
-                if name not in self.declares:
-                    self.request_var(
-                        name, position=child.request_positions.get(name))
+            # nspec is the child fragment itself, standing in for the
+            # scope's NamespaceSpec, when the scope holds a deferred
+            # function; Compiler.complete_deferred replaces it
+            nspec = self.close_scope(child)
 
             self.instruction(OpCode.PUSH_COLLECT, nspec)
-            if child.marked:
-                self.marked = True
-            if child.holds_deferred:
-                self.holds_deferred = True
             self.instructions.extend(child.instructions)
             self.instruction(OpCode.POP_COLLECT, 0)
+
+
+    def close_scope(self, child):
+        """
+        Close the inline scope or aside compiled in child and written
+        in this fragment: record it for write validation, pass its
+        flags to this fragment, and answer what its row carries for
+        its namespace
+
+        A scope that holds a deferred function cannot say what it
+        closes over until that function completes. Its fragment
+        stands in for its NamespaceSpec until then, when
+        Compiler.complete_deferred has finalize_scope build it
+
+        :param child: the scope's fragment, open on the lexical stack
+        :return: the scope's NamespaceSpec, or child standing in for it
+        """
+
+        stack = self.compiler.lexical_stack
+        child.resolution.register_scope_fragment(
+            child, tuple(f for f in stack if f is not child))
+
+        if child.marked:
+            self.marked = True
+        if child.holds_deferred:
+            self.holds_deferred = True
+            # the fragment stands in for the scope's NamespaceSpec:
+            # the caller puts it in the PUSH_NS or PUSH_COLLECT
+            # operand, or in Aside.nspec, where the spec goes, and
+            # Compiler.complete_deferred replaces it with the spec
+            # finalize_scope builds
+            return child
+
+        return self.finalize_scope(child, child.instructions)
+
+
+    def finalize_scope(self, child, rows):
+        """
+        The NamespaceSpec of the inline scope or aside compiled in
+        child and written in this fragment, built when every function
+        constant in the scope's rows is complete. What the scope
+        closes over is requested of this fragment in turn
+
+        :param child: the scope's fragment
+        :param rows: the scope's instruction rows
+        :return: the scope's NamespaceSpec
+        """
+
+        # a function built inside the scope closes over its names
+        # through the scope's namespace, so the scope must capture
+        # them before its spec is built
+        merge_function_constant_needs(child, rows)
+        nspec = child.as_namespace_spec()
+
+        # A name the scope closes over is a closure need of the
+        # enclosing scope as well: the enclosing function captures
+        # the cell in its own slot at creation, and the scope's
+        # PUSH_NS resolves it from the frame. A namespace's parent
+        # link skips call frames, so the frame is the only place
+        # the scope can reach it.
+        for name in child.resolution.closure_names(child):
+            if name not in self.declares:
+                self.request_var(
+                    name, position=child.request_positions.get(name))
+
+        return nspec
 
 
     def as_function_spec(self, formals_spec=((), ())):
@@ -1584,22 +1610,69 @@ class Compiler:
         return code
 
 
-    def complete_deferred(self, rows, fragment, ancestors):
+    def complete_deferred(self, rows, fragment, ancestors, scope=None):
         """
         Complete the Deferred constants in rows, and in the asides
-        rows carry, in place
+        rows carry, in place. An inline scope or aside that held one
+        carries its fragment where its NamespaceSpec goes; the spec
+        takes that place when the scope's last row is passed, by
+        which point every function constant in it is complete
+
+        A scope written around one that held a Deferred held it too,
+        so every scope open around a fragment still carries its own
 
         :param rows: instruction rows of the completing fragment
         :param fragment: the completing fragment
         :param ancestors: the fragments enclosing it, outermost first
+        :param scope: the fragment of the scope rows are written in,
+            the completing fragment when omitted
         """
+
+        if scope is None:
+            scope = fragment
+
+        # the row that opens each scope open at the current row, and
+        # the fragment of that scope or its finished NamespaceSpec
+        opened = []
 
         for i, (op, arg) in enumerate(rows):
             if op is OpCode.CONST and isinstance(arg, Deferred):
                 rows[i] = (op, arg.complete(self, fragment, ancestors))
 
-        for aside in find_asides(rows):
-            self.complete_deferred(aside.instructions, fragment, ancestors)
+            elif op == OpCode.PUSH_NS:
+                opened.append((i, arg[0]))
+
+            elif op == OpCode.PUSH_COLLECT:
+                opened.append((i, arg))
+
+            elif op in (OpCode.POP_NS, OpCode.POP_COLLECT):
+                start, child = opened.pop()
+                # a fragment in the operand is a scope standing in
+                # for its NamespaceSpec, placed by close_scope
+                if isinstance(child, ByteCodeFragment):
+                    parent = opened[-1][1] if opened else scope
+                    nspec = parent.finalize_scope(child, rows[start + 1:i])
+                    push, operand = rows[start]
+                    if push == OpCode.PUSH_NS:
+                        nspec = (nspec, *operand[1:])
+                    rows[start] = (push, nspec)
+
+            elif carries_asides(op):
+                parent = opened[-1][1] if opened else scope
+                for aside in arg:
+                    if not isinstance(aside, Aside):
+                        continue
+                    child = aside.nspec
+                    # a fragment in Aside.nspec is the aside standing
+                    # in for its NamespaceSpec, placed by close_scope
+                    if isinstance(child, ByteCodeFragment):
+                        self.complete_deferred(
+                            aside.instructions, fragment, ancestors, child)
+                        aside.nspec = parent.finalize_scope(
+                            child, aside.instructions)
+                    else:
+                        self.complete_deferred(
+                            aside.instructions, fragment, ancestors, parent)
 
 
     def map_asides(self, rows, scope, settings):

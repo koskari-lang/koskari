@@ -631,6 +631,163 @@ class TestSetqInInlineScope(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["from-class"], 11)
 
 
+class TestTemplateLambdaInInlineScope(unittest.IsolatedAsyncioTestCase):
+    """
+    A lambda a template writes, expanded inside an inline scope in a
+    function, closes over the function's variables as the same lambda
+    written by hand does: the scope captures what the lambda needs
+    though the lambda completes after the scope has closed
+    """
+
+    SRC = """
+(def show [v] v)
+
+(define-syntax thunk
+  (syntax-rules []
+    [(thunk e) (lambda [] (show e))]))
+
+(define-syntax bump
+  (syntax-rules []
+    [(bump v) (lambda [] (setq v (show (+ v 1))))]))
+
+(var y "module y")
+(var n 100)
+
+(def let-hand [y] (let [[z 1]] ((lambda [] (show y)))))
+(def let-macro [y] (let [[z 1]] ((thunk y))))
+
+(def letrec-hand [y] (letrec [[f (lambda [] (show y))]] (f)))
+(def letrec-macro [y] (letrec [[f (thunk y)]] (f)))
+
+(def let-cc-hand [y] (let/cc k ((lambda [] (show y)))))
+(def let-cc-macro [y] (let/cc k ((thunk y))))
+
+(def class-hand [y] (class K [] (var m (lambda [] (show y)))) (K.m))
+(def class-macro [y] (class K [] (var m (thunk y))) (K.m))
+
+(def aside-hand [y] ((reset (shift k (lambda [] (show y))))))
+(def aside-macro [y] ((reset (shift k (thunk y)))))
+
+(def nested-hand [y]
+  (let [[z 1]] (let [[w 2]] ((lambda [] (show y))))))
+(def nested-macro [y]
+  (let [[z 1]] (let [[w 2]] ((thunk y)))))
+
+(def twice-hand [y]
+  (let [[z 1]] (((lambda [] (show (lambda [] (show y))))))))
+(def twice-macro [y]
+  (let [[z 1]] (((thunk (thunk y))))))
+
+(def write-hand [n]
+  (let [[z 1]] ((lambda [] (setq n (show (+ n 1))))))
+  n)
+(def write-macro [n]
+  (let [[z 1]] ((bump n)))
+  n)
+
+(var from-let #((let-hand "argument y") (let-macro "argument y")))
+(var from-letrec
+  #((letrec-hand "argument y") (letrec-macro "argument y")))
+(var from-let-cc
+  #((let-cc-hand "argument y") (let-cc-macro "argument y")))
+(var from-class #((class-hand "argument y") (class-macro "argument y")))
+(var from-aside #((aside-hand "argument y") (aside-macro "argument y")))
+(var from-nested
+  #((nested-hand "argument y") (nested-macro "argument y")))
+(var from-twice #((twice-hand "argument y") (twice-macro "argument y")))
+(var from-write #((write-hand 1) (write-macro 1)))
+"""
+
+    PYTHON = """
+(pragma [compiler/resolution 'python])
+
+(def show [v] v)
+
+(define-syntax thunk
+  (syntax-rules []
+    [(thunk e) (lambda [] (show e))]))
+
+(var y "module y")
+
+(def let-hand [y] (let [[z 1]] ((lambda [] (show y)))))
+(def let-macro [y] (let [[z 1]] ((thunk y))))
+
+(var from-let #((let-hand "argument y") (let-macro "argument y")))
+"""
+
+    BOTH = ("argument y", "argument y")
+
+
+    async def test_let(self):
+        ns = await load("mh_scope_let", self.SRC)
+        self.assertEqual(tuple(ns["from-let"]), self.BOTH)
+
+
+    async def test_letrec(self):
+        ns = await load("mh_scope_letrec", self.SRC)
+        self.assertEqual(tuple(ns["from-letrec"]), self.BOTH)
+
+
+    async def test_let_cc(self):
+        ns = await load("mh_scope_let_cc", self.SRC)
+        self.assertEqual(tuple(ns["from-let-cc"]), self.BOTH)
+
+
+    async def test_class_body(self):
+        ns = await load("mh_scope_class", self.SRC)
+        self.assertEqual(tuple(ns["from-class"]), self.BOTH)
+
+
+    async def test_shift_handler(self):
+        ns = await load("mh_scope_aside", self.SRC)
+        self.assertEqual(tuple(ns["from-aside"]), self.BOTH)
+
+
+    async def test_nested_let(self):
+        ns = await load("mh_scope_nested", self.SRC)
+        self.assertEqual(tuple(ns["from-nested"]), self.BOTH)
+
+
+    async def test_lambda_in_lambda(self):
+        ns = await load("mh_scope_twice", self.SRC)
+        self.assertEqual(tuple(ns["from-twice"]), self.BOTH)
+
+
+    async def test_write(self):
+        ns = await load("mh_scope_write", self.SRC)
+        self.assertEqual(tuple(ns["from-write"]), (2, 2))
+        self.assertEqual(ns["n"], 100)
+
+
+    async def test_python_resolution(self):
+        ns = await load("mh_scope_python", self.PYTHON)
+        self.assertEqual(tuple(ns["from-let"]), self.BOTH)
+
+
+class TestSuperInFunctionLocalClass(unittest.IsolatedAsyncioTestCase):
+    """
+    A method that calls super, in a class defined inside a function,
+    closes over the function's variables: super is a macro, so the
+    method is a function a template wrote into the class body
+    """
+
+    SRC = """
+(class Base []
+  (def tag [self] "base"))
+
+(def make [label]
+  (class Made [Base]
+    (def tag [self] (+ label ">" (call-attr (super) tag))))
+  Made)
+
+(var tagged (call-attr ((make "made")) tag))
+"""
+
+    async def test_method_reads_function_variable(self):
+        ns = await load("mh_super_local_class", self.SRC)
+        self.assertEqual(ns["tagged"], "made>base")
+
+
 class TestResolvedRequestMatchesHandWritten(unittest.IsolatedAsyncioTestCase):
     """
     A template reference that resolves to a name the function declares
