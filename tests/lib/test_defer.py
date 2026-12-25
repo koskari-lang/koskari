@@ -18,11 +18,13 @@ Unit tests for defer (single-shot await-handle) type.
 :license: GNU General Public License v3
 """
 
+import sys
 import unittest
 
 import pytest
 
 import koskari.lib as lib
+from koskari.module import load_module_source_async, new_module
 from tests import make_callable
 from tests.lib.opcode import build_expr
 
@@ -422,6 +424,31 @@ class ThrowlessAwaitable:
 
     def __await__(self):
         return self.iter
+
+
+class ReenteringAwaitable:
+    """
+    Awaitable whose __await__ hands the defer awaiting it to an action
+    before it returns its iterator
+    """
+
+    def __init__(self, action, items=()):
+        self.action = action
+        self.items = items
+        self.defer = None
+        self.nested = None
+
+
+    def __await__(self):
+        d, self.defer = self.defer, None
+        if d is not None:
+            self.nested = self.action(d)
+        return iter(self.items)
+
+
+AWAIT_SRC = """
+(define [waiter aw] (await aw))
+"""
 
 
 class TestDeferCoroutineProtocol(unittest.IsolatedAsyncioTestCase):
@@ -847,6 +874,132 @@ class TestDeferReentryFromRelease(unittest.TestCase):
         self.assertEqual(5, done.exception.value)
         holder.clear()
         self.assertEqual([("raised", "RuntimeError")], seen)
+
+
+    def check_inner_del_closing_during_start(self, entry):
+        holder = {}
+        seen = []
+
+        class Inner:
+            def __await__(self):
+                return iter(("pizza", "beer"))
+
+            def __del__(self):
+                seen.append(holder["d"].close())
+
+        d = lib.defer(lambda: Inner())
+        holder["d"] = d
+        with self.assertRaises(RuntimeError):
+            entry(d)
+        holder.clear()
+        self.assertEqual(seen, [None])
+
+
+    def test_inner_del_closing_during_start_under_send(self):
+        self.check_inner_del_closing_during_start(lambda d: d.send(None))
+
+
+    def test_inner_del_closing_during_start_under_throw(self):
+        self.check_inner_del_closing_during_start(
+            lambda d: d.throw(KeyError("k")))
+
+
+class TestDeferReentryFromAwait(unittest.IsolatedAsyncioTestCase):
+    """
+    Starting a defer calls its inner awaitable's __await__, which can
+    reach the same defer. Whatever it does there is done to a
+    consistent defer, the inner is released once, and the call that
+    started the defer acts on the defer as it finds it afterwards
+    """
+
+    def reentering(self, action, items=()):
+        inner = ReenteringAwaitable(action, items)
+        d = lib.defer(lambda: inner)
+        inner.defer = d
+        return inner, d
+
+
+    def check_close_from_await(self, entry):
+        inner, d = self.reentering(lambda d: d.close())
+        before = sys.getrefcount(inner)
+        with self.assertRaises(RuntimeError):
+            entry(d)
+        self.assertEqual(sys.getrefcount(inner), before - 1)
+        with self.assertRaises(RuntimeError):
+            d.send(None)
+
+
+    def test_close_from_await_under_send(self):
+        self.check_close_from_await(lambda d: d.send(None))
+
+
+    def test_close_from_await_under_throw(self):
+        self.check_close_from_await(lambda d: d.throw(KeyError("k")))
+
+
+    def test_close_from_await_under_dunder_await(self):
+        self.check_close_from_await(lambda d: d.__await__())
+
+
+    async def test_close_from_await_under_koskari_await(self):
+        module = new_module("defer_close_from_await")
+        vars(module)["__file__"] = "<defer_close_from_await>"
+        await load_module_source_async(module, AWAIT_SRC, layout=False)
+
+        inner, d = self.reentering(lambda d: d.close())
+        before = sys.getrefcount(inner)
+        coro = vars(module)["waiter"](d)
+        del d
+        with self.assertRaises(RuntimeError):
+            coro.send(None)
+        del coro
+        self.assertEqual(sys.getrefcount(inner), before - 1)
+
+
+    def test_send_from_await(self):
+        inner, d = self.reentering(
+            lambda d: d.send(None), items=("pizza", "beer", "tacos"))
+        before = sys.getrefcount(inner)
+        self.assertEqual(d.send(None), "beer")
+        self.assertEqual(inner.nested, "pizza")
+        self.assertEqual(sys.getrefcount(inner), before - 1)
+        self.assertEqual(d.send(None), "tacos")
+
+
+    def test_adopt_from_await(self):
+        inner, d = self.reentering(
+            lambda d: lib.defer(lambda: d), items=("pizza",))
+        with self.assertRaises(RuntimeError):
+            d.send(None)
+        self.assertEqual(inner.nested.send(None), "pizza")
+
+
+class TestDeferThrowReentry(unittest.TestCase):
+    """
+    throw(cls) builds the exception before it forwards it, and the
+    class's __init__ can reach the defer
+    """
+
+    def closing_error(self, d):
+        class ClosingError(Exception):
+            def __init__(self, *args):
+                super().__init__(*args)
+                d.close()
+
+        return ClosingError
+
+
+    def test_throw_of_class_closing_an_iterating_defer(self):
+        d = lib.defer(Suspend)
+        self.assertEqual(d.send(None), "suspended")
+        with self.assertRaises(RuntimeError):
+            d.throw(self.closing_error(d))
+
+
+    def test_throw_of_class_closing_a_delegating_defer(self):
+        d = lib.defer(Suspend)
+        with self.assertRaises(RuntimeError):
+            d.throw(self.closing_error(d))
 
 
 # The end.

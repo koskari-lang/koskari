@@ -430,23 +430,42 @@ static void defer_set_dead_error(KosDefer *self) {
 
 
 /**
-   DELEGATING -> ITERATING: obtain inner.__await__() and hold it. On
-   failure the defer stays DELEGATING (payload not consumed) and the
-   error propagates.
+   DELEGATING -> ITERATING: obtain inner.__await__() and hold it. The
+   inner is held across the call, since __await__ can reach this defer
+   and close, step or move it, dropping u.inner's reference while the
+   call is in flight. The iterator is installed only on a defer still
+   DELEGATING; one obtained for a defer the call took elsewhere is
+   dropped. Returns 0 with the defer ITERATING. Returns -1 with the
+   error from __await__, the payload not consumed, or with the reuse
+   error when the defer comes back dead.
 */
 static int defer_start_iterating(KosDefer *self) {
-  PyObject *inner = self->u.inner;
+  PyObject *inner = Py_NewRef(self->u.inner);
   PyObject *it = kos_get_awaitable(inner);
 
-  if (! it)
+  if (! it) {
+    Py_DECREF(inner);
     return -1;
-  /* The new state is written before the old payload goes: releasing
-     the inner can run a __del__ that reaches this defer, which must
-     meet it iterating, never delegating with nothing to delegate to. */
-  self->u.iter = it;
-  self->state = KOS_DEFER_ITERATING;
+  }
+
+  if (self->state == KOS_DEFER_DELEGATING) {
+    /* The new state is written before the old payload goes: releasing
+       the inner can run a __del__ that reaches this defer, which must
+       meet it iterating, never delegating with nothing to delegate to. */
+    self->u.iter = it;
+    self->state = KOS_DEFER_ITERATING;
+    Py_DECREF(inner);
+  } else {
+    Py_DECREF(it);
+  }
   Py_DECREF(inner);
-  return 0;
+
+  /* read after the releases, which can spend this defer as well */
+  if (self->state == KOS_DEFER_ITERATING)
+    return 0;
+
+  defer_set_dead_error(self);
+  return -1;
 }
 
 
@@ -549,6 +568,8 @@ static PyObject *defer_forward_send(KosDefer *self, PyObject *value) {
    kos_iter_throw applies. val and tb may be NULL. Returns a yielded
    value (stay ITERATING), or NULL with the handle SPENT and
    StopIteration (carrying the return value) or the raised error set.
+   A defer that building the exception left dead takes no throw: NULL
+   with the reuse error.
 */
 static PyObject *defer_forward_throw(
     KosDefer *self,
@@ -562,6 +583,14 @@ static PyObject *defer_forward_throw(
 
   if (KosExc_NormalizeThrow(typ, val, tb, &cls, &exc) < 0)
     return NULL;
+
+  /* building the exception runs its class, which can spend this defer */
+  if (self->state != KOS_DEFER_ITERATING) {
+    Py_DECREF(cls);
+    Py_DECREF(exc);
+    defer_set_dead_error(self);
+    return NULL;
+  }
 
   iter = Py_NewRef(self->u.iter);  /* see defer_forward_step */
   r = kos_iter_throw(iter, exc, &result);
