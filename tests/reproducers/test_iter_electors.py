@@ -32,7 +32,7 @@ import weakref
 import pytest
 
 from koskari.cli.host import run_file_async
-from koskari.lib import KoskariSyncViolation, demand_call
+from koskari.lib import KoskariSyncViolation, demand_call, map as kmap
 from koskari.module import new_module
 
 
@@ -327,6 +327,46 @@ class TestIterElectors(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await ns['send-all'](gen, values),
                 [("echo", v) for v in values])
+
+
+    async def test_a_send_site_settled_on_a_generator_shown_others(self):
+        values = list(range(1, _RUN + 1))
+        nones = [None] * _RUN
+
+        def started(ns):
+            gen = python_generator()
+            next(gen)
+            return gen
+
+        cases = [
+            ("python generator", started,
+             [("echo", v) for v in values]),
+            ("python class", lambda ns: Declared(),
+             [("py-sent", v) for v in values]),
+            ("koskari class", lambda ns: ns['Sync'](),
+             [["sent", v] for v in values]),
+        ]
+        for name, make, want in cases:
+            with self.subTest(receiver=name):
+                ns = await self.load()
+                for _ in range(3):
+                    self.assertEqual(
+                        await ns['send-all'](ns['count-to'](1000), nones),
+                        values)
+                    self.assertEqual(
+                        await ns['send-all'](make(ns), values), want)
+
+
+    async def test_a_send_site_shown_two_kinds_of_generator_in_turn(self):
+        ns = await self.load()
+        values = list(range(1, _RUN + 1))
+        nones = [None] * _RUN
+        for _ in range(12):
+            self.assertEqual(
+                await ns['send-all'](ns['count-to'](1000), nones), values)
+            self.assertEqual(
+                await ns['send-all'](kmap(abs, range(-_RUN, 0)), nones),
+                values[::-1])
 
 
     async def test_send_of_none_is_a_next_at_a_settled_site(self):

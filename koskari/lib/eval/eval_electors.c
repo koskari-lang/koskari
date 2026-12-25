@@ -2279,7 +2279,10 @@ KOS_ELECTOR_ELECT(fast_item_const_store_fast,
    type the site's first slot keeps. Every other iterator takes the
    generic body, the request through KosContext_SendResumeRequest with
    the site's method cache, its first slot; the elector is the
-   second. */
+   second. The first slot is the provider body's guard and the other
+   bodies' method cache, so the provider body is elected only by the
+   call that has the slot keep its type, and its miss takes the site
+   to another body before a request can write the slot. */
 
 
 /**
@@ -2386,11 +2389,17 @@ KOS_ELECTOR(send_methods) {
 }
 
 
+/* defined below, after the bodies it chooses among */
+static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult el_send_provider_miss(
+    KosContext *ctx, void *insn, PyObject *value);
+
+
 /**
    A send into a provider, elected for a site that met one of a static
    type, which the site's first slot keeps. The request is the generic
    body's, made with no classification: the kind is known and the
-   suite is read off the type. Any other type is a miss.
+   suite is read off the type. Any other type is a miss, which takes
+   the site off this body (el_send_provider_miss).
 */
 KOS_ELECTOR(send_provider) {
   KosCacheSlot *slot = KosOp_SLOT(insn);
@@ -2404,7 +2413,7 @@ KOS_ELECTOR(send_provider) {
   if (unlikely(! pair))
     RESULT_RAISE_AT(ctx, insn);
   if (unlikely(Py_TYPE(pair[0]) != slot->u.method.type))
-    TAILCALL(el_miss, ctx, insn, value);
+    TAILCALL(el_send_provider_miss, ctx, insn, value);
 
   KOS_SYNC_PC(ctx, insn);
   sent = KosContext_StackPopRef(ctx);
@@ -2462,40 +2471,76 @@ KOS_SEND_ELECTOR(send_slot, KOS_SEND_GUARD_SLOT)
 
 
 /**
-   Elect an OBJECT_SEND site on the iterator under its operand pair,
-   then run the elected body for this execution. A provider is never
-   elected an in-hand body, whatever slots its type carries: one of a
+   The body an OBJECT_SEND site takes for iter. A provider is never
+   given an in-hand body, whatever slots its type carries: one of a
    static type takes the provider body, its type kept in the site's
-   first slot, and any other the generic body.
+   first slot by this call, and any other the generic body. The
+   provider body is returned from nowhere else, so a site that has it
+   elected has its type in that slot.
+*/
+static inline KosThreadFn kos_send_site_body(
+    KosCacheSlot *slot,
+    PyObject *iter) {
+
+  KosIterRequest req;
+
+  if (PyGen_CheckExact(iter))
+    return el_send_gen;
+  if (KOS_SEND_GUARD_SLOT(iter) && ! KosIter_Check(iter))
+    return el_send_slot;
+
+  kos_iter_request_set_next(&req, iter);
+  if (KOS_IREQ_KIND_HAS_METHODS(req.kind))
+    return el_send_methods;
+  if (req.kind == KOS_IREQ_KIND_PROVIDER && slot
+      && KosContext_NextSiteElect(slot, iter, req.kind))
+    return el_send_provider;
+
+  return el_send_generic;
+}
+
+
+/**
+   Elect an OBJECT_SEND site on the iterator under its operand pair,
+   then run the elected body for this execution.
 */
 KOS_ELECTOR(send_elect) {
   KosCacheSlot *slot = KosOp_SLOT(insn);
   KosSegment **bl = KosContext_BLOCK(ctx);
   PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);
-  KosThreadFn fn = el_send_generic;
+  KosThreadFn fn;
 
   if (unlikely(! pair))
     RESULT_RAISE_AT(ctx, insn);
 
-  if (PyGen_CheckExact(pair[0])) {
-    fn = el_send_gen;
-  } else if (KOS_SEND_GUARD_SLOT(pair[0])
-             && ! KosIter_Check(pair[0])) {
-    fn = el_send_slot;
-  } else {
-    KosIterRequest req;
-
-    kos_iter_request_set_next(&req, pair[0]);
-    if (KOS_IREQ_KIND_HAS_METHODS(req.kind))
-      fn = el_send_methods;
-    else if (req.kind == KOS_IREQ_KIND_PROVIDER && slot
-             && KosContext_NextSiteElect(slot, pair[0], req.kind))
-      fn = el_send_provider;
-  }
-
+  fn = kos_send_site_body(slot, pair[0]);
   kos_elector_elect(slot ? slot + 1 : NULL, fn);
   /* nothing kept yet for the methods body */
   kos_elector_keep_const(slot ? slot + 1 : NULL, 0);
+  TAILCALL(fn, ctx, insn, value);
+}
+
+
+/**
+   The provider body met an iterator of a type the site's first slot
+   does not keep. The miss counts toward the site's demotion, and the
+   site leaves the provider body here, ahead of any request: a site
+   not demoted takes the body for this iterator, a provider of another
+   static type kept in the first slot in place of the old. The body
+   taken runs this execution. The provider body has checked the
+   operand pair, and is elected only at a site with slots.
+*/
+KOS_ELECTOR(send_provider_miss) {
+  KosCacheSlot *slot = KosOp_SLOT(insn);
+  KosSegment **bl = KosContext_BLOCK(ctx);
+  PyObject *const *pair = kos_stack_tail_ptr_fast(*bl, 2);
+  KosThreadFn fn = kos_election_miss(&slot[1].u.elector.election)
+      ? el_send_generic
+      : kos_send_site_body(slot, pair[0]);
+
+  slot[1].u.elector.fn = fn;
+  /* nothing kept yet for the methods body */
+  slot[1].u.elector.index = 0;
   TAILCALL(fn, ctx, insn, value);
 }
 
