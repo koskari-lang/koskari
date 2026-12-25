@@ -959,7 +959,12 @@ int kos_dyn_teardown_extents_to_frame(KosContext *ctx, KosDynFrame *frame) {
 
 
 /**
-   Clear stack and metadata for tail-call reuse of the same frame object.
+   Empty a frame for the tail call that reuses it: its operands, its
+   resume and its function reference are released, and its pcs and
+   flags cleared. Its namespace and code stay on it. Releasing either
+   can run a finalizer that reads the context, so the install that
+   follows (KosContext_SetFrameCodeAndNamespace) writes the callee's
+   over them and releases them after.
 */
 void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
   if (! frame)
@@ -967,12 +972,6 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
 
   KosStack_Clear(&KosDynFrame_STACK(frame));
 
-  /* Drop the namespace; the tail install sets the callee's */
-  Py_XDECREF(KosDynFrame_NS(frame));
-  KosDynFrame_NS(frame) = NULL;
-
-  Py_XDECREF((PyObject *) KosDynFrame_CODE(frame));
-  KosDynFrame_CODE(frame) = NULL;
   KosDynFrame_PC(frame) = NULL;
   KosDynFrame_ACTING_PC(frame) = NULL;
   kos_dynframe_clear_resume(frame);

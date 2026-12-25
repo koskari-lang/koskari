@@ -57,16 +57,25 @@ int KosContext_ThrowAtYield(KosContext *ctx, PyObject *exc) {
 }
 
 
+/**
+   Give frame code and ns in place of the code and namespace it
+   holds. ns is stolen; code is borrowed. The frame, and the namespace
+   and block registers when frame is the live one, name the new pair
+   before the old pair is released: either release can run a finalizer
+   that reads the context, which finds the new namespace there, as it
+   does when a tail call swaps frames (kos_dyn_swap_frame_for_tail).
+*/
 int KosContext_SetFrameCodeAndNamespace(
     KosContext *ctx,
     KosDynFrame *frame,
     KosCode *code,
     PyObject *ns) {
 
-  Py_XDECREF(KosDynFrame_NS(frame));
+  PyObject *old_ns = KosDynFrame_NS(frame);
+  KosCode *old_code = KosDynFrame_CODE(frame);
+
   KosDynFrame_NS(frame) = ns;
   Py_XINCREF(code);
-  Py_XDECREF((PyObject *) KosDynFrame_CODE(frame));
   KosDynFrame_CODE(frame) = code;
   /* A placeholder became a code frame introducing ns, or a tail reset
      is being refilled: the cap follows the code, as at construction. */
@@ -78,6 +87,9 @@ int KosContext_SetFrameCodeAndNamespace(
     KosContext_NAMESPACE(ctx) = ns;
     KosContext_BLOCK(ctx) = &KosDynFrame_STACK(frame);
   }
+
+  Py_XDECREF(old_ns);
+  Py_XDECREF((PyObject *) old_code);
   return 0;
 }
 
