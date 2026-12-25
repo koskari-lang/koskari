@@ -610,4 +610,32 @@ class TestFusedNext(CevalTest):
         self.assertEqual(await make_callable(code, ns)(), 9)
 
 
+    async def test_var_next_2_without_a_default_raises(self):
+        # the second pass reaches the instruction with its default
+        # already popped
+        code, ns = build_expr([
+            ["CONST", "empty"],
+            ["LABEL", "again"],
+            ["VAR_NEXT", ("menu", 2, 0, 0)],
+            ["POP", 1],
+            ["JUMP", "again"],
+        ], values={"menu": iter(["pizza", "beer", "tacos"])})
+        with self.assertRaises(RuntimeError) as caught:
+            await make_callable(code, ns)()
+        self.assertIn("underrun", str(caught.exception))
+
+
+    async def test_fast_next_2_without_a_default_raises(self):
+        code, ns = build_expr([
+            ["CONST", "empty"],
+            ["LABEL", "again"],
+            ["FAST_NEXT", (0, 2, 0, 0)],
+            ["POP", 1],
+            ["JUMP", "again"],
+        ], values={"menu": iter(["pizza", "beer", "tacos"])})
+        with self.assertRaises(RuntimeError) as caught:
+            await make_callable(code, ns)()
+        self.assertIn("underrun", str(caught.exception))
+
+
 # The end.

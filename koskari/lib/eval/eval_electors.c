@@ -766,7 +766,8 @@ KOS_NUMERIC_ELECTORS(KOS_PAIR_ELECTOR, pair)
 KOS_NUMERIC_FOLD_ELECTORS(KOS_PAIR_FOLD_ELECTOR, pair_fold)
 
 
-/* Replace the stack top with an owned value. */
+/* Replace the stack top with an owned value. No underrun guard: the
+   caller has proved the segment holds an entry. */
 static inline void kos_elector_replace_top(KosSegment **bl, PyObject *val) {
   KosSegment *s = *bl;
   PyObject *old = s->objs[s->len - 1];
@@ -2838,10 +2839,24 @@ static inline void kos_next_site_missed(
                                                                         \
       if (likely(out != NULL)) {                                        \
         Py_DECREF(iter);                                                \
-        if ((n) == 2)                                                   \
-          kos_elector_replace_top(KosContext_BLOCK(ctx), out);          \
-        else if (unlikely(KosContext_StackPUSH(ctx, out) < 0))          \
+        if ((n) == 2) {                                                 \
+          KosSegment **kos_ne_bl_ = KosContext_BLOCK(ctx);              \
+          KosSegment *kos_ne_seg_ = *kos_ne_bl_;                        \
+                                                                        \
+          /* the VAR_NEXT and FAST_NEXT loads never look at the stack,  \
+             so the default's entry is tested here. The length alone:   \
+             a live frame's block always names a segment, the frame's   \
+             or a region's own, and no stack operation empties the      \
+             slot that holds it. */                                     \
+          if (unlikely(! kos_ne_seg_->len)) {                           \
+            Py_DECREF(out);                                             \
+            (void) KosStack_TailPtr(kos_ne_seg_, 1);                    \
+            RESULT_RAISE();                                             \
+          }                                                             \
+          kos_elector_replace_top(kos_ne_bl_, out);                     \
+        } else if (unlikely(KosContext_StackPUSH(ctx, out) < 0)) {      \
           RESULT_RAISE();                                               \
+        }                                                               \
         KOS_THREAD_NEXT(ctx);                                           \
       }                                                                 \
       r = KosContext_NextResumeSyncEnded(ctx, KOS_NEXT_KIND(n), iter);  \

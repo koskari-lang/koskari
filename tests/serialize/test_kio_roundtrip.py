@@ -705,4 +705,24 @@ class TestKioMalformed(unittest.TestCase):
             KioFile.from_bytes(self._image(pool))
 
 
+    def test_next_without_its_default_raises_after_a_load(self):
+        # the loader accepts the stream; its second pass reaches the
+        # two-argument next with the default already popped
+        code, ns = build_expr([
+            ['CONST', "empty"],
+            ['LABEL', "again"],
+            ['VAR_NEXT', ("menu", 2, 0, 0)],
+            ['POP', 1],
+            ['JUMP', "again"],
+        ], values={"menu": iter(["pizza", "beer", "tacos"])})
+        buf = io.BytesIO()
+        dump_kio(buf, [code])
+        buf.seek(0)
+        kio = load_kio(buf)
+        expr = make_callable(kio.codes[0], ns)
+        with self.assertRaises(RuntimeError) as caught:
+            demand_call(expr)
+        self.assertIn("underrun", str(caught.exception))
+
+
 # The end.
