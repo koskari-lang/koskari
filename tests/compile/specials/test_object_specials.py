@@ -28,9 +28,12 @@ not, repr, truth, iter, ~,
 import pytest
 
 import koskari.lib
+from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.exceptions import (
     CompilerError, SpecialError, SyntaxMatchError, UncaughtCompilerError)
 from koskari.lib import Compare, OpCode, Operand, OpStyle
+from koskari.matcher import CALLEDBY, MATCH
+from koskari.syntax import special
 from tests import SlowAIter
 from tests.dis.dis import dis
 
@@ -650,12 +653,14 @@ class TestObjectAdd(SpecialsTestCase):
         self.assertTrue(self.call_ops(code))
 
 
-    async def test_add_const_fold_star_arg(self):
+    async def test_add_star_arg_keeps_constant_operands_as_written(self):
+        # the call holds the operands as the source wrote them: a folded
+        # prefix would be one argument where the source held two
         code = self.compile_to_code("(+ 1 11 *: xs)")
         arg = _find_operand(code, Operand.ADD)
         self.assertIsNone(arg)
-        consts = _consts(code)
-        self.assertIn(12, consts)
+        self.assertNotIn(12, _consts(code))
+        self.assertEqual(2, _find_op(code, OpCode.BUILD_ARGS))
 
 
 class TestObjectSubtract(SpecialsTestCase):
@@ -1577,6 +1582,156 @@ class TestOperandLimits(SpecialsTestCase):
             self.compile_to_code(src)
         self.assertNotIsInstance(caught.exception, UncaughtCompilerError)
         self.assertIsNotNone(caught.exception.position)
+
+
+class TestReduceWithKeywordArgument(SpecialsTestCase):
+    """
+    A reducing operator holding a *: or **: argument answers as the
+    call of its function with the same operands written out
+    """
+
+    HEADS = ("+", "-", "*", "/", "//", "&", "|", "^")
+
+    def functions(self, **defns):
+        for head in self.HEADS:
+            defns[head] = getattr(koskari.lib, head)
+        return defns
+
+
+    async def test_quoted_symbol_operand_stays_a_symbol(self):
+        for head in self.HEADS:
+            with self.subTest(head=head):
+                expr, mod = self.compile_expr(
+                    f"({head} 'pizza 2 3)", pizza=12)
+                with self.assertRaises(TypeError):
+                    await expr()
+
+                expr, mod = self.compile_expr(
+                    f"({head} 'pizza *: more)",
+                    **self.functions(pizza=12, more=[2, 3]))
+                with self.assertRaises(TypeError):
+                    await expr()
+
+
+    async def test_quoted_symbol_operand_ahead_of_a_double_splat(self):
+        expr, mod = self.compile_expr(
+            "(+ 'pizza 1 **: opts)", **self.functions(pizza=12, opts={}))
+        with self.assertRaises(TypeError):
+            await expr()
+
+
+    async def test_quoted_symbol_operand_reaches_the_other_operand(self):
+        seen = []
+
+        class Tacos:
+            def __radd__(self, other):
+                seen.append(other)
+                return "tacos"
+
+        expr, mod = self.compile_expr(
+            "(+ 'pizza *: more)",
+            **self.functions(pizza=12, more=[Tacos()]))
+        self.assertEqual("tacos", await expr())
+        self.assertEqual([koskari.lib.symbol("pizza")], seen)
+
+
+    async def test_quoted_keyword_operand_stays_an_operand(self):
+        expr, mod = self.compile_expr("(+ 'beer: 1 2)")
+        with self.assertRaises(TypeError):
+            await expr()
+
+        expr, mod = self.compile_expr(
+            "(+ 'beer: 1 *: more)", **self.functions(more=[2]))
+        with self.assertRaisesRegex(TypeError, "unsupported operand"):
+            await expr()
+
+        expr, mod = self.compile_expr(
+            "(+ 'beer: 1 **: opts)", **self.functions(opts={}))
+        with self.assertRaisesRegex(TypeError, "unsupported operand"):
+            await expr()
+
+
+    async def test_constant_operands_ahead_of_an_empty_splat(self):
+        cases = (
+            ("(- 8 1 *: empty)", 7),
+            ('(+ "pizza" "beer" *: empty)', "pizzabeer"),
+            ("(+ #(1) #(2) *: empty)", (1, 2)),
+            ("(* 2 3 *: empty)", 6),
+            ("(/ 8 2 *: empty)", 4.0),
+            ("(// 9 2 *: empty)", 4),
+            ("(& 6 3 *: empty)", 2),
+            ("(| 6 3 *: empty)", 7),
+            ("(^ 6 3 *: empty)", 5),
+            ("(- 8 1 **: opts)", 7),
+        )
+        for src, expected in cases:
+            with self.subTest(src=src):
+                expr, mod = self.compile_expr(
+                    src, **self.functions(empty=[], opts={}))
+                self.assertEqual(expected, await expr())
+
+
+    async def test_constant_operands_ahead_of_a_splat(self):
+        cases = (
+            ("(- 10 3 *: more)", [2, 1], 4),
+            ('(+ "pizza" "beer" *: more)', ["tacos"], "pizzabeertacos"),
+            ("(/ 8 2 *: more)", [2], 2.0),
+        )
+        for src, more, expected in cases:
+            with self.subTest(src=src):
+                expr, mod = self.compile_expr(
+                    src, **self.functions(more=more))
+                self.assertEqual(expected, await expr())
+
+
+    async def test_one_operand_ahead_of_an_empty_splat_is_unary(self):
+        expr, mod = self.compile_expr(
+            "(- 7 *: empty)", **self.functions(empty=[]))
+        self.assertEqual(-7, await expr())
+
+        expr, mod = self.compile_expr(
+            "(- tacos *: empty)", **self.functions(tacos=7, empty=[]))
+        self.assertEqual(-7, await expr())
+
+
+class TestReduceOperandCompiledOnce(SpecialsTestCase):
+    """
+    An operand of a reducing operator compiles once whether or not the
+    form holds a *: argument, so a compile-time effect in it runs once
+    """
+
+    def counting_specials(self):
+        counts = []
+        patterns = [MATCH(CALLEDBY("called_by"))]
+
+        @special("count-operand", patterns=patterns, unpack="kwargs")
+        def special_count_operand(compiler, called_by):
+            # neither a lone constant nor a lone name, so no fold
+            # takes it
+            counts.append(1)
+            frag = compiler.fragment(called_by.datum)
+            frag.instruction(OpCode.CONST, 0)
+            frag.instruction(OpCode.CONST, 1)
+            frag.instruction(OpCode.POP, 1)
+            return frag
+
+        specials = dict(_BUILTIN_REGISTRY)
+        specials["compile/count-operand"] = special_count_operand
+        return specials, counts
+
+
+    async def test_operand_ahead_of_a_splat_compiles_once(self):
+        forms = (
+            "(+ 1 (count-operand) more)",
+            "(+ 1 (count-operand) *: more)",
+            "(+ (count-operand) *: more)",
+            "(- 1 2 (count-operand) **: more)",
+        )
+        for form in forms:
+            with self.subTest(form=form):
+                specials, counts = self.counting_specials()
+                self.compile_expr(form, specials=specials, more=[])
+                self.assertEqual(len(counts), 1)
 
 
 class TestSpreadAtFixedArityOperators(SpecialsTestCase):

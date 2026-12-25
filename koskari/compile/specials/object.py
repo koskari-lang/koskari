@@ -144,7 +144,8 @@ def _reduce_fold(py_fold, compiler, body):
 
     :param py_fold: binary Python callable used to reduce two constant values
     :param compiler: active Compiler
-    :param body: pair list of remaining source arguments
+    :param body: pair list of remaining source arguments, none of them
+        a keyword
     :return: (remaining_body, folded, acc, pending) where remaining_body is
         the unconsumed tail of body, folded is True if constants were
         accumulated into acc, and pending is the already-compiled fragment
@@ -158,12 +159,6 @@ def _reduce_fold(py_fold, compiler, body):
     current = body
     while not is_nil(current):
         expr, rest = current
-
-        # a keyword argument reroutes the form to a call; it is
-        # structural there and is never compiled as a value, so the fold
-        # stops ahead of it with nothing pending
-        if is_keyword(expr):
-            break
 
         expr_frag = compiler.full_compile(expr)
         is_const, const_val = const_only_expr(expr_frag)
@@ -234,6 +229,10 @@ def emit_reduce_op(
     remainder normally. When py_fold is None, all arguments are compiled
     without folding.
 
+    A form holding a keyword argument compiles as a call of the operator's
+    runtime function, with the arguments as written and none of them
+    folded: a folded prefix is one argument where the source held several.
+
     When py_unary is given the operator admits a single argument. A single
     constant argument folds through py_unary at compile time; a single
     non-constant argument emits the reduction with a count of one and the
@@ -252,7 +251,7 @@ def emit_reduce_op(
     :param operand: Operand op-type for OBJECT_OPERAND, or None
     :param py_unary: unary Python callable applied to a lone constant, or
         None when the operator has no single-argument form
-    :return: ByteCodeFragment
+    :return: ByteCodeFragment, or the call form for a keyword argument
     :raises SpecialError: when too few arguments are supplied, or when
         py_unary rejects the lone constant
     """
@@ -261,13 +260,16 @@ def emit_reduce_op(
     pos = called_by.position
     body = args.datum
 
+    call_form = splat_call_form(head, body)
+    if call_form is not None:
+        return call_form
     if operand_count(body) > OPERAND_LIMIT:
         return call_form_reroute(head, body)
 
     frag = compiler.fragment(head)
 
     expr, rest = body
-    if is_nil(rest) and not is_keyword(expr):
+    if is_nil(rest):
         if py_unary is None:
             raise SpecialError(
                 f"{head} requires at least two arguments",
@@ -298,11 +300,6 @@ def emit_reduce_op(
     if py_fold is not None:
         frag.position_of(body)
         body, have_acc, acc, pending = _reduce_fold(py_fold, compiler, body)
-
-    for fm in unpack(body):
-        if is_keyword(fm):
-            return call_form_reroute(
-                head, cons(acc, body) if have_acc else body)
 
     if have_acc:
         frag.instruction(OpCode.CONST, acc)
@@ -1070,10 +1067,6 @@ def special_str(compiler, called_by, args):
         frag = compiler.fragment(head)
         frag.instruction(OpCode.CONST, "")
         return frag
-
-    call_form = splat_call_form(head, body)
-    if call_form is not None:
-        return call_form
 
     return emit_reduce_op(
         compiler,

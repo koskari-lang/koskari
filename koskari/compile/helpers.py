@@ -76,16 +76,15 @@ def splat_call_form(called_by, body):
     Lower a variadic special to its call form when a keyword argument is
     present.
 
-    Variadic builders such as ``#list``, ``#tuple``, and ``#str`` cannot
-    emit a ``*:`` / ``**:`` splat directly. When BODY contains any keyword
-    argument, rewrite the source into ``(call CALLED_BY . BODY)`` so
-    the ``call`` special merges the splatted arguments; the operator symbol
-    resolves to its runtime builtin as the callee.
+    Variadic builders such as ``#list``, ``#tuple``, and ``#str``, and the
+    reducing operators, cannot emit a ``*:`` / ``**:`` splat directly. When
+    BODY contains any keyword argument, rewrite the source into
+    ``(call CALLED_BY . BODY)`` so the ``call`` special merges the splatted
+    arguments; the operator symbol resolves to its runtime builtin as the
+    callee.
 
-    This is the non-reducing counterpart to the fold-then-reroute performed
-    by the reducing operators: the check happens before any argument is
-    consumed, so it must not be used where constant folding of leading
-    arguments is desired.
+    The check happens before any argument is compiled, so the call form
+    holds the arguments as the source wrote them.
 
     :param called_by: the operator symbol heading the source form
     :param body: the argument list pair (may be nil)
