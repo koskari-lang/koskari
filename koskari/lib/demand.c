@@ -110,25 +110,6 @@ PyObject *kos_demand_refuse_await(PyObject *await_iter) {
 }
 
 
-static int register_koskari_sync_exception(PyObject *mod,
-    const char *full_name,
-    const char *attr_name,
-    PyObject *base,
-    PyObject **out_exc) {
-
-  PyObject *bases = PyTuple_Pack(1, base);
-  if (! bases)
-    return -1;
-
-  *out_exc = PyErr_NewException(full_name, bases, NULL);
-  Py_DECREF(bases);
-  if (! *out_exc)
-    return -1;
-
-  return PyModule_AddObject(mod, attr_name, *out_exc);
-}
-
-
 /* === Demand core === */
 
 
@@ -1275,7 +1256,8 @@ int koskari_demand_init(PyObject *mod) {
   if (! dict)
     return -1;
 
-  if (register_koskari_sync_exception(mod,
+  if (KosExc_Register(
+          mod,
           "koskari.lib.KoskariSyncViolation",
           "KoskariSyncViolation",
           (PyObject *) PyExc_TypeError,
@@ -1302,7 +1284,7 @@ int koskari_demand_init(PyObject *mod) {
 
 int koskari_demand_clear(PyObject *mod) {
 
-  KoskariSyncViolation = NULL;
+  Py_CLEAR(KoskariSyncViolation);
   (void) mod;
   return 0;
 }

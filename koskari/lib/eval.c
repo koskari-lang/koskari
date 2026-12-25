@@ -4862,29 +4862,6 @@ koskari_eval_cleanup:
 /* === Unit lifecycle === */
 
 
-/**
-   Create a Koskari exception type and add it to the module. On success,
-   the module owns the reference (PyModule_AddObject steals).
-   base: parent exception type (e.g. PyExc_BaseException or PyExc_RuntimeError)
-*/
-static int register_koskari_exception(
-    PyObject *mod,
-    const char *full_name,
-    const char *attr_name,
-    PyObject *base,
-    PyObject **out_exc) {
-
-  PyObject *bases = PyTuple_Pack(1, base);
-  if (! bases)
-    return -1;
-  *out_exc = PyErr_NewException(full_name, bases, NULL);
-  Py_DECREF(bases);
-  if (! *out_exc)
-    return -1;
-  return PyModule_AddObject(mod, attr_name, *out_exc);
-}
-
-
 int koskari_eval_init(PyObject *mod) {
 
   /* Initialize the import fromlist sentinel used by kos_import_module. */
@@ -4948,23 +4925,26 @@ int koskari_eval_init(PyObject *mod) {
   }
 
   /* Initialize exception types */
-  if (register_koskari_exception(mod,
-                                 "koskari.lib.KoskariContinuationDead",
-                                 "KoskariContinuationDead",
-                                 (PyObject *) PyExc_RuntimeError,
-                                 &KoskariContinuationDead) < 0)
+  if (KosExc_Register(
+          mod,
+          "koskari.lib.KoskariContinuationDead",
+          "KoskariContinuationDead",
+          (PyObject *) PyExc_RuntimeError,
+          &KoskariContinuationDead) < 0)
     return -1;
-  if (register_koskari_exception(mod,
-                                 "koskari.lib.KoskariContinuationApply",
-                                 "KoskariContinuationApply",
-                                 (PyObject *) PyExc_BaseException,
-                                 &KoskariContinuationApply) < 0)
+  if (KosExc_Register(
+          mod,
+          "koskari.lib.KoskariContinuationApply",
+          "KoskariContinuationApply",
+          (PyObject *) PyExc_BaseException,
+          &KoskariContinuationApply) < 0)
     return -1;
-  if (register_koskari_exception(mod,
-                                 "koskari.lib.KoskariContinuationError",
-                                 "KoskariContinuationError",
-                                 (PyObject *) PyExc_BaseException,
-                                 &KoskariContinuationError) < 0)
+  if (KosExc_Register(
+          mod,
+          "koskari.lib.KoskariContinuationError",
+          "KoskariContinuationError",
+          (PyObject *) PyExc_BaseException,
+          &KoskariContinuationError) < 0)
     return -1;
 
   /* Initialize dynchain module */
@@ -5007,10 +4987,10 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_koskari_trace);
   Py_CLEAR(str_koskari_native);
 
-  /* Null out exception type pointers (module dict owns the refs) */
-  KoskariContinuationDead = NULL;
-  KoskariContinuationApply = NULL;
-  KoskariContinuationError = NULL;
+  /* Release the exception classes: each static owns its reference */
+  Py_CLEAR(KoskariContinuationDead);
+  Py_CLEAR(KoskariContinuationApply);
+  Py_CLEAR(KoskariContinuationError);
 
   context_freelist_drain();
   koskari_dynchain_clear(mod);

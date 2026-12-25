@@ -17,8 +17,9 @@
 /**
    koskari/lib/exception.c
 
-   Exception state handling: the throw-argument normalizer. The
-   KosExcState helpers are small enough to live inline in exception.h.
+   Exception state handling: the throw-argument normalizer and the
+   registration of the extension's exception classes. The KosExcState
+   helpers are small enough to live inline in exception.h.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -81,6 +82,25 @@ int KosExc_NormalizeThrowArgs(
     return -1;
 
   return KosExc_NormalizeThrow(typ, val, tb, typ_out, exc_out);
+}
+
+
+int KosExc_Register(
+    PyObject *mod,
+    const char *full_name,
+    const char *attr_name,
+    PyObject *base,
+    PyObject **out_exc) {
+
+  if (! *out_exc) {
+    *out_exc = PyErr_NewException(full_name, base, NULL);
+    if (! *out_exc)
+      return -1;
+  }
+
+  /* the module dict takes a reference of its own; the one from the
+     creation stays with the static */
+  return PyObject_SetAttrString(mod, attr_name, *out_exc);
 }
 
 

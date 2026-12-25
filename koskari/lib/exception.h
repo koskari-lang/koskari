@@ -33,6 +33,9 @@
    evaluator's throw ingress, and KosExc_RaiseChained raises a thrown
    exception at a generator's yield.
 
+   KosExc_Register creates one of the extension's own exception
+   classes into the static that names it.
+
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
 */
@@ -208,6 +211,34 @@ int KosExc_NormalizeThrowArgs(
 static inline void KosExc_RaiseChained(PyObject *exc) {
   PyErr_SetObject((PyObject *) Py_TYPE(exc), exc);
 }
+
+
+/* === exception classes === */
+
+
+/**
+   Create the exception class full_name, a subclass of base, into the
+   static *out_exc, and bind it in mod as attr_name. The static owns a
+   reference of its own, taken here once, so the class outlives the
+   module dict's entry: the attribute may be deleted, and the dict is
+   emptied at interpreter shutdown while a finalizer may still run
+   Koskari code. A static already filled is left as it stands and only
+   bound in mod. The unit's clear releases the static.
+
+   :param mod: the module to bind the class in
+   :param full_name: the dotted name, as "koskari.lib.NAME"
+   :param attr_name: the attribute name in mod
+   :param base: the parent exception class; borrowed
+   :param out_exc: the static that holds the class
+   :return: 0 on success, -1 with an exception set; a class already
+     created stays held by *out_exc
+*/
+int KosExc_Register(
+    PyObject *mod,
+    const char *full_name,
+    const char *attr_name,
+    PyObject *base,
+    PyObject **out_exc);
 
 
 #endif /* KOSKARI_EXCEPTION_H */

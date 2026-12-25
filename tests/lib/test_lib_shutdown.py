@@ -68,4 +68,46 @@ class TestTypesOutliveModule(unittest.TestCase):
                     proc.stderr.startswith("ok "), proc.stderr)
 
 
+# The module dict of koskari.lib is emptied in interpreter shutdown; the
+# probe's finalizer runs Koskari code after that.
+EXCEPTION_PROBE = os.path.join(
+    os.path.dirname(__file__), "exception_shutdown_probe.py")
+
+
+EXCEPTION_OPS = {
+    "catch": "ok 'caught'",
+    "apply": "ok 'beer'",
+    "dead": "ok 'KoskariContinuationDead'",
+    "sync": "ok 'KoskariSyncViolation'",
+}
+
+
+@needs_processes
+@unittest.skipIf(
+    sys.version_info < (3, 10),
+    "3.9 runs no collection after clearing thread contexts, so the"
+    " probe's finalizer never runs")
+class TestExceptionClassesOutliveModuleDict(unittest.TestCase):
+    """
+    The extension holds its exception classes itself, so a finalizer
+    that runs Koskari code after the module dict is emptied still
+    raises and catches through them
+    """
+
+    def run_op(self, op):
+        # the debug allocator fills freed memory, so a read through a
+        # released class faults instead of passing by chance
+        env = dict(os.environ, PYTHONMALLOC="debug")
+        return subprocess.run(
+            [sys.executable, EXCEPTION_PROBE, op],
+            capture_output=True, text=True, env=env)
+
+    def test_finalizer_after_module_dict_emptied(self):
+        for op, expected in EXCEPTION_OPS.items():
+            with self.subTest(op=op):
+                proc = self.run_op(op)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(proc.stderr, expected)
+
+
 # The end.
