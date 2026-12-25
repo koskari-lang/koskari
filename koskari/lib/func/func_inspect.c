@@ -448,6 +448,15 @@ kos_call_signature(PyObject *param_list, PyObject *return_annotation) {
 }
 
 
+/**
+   Build an inspect.Signature from a formals and an annotations dict.
+   The caller holds a reference to annotations for the length of the
+   call. Building the parameters runs Python, which may remove an entry
+   from that dict, so the return annotation is held from the first read
+   to the last use.
+
+   New reference, or NULL on error.
+*/
 static PyObject *
 kos_formals_to_signature(PyObject *formals, PyObject *annotations) {
 
@@ -462,11 +471,12 @@ kos_formals_to_signature(PyObject *formals, PyObject *annotations) {
     ret_ann = PyDict_GetItemWithError(annotations, kos_str_return);
     if (! ret_ann && PyErr_Occurred())
       return NULL;
+    Py_XINCREF(ret_ann);
   }
 
   param_list = kos_formals_build_param_list(formals, 0, annotations);
   if (! param_list)
-    return NULL;
+    goto done;
 
   sig = kos_call_signature(param_list, ret_ann);
   Py_DECREF(param_list);
@@ -474,11 +484,13 @@ kos_formals_to_signature(PyObject *formals, PyObject *annotations) {
     PyErr_Clear();
     param_list = kos_formals_build_param_list(formals, 1, annotations);
     if (! param_list)
-      return NULL;
+      goto done;
     sig = kos_call_signature(param_list, ret_ann);
     Py_DECREF(param_list);
   }
 
+ done:
+  Py_XDECREF(ret_ann);
   return sig;
 }
 
@@ -723,15 +735,18 @@ kos_function_realize_annotations(KosFunction *fn) {
 }
 
 
+/**
+   Build the function's inspect.Signature from its formals and the
+   given realized annotations. The build runs Python, which may assign
+   the function's __annotations__, so the caller holds its own
+   reference to annotations for the length of the call.
+
+   New reference, or NULL on error.
+*/
 static PyObject *
-kos_function_compute_signature(PyObject *self) {
+kos_function_compute_signature(PyObject *self, PyObject *annotations) {
 
   PyObject *formals = KosFunction_FORMALS(self);
-
-  PyObject *annotations = kos_function_realize_annotations(
-    (KosFunction *) self);
-  if (! annotations)
-    return NULL;
 
   if (kos_inspect_load() < 0)
     return NULL;

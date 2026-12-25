@@ -19,6 +19,7 @@ Tests for inspect.Signature interop on KosFunction and KosBoundMethod.
 """
 
 import inspect
+import sys
 import unittest
 
 import pytest
@@ -307,6 +308,96 @@ class TestInspectCacheReentrancy(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertIs(outer, seen[0])
         self.assertIs(fn.__signature__, seen[0])
+
+
+class Topping:
+    """
+    An annotation value that only the annotations dict need hold
+    """
+
+    def __init__(self, name):
+        self.name = name
+
+
+class TestInspectBuildReentrancy(unittest.TestCase):
+    """
+    Building a signature calls into inspect, and a profile hook run by
+    those calls may assign or edit the same function's __annotations__.
+    The signature under construction carries the annotations in place
+    when the read began, and is cached only while they are still the
+    function's
+    """
+
+    def make(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(('pizza', 'beer', 'tacos'), None, ())
+        return Function(code, base_ns, fspec, None)
+
+
+    def signature_during(self, fn, act):
+        """
+        Read fn.__signature__ with a profile hook that runs act once, at
+        the first inspect.Parameter built for it
+        """
+
+        target = inspect.Parameter.__init__.__code__
+        fired = []
+
+        def hook(frame, event, arg):
+            if event == 'call' and frame.f_code is target and not fired:
+                fired.append(True)
+                act()
+
+        before = sys.getprofile()
+        sys.setprofile(hook)
+        try:
+            sig = fn.__signature__
+        finally:
+            sys.setprofile(before)
+
+        self.assertEqual(fired, [True])
+        return sig
+
+
+    def test_annotations_assigned_during_build(self):
+        fn = self.make()
+        fn.__annotations__ = {
+            name: Topping(name) for name in ('pizza', 'beer', 'tacos')}
+
+        def act():
+            fn.__annotations__ = {'pizza': bool}
+
+        sig = self.signature_during(fn, act)
+        found = [p.annotation.name for p in sig.parameters.values()]
+        self.assertEqual(found, ['pizza', 'beer', 'tacos'])
+
+
+    def test_signature_built_across_assignment_is_not_cached(self):
+        fn = self.make()
+        first = {'pizza': int, 'beer': str, 'tacos': bytes}
+        fn.__annotations__ = first
+
+        def act():
+            fn.__annotations__ = {'pizza': bool}
+
+        sig = self.signature_during(fn, act)
+        self.assertIs(sig.parameters['beer'].annotation, str)
+
+        after = fn.__signature__
+        self.assertIs(after.parameters['pizza'].annotation, bool)
+        self.assertIs(after.parameters['beer'].annotation, after.empty)
+        self.assertIs(fn.__signature__, after)
+
+
+    def test_return_annotation_removed_during_build(self):
+        fn = self.make()
+        fn.__annotations__ = {'pizza': int, 'return': Topping("tacos")}
+
+        def act():
+            del fn.__annotations__['return']
+
+        sig = self.signature_during(fn, act)
+        self.assertEqual(sig.return_annotation.name, "tacos")
 
 
 # The end.

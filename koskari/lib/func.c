@@ -534,23 +534,47 @@ static PyObject *
 function_get_signature(PyObject *self, void *closure) {
 
   KosFunction *fn = (KosFunction *) self;
+  PyObject *annotations;
+  PyObject *sig;
 
   (void) closure;
 
-  if (! fn->inspect_signature) {
-    PyObject *sig = kos_function_compute_signature(self);
-    if (! sig)
-      return NULL;
-    /* the build runs Python, which may have read __signature__ and
-       filled the cache under us: the first store wins */
-    if (fn->inspect_signature)
-      Py_DECREF(sig);
-    else
-      fn->inspect_signature = sig;
+  if (fn->inspect_signature) {
+    Py_INCREF(fn->inspect_signature);
+    return fn->inspect_signature;
   }
 
-  Py_INCREF(fn->inspect_signature);
-  return fn->inspect_signature;
+  annotations = kos_function_realize_annotations(fn);
+  if (! annotations)
+    return NULL;
+
+  /* the build runs Python, which may assign __annotations__ and so
+     release the function's reference to this dict: the build reads
+     it under a reference of its own */
+  Py_INCREF(annotations);
+
+  sig = kos_function_compute_signature(self, annotations);
+  if (! sig)
+    goto done;
+
+  /* a signature built from annotations the function no longer holds
+     answers this read and is not cached */
+  if (fn->annotations_cache != annotations)
+    goto done;
+
+  if (fn->inspect_signature) {
+    /* the build runs Python, which may have read __signature__ and
+       filled the cache under us: the first store wins */
+    Py_INCREF(fn->inspect_signature);
+    Py_SETREF(sig, fn->inspect_signature);
+  } else {
+    Py_INCREF(sig);
+    fn->inspect_signature = sig;
+  }
+
+ done:
+  Py_DECREF(annotations);
+  return sig;
 }
 
 
