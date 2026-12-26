@@ -540,6 +540,15 @@ class TestKosPartialSignature(unittest.TestCase):
             list(inspect.signature(KosPartial(fn, "x")).parameters))
 
 
+    def test_over_koskari_function_with_dashed_rest(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(("crust",), None, (), (), "more-toppings", None)
+        kp = KosPartial(code.function(fspec(), base_ns), "thin")
+        self.assertTrue(hasattr(kp, "__signature__"))
+        self.assertEqual(
+            ["more-toppings"], list(inspect.signature(kp).parameters))
+
+
     def test_nested_partial(self):
         sig = inspect.signature(KosPartial(KosPartial(_pyadd, 1), 2))
         self.assertEqual("()", str(sig))

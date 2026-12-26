@@ -653,6 +653,30 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
             inspect.signature(plain), inspect.signature(co))
 
 
+    async def test_coroutine_fn_over_dashed_rest_keeps_required(self):
+        """
+        A function whose rest formal is no Python identifier still
+        reports its signature, so its required parameter is named on
+        the result and the rest is left to the variadics
+        """
+
+        src = """
+        (begin
+          (def bake [crust *: more-toppings] #[crust more-toppings])
+          #[bake (coroutine-fn bake)])
+        """
+        expr, _mod = self.compile_expr(src)
+        bake, co = await expr()
+
+        self.assertEqual(
+            "(crust, *args)",
+            str(inspect.signature(co, follow_wrapped=False)))
+        self.assertEqual(
+            inspect.signature(bake), inspect.signature(co))
+        self.assertEqual(["thin", ("ham", "olive")],
+                         await co("thin", "ham", "olive"))
+
+
     async def test_coroutine_fn_names_kept_clear(self):
         """
         A function or parameter named as the wrapper names its own

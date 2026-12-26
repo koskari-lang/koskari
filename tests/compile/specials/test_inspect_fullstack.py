@@ -91,6 +91,17 @@ class TestInspectCompiledLambda(SpecialsTestCase):
         self.assertIs(sig.return_annotation,
                       fn.__annotations__['return'])
 
+    async def test_signature_dashed_rest_formals(self):
+        src = "(lambda [crust *: more-toppings **: extra-opts] crust)"
+        expr, mod = self.compile_expr(src)
+        fn = await expr()
+        sig = inspect.signature(fn)
+        self.assertEqual(str(sig), '(crust, *more-toppings, **extra-opts)')
+        self.assertIs(sig.parameters['more-toppings'].kind,
+                      inspect.Parameter.VAR_POSITIONAL)
+        self.assertIs(sig.parameters['extra-opts'].kind,
+                      inspect.Parameter.VAR_KEYWORD)
+
 
 class TestInspectCompiledDefine(SpecialsTestCase):
 

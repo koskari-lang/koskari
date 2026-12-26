@@ -176,6 +176,14 @@ kos_annotation_value_for(PyObject *annotations, PyObject *name_str,
 }
 
 
+/**
+   Append the inspect.Parameter for one formal to param_list. With
+   defaults NULL the parameter is given no default, which is how a
+   variadic formal is built: inspect.Parameter refuses a default on
+   one, and a defaults dict may hold its name.
+
+   :return: 0, or -1 with an exception set
+*/
 static int
 kos_append_inspect_parameter(
     PyObject *param_list,
@@ -288,67 +296,6 @@ kos_append_tuple_params(
 }
 
 
-static int
-kos_append_var_param(
-    PyObject *param_list,
-    PyObject *name_unicode,
-    int kind,
-    PyObject *annotations,
-    PyObject *param_empty) {
-
-  PyObject *ann;
-  PyObject *kind_obj;
-  PyObject *args;
-  PyObject *kwargs;
-  PyObject *param;
-
-  if (! name_unicode)
-    return 0;
-
-  ann = kos_annotation_value_for(annotations, name_unicode, param_empty);
-  if (! ann)
-    return -1;
-
-  Py_INCREF(name_unicode);
-
-  kind_obj = PyLong_FromLong(kind);
-  if (! kind_obj) {
-    Py_DECREF(name_unicode);
-    Py_DECREF(ann);
-    return -1;
-  }
-
-  args = PyTuple_Pack(2, name_unicode, kind_obj);
-  Py_DECREF(kind_obj);
-  Py_DECREF(name_unicode);
-  if (! args) {
-    Py_DECREF(ann);
-    return -1;
-  }
-
-  kwargs = Py_BuildValue("{sO,sO}", "default", param_empty, "annotation",
-                         ann);
-  Py_DECREF(ann);
-  if (! kwargs) {
-    Py_DECREF(args);
-    return -1;
-  }
-
-  param = PyObject_Call(kos_inspect_Parameter, args, kwargs);
-  Py_DECREF(args);
-  Py_DECREF(kwargs);
-  if (! param)
-    return -1;
-
-  if (PyList_Append(param_list, param) < 0) {
-    Py_DECREF(param);
-    return -1;
-  }
-  Py_DECREF(param);
-  return 0;
-}
-
-
 enum {
   KOS_PARAM_PO = 0,
   KOS_PARAM_POK = 1,
@@ -366,6 +313,8 @@ kos_formals_build_param_list(
 
   PyObject *param_list = NULL;
   PyObject *defaults = NULL;
+  PyObject *star;
+  PyObject *starstar;
   int po_kind;
 
   if (! KosFormals_Check(formals)) {
@@ -381,6 +330,8 @@ kos_formals_build_param_list(
     return NULL;
 
   defaults = KosFormals_DEFAULTS(formals);
+  star = KosFormals_STAR(formals);
+  starstar = KosFormals_STARSTAR(formals);
   po_kind = pos_only_as_pok ? KOS_PARAM_POK : KOS_PARAM_PO;
 
   if (kos_append_tuple_params(param_list, KosFormals_POS(formals),
@@ -398,9 +349,9 @@ kos_formals_build_param_list(
                               kos_inspect_Parameter_empty) < 0)
     goto fail;
 
-  if (kos_append_var_param(param_list, KosFormals_STAR(formals),
-                           KOS_PARAM_VAR_POS, annotations,
-                           kos_inspect_Parameter_empty) < 0)
+  if (star && kos_append_inspect_parameter(
+          param_list, star, KOS_PARAM_VAR_POS, NULL, annotations,
+          kos_inspect_Parameter_empty) < 0)
     goto fail;
 
   if (kos_append_tuple_params(param_list, KosFormals_KWD_ONLY(formals),
@@ -408,9 +359,9 @@ kos_formals_build_param_list(
                               kos_inspect_Parameter_empty) < 0)
     goto fail;
 
-  if (kos_append_var_param(param_list, KosFormals_STARSTAR(formals),
-                           KOS_PARAM_VAR_KW, annotations,
-                           kos_inspect_Parameter_empty) < 0)
+  if (starstar && kos_append_inspect_parameter(
+          param_list, starstar, KOS_PARAM_VAR_KW, NULL, annotations,
+          kos_inspect_Parameter_empty) < 0)
     goto fail;
 
   return param_list;

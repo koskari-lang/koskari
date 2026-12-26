@@ -180,6 +180,90 @@ class TestInspectKosFunction(unittest.TestCase):
         bound = sig.bind(**{'other-arg': 2, 'my-arg': 1})
         self.assertEqual(bound.arguments, {'my-arg': 1, 'other-arg': 2})
 
+    def test_signature_keeps_dashed_rest_name(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(('crust',), None, (), (), 'more-toppings', None)
+        fn = code.function(fspec(), base_ns)
+        sig = inspect.signature(fn)
+        self.assertEqual(list(sig.parameters.keys()),
+                         ['crust', 'more-toppings'])
+        self.assertEqual(str(sig), '(crust, *more-toppings)')
+        self.assertIs(sig.parameters['more-toppings'].kind,
+                      inspect.Parameter.VAR_POSITIONAL)
+        self.assertEqual(sig.bind(1, 2, 3).arguments,
+                         {'crust': 1, 'more-toppings': (2, 3)})
+
+    def test_signature_keeps_dashed_keyword_rest_name(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(('crust',), None, (), (), None, 'extra-opts')
+        fn = code.function(fspec(), base_ns)
+        sig = inspect.signature(fn)
+        self.assertEqual(list(sig.parameters.keys()),
+                         ['crust', 'extra-opts'])
+        self.assertEqual(str(sig), '(crust, **extra-opts)')
+        self.assertIs(sig.parameters['extra-opts'].kind,
+                      inspect.Parameter.VAR_KEYWORD)
+        bound = sig.bind(1, **{'side-salad': 2})
+        self.assertEqual(bound.arguments,
+                         {'crust': 1, 'extra-opts': {'side-salad': 2}})
+
+    def test_signature_keeps_dashed_names_of_every_kind(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(
+            ('pizza-crust',), None, ('pizza-sauce',), ('cold-beer',),
+            'more-toppings', 'extra-opts')
+        fn = code.function(fspec(), base_ns)
+        sig = inspect.signature(fn)
+        self.assertEqual(
+            [(p.name, p.kind) for p in sig.parameters.values()],
+            [('pizza-crust', inspect.Parameter.POSITIONAL_OR_KEYWORD),
+             ('pizza-sauce', inspect.Parameter.POSITIONAL_OR_KEYWORD),
+             ('more-toppings', inspect.Parameter.VAR_POSITIONAL),
+             ('cold-beer', inspect.Parameter.KEYWORD_ONLY),
+             ('extra-opts', inspect.Parameter.VAR_KEYWORD)])
+        self.assertEqual(
+            str(sig),
+            '(pizza-crust, pizza-sauce, *more-toppings, cold-beer,'
+            ' **extra-opts)')
+
+    def test_signature_annotated_dashed_rest(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(
+            ('crust',), None, (), (), 'more-toppings', 'extra-opts')
+        fn = Function(code, base_ns, fspec,
+                      {'more-toppings': int, 'extra-opts': str})
+        sig = inspect.signature(fn)
+        self.assertIs(sig.parameters['more-toppings'].annotation, int)
+        self.assertIs(sig.parameters['extra-opts'].annotation, str)
+        self.assertIs(sig.parameters['crust'].annotation,
+                      inspect.Parameter.empty)
+
+    def test_signature_keeps_keyword_rest_name(self):
+        # a Python keyword is no more a valid inspect.Parameter name
+        # than a dashed one
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(('crust',), None, (), (), 'class', 'def')
+        fn = code.function(fspec(), base_ns)
+        sig = inspect.signature(fn)
+        self.assertEqual(list(sig.parameters.keys()),
+                         ['crust', 'class', 'def'])
+        self.assertEqual(str(sig), '(crust, *class, **def)')
+
+    def test_signature_rest_named_in_defaults_takes_no_default(self):
+        # a variadic parameter has no default, whatever the defaults
+        # hold under its name
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(
+            ('crust',), None, ('sauce',), (), 'toppings', 'opts')
+        fn = code.function(
+            fspec({'sauce': 1, 'toppings': 2, 'opts': 3}), base_ns)
+        sig = inspect.signature(fn)
+        self.assertEqual(str(sig), '(crust, sauce=1, *toppings, **opts)')
+        self.assertIs(sig.parameters['toppings'].default,
+                      inspect.Parameter.empty)
+        self.assertIs(sig.parameters['opts'].default,
+                      inspect.Parameter.empty)
+
     def test_signature_pos_only_fallback_rebuild(self):
         # pos-only names sort after the POSITIONAL_OR_KEYWORD group in
         # the first build attempt, which inspect.Signature rejects; the
@@ -257,6 +341,15 @@ class TestInspectBoundMethod(unittest.TestCase):
         self.assertEqual(list(sig.parameters.keys()), ['x'])
         self.assertIs(sig.parameters['x'].annotation, int)
         self.assertIs(sig.return_annotation, str)
+
+    def test_bound_signature_keeps_dashed_rest_names(self):
+        code, base_ns = build_expr([["CONST", 42], ["RETURN", 1]])
+        fspec = FormalsSpec(
+            ('self', 'crust'), None, (), (), 'more-toppings', 'extra-opts')
+        fn = code.function(fspec(), base_ns)
+        bm = fn.__get__(object(), type(None))
+        sig = inspect.signature(bm)
+        self.assertEqual(str(sig), '(crust, *more-toppings, **extra-opts)')
 
 
 class TestInspectCacheReentrancy(unittest.TestCase):
