@@ -75,6 +75,14 @@ BARE_QUOTED = """
 (syntax greeting (bare-syntax me (quote hello)))
 """
 
+# a macro whose every expansion appends to tally, so a test can
+# count how many times the form it wraps was compiled
+COUNTED = (
+    "(var tally #[])",
+    "(define-syntax counted (macro-rules []"
+    "  [(counted x) (begin (tally.append 1) x)]))",
+)
+
 
 class TestBareAtom(BareSyntaxHelpers):
 
@@ -240,6 +248,43 @@ class TestHeadPositionLowering(BareSyntaxHelpers):
         self.assertEqual(result, "a-b")
 
 
+    async def test_method_chain_compiles_receiver_once(self):
+        # every level of ((x.strip).strip) is an attr head over the
+        # level below; the receiver at the bottom expands once however
+        # deep the chain, never 2^depth times
+        src = '(counted "  pizza  ")'
+        for _ in range(10):
+            src = f"({src}.strip)"
+        result = await self.run_forms(
+            *COUNTED,
+            f"(var out {src})",
+            "#[out (len tally)]")
+        self.assertEqual(result, ["pizza", 1])
+
+
+    async def test_keyword_method_chain_compiles_receiver_once(self):
+        src = '(counted "pizza")'
+        for step in ("encode", "decode") * 5:
+            src = f'({src}.{step} encoding: "utf-8")'
+        result = await self.run_forms(
+            *COUNTED,
+            f"(var out {src})",
+            "#[out (len tally)]")
+        self.assertEqual(result, ["pizza", 1])
+
+
+    async def test_splat_method_chain_compiles_receiver_once(self):
+        src = '(counted "  pizza  ")'
+        for _ in range(10):
+            src = f"({src}.strip *: blank)"
+        result = await self.run_forms(
+            *COUNTED,
+            '(var blank #[" "])',
+            f"(var out {src})",
+            "#[out (len tally)]")
+        self.assertEqual(result, ["pizza", 1])
+
+
 class TestBareControlWords(BareSyntaxHelpers):
     """
     Bootstrap bare forms for the statement words: the lone symbol
@@ -390,6 +435,23 @@ class TestHeadLoweringFusion(BareSyntaxHelpers):
             '(syntax dash (bare-syntax me (attr "-" join)))',
             '(dash #["a" "b"])')
         self.assert_fused(code)
+
+
+    async def test_called_method_result_fuses(self):
+        # the result of a method call is itself called, so the attr
+        # head sits one level down; it must reach the call path raw
+        # there too
+        code = await self.compile_last(
+            "(import operator)",
+            '((operator.itemgetter 1) #["pizza" "beer"])')
+        self.assert_fused(code)
+
+
+    async def test_called_method_result_evaluates(self):
+        result = await self.run_forms(
+            "(import operator)",
+            '((operator.itemgetter 1) #["pizza" "beer"])')
+        self.assertEqual(result, "beer")
 
 
     async def test_lowered_fusion_evaluates(self):

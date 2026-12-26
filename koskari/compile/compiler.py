@@ -1444,7 +1444,8 @@ class Compiler:
             # head for a fresh dispatch; a failed attempt commits nothing
             # and the raw head flows to the call path below. A head that
             # compiled to bytecode is remembered, so the call path's
-            # compile of the same head answers with that fragment.
+            # compile of the same head answers with that fragment. An
+            # attr head is never attempted, so it is never compiled here.
             lowered = self.lower_head(head, position=pos or position)
             if isinstance(lowered, ByteCodeFragment):
                 self._compiled_head = (head, lowered)
@@ -1454,10 +1455,10 @@ class Compiler:
                 return ret
 
         # Re-emit as an explicit call form with the head left as raw
-        # source. Compiling the head here would destroy forms that
-        # compile/call's patterns need to see (eg. a (compile/attr obj
-        # name) head routing to compile/call-attr); the special compiles
-        # the callable itself when no pattern claims it.
+        # source: compile/call's patterns need to see it (eg. an (attr
+        # obj name) head routing to compile/call-attr). When no pattern
+        # claims the head the special compiles the callable itself,
+        # which for a head remembered above is that fragment.
         reemitted = cons(_symbol_call, head, tail)
         fill_position(reemitted, pos or position)
         return reemitted
@@ -1473,10 +1474,17 @@ class Compiler:
         a syntax is attempted at all. A syntax whose expansion yields a
         source form succeeds, reconstructing each enclosing level around
         the result; one that compiles to bytecode answers with that
-        fragment, which the caller remembers against the head so the
-        call path's compile of the same head is that fragment and the
-        head is never compiled twice. A non-syntax head fails the whole
-        attempt, committing nothing.
+        fragment. At the top level the caller remembers it against the
+        head, so the call path's compile of the same head is that
+        fragment and the head is never compiled twice; at a nested
+        level it stands as the head of the reconstructed form. A
+        non-syntax head fails the whole attempt, committing nothing.
+
+        An attr form fails the attempt too, at any level. compile/call
+        claims that head by pattern and routes the call to
+        compile/call-attr, which compiles the receiver from source, so
+        a fragment compiled here would be dropped and the receiver
+        compiled twice at every level of a method chain.
 
         :param form: the pair found in operator position
         :param position: enclosing source position threaded to diagnostics
@@ -1494,7 +1502,7 @@ class Compiler:
             fill_position(ret, get_position(form) or position)
             return ret
 
-        if not is_symbol(head):
+        if not is_symbol(head) or head.base is _symbol_attr:
             return None
 
         comp = self.find_compiled(head)
