@@ -305,6 +305,7 @@ class TestStrings(IsolatedAsyncioTestCase):
             message = str(caught.exception)
             self.assertIn(escape, message, src)
             self.assertIn(reason, message, src)
+            self.assertEqual(caught.exception.location, (1, 0), src)
 
     async def test_unicode(self):
         src = '"hello"'
@@ -395,6 +396,24 @@ class TestByteStrings(TestCase):
     def test_bstring_escape_above_byte_range_rejected(self):
         with self.assertRaises(ReaderSyntaxError):
             parse_source(r'b"\u2603"')
+
+    def test_bstring_errors_report_the_opener(self):
+        """
+        A bytes literal's own errors are located where the literal
+        opens, at its prefix letter
+        """
+
+        cases = (
+            ('b"\u1234"', "may only contain ASCII"),
+            ('b"pizza\u00e9"', "may only contain ASCII"),
+            (r'b"\u1234"', "names a value above 255"),
+        )
+        for src, reason in cases:
+            with self.subTest(src=src):
+                with self.assertRaises(ReaderSyntaxError) as caught:
+                    parse_source(src)
+                self.assertIn(reason, str(caught.exception))
+                self.assertEqual(caught.exception.location, (1, 0))
 
     def test_bstring_triple_quoted(self):
         src = r'b"""hello "x" """'

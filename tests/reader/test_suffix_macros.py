@@ -785,6 +785,83 @@ class TestStringSegmentsMalformed(SegmentReaderMixin, unittest.TestCase):
 
         self.assert_read_error('"a"- (compute)')
 
+    def assert_bad_escape(self, src, location):
+        with self.assertRaises(ReaderSyntaxError) as raised:
+            self.read(src)
+        self.assertIn("invalid escape sequence", str(raised.exception), src)
+        self.assertEqual(raised.exception.location, location, src)
+
+    def test_bad_escape_in_a_segment_is_positioned(self):
+        """
+        A malformed escape in a later segment is a reader error located
+        at that segment's opening quote
+        """
+
+        cases = (
+            ('"pizza"- "\\xZZ"', (1, 9)),
+            ('"pizza"- "beer"- "\\xZZ"', (1, 17)),
+            ('"pizza"-\n  "\\xZZ"', (2, 2)),
+            ('"pizza"- ; tacos\n  "\\xZZ"', (2, 2)),
+            ('"pizza"- "\\N{NOPE}"', (1, 9)),
+            ('"pizza"- "\\U00110000"', (1, 9)),
+            ('(print "pizza"-\n       "\\xZZ")', (2, 7)),
+            ('#["pizza"- "\\xZZ"]', (1, 11)),
+            ('#{"pizza"- "\\xZZ": 1}', (1, 11)),
+        )
+        for src, location in cases:
+            with self.subTest(src=src):
+                self.assert_bad_escape(src, location)
+
+    def test_bad_escape_in_a_flavored_segment_is_positioned(self):
+        """
+        A segment with a prefix or a triple quote reports where it opens,
+        its prefix letter included
+        """
+
+        cases = (
+            '"pizza"- b"\\xZZ"',
+            '"pizza"- f"\\xZZ"',
+            '"pizza"- """\\xZZ"""',
+            '"pizza"- f"{beer} \\xZZ"',
+        )
+        for src in cases:
+            with self.subTest(src=src):
+                self.assert_bad_escape(src, (1, 9))
+
+    def test_bad_escape_in_the_first_segment_is_positioned(self):
+        """
+        The literal that opens a chain reports at its own opening quote
+        """
+
+        self.assert_bad_escape('"\\xZZ"- "pizza"', (1, 0))
+
+    def test_raw_segment_keeps_a_malformed_escape(self):
+        """
+        A raw segment decodes nothing, so its text is never malformed
+        """
+
+        self.assertEqual(
+            kos_repr(self.read('"pizza"- r"\\xZZ"')),
+            '(#str "pizza" "\\\\xZZ")')
+
+    def test_unterminated_segment_names_its_own_opener(self):
+        """
+        A segment that never closes is located at the segment, not at
+        the literal it continues
+        """
+
+        cases = (
+            ('"pizza"-\n   "beer', "string opened"),
+            ('"pizza"-\n   """beer', "triple-quoted string opened"),
+        )
+        for src, what in cases:
+            with self.subTest(src=src):
+                with self.assertRaises(ReaderEOF) as raised:
+                    self.read(src)
+                self.assertEqual(raised.exception.location, (2, 3))
+                self.assertIn(f"{what} at line 2, column 3",
+                              str(raised.exception))
+
 
 class TestStringSegmentsInLayout(unittest.TestCase):
     """
@@ -825,6 +902,30 @@ class TestStringSegmentsInLayout(unittest.TestCase):
             self.read('if True:\n    print "a"-\n" b"\n')
 
         self.assertIn("must stay indented", str(raised.exception))
+
+    def test_bad_escape_in_a_continuation_is_positioned(self):
+        """
+        A malformed escape in a continuation line is a reader error
+        located at that line's segment
+        """
+
+        with self.assertRaises(ReaderSyntaxError) as raised:
+            self.read('if True:\n    print "pizza"-\n      "\\xZZ"\n')
+
+        self.assertIn("invalid escape sequence", str(raised.exception))
+        self.assertEqual(raised.exception.location, (3, 6))
+
+    def test_bad_escape_in_a_header_segment_is_positioned(self):
+        """
+        A malformed escape in a segment of a block header is a reader
+        error located at that segment
+        """
+
+        with self.assertRaises(ReaderSyntaxError) as raised:
+            self.read('if "pizza"- "\\xZZ":\n    print "tacos"\n')
+
+        self.assertIn("invalid escape sequence", str(raised.exception))
+        self.assertEqual(raised.exception.location, (1, 12))
 
 
 class TestStringSegmentsDisabled(SuffixReaderMixin, unittest.TestCase):

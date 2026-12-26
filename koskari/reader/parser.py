@@ -727,27 +727,49 @@ class Reader:
         return bool(predicate_fn(stream, c, None))
 
 
-    def _dispatch_event_macros(self, stream, c):
+    def _dispatch_event_macros(self, stream, c, position, raw=False):
         """
-        Run :meth:`_event_macro_chain_for` until a non-DEFER result.
+        Run :meth:`_event_macro_chain_for` until a non-DEFER result, for
+        the trigger ``c`` read at ``position``
 
         If a stack entry's predicate returns false, that handler is skipped
         (same as ``(DEFER, None)`` without calling ``macro_fn``).
 
         If a handler returns (DEFER, repl) with repl not None, ``repl``
         replaces ``c`` for subsequent handlers in the chain.
+
+        :param stream: the source stream, positioned after ``c``
+        :param c: the trigger character
+        :param position: where the trigger stood
+        :param raw: if True, return an atom without processing
+        :return: tuple of (event, value)
+        :raises ReaderSyntaxError: at ``position``, when a macro or an
+            atom's conversion raises ValueError
         """
 
-        for handler, predicate_fn in self._event_macro_chain_for(c):
-            if not self._event_macro_predicate_allows(
-                    stream, c, predicate_fn):
-                continue
-            event, value = handler(stream, c)
-            if event is DEFER:
-                if value is not None:
-                    c = value
-                continue
-            return event, value
+        # the macro about to run has consumed its trigger; this is
+        # where the trigger stood, for it to report as the opener of
+        # whatever it goes on to read. A macro that reads nested
+        # forms must take it before the first nested read.
+        stream.event_position = position
+
+        try:
+            for handler, predicate_fn in self._event_macro_chain_for(c):
+                if not self._event_macro_predicate_allows(
+                        stream, c, predicate_fn):
+                    continue
+                event, value = handler(stream, c)
+                if event is DEFER:
+                    if value is not None:
+                        c = value
+                    continue
+                if not raw and event is ATOM:
+                    event = VALUE
+                    value = self.process_atom(value)
+                return event, value
+
+        except ValueError as ve:
+            raise stream.error(ve.args[0], position) from None
 
         raise RuntimeError('macro chain ended without a result')
 
@@ -799,20 +821,8 @@ class Reader:
             if not c:
                 return EOF, position, None
 
-            # the macro about to run has consumed its trigger; this is
-            # where the trigger stood, for it to report as the opener of
-            # whatever it goes on to read. A macro that reads nested
-            # forms must take it before the first nested read.
-            stream.event_position = position
-
-            try:
-                event, value = self._dispatch_event_macros(stream, c)
-                if not raw and event is ATOM:
-                    event = VALUE
-                    value = self.process_atom(value)
-
-            except ValueError as ve:
-                raise stream.error(ve.args[0], position) from None
+            event, value = self._dispatch_event_macros(
+                stream, c, position, raw)
 
             if is_pair(value):
                 value.set_position(position)
@@ -1337,10 +1347,11 @@ class Reader:
         business: a ``b`` segment joins like any other and answers to
         ``compile/#str``.
 
-        The following segment is read through the character macros directly
-        rather than as a general value, so its own suffixes do not bind
-        before the join: in ``"a"- " b".join`` the ``.join`` attaches to the
-        joined result.
+        The following segment is read through the character macros, as
+        :meth:`read_event` reads any trigger, rather than as a general
+        value, so its own suffixes do not bind before the join: in
+        ``"a"- " b".join`` the ``.join`` attaches to the joined result. An
+        error in the segment is reported where the segment opens.
 
         :param stream: the source stream, positioned at ``-``
         :param value: the string literal being continued
@@ -1348,7 +1359,8 @@ class Reader:
         :return: the joined (compile/#str ...) form
         :raises ReaderEOF: when input ends before the segment arrives, so
             the REPL treats the form as unfinished rather than wrong
-        :raises ReaderSyntaxError: when what follows is not a string literal
+        :raises ReaderSyntaxError: when what follows is not a string
+            literal, or is a malformed one
         """
 
         stream.read(1)
@@ -1374,7 +1386,8 @@ class Reader:
             raise stream.error(
                 "string segment expected after '-'", segment_at)
 
-        event, segment = self._dispatch_event_macros(stream, stream.read(1))
+        event, segment = self._dispatch_event_macros(
+            stream, stream.read(1), segment_at, raw=True)
         if event is not VALUE:
             raise stream.error(
                 "string segment expected after '-'", segment_at)
@@ -2204,7 +2217,8 @@ class Reader:
         if stream.peek(1) != '"':
             return DEFER, None
 
-        pos = stream.position()
+        # the event that led here was the b; the literal opened there
+        pos = stream.event_position
         event, raw = self._read_string(stream, stream.read(1), False)
 
         # as in Python, the literal text of a bytes string is ASCII; a
