@@ -636,7 +636,12 @@ def _filter_infrastructure_tb(tb, infrastructure_modules, infrastructure_files=(
     return filtered[0]
 
 
-def format_exception_with_koskari_trace(exc_type, exc_val, tb):
+def format_exception_with_koskari_trace(
+        exc_type,
+        exc_val,
+        tb,
+        infrastructure_modules=(),
+        infrastructure_files=()):
     """
     Format an exception traceback, rendering the koskari native frames
     where they sit
@@ -648,29 +653,61 @@ def format_exception_with_koskari_trace(exc_type, exc_val, tb):
     frames of a raise that crossed Koskari, Python and Koskari again
     therefore print in their true nesting
 
+    The exceptions chained to exc_val as its cause or context, and the
+    members of an exception group, are rendered as
+    traceback.format_exception renders them, each with its own frames
+    treated the same way.  tb is taken as given; the traceback of every
+    other exception rendered has its infrastructure frames removed in
+    place, as _filter_infrastructure_tb does
+
+    :param exc_type: type of exc_val
+    :param exc_val: the exception instance
+    :param tb: traceback to render for exc_val, or None
+    :param infrastructure_modules: module __name__ values to drop from
+        the tracebacks of chained and member exceptions
+    :param infrastructure_files: code filenames to drop from them
     :return: list[str], matching traceback.format_exception style
     """
 
-    if tb is None:
-        return list(format_exception_only(exc_type, exc_val))
+    top = traceback.TracebackException(exc_type, exc_val, tb)
 
-    walked = list(traceback.walk_tb(tb))
-    if not any(isinstance(frame.f_globals.get('__koskari_trace__'), dict)
-               for frame, _lineno in walked):
-        return traceback.format_exception(exc_type, exc_val, tb)
+    # TracebackException records each chained or member exception as a
+    # nested TracebackException and leaves out the ones it has already
+    # seen, so walking the two side by side visits each exception once
+    pending = [(top, exc_val, tb)]
+    while pending:
+        record, exc, exc_tb = pending.pop()
 
-    summaries = []
-    for summary, (frame, _lineno) in zip(traceback.extract_tb(tb), walked):
-        entry = frame.f_globals.get('__koskari_trace__')
-        if isinstance(entry, dict):
-            summaries.append(_koskari_frame_summary(entry))
-        else:
+        summaries = []
+        for summary, (frame, _lineno) in zip(
+                traceback.extract_tb(exc_tb), traceback.walk_tb(exc_tb)):
+            entry = frame.f_globals.get('__koskari_trace__')
+            if isinstance(entry, dict):
+                summary = _koskari_frame_summary(entry)
             summaries.append(summary)
+        record.stack = traceback.StackSummary.from_list(summaries)
 
-    out = ["Traceback (most recent call last):\n"]
-    out.extend(traceback.StackSummary.from_list(summaries).format())
-    out.extend(format_exception_only(exc_type, exc_val))
-    return out
+        linked = [
+            (record.__cause__, exc.__cause__),
+            (record.__context__, exc.__context__),
+        ]
+        # exception groups, and the exceptions attribute, are Python 3.11+
+        linked.extend(zip(
+            getattr(record, 'exceptions', None) or (),
+            getattr(exc, 'exceptions', ())))
+
+        for linked_record, linked_exc in linked:
+            if linked_record is not None:
+                pending.append((
+                    linked_record,
+                    linked_exc,
+                    _filter_infrastructure_tb(
+                        linked_exc.__traceback__,
+                        infrastructure_modules,
+                        infrastructure_files),
+                ))
+
+    return list(top.format())
 
 
 def format_code_boundary_exception(
@@ -682,9 +719,10 @@ def format_code_boundary_exception(
     Format an exception behind a CodeBoundary wrapper
 
     Unwraps boundary.__cause__ for display.  Unless nofold is True, omits
-    infrastructure frames from the cause traceback per infrastructure_modules.
-    When nofold is True, includes the boundary wrapper traceback before the
-    cause.
+    infrastructure frames from the traceback of the cause, and of every
+    exception chained to it, per infrastructure_modules.
+    When nofold is True, renders the boundary wrapper itself, so its
+    traceback follows the cause's.
 
     :param boundary: CodeBoundary instance (e.g. REPLCodeBoundary)
     :param nofold: when True, inline the boundary wrapper traceback
@@ -705,12 +743,10 @@ def format_code_boundary_exception(
     tb = cause.__traceback__
 
     if nofold:
-        lines = []
-        if boundary.__traceback__ is not None:
-            lines.extend(traceback.format_exception(
-                type(boundary), boundary, boundary.__traceback__))
-        lines.extend(format_exception_with_koskari_trace(
-            exc_type, exc_val, tb))
+        # the boundary's chain holds the cause, so rendering the boundary
+        # renders the cause once, ahead of the boundary's own frames
+        lines = format_exception_with_koskari_trace(
+            type(boundary), boundary, boundary.__traceback__)
         return lines, exc_type, exc_val, tb
 
     if infrastructure_modules:
@@ -719,7 +755,8 @@ def format_code_boundary_exception(
         # the unfiltered one would leak the eval boundary frame
         tb = _filter_infrastructure_tb(tb, infrastructure_modules)
 
-    lines = format_exception_with_koskari_trace(exc_type, exc_val, tb)
+    lines = format_exception_with_koskari_trace(
+        exc_type, exc_val, tb, infrastructure_modules or ())
     return lines, exc_type, exc_val, tb
 
 
@@ -770,14 +807,21 @@ def format_run_exception(
             and not isinstance(exc_val, UncaughtCompilerError):
         return [exc_val.explain()], None
 
-    if not full_trace:
-        # the launchpad is Koskari code, so its synthetic frame is
-        # dropped by file, not by module name; every surviving frame
-        # being infrastructure leaves the exception line alone
-        tb = _filter_infrastructure_tb(
-            tb, infrastructure_modules, _launchpad_files())
+    if full_trace:
+        lines = format_exception_with_koskari_trace(
+            type(exc_val), exc_val, tb)
+        return lines, tb
 
-    lines = format_exception_with_koskari_trace(type(exc_val), exc_val, tb)
+    # the launchpad is Koskari code, so its synthetic frame is
+    # dropped by file, not by module name; every surviving frame
+    # being infrastructure leaves the exception line alone
+    infrastructure_files = _launchpad_files()
+    tb = _filter_infrastructure_tb(
+        tb, infrastructure_modules, infrastructure_files)
+
+    lines = format_exception_with_koskari_trace(
+        type(exc_val), exc_val, tb,
+        infrastructure_modules, infrastructure_files)
     return lines, tb
 
 

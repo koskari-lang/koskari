@@ -369,4 +369,40 @@ class TestPythonCalleeInTailPosition(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names, ["outer", "inner"])
 
 
+CHAINED_SRC = """
+(def outer []
+  (try (raise (ValueError "tacos"))
+       ([ValueError]
+        (raise (RuntimeError "pizza")))))
+"""
+
+
+class TestChainedExceptionFormatting(unittest.IsolatedAsyncioTestCase):
+    """
+    An exception raised while a handler runs carries the handled one
+    as its context. The formatter renders both, each with its Koskari
+    frame, as CPython does for the same shape
+    """
+
+    async def raise_it(self):
+        mod = new_module("tb_chained")
+        vars(mod)["__file__"] = "<tb_chained>"
+        await load_module_source_async(mod, CHAINED_SRC, layout=False)
+        try:
+            await vars(mod)["outer"]()
+        except RuntimeError as exc:
+            return exc
+        self.fail("no exception")
+
+    async def test_formatter_renders_context_raised_in_koskari(self):
+        exc = await self.raise_it()
+        self.assertIsInstance(exc.__context__, ValueError)
+        text = "".join(format_exception_with_koskari_trace(
+            type(exc), exc, exc.__traceback__))
+        self.assertIn("ValueError: tacos", text)
+        self.assertIn("During handling of the above exception", text)
+        self.assertTrue(text.endswith("RuntimeError: pizza\n"), text)
+        self.assertEqual(2, text.count("in outer"), text)
+
+
 # The end.

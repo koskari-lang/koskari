@@ -447,6 +447,127 @@ class TestKoskariTracebackFormatting(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(standard, rendered)
 
 
+    def raise_in_koskari_frame(self, src):
+        """
+        The exception that src raises when run as a synthetic koskari
+        frame
+        """
+
+        g = {
+            '__name__': 'koskari.native',
+            '__koskari_trace__': {
+                'name': 'inner-fn',
+                'filename': 'example.ki',
+                'line': 12,
+                'col': 3,
+                'pc': 42,
+            },
+        }
+
+        try:
+            exec(src, g, g)
+        except Exception as exc:
+            return exc
+        self.fail('expected an exception from synthetic frame test')
+
+
+    def render(self, exc):
+        return ''.join(format_exception_with_koskari_trace(
+            type(exc), exc, exc.__traceback__))
+
+
+    async def test_renders_context_with_its_koskari_frame(self):
+        exc = self.raise_in_koskari_frame(
+            'try:\n'
+            '    raise ValueError("tacos")\n'
+            'except ValueError:\n'
+            '    raise RuntimeError("pizza")\n')
+
+        rendered = self.render(exc)
+        self.assertIn('ValueError: tacos', rendered)
+        self.assertIn(
+            'During handling of the above exception, another exception'
+            ' occurred:', rendered)
+        self.assertTrue(rendered.endswith('RuntimeError: pizza\n'), rendered)
+        self.assertEqual(
+            2, rendered.count('File "example.ki", line 12, in inner-fn'),
+            rendered)
+
+
+    async def test_renders_cause(self):
+        exc = self.raise_in_koskari_frame(
+            'try:\n'
+            '    raise ValueError("tacos")\n'
+            'except ValueError as e:\n'
+            '    raise RuntimeError("pizza") from e\n')
+
+        rendered = self.render(exc)
+        self.assertIn('ValueError: tacos', rendered)
+        self.assertIn(
+            'The above exception was the direct cause of the following'
+            ' exception:', rendered)
+        self.assertTrue(rendered.endswith('RuntimeError: pizza\n'), rendered)
+
+
+    async def test_suppressed_context_is_not_rendered(self):
+        exc = self.raise_in_koskari_frame(
+            'try:\n'
+            '    raise ValueError("tacos")\n'
+            'except ValueError:\n'
+            '    raise RuntimeError("pizza") from None\n')
+
+        rendered = self.render(exc)
+        self.assertNotIn('tacos', rendered)
+        self.assertIn('RuntimeError: pizza', rendered)
+        self.assertEqual(
+            1, rendered.count('File "example.ki", line 12, in inner-fn'),
+            rendered)
+
+
+    @unittest.skipUnless(
+        sys.version_info >= (3, 11),
+        'exception groups require Python 3.11+')
+    async def test_renders_exception_group_members(self):
+        exc = self.raise_in_koskari_frame(
+            'raise ExceptionGroup(\n'
+            '    "beer", [ValueError("tacos"), KeyError("pizza")])\n')
+
+        rendered = self.render(exc)
+        self.assertIn('ExceptionGroup: beer (2 sub-exceptions)', rendered)
+        self.assertIn('ValueError: tacos', rendered)
+        self.assertIn("KeyError: 'pizza'", rendered)
+        self.assertEqual(
+            1, rendered.count('File "example.ki", line 12, in inner-fn'),
+            rendered)
+
+
+    async def test_context_cycle_renders_each_exception_once(self):
+        exc = self.raise_in_koskari_frame(
+            'tacos = ValueError("tacos")\n'
+            'pizza = RuntimeError("pizza")\n'
+            'tacos.__context__ = pizza\n'
+            'pizza.__context__ = tacos\n'
+            'raise pizza\n')
+
+        rendered = self.render(exc)
+        self.assertEqual(1, rendered.count('ValueError: tacos'), rendered)
+        self.assertEqual(1, rendered.count('RuntimeError: pizza'), rendered)
+
+
+    async def test_renders_chain_without_a_traceback(self):
+        exc = self.raise_in_koskari_frame(
+            'tacos = ValueError("tacos")\n'
+            'pizza = RuntimeError("pizza")\n'
+            'pizza.__context__ = tacos\n'
+            'raise pizza\n')
+
+        rendered = ''.join(
+            format_exception_with_koskari_trace(type(exc), exc, None))
+        self.assertNotIn('Traceback', rendered)
+        self.assertIn('ValueError: tacos', rendered)
+        self.assertTrue(rendered.endswith('RuntimeError: pizza\n'), rendered)
+
+
 class TestFilterInfrastructureTb(unittest.IsolatedAsyncioTestCase):
 
     async def test_filters_infrastructure_frames(self):
@@ -567,6 +688,67 @@ class TestFormatCodeBoundaryException(unittest.IsolatedAsyncioTestCase):
         rendered = ''.join(lines)
         self.assertIn('ValueError', rendered)
         self.assertIn('File "<stdin>", line 1, in __main__', rendered)
+        self.assertIn('REPLCodeBoundary', rendered)
+
+
+    def make_boundary_with_chained_cause(self):
+        """
+        A REPLCodeBoundary whose cause was raised from a koskari frame
+        while an infrastructure frame was handling an earlier exception,
+        so the cause carries a context whose only frame is infrastructure
+        """
+
+        g = {
+            '__name__': 'koskari.cli',
+            'native': {
+                '__name__': 'koskari.native',
+                '__koskari_trace__': {
+                    'name': '__main__',
+                    'filename': '<stdin>',
+                    'line': 1,
+                    'col': 0,
+                    'pc': 2,
+                },
+            },
+        }
+        src = (
+            'try:\n'
+            '    raise ValueError("tacos")\n'
+            'except ValueError:\n'
+            '    exec(\'raise RuntimeError("pizza")\', native)\n')
+        try:
+            exec(src, g)
+        except RuntimeError as e:
+            cause = e
+        cause.__traceback__ = cause.__traceback__.tb_next
+        try:
+            raise REPLCodeBoundary() from cause
+        except REPLCodeBoundary as b:
+            return b
+
+
+    async def test_chained_exception_is_folded(self):
+        boundary = self.make_boundary_with_chained_cause()
+        lines, _t, _v, _tb = format_code_boundary_exception(
+            boundary,
+            infrastructure_modules=REPL_INFRASTRUCTURE_MODULES)
+        rendered = ''.join(lines)
+        self.assertIn('ValueError: tacos', rendered)
+        self.assertIn('RuntimeError: pizza', rendered)
+        self.assertIn('File "<stdin>", line 1, in __main__', rendered)
+        self.assertNotIn('File "<string>"', rendered)
+
+
+    async def test_nofold_renders_cause_once(self):
+        boundary = self.make_boundary_with_chained_cause()
+        lines, _t, _v, _tb = format_code_boundary_exception(
+            boundary,
+            nofold=True,
+            infrastructure_modules=REPL_INFRASTRUCTURE_MODULES)
+        rendered = ''.join(lines)
+        self.assertEqual(1, rendered.count('RuntimeError: pizza'), rendered)
+        self.assertEqual(1, rendered.count('ValueError: tacos'), rendered)
+        self.assertIn('File "<string>"', rendered)
         self.assertIn('REPLCodeBoundary', rendered)
 
 
