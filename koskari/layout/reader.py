@@ -801,35 +801,6 @@ class LayoutReader(Reader):
         return head, args, symbol(':')
 
 
-    def _read_line_tail_forms(self, stream):
-        """
-        Read remaining top-level forms on the current logical line, in
-        header mode as the forms of any other layout line are, so that
-        name: is a keyword. The line opens no block, and a structural
-        colon is an error
-        """
-
-        forms = []
-        while True:
-            self._skip_horizontal_whitespace(stream)
-            c = stream.peek(1)
-            if not c or c in '\n\r;':
-                return forms
-
-            event, pos, value = self._read_header_form(stream)
-            if event is EOF:
-                return forms
-            if event is DOT:
-                raise stream.error('invalid use of dot in layout line', pos)
-            if event is COLON:
-                raise stream.error(
-                    'invalid use of colon in layout line', pos)
-            if event is not VALUE:
-                raise stream.error('invalid syntax', pos)
-
-            forms.append(value)
-
-
     def read_block_body(self, stream, outer_indent):
         """
         Read body elements until dedent or EOF
@@ -934,7 +905,7 @@ class LayoutReader(Reader):
         Consume the rest of the prior line (trailing whitespace and a trailing
         comment), then blank lines and comment-only lines, until the stream
         sits at the first content character on a line indented to
-        outer_indent (the peer block header).
+        outer_indent (a peer block header, or the line after a decorator).
 
         :param stream: IndentAwareStream after the previous logical line's
             last form, anywhere before its newline
@@ -1153,10 +1124,13 @@ class LayoutReader(Reader):
 
     def _read_layout_decorate(self, stream, outer_indent):
         """
-        Layout-macro handler for the @ prefix (leading decorator lines)
+        Layout-macro handler for the @ prefix (leading decorators)
 
-        The first ``@`` was consumed by read_form. Reads more ``@`` lines at
-        the same column, then one layout form (block or s-expr), and wraps
+        The first ``@`` was consumed by read_form. Each ``@`` is followed
+        by one layout form, a line or a block, read by read_form as any
+        other is; a decorator that is a block keeps its :#block: conses
+        for the expansion of the whole form. Reads more ``@`` forms at the
+        same column, then the decorated layout form, and wraps
         ``(compile/decorate (d1 d2 ...) INNER)``.
 
         :param stream: the source stream, positioned after the first ``@``
@@ -1166,23 +1140,29 @@ class LayoutReader(Reader):
 
         decorators = []
         while True:
-            line = stream.position()[0]
-            forms = self._read_line_tail_forms(stream)
-            if not forms:
+            self._skip_horizontal_whitespace(stream)
+            c = stream.peek(1)
+            if not c or c in '\n\r;':
                 raise stream.error('empty decorator line', stream.position())
 
-            decorators.append(self.fold_elements(
-                cons(*forms, nil), (line, outer_indent)))
-            if stream.peek(1) == ';':
-                self._skip_comment_line(stream)
-            stream.skip_whitespace()
+            event, pos, value = self.read_form(stream)
+            if event is LINE:
+                decorators.append(self.fold_elements(value.cdr, pos))
+            elif event is BLOCKS:
+                decorators.extend(value.unpack())
+            elif event is BLOCK:
+                decorators.append(value)
+            else:
+                raise stream.error('invalid syntax', pos)
+
+            aligned = self._consume_through_blank_lines_to_peer_column(
+                stream, outer_indent)
             pk = stream.peek(1)
             if not pk:
                 raise stream.reader_eof(
                     stream.position(), context='after decorator')
 
-            col = stream.position()[1]
-            if col != outer_indent:
+            if not aligned:
                 raise stream.error(
                     'decorator lines must align with the decorated form',
                     stream.position())

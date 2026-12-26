@@ -54,7 +54,7 @@ The pragma gates the reader surface only. The s-expression spelling
 
 ## Reading
 
-In layout mode the reader collects consecutive `@` lines at one column,
+In layout mode the reader collects consecutive `@` forms at one column,
 reads the single layout form beneath them, and wraps the lot:
 
 ```koskari
@@ -66,11 +66,23 @@ def tick []: ...
 (decorate ((let [[c 0]]) demand) (def tick [] ...))
 ```
 
-Two conveniences follow from the layout rules. Parentheses are optional
+Three conveniences follow from the layout rules. Parentheses are optional
 on the decorator line, since several forms on a layout line are one
-call, so `@let [[c 0]]` reads as `@(let [[c 0]])`. And the subject is
-any layout form: a `def`, a `class`, a `begin:` block, an
-`if`, a bare s-expression.
+call, so `@let [[c 0]]` reads as `@(let [[c 0]])`. A decorator line
+ending in `:` takes a block, as any line does, so a long argument list
+goes one argument per line:
+
+```koskari
+@lru_cache:
+  maxsize: 8
+  typed: True
+def lookup [key]:
+  ...
+```
+
+A block decorator with no body lines, `@lru_cache:`, is the call
+`(lru_cache)`. And the subject is any layout form: a `def`, a `class`, a
+`begin:` block, an `if`, a bare s-expression.
 
 The reader builds the `compile/decorate` form and nothing more. What a
 decorator means is decided by macro expansion, which is why the

@@ -270,9 +270,9 @@ Each of the three is governed by its own setting -- `reader/index-brackets`,
 
 ## Decorator lines
 
-A layout line beginning with `@` is a decorator line. One or more `@` lines,
-followed by the form they decorate, read as
-`(compile/decorate (DECORATOR ...) FORM)`:
+A layout form preceded by `@` is a decorator. One or more decorators, each
+beginning with `@` at the same column, followed by the form they decorate,
+read as `(compile/decorate (DECORATOR ...) FORM)`:
 
 ```koskari
 def loud [f]:
@@ -289,9 +289,25 @@ def greet [who]:
 
 The call prints `calling`, then `hello world`.
 
-Every `@` line must begin at the same column as the decorated form; a
-mismatched column is the error `decorator lines must align with the decorated
-form`. An `@` with nothing after it on the line is `empty decorator line`.
+What follows the `@` is read as any layout form is: a single form is that
+form, several forms on the line are a call, and a line ending in `:` opens a
+block, whose body lines are further arguments:
+
+```koskari
+import-from functools lru_cache
+
+@lru_cache:
+  maxsize: 8
+def tacos [x]:
+  + x 1
+```
+
+reads as `@lru_cache maxsize: 8` does.
+
+Every `@` must begin at the same column as the decorated form; a mismatched
+column is the error `decorator lines must align with the decorated form`.
+Comment lines and blank lines may sit between them. An `@` with nothing after
+it on the line is `empty decorator line`.
 
 The `reader/decorators` pragma governs this layout surface only. With it off,
 the [`compile/decorate`](macros/compile-decorate.md) macro is still available

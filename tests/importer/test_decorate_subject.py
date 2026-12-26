@@ -913,4 +913,91 @@ class TestDecoratorLineKeywords(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(8, ns['tacos'].cache_info().maxsize)
 
 
+class TestDecoratorBlocks(unittest.IsolatedAsyncioTestCase):
+    """
+    A decorator taking its arguments from a block, and decorators either
+    side of a comment line
+    """
+
+    async def load(self, src):
+        module = new_module("decoratorblocktest")
+        ns = vars(module)
+        ns['__file__'] = "<decoratorblocktest>"
+        await load_module_source_async(module, dedent(src))
+        return ns
+
+
+    async def test_block_decorator_arguments(self):
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        @lru_cache:
+          maxsize: 8
+          typed: True
+        def tacos [x]:
+          + x 1
+
+        var served (tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['tacos'].cache_info().maxsize)
+        self.assertTrue(ns['tacos'].cache_parameters()['typed'])
+
+
+    async def test_block_decorator_in_class(self):
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        class Lunch []:
+          @staticmethod
+          @lru_cache:
+            maxsize: 8
+          def tacos [x]:
+            + x 1
+
+        var served (Lunch.tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['Lunch'].tacos.cache_info().maxsize)
+
+
+    async def test_comment_line_between_decorators(self):
+        # both decorators apply to the function, outermost first
+        ns = await self.load("""
+        def pizza [f]:
+          def served [x]:
+            * 10 (f x)
+          served
+
+        def beer [f]:
+          def served [x]:
+            + 1 (f x)
+          served
+
+        @pizza
+        ; cold
+        @beer
+        def tacos [x]:
+          x
+
+        var lunch (tacos 2)
+        """)
+        self.assertEqual(30, ns['lunch'])
+
+
+    async def test_one_line_decorator_arguments(self):
+        # control
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        @lru_cache maxsize: 8 typed: True
+        def tacos [x]:
+          + x 1
+
+        var served (tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['tacos'].cache_info().maxsize)
+
+
 # The end.
