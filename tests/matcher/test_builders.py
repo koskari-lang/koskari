@@ -107,6 +107,42 @@ class TestPrimitiveMatches(unittest.TestCase):
             self.assertIsNone(m((1.5,)), name)
 
 
+    def test_core_class_is_an_ordinal_not_an_extern(self):
+        """
+        A CLASS on a core type name needs no extern: it builds with
+        none and matches a value of that core type
+        """
+
+        for name, value in (
+                ("pair", cons("tacos", nil)),
+                ("symbol", symbol("pizza")),
+                ("keyword", keyword("beer")),
+                ("int", 3),
+                ("str", "pizza"),
+                ("tuple", ("beer", "tacos")),
+                ("list", ["pizza", "beer"])):
+            m = demand(make_matcher(MATCH(CLASS(name))))
+            self.assertEqual(m((value,)), {}, name)
+            self.assertIsNone(m((2.5,)), name)
+
+
+    def test_core_class_positional_field_is_the_value(self):
+        """
+        The one positional field of a CLASS on int, str, tuple or list
+        is the value itself
+        """
+
+        for name, value in (
+                ("int", 3),
+                ("str", "pizza"),
+                ("tuple", ("beer", "tacos")),
+                ("list", ["pizza", "beer"])):
+            m = demand(make_matcher(
+                MATCH(CLASS(name, FIELD(CAPTURE("n"))))))
+            self.assertEqual(list(m((value,))), ["n"], name)
+            self.assertIsNone(m((2.5,)), name)
+
+
     def test_predicate_calls_the_extern(self):
         """
         PREDICATE matches an element its extern returns true for

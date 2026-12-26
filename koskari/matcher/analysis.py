@@ -36,6 +36,7 @@ order, without recursion
 from dataclasses import dataclass
 from typing import Optional
 
+from koskari.lib import CoreType
 from koskari.types import is_const
 
 
@@ -53,7 +54,8 @@ FIELD_LIMIT = 0xFFFE
 UNBOUNDED = 0xFFFF
 
 # the kinds that test one element on their cursor
-ELEMENT_KINDS = ('TEST', 'SAME', 'FORM', 'APP', 'CLASS', 'MAP')
+ELEMENT_KINDS = (
+    'TEST', 'SAME', 'FORM', 'APP', 'CLASS', 'CLASS_CORE', 'MAP')
 
 # the kinds whose sub-pattern is a single value on a cursor of its own
 VALUE_KINDS = ('APP', 'MAP_ENTRY_CONST', 'MAP_ENTRY_EXTERN')
@@ -233,7 +235,7 @@ def node_children(node):
     kind = node[0]
     if kind in ('MATCH', 'GROUP', 'ONEOF', 'MAP'):
         return node[1:]
-    if kind == 'CLASS':
+    if kind in ('CLASS', 'CLASS_CORE'):
         return node[2:]
     if kind in ('FORM', 'OPTIONAL', 'NOT', 'REPEAT') or kind in FIELD_KINDS:
         return node[1:2]
@@ -335,8 +337,9 @@ def check_shapes(nodes, widths, entry, arm):
                     raise ValueError(
                         f"{kind} at node {i} has a value sub-pattern of"
                         f" width {widths[sub]}, which does not include 1")
-        elif kind == 'CLASS':
+        elif kind in ('CLASS', 'CLASS_CORE'):
             saw_keyword = False
+            positional = 0
             for child in node[2:]:
                 if nodes[child][0] == 'FIELD_KW':
                     saw_keyword = True
@@ -344,6 +347,24 @@ def check_shapes(nodes, widths, entry, arm):
                     raise ValueError(
                         f"CLASS at node {i} has positional FIELD {child}"
                         f" after a keyword FIELD")
+                else:
+                    positional += 1
+            if kind == 'CLASS_CORE' and positional:
+                # a core type's positional fields are known at build:
+                # what any object of the type would raise is refused.
+                # A positional field of these four is the object itself;
+                # the other core types have no __match_args__
+                core = CoreType(node[1])
+                name = core.name.lower()
+                if core not in (CoreType.INT, CoreType.STR,
+                                CoreType.TUPLE, CoreType.LIST):
+                    raise ValueError(
+                        f"{name} has no __match_args__ but {positional}"
+                        f" positional field pattern(s) were supplied")
+                if positional > 1:
+                    raise ValueError(
+                        f"{name}() accepts 1 positional sub-pattern"
+                        f" ({positional} given)")
 
     if arm:
         for i, node in enumerate(nodes):
@@ -383,8 +404,9 @@ def arm_gate(tables):
     """
     The test a match arm applies first, in place, to its subject, when
     it is a type test: ('CORE', ordinal), or ('TYPE', extern name) for
-    a TYPE or a CLASS on an extern, CLASS testing the type before
-    anything else. None when the arm starts with any other test
+    a TYPE or a CLASS on an extern, a CLASS on a core type giving the
+    CORE, CLASS testing the type before anything else. None when the
+    arm starts with any other test
 
     :param tables: the arm's (slots, externs, consts, nodes, entry)
     """
@@ -400,6 +422,8 @@ def arm_gate(tables):
             break
     if node[0] == 'CLASS':
         return ('TYPE', externs[node[1]])
+    if node[0] == 'CLASS_CORE':
+        return ('CORE', int(node[1]))
     if node[0] == 'TEST' and node[1] == 'CORE':
         return ('CORE', int(node[2]))
     if node[0] == 'TEST' and node[1] == 'TYPE':
@@ -520,7 +544,7 @@ def cursor_layout(nodes, widths, entry, arm):
             bounds = fits_bounds(i, widths[sub], (0, 0), False)
             form_fits[i] = bounds
             placed[sub] = ((0, 0), False, bounds, in_not)
-        elif kind in ('CLASS', 'MAP'):
+        elif kind in ('CLASS', 'CLASS_CORE', 'MAP'):
             for child in node_children(node):
                 placed[child] = (None, False, None, in_not)
         else:

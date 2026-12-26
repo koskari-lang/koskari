@@ -966,9 +966,10 @@ class NOT(Pattern):
 
 class CLASS(Pattern):
     """
-    Match a single element which is an instance of the named extern
-    type. Field children project named or positional attributes through
-    sub-patterns
+    Match a single element which is an instance of the named type: a
+    core type by its ordinal, any other name as an extern, as TYPE
+    takes it. Field children project named or positional attributes
+    through sub-patterns
     """
 
 
@@ -994,22 +995,26 @@ class CLASS(Pattern):
 
     def lower(self, ctx):
         """
-        Emit each FIELD child then a CLASS node referencing them.
-        Toggles ctx.in_class_fields so that nested CLASS/FIELD trees
-        validate correctly. The CLASS extern is interned before
-        recursing into fields so that the externs tuple reflects
-        source declaration order
+        Emit each FIELD child then a CLASS node referencing them, a
+        CLASS_CORE node carrying the ordinal for a core type. Toggles
+        ctx.in_class_fields so that nested CLASS/FIELD trees validate
+        correctly. The CLASS extern is interned before recursing into
+        fields so that the externs tuple reflects source declaration
+        order
         """
 
-        ext_idx = ctx.intern_extern(self._extern)
+        core = CORE_TYPES.get(self._extern)
+        if core is None:
+            head = ("CLASS", ctx.intern_extern(self._extern))
+        else:
+            head = ("CLASS_CORE", int(core))
         prev = ctx.in_class_fields
         ctx.in_class_fields = True
         try:
             field_idxs = [f.lower(ctx) for f in self._fields]
         finally:
             ctx.in_class_fields = prev
-        return ctx.append_node(
-            ("CLASS", ext_idx) + tuple(field_idxs))
+        return ctx.append_node(head + tuple(field_idxs))
 
 
     def __repr__(self):

@@ -29,7 +29,7 @@ import weakref
 import pytest
 
 from koskari.exceptions import SpecialError
-from koskari.lib import Datum, cons, nil, setcdr
+from koskari.lib import Datum, cons, keyword, nil, setcdr, symbol
 
 from . import SpecialsTestCase
 
@@ -582,18 +582,17 @@ class TestMatchSelfMatchingClasses(SpecialsTestCase):
         self.assertEqual(await self.match_one("bool", bool, 1), "nope")
 
 
-    async def test_two_positionals_raise(self):
+    async def test_two_positionals_are_refused_at_compile(self):
         src = """
         (match data
           [[(item int a b)] b]
           [else: "nope"])
         """
-        expr, mod = self.compile_expr(src, data=5, int=int)
-        with self.assertRaises(TypeError) as caught:
-            await expr()
-        self.assertEqual(
-            str(caught.exception),
-            "int() accepts 1 positional sub-pattern (2 given)")
+        with self.assertRaises(SpecialError) as caught:
+            self.compile_expr(src, data=5, int=int)
+        self.assertIn(
+            "int() accepts 1 positional sub-pattern (2 given)",
+            str(caught.exception))
 
 
     async def test_subclass_without_match_args_binds_itself(self):
@@ -929,6 +928,184 @@ class TestMatchExternResolution(SpecialsTestCase):
         self.assertEqual(3, await expr())
         expr, mod = self.compile_expr('(m (#list 1 "x") (b :: int))', **defn)
         self.assertEqual(0, await expr())
+
+
+CORE_VALUES = (
+    ("int", 3),
+    ("str", "pizza"),
+    ("list", ["pizza", "beer"]),
+    ("tuple", ("beer", "tacos")),
+    ("pair", cons("tacos", nil)),
+    ("symbol", symbol("pizza")),
+    ("keyword", keyword("beer")),
+)
+
+# the core types a positional field of which is the value itself
+SELF_VALUES = CORE_VALUES[:4]
+
+
+class TestMatchCoreClassPatterns(SpecialsTestCase):
+    """
+    A class pattern on one of the seven core type names tests the
+    builtin type and reads no variable, as the type test x :: T does
+    """
+
+    async def test_positional_field_ignores_a_module_binding(self):
+        for name, value in SELF_VALUES:
+            src = f"""
+            (match data
+              [[(item {name} n)] n]
+              [else: "no"])
+            """
+            expr, mod = self.compile_expr(src, data=value, **{name: float})
+            self.assertEqual(await expr(), value, name)
+            expr, mod = self.compile_expr(src, data=2.5, **{name: float})
+            self.assertEqual(await expr(), "no", name)
+
+
+    async def test_keyword_field_ignores_a_module_binding(self):
+        for name, value in CORE_VALUES:
+            src = f"""
+            (match data
+              [[(item {name} __class__: c)] c]
+              [else: "no"])
+            """
+            expr, mod = self.compile_expr(src, data=value, **{name: float})
+            self.assertIs(await expr(), type(value), name)
+            expr, mod = self.compile_expr(src, data=2.5, **{name: float})
+            self.assertEqual(await expr(), "no", name)
+
+
+    async def test_class_pattern_needs_no_binding(self):
+        # the module binds none of the names
+        for name, value in CORE_VALUES:
+            src = f"""
+            (match data
+              [[(item {name} __class__: c)] "hit"]
+              [else: "no"])
+            """
+            expr, mod = self.compile_expr(src, data=value)
+            self.assertEqual(await expr(), "hit", name)
+
+
+    async def test_let_binding_beside_the_type_test(self):
+        typed = """
+        (let [[int float]]
+          (match data
+            [[x :: int] x]
+            [else: "no"]))
+        """
+        classed = """
+        (let [[int float]]
+          (match data
+            [[(item int x)] x]
+            [else: "no"]))
+        """
+        for data, want in ((3, 3), (2.5, "no")):
+            expr, mod = self.compile_expr(typed, data=data, float=float)
+            self.assertEqual(await expr(), want)
+            expr, mod = self.compile_expr(classed, data=data, float=float)
+            self.assertEqual(await expr(), want)
+
+
+    async def test_closure_binding_beside_the_type_test(self):
+        src = """
+        (let [[int float]]
+          (#tuple
+            (lambda [data] (match data [[x :: int] x] [else: "no"]))
+            (lambda [data] (match data [[(item int x)] x] [else: "no"]))))
+        """
+        expr, mod = self.compile_expr(src, float=float)
+        typed, classed = await expr()
+        for data, want in ((3, 3), (2.5, "no")):
+            self.assertEqual(await typed(data), want)
+            self.assertEqual(await classed(data), want)
+
+
+    async def test_nested_class_patterns(self):
+        src = """
+        (match data
+          [[#((item int n) (item str s))] (#tuple n s)]
+          [else: "no"])
+        """
+        defns = {"int": float, "str": float}
+        expr, mod = self.compile_expr(src, data=(3, "tacos"), **defns)
+        self.assertEqual(await expr(), (3, "tacos"))
+        expr, mod = self.compile_expr(src, data=(2.5, 3.5), **defns)
+        self.assertEqual(await expr(), "no")
+
+
+    async def test_other_class_name_follows_its_variable(self):
+        # bool is not a core type name, so the class is
+        # whatever the variable holds
+        src = """
+        (match data
+          [[(item bool n)] n]
+          [else: "no"])
+        """
+        expr, mod = self.compile_expr(src, data="pizza", bool=str)
+        self.assertEqual(await expr(), "pizza")
+        expr, mod = self.compile_expr(src, data=True, bool=str)
+        self.assertEqual(await expr(), "no")
+
+
+    async def test_other_pattern_names_stay_variables(self):
+        # a predicate, an extractor and a mapping key
+        # spelled int are ordinary variables
+        src = """
+        (match data
+          [[(? int)] "predicate"]
+          [else: "no"])
+        """
+        expr, mod = self.compile_expr(src, data="beer", int=str.isalpha)
+        self.assertEqual(await expr(), "predicate")
+        src = """
+        (match data
+          [[(app int n)] n]
+          [else: "no"])
+        """
+        expr, mod = self.compile_expr(src, data="beer", int=str.upper)
+        self.assertEqual(await expr(), "BEER")
+        src = """
+        (match data
+          [[#{int: n}] n]
+          [else: "no"])
+        """
+        expr, mod = self.compile_expr(src, data={"tacos": 3}, int="tacos")
+        self.assertEqual(await expr(), 3)
+
+
+class TestMatchCoreClassRefusals(SpecialsTestCase):
+    """
+    Positional fields a core type cannot take are refused where the
+    pattern is compiled
+    """
+
+    async def test_two_positionals_are_refused(self):
+        for name in ("int", "str", "list", "tuple"):
+            src = f"""
+            (match data
+              [[(item {name} a b)] b]
+              [else: "no"])
+            """
+            with self.assertRaises(SpecialError) as caught:
+                self.compile_expr(src, data=2.5)
+            self.assertIn(
+                f"{name}() accepts 1 positional sub-pattern (2 given)",
+                str(caught.exception))
+
+
+    async def test_positional_on_a_type_with_no_match_args_is_refused(self):
+        for name in ("pair", "symbol", "keyword"):
+            src = f"""
+            (match data
+              [[(item {name} a)] a]
+              [else: "no"])
+            """
+            with self.assertRaises(SpecialError) as caught:
+                self.compile_expr(src, data=2.5)
+            self.assertIn(
+                f"{name} has no __match_args__", str(caught.exception))
 
 
 class TestMatchPredicateInMatcherHeads(SpecialsTestCase):

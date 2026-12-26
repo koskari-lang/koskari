@@ -99,11 +99,16 @@ dataclasses and namedtuples, and any other class needs an explicit
 `__match_args__`. `bool`, `bytearray`, `bytes`, `dict`, `float`,
 `frozenset`, `int`, `list`, `set`, `str` and `tuple`, and subclasses of
 them that define no `__match_args__`, take one positional field, which
-matches the value itself: `int[n]` binds an int to `n`. Keyword fields,
-`Point[x: 0 y]`, read attributes and work on any class. Field patterns
-nest: `Point[(x :: int) y]`. For an isinstance check with no field
-extraction, write the type-check pattern `(:: Point)`; an empty bracket
-group is an index suffix to the reader, not a pattern.
+matches the value itself: `int[n]` binds an int to `n`. A class pattern
+on one of the seven builtin type names listed under
+[Names resolve from the enclosing scope](#names-resolve-from-the-enclosing-scope)
+is checked when it is compiled: a second positional field on `int`,
+`str`, `list` or `tuple`, or any positional field on `pair`, `symbol` or
+`keyword`, which have no `__match_args__`, is a compile error. Keyword
+fields, `Point[x: 0 y]`, read attributes and work on any class. Field
+patterns nest: `Point[(x :: int) y]`. For an isinstance check with no
+field extraction, write the type-check pattern `(:: Point)`; an empty
+bracket group is an index suffix to the reader, not a pattern.
 
 ### Mappings
 

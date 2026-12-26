@@ -396,7 +396,7 @@ class Emitter:
                 self.op(OpCode.POP, 1, effect=-1)
 
         else:
-            if kind in ('CLASS', 'MAP'):
+            if kind in ('CLASS', 'CLASS_CORE', 'MAP'):
                 self.gate(i, miss)
             elif kind == 'SAME':
                 scope, index = self.analysis.same[i]
@@ -473,13 +473,28 @@ class Emitter:
         """
         A CLASS or MAP against the value on top of the stack, which
         stays: the gate, then each field or entry value pushed over the
-        object and matched as a single value
+        object and matched as a single value. A CLASS on a core type
+        reads no variable: its gate is the MATCH_CORE, and its one
+        positional field, which the analysis admits only where the
+        type matches itself, is the object
         """
 
         nodes = self.nodes
         node = nodes[i]
 
-        if node[0] == 'CLASS':
+        if node[0] == 'CLASS_CORE':
+            self.type_test(OpCode.MATCH_CORE, miss, int(node[1]))
+            for field in node[2:]:
+                field = nodes[field]
+                if field[0] == 'FIELD_POS':
+                    self.op(OpCode.DUP, 1, effect=1)
+                else:
+                    self.op(
+                        OpCode.MATCH_FIELD_KW, self.miss_at(miss), field[2],
+                        effect=1)
+                self.single(field[1], miss)
+
+        elif node[0] == 'CLASS':
             cls = self.externs[node[1]]
             positional = sum(
                 1 for field in node[2:] if nodes[field][0] == 'FIELD_POS')
