@@ -859,10 +859,10 @@ def needs_outside_choice(body):
 def function_constant(compiler, parent, body, name, formals_spec):
     """
     The CONST value for a function body: its FunctionSpec, completed
-    now, when no name in the body depends on declarations outside it;
-    otherwise a HygieneFunctionSpec completing with the parent, which
-    is marked in turn so its own completion waits for the declarations
-    around it
+    now, when no name in the body depends on declarations outside it
+    and its resolution does not defer it; otherwise a
+    HygieneFunctionSpec completing with the parent, which is marked in
+    turn so its own completion waits for the declarations around it
 
     :param compiler: the compiler
     :param parent: the fragment the CONST row is emitted into
@@ -872,7 +872,8 @@ def function_constant(compiler, parent, body, name, formals_spec):
     """
 
     ancestors = tuple(compiler.lexical_stack)
-    if not (body.marked and needs_outside_choice(body)):
+    if not (body.marked and needs_outside_choice(body)) \
+       and not body.resolution.defers(body):
         code = compiler.complete_function(body, ancestors)
         return FunctionSpec(name, formals_spec, code)
     parent.marked = True

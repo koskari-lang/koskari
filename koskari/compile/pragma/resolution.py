@@ -14,7 +14,7 @@
 """
 koskari.compile.pragma.resolution
 
-Resolution pragma protocol and implementations: Koskari, Scheme, Python modes.
+Resolution pragma protocol and implementations: Koskari, Scheme, Coffee modes.
 Pluggable name-resolution semantics for the compiler.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
@@ -25,6 +25,7 @@ Pluggable name-resolution semantics for the compiler.
 from typing import Optional, Protocol, Tuple
 
 from ...exceptions import CompilerError
+from ...hygiene import candidates
 from ...lib import Code, FunctionSpec, NamespaceSpec, symbol
 
 
@@ -123,16 +124,18 @@ class ResolutionPragma(Protocol):
         ...
 
 
-    def enter_scope(self):
+    def exit_function(self, fragment, ancestors):
         """
-        Invoked when entering a nested scope (let, lambda, etc.)
+        Invoked when a function body has compiled whole, with the
+        fragments still open around it, outermost first
         """
         ...
 
 
-    def exit_scope(self):
+    def defers(self, fragment) -> bool:
         """
-        Invoked when exiting a nested scope
+        Whether a scope that has closed completes only when the scopes
+        around it are whole
         """
         ...
 
@@ -273,16 +276,20 @@ class KoskariPragma:
             _unique_append(fragment.requests, name)
 
 
-    def enter_scope(self):
+    def exit_function(self, fragment, ancestors):
         """
-        No-op for Koskari; used by PythonPragma for explicit-globals tracking
+        No-op for Koskari; CoffeePragma places the body's writes
         """
 
         pass
 
 
-    def exit_scope(self):
-        pass
+    def defers(self, fragment):
+        """
+        Never for Koskari: no declaration is made after a scope closes
+        """
+
+        return False
 
 
     def closure_names(self, fragment):
@@ -520,90 +527,154 @@ class SchemePragma(KoskariPragma):
             self.validate_tree(inner, (), mode, is_root=False)
 
 
-class PythonPragma(KoskariPragma):
+def declared_around(name, scope, ancestors):
     """
-    Python-like: implicit local on first write unless declared global.
-    Tracks explicit-globals per scope for nested scopes.
+    Whether a write to name, a symbol, in scope has a declaration to
+    go to: scope's own, under a spelling the name may resolve to, or
+    that of a fragment open around it. A class body's declarations
+    are not visible to the scopes inside it, and the module is no
+    fragment around anything, so neither answers for a write
+
+    :param name: the written symbol
+    :param scope: the fragment the write is recorded in
+    :param ancestors: the fragments open around scope
+    """
+
+    spellings = candidates(name)
+    for fragment in (scope, *ancestors):
+        if fragment.collector_scope and fragment is not scope:
+            continue
+        for spelling in spellings:
+            if spelling in fragment.declares \
+               or spelling in fragment._request_global:
+                return True
+    return False
+
+
+class CoffeePragma(KoskariPragma):
+    """
+    Every scope is one a write can declare in. A write goes to the
+    nearest enclosing declaration of its name, short of the module;
+    with none, it is a declaration in the scope it is written in. var
+    declares in its own scope only, and global var makes the name the
+    module's.
+
+    Writes are recorded as KoskariPragma records them. A declaration
+    anywhere in an enclosing scope answers for a write, so a write is
+    placed only when the outermost scope around it closes, and a
+    scope holding an unplaced write is deferred until then.
     """
 
     def __init__(self):
         super().__init__()
-        # Stack of sets of names declared global in current scope hierarchy
-        self._explicit_globals_stack = []
-
-
-    def enter_scope(self):
-        """
-        Push new scope for explicit-globals tracking
-        """
-
-        self._explicit_globals_stack.append(set())
-
-
-    def exit_scope(self):
-        """
-        Pop scope from explicit-globals stack
-        """
-
-        self._explicit_globals_stack.pop()
-
-
-    def on_write(self, fragment, name, *, position=None):
-        """
-        Bind a write where the open scopes put it. A scope that already
-        declares the name, a let included, takes the write as its own
-        binding; one that declared it global makes it a global write.
-        A name no open scope declares is an implicit declaration in the
-        nearest function or class body, the only scopes Python has to
-        declare in, so a first write inside a let is a local of the
-        function, visible after the let, not a let-local.
-        """
-
-        home = None
-        for scope in self._open_scopes(fragment):
-            if name in scope.declares:
-                super().on_write(fragment, name, position=position)
-                return
-            if name in scope._request_global:
-                self.on_explicit_global(fragment, name, position=position)
-                return
-            if scope.function_scope or scope.collector_scope:
-                home = scope
-                break
-
-        if self._explicit_globals_stack \
-           and name in self._explicit_globals_stack[-1]:
-            self.on_explicit_global(fragment, name, position=position)
-        elif home is None or home is fragment:
-            self.on_declare(fragment, name, position=position)
-        else:
-            home.declare_var(name, position=position)
-            super().on_write(fragment, name, position=position)
-
-
-    @staticmethod
-    def _open_scopes(fragment):
-        """
-        The scopes a write in fragment can see, innermost first: the
-        fragment itself, then the compiler's open lexical chain
-        """
-
-        yield fragment
-        compiler = fragment.compiler
-        if compiler is not None:
-            for scope in reversed(compiler.lexical_stack):
-                if scope is not fragment:
-                    yield scope
+        # (scope fragment, ancestors) for each scope that closed
+        # inside another while holding a write it does not declare,
+        # the ancestors outermost first, until the outermost closes
+        self.unplaced = []
 
 
     def on_explicit_global(self, fragment, name, *, position=None):
         """
-        Record name as global for current scope, then delegate to base
+        Record explicit global (global var) of name, a symbol. A name
+        the fragment already writes is the local-or-global conflict:
+        the write is a declaration unless one was made ahead of it
         """
 
-        if self._explicit_globals_stack:
-            self._explicit_globals_stack[-1].add(name)
+        if name in fragment.requests_for_write \
+           and not _in_module_scope(fragment):
+            written = fragment.write_positions.get(name)
+            where = (f"at line {written[0]}" if written is not None
+                     else "earlier")
+            raise CompilerError(
+                f"{str(name)!r} cannot be both local and global in the"
+                f" same scope: written {where}",
+                name, position=position)
+
         super().on_explicit_global(fragment, name, position=position)
+
+
+    def exit_function(self, fragment, ancestors):
+        """
+        A function body closed: place its writes or hold them
+        """
+
+        self.close_writes(fragment, ancestors)
+
+
+    def register_scope_fragment(self, fragment, ancestors=()):
+        """
+        Register an inline scope as KoskariPragma does, then place its
+        writes or hold them
+        """
+
+        super().register_scope_fragment(fragment, ancestors)
+        self.close_writes(fragment, ancestors)
+
+
+    def close_writes(self, scope, ancestors):
+        """
+        Place the writes of scope and of every scope that closed
+        inside it when nothing is open around it; otherwise hold the
+        ones it does not declare until the outermost scope closes
+
+        :param scope: the fragment of the scope that closed
+        :param ancestors: the fragments open around it, outermost first
+        """
+
+        if not ancestors:
+            self.place_writes(scope)
+        elif scope.requests_for_write:
+            self.unplaced.append((scope, tuple(ancestors)))
+
+
+    def defers(self, fragment):
+        """
+        Whether fragment, or a scope that closed inside it, holds an
+        unplaced write: what it declares is not known yet
+        """
+
+        for scope, ancestors in self.unplaced:
+            if scope is fragment:
+                return True
+            if any(outer is fragment for outer in ancestors):
+                return True
+        return False
+
+
+    def place_writes(self, outermost):
+        """
+        Declare each unplaced write of outermost and of the scopes
+        that closed inside it in the scope it was written in, unless a
+        scope around the write declares the name. Outer scopes go
+        first, so a declaration a write makes there answers for the
+        writes inside it. A write the scope holds for another scope's
+        declaration, propagated_writes, is not its own to place
+
+        :param outermost: a scope fragment with nothing open around it
+        """
+
+        held = [(outermost, ())]
+        rest = []
+        for record in self.unplaced:
+            if record[1][0] is outermost:
+                held.append(record)
+            else:
+                rest.append(record)
+        self.unplaced = rest
+        held.sort(key=lambda record: len(record[1]))
+
+        for scope, ancestors in held:
+            for name in tuple(scope.requests_for_write):
+                if name in scope.propagated_writes:
+                    continue
+                if not declared_around(name, scope, reversed(ancestors)):
+                    scope.declare_var(
+                        name, position=scope.write_positions.get(name))
+
+
+    def close(self):
+        super().close()
+        self.unplaced.clear()
 
 
 # The end.

@@ -87,7 +87,7 @@ setting is not declared), the value a bare `[key]` produces, and its domain:
 | `reader/indent` | reader | `error` | `error` | `ignore` / `warn` / `error` | policy when a layout line's indent does not match its block: the first body line sets the body's indent, every later line must start at that column, and a top-level form starts at column 0; `warn` and `ignore` read the line as a sibling form |
 | `reader/fences` | reader | `True` | `True` | bool | triple-backtick fences read into `compile/apply-fence` forms |
 | `reader/decorators` | reader | `True` | `True` | bool | leading `@` layout lines read as decorators, lowering to `compile/decorate`; a raw reader starts with this off, and `(compile/decorate ...)` stays available as a macro regardless |
-| `compiler/resolution` | compiler | `koskari` | *(required)* | `koskari` / `scheme` / `python` | name-resolution semantics for writes |
+| `compiler/resolution` | compiler | `koskari` | *(required)* | `koskari` / `scheme` / `coffee` | name-resolution semantics for writes: `koskari` refuses a write to an undeclared name; `scheme` promotes it to a module global; `coffee` sends a write to the nearest enclosing declaration short of the module and otherwise declares the name in the scope it is written in |
 | `compiler/call-brackets` | compiler | `warn` | `warn` | `ignore` / `warn` / `error` | policy when a bracket-pair reaches call position |
 | `compiler/stray-colon` | compiler | `warn` | `warn` | `allow` / `warn` / `error` | policy when a bare `:` symbol is compiled as a name |
 | `compiler/stray-hash` | compiler | `warn` | `warn` | `allow` / `warn` / `error` | policy when a bare `#` symbol is compiled as a name |

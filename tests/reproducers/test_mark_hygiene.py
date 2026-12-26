@@ -698,8 +698,8 @@ class TestTemplateLambdaInInlineScope(unittest.IsolatedAsyncioTestCase):
 (var from-write #((write-hand 1) (write-macro 1)))
 """
 
-    PYTHON = """
-(pragma [compiler/resolution 'python])
+    COFFEE = """
+(pragma [compiler/resolution 'coffee])
 
 (def show [v] v)
 
@@ -759,8 +759,8 @@ class TestTemplateLambdaInInlineScope(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["n"], 100)
 
 
-    async def test_python_resolution(self):
-        ns = await load("mh_scope_python", self.PYTHON)
+    async def test_coffee_resolution(self):
+        ns = await load("mh_scope_coffee", self.COFFEE)
         self.assertEqual(tuple(ns["from-let"]), self.BOTH)
 
 

@@ -103,6 +103,75 @@ def make-counter []:
   tick
 ```
 
+## Writing without `var`
+
+The `coffee` setting of the `compiler/resolution`
+[pragma](pragma.md) changes what a store to an undeclared name means.
+In place of the compile error, the store declares the name in the scope
+it is written in, so a function can be written with no `var` at all:
+
+```koskari
+(pragma [compiler/resolution 'coffee])
+
+def tally [items]:
+  set! total 0
+  for-each [item items]:
+    set! total (+ total item)
+  total
+
+tally #[1 2 3]       ;; 6
+```
+
+Every scope takes part: a function, a class body, a `let`. The rules:
+
+- A store goes to the nearest enclosing declaration of the name, as it
+  does by default. The loop body above stores into the `total` that
+  `tally` declared.
+- A store that no enclosing scope declares is a declaration in the scope
+  it is written in. Written inside a `let`, the name ends with the
+  `let`.
+- `var` declares in its own scope only. Use it to shadow an outer name
+  that a store would otherwise reach.
+- The module is not an enclosing scope for a store. Only `global var`
+  reaches a module name from inside a function or a `let`.
+- A class body's names are not visible to the methods and `let` bodies
+  inside it, so a store there never reaches them.
+
+```koskari
+(pragma [compiler/resolution 'coffee])
+
+def order []:
+  set! count 0
+  def bump []:
+    set! count (+ count 1)     ; stores into order's count
+  def shadow []:
+    var count 100              ; a count of its own
+    set! count (+ count 1)
+  (bump)
+  (shadow)
+  count
+
+(order)              ;; 1
+
+var seen "pizza"
+
+def taste []:
+  set! seen "beer"   ; declares seen in taste
+  seen
+
+def serve []:
+  global var seen
+  set! seen "tacos"
+
+(taste)              ;; beer
+seen                 ;; pizza
+(serve)
+seen                 ;; tacos
+```
+
+A `global var` that follows a store of the same name in the same scope
+is a compile error: the store has already declared the name there.
+
 ## Shadowing
 
 A local binding can reuse an outer name, and the inner one wins inside

@@ -236,7 +236,9 @@ class ByteCodeFragment:
 
         # write requests copied up from inner Codes at completion; they
         # are validated where they originate, so the validator skips
-        # them here (see KoskariPragma.cpool_merge)
+        # them here (see KoskariPragma.cpool_merge). An aside's also
+        # holds the names it declared at its own level, which are the
+        # enclosing scope's and written from the aside
         self.propagated_writes = []
 
         # set by Compiler.resolution_scope for a function body: the
@@ -567,6 +569,9 @@ class ByteCodeFragment:
                 self.declare_var(sym, position=position)
                 child.request_var(sym, position=position)
                 child.request_for_write(sym, position=position)
+                # the write is to the declaration just moved out, not
+                # one for a resolution to place in the aside
+                child.propagated_writes.append(sym)
             self.annotation_bindings.extend(child.annotation_bindings)
 
             # the child fragment itself, standing in for the aside's
@@ -612,9 +617,11 @@ class ByteCodeFragment:
         its namespace
 
         A scope that holds a deferred function cannot say what it
-        closes over until that function completes. Its fragment
-        stands in for its NamespaceSpec until then, when
-        Compiler.complete_deferred has finalize_scope build it
+        closes over until that function completes, and one the
+        resolution defers cannot say what it declares until the
+        scopes around it are whole. Its fragment stands in for its
+        NamespaceSpec until then, when Compiler.complete_deferred
+        has finalize_scope build it
 
         :param child: the scope's fragment, open on the lexical stack
         :return: the scope's NamespaceSpec, or child standing in for it
@@ -626,7 +633,7 @@ class ByteCodeFragment:
 
         if child.marked:
             self.marked = True
-        if child.holds_deferred:
+        if child.holds_deferred or child.resolution.defers(child):
             self.holds_deferred = True
             # the fragment stands in for the scope's NamespaceSpec:
             # the caller puts it in the PUSH_NS or PUSH_COLLECT
@@ -964,9 +971,6 @@ class Compiler:
         """
 
         overlay_depth = len(self._macro_overlay)
-        reso = self._resolution_instance
-        if reso is not None:
-            reso.enter_scope()
         self.scope_depth += 1
         if fragment is not None:
             if function:
@@ -974,12 +978,14 @@ class Compiler:
             self.lexical_stack.append(fragment)
         try:
             yield
+            # the body is whole and the scopes around it still open
+            if function:
+                fragment.resolution.exit_function(
+                    fragment, tuple(self.lexical_stack[:-1]))
         finally:
             if fragment is not None:
                 self.lexical_stack.pop()
             self.scope_depth -= 1
-            if reso is not None:
-                reso.exit_scope()
             # a syntax the body defined is scoped to the body
             del self._macro_overlay[overlay_depth:]
 

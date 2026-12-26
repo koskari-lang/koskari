@@ -23,15 +23,15 @@ that determine how the compiler operates on code.
 
 
 from .resolution import (
-    KoskariPragma, PythonPragma, ResolutionPragma, SchemePragma)
+    CoffeePragma, KoskariPragma, ResolutionPragma, SchemePragma)
 from .settings import (
     BracketCalls, KeywordLiterals, ResolutionMode, StrayColon, StrayHash)
 
 
 __all__ = (
     'ResolutionPragma',
+    'CoffeePragma',
     'KoskariPragma',
-    'PythonPragma',
     'SchemePragma',
 
     'BracketCalls',

@@ -115,7 +115,12 @@ turning one off makes its character inert in the reader.
   The value is required, one of:
   - `koskari` -- strict: a write to an undeclared name is a compile error.
   - `scheme` -- an unsatisfied write promotes to a module global.
-  - `python` -- a first write creates an implicit local unless declared global.
+  - `coffee` -- a write goes to the nearest enclosing declaration of the
+    name, short of the module; with none, it declares the name in the scope
+    it is written in. `var` declares in its own scope only, and `global var`
+    reaches the module. A `global var` after a write of the same name in the
+    same scope is a compile error. See
+    [Writing without `var`](bindings-and-refs.md#writing-without-var).
 - `compiler/call-brackets`, default `warn`: what happens when a
   bracket-pair `[ ]` reaches call position, where `( )` is conventionally
   expected. One of:

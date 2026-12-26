@@ -40,7 +40,7 @@ A repeatable flag naming one setting each, e.g.
 
 ```
 koskari --pragma compiler/call-brackets=error \
-        --pragma compiler/resolution=python \
+        --pragma compiler/resolution=coffee \
         --pragma reader/brackets=false \
         script.ki
 ```
@@ -48,7 +48,7 @@ koskari --pragma compiler/call-brackets=error \
 Open questions:
 
 - **Spelling** — `--pragma KEY=VALUE` (repeatable) vs a single
-  `--pragma "compiler/call-brackets=error compiler/resolution=python"`, and
+  `--pragma "compiler/call-brackets=error compiler/resolution=coffee"`, and
   whether a short form (`-P`) is worth it.
 - **Value parsing** — values arrive as strings; each is handed to the setting's
   registered function (the same path `rebuild` uses), so `error` / `python` /

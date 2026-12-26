@@ -33,7 +33,7 @@ from enum import Enum
 
 from ...lib import build_flags
 from ...pragma import pragma_setting
-from .resolution import KoskariPragma, PythonPragma, SchemePragma
+from .resolution import CoffeePragma, KoskariPragma, SchemePragma
 
 
 # whether this build can seal code read-only; the sealing settings are
@@ -61,23 +61,23 @@ def sealing_enabled(name, enabled):
 
 class ResolutionMode(Enum):
     """
-    Resolution modes: Koskari, Scheme, Python
+    Resolution modes: Koskari, Scheme, Coffee
     """
 
     KOSKARI = "koskari"
     SCHEME = "scheme"
-    PYTHON = "python"
+    COFFEE = "coffee"
 
 
 ResolutionMode.KOSKARI.resolution_class = KoskariPragma
 ResolutionMode.SCHEME.resolution_class = SchemePragma
-ResolutionMode.PYTHON.resolution_class = PythonPragma
+ResolutionMode.COFFEE.resolution_class = CoffeePragma
 
 
 @pragma_setting("compiler/resolution", ResolutionMode.KOSKARI)
 def compiler_resolution(mode) -> ResolutionMode:
     """
-    Name-resolution semantics: koskari (strict), scheme, or python. No
+    Name-resolution semantics: koskari (strict), scheme, or coffee. No
     parameter default -- the mode must be stated explicitly when declared.
     """
 
