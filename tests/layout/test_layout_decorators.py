@@ -17,6 +17,7 @@ tests.layout.test_layout_decorators
 Layout _layout_macros @ prefix producing decorate forms.
 """
 
+from textwrap import dedent
 from unittest import IsolatedAsyncioTestCase
 
 import pytest
@@ -242,6 +243,230 @@ class TestDecoratorPragmaGate(IsolatedAsyncioTestCase):
         result = reader.read(stream)
 
         self.assertTrue(str(result).startswith('@'))
+
+
+class TestLayoutDecorateKeywords(IsolatedAsyncioTestCase):
+    """
+    A decorator line reads its forms as any other layout line does, so
+    name: is a keyword argument with or without the parentheses
+    """
+
+    # each bare decorator source beside its parenthesised spelling
+    PAIRS = (
+        ("""
+         @beer size: 2
+         def tacos [x]:
+           x
+         """,
+         """
+         @(beer size: 2)
+         def tacos [x]:
+           x
+         """),
+        ("""
+         @pizza beer size: 2 *: toppings **: extras
+         def tacos [x]:
+           x
+         """,
+         """
+         @(pizza beer size: 2 *: toppings **: extras)
+         def tacos [x]:
+           x
+         """),
+        ("""
+         @pizza
+         @beer size: 2
+         @tacos
+         def lunch [x]:
+           x
+         """,
+         """
+         @pizza
+         @(beer size: 2)
+         @tacos
+         def lunch [x]:
+           x
+         """),
+        ("""
+         @beer size: 2
+         class Tacos []:
+           x
+         """,
+         """
+         @(beer size: 2)
+         class Tacos []:
+           x
+         """),
+        ("""
+         @beer size: 2
+         define tacos 1
+         """,
+         """
+         @(beer size: 2)
+         define tacos 1
+         """),
+        ("""
+         @beer size: 2
+         async def tacos [x]:
+           x
+         """,
+         """
+         @(beer size: 2)
+         async def tacos [x]:
+           x
+         """),
+        ("""
+         class Lunch []:
+           @beer size: 2
+           def tacos [self]:
+             self
+         """,
+         """
+         class Lunch []:
+           @(beer size: 2)
+           def tacos [self]:
+             self
+         """),
+    )
+
+
+    async def test_keyword_argument_is_a_keyword(self):
+        src = """
+        @beer size: 2
+        def tacos [x]:
+          x
+        """
+
+        expected = pycons((symbol('beer'), keyword('size'), 2))
+
+        decorators = parse_layout(src).cdr.car
+        self.assertEqual(decorators.car, expected)
+
+
+    async def test_bare_line_reads_as_parenthesised(self):
+        for bare, parenthesised in self.PAIRS:
+            with self.subTest(src=dedent(bare)):
+                self.assertEqual(
+                    parse_layout(bare), parse_layout(parenthesised))
+
+
+    async def test_line_ending_in_colon_errors(self):
+        sources = (
+            "@beer:\ndef tacos [x]:\n  x\n",
+            "@beer size:\ndef tacos [x]:\n  x\n",
+            "@beer size: 2 :\ndef tacos [x]:\n  x\n",
+        )
+        for src in sources:
+            with self.subTest(src=src):
+                with self.assertRaises(ReaderSyntaxError) as caught:
+                    parse_layout(src)
+                self.assertIn('colon', str(caught.exception))
+
+
+    async def test_positional_arguments_read_as_parenthesised(self):
+        # control: no colon on the line
+        bare = """
+        @beer 2 "pizza" [tacos]
+        def lunch [x]:
+          x
+        """
+        parenthesised = """
+        @(beer 2 "pizza" [tacos])
+        def lunch [x]:
+          x
+        """
+        self.assertEqual(parse_layout(bare), parse_layout(parenthesised))
+
+
+    async def test_parenthesised_keyword_argument(self):
+        # control: the parenthesised spelling holds a keyword
+        src = """
+        @(beer size: 2)
+        def tacos [x]:
+          x
+        """
+        decorators = parse_layout(src).cdr.car
+        self.assertIs(decorators.car.cdr.car, keyword('size'))
+
+
+    async def test_leading_colon_keyword_argument(self):
+        # control: :size is a keyword on a decorator line already
+        src = """
+        @beer :size 2
+        def tacos [x]:
+          x
+        """
+        decorators = parse_layout(src).cdr.car
+        self.assertIs(decorators.car.cdr.car, keyword('size'))
+
+
+class TestLayoutDecorateComments(IsolatedAsyncioTestCase):
+    """
+    A comment after the forms of a decorator line is no part of the
+    line
+    """
+
+    async def test_trailing_comment_on_bare_name(self):
+        commented = """
+        @beer ; cold
+        def tacos [x]:
+          x
+        """
+        plain = """
+        @beer
+        def tacos [x]:
+          x
+        """
+        self.assertEqual(parse_layout(commented), parse_layout(plain))
+
+
+    async def test_trailing_comment_after_keyword_argument(self):
+        commented = """
+        @pizza ; hot
+        @beer size: 2 ; cold
+        def tacos [x]:
+          x
+        """
+        plain = """
+        @pizza
+        @(beer size: 2)
+        def tacos [x]:
+          x
+        """
+        self.assertEqual(parse_layout(commented), parse_layout(plain))
+
+
+    async def test_trailing_comment_in_class_body(self):
+        # control: a body line's comment is skipped already
+        commented = """
+        class Lunch []:
+          @beer ; cold
+          def tacos [self]:
+            self
+        """
+        plain = """
+        class Lunch []:
+          @beer
+          def tacos [self]:
+            self
+        """
+        self.assertEqual(parse_layout(commented), parse_layout(plain))
+
+
+    async def test_comment_line_between_decorators(self):
+        # control
+        commented = """
+        @pizza
+        ; cold
+        @beer
+        def tacos [x]:
+          x
+        """
+        nested = """
+        @pizza
+        (decorate (beer) (def tacos [x] x))
+        """
+        self.assertEqual(parse_layout(commented), parse_layout(nested))
 
 
 # The end.

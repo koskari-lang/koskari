@@ -803,7 +803,10 @@ class LayoutReader(Reader):
 
     def _read_line_tail_forms(self, stream):
         """
-        Read remaining top-level forms on the current logical line
+        Read remaining top-level forms on the current logical line, in
+        header mode as the forms of any other layout line are, so that
+        name: is a keyword. The line opens no block, and a structural
+        colon is an error
         """
 
         forms = []
@@ -813,11 +816,14 @@ class LayoutReader(Reader):
             if not c or c in '\n\r;':
                 return forms
 
-            event, pos, value = self._read(stream, vertical_ws=False)
+            event, pos, value = self._read_header_form(stream)
             if event is EOF:
                 return forms
             if event is DOT:
                 raise stream.error('invalid use of dot in layout line', pos)
+            if event is COLON:
+                raise stream.error(
+                    'invalid use of colon in layout line', pos)
             if event is not VALUE:
                 raise stream.error('invalid syntax', pos)
 
@@ -1167,6 +1173,8 @@ class LayoutReader(Reader):
 
             decorators.append(self.fold_elements(
                 cons(*forms, nil), (line, outer_indent)))
+            if stream.peek(1) == ';':
+                self._skip_comment_line(stream)
             stream.skip_whitespace()
             pk = stream.peek(1)
             if not pk:

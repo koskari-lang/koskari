@@ -30,12 +30,14 @@ forwarding function that enters the extent per invocation.
 import functools
 import inspect
 import unittest
+from textwrap import dedent
 
 import pytest
 
 from koskari.asyncio import coroutine_fn
 from koskari.compile import Compiler
 from koskari.lib import Module, ModuleNamespace
+from koskari.module import load_module_source_async, new_module
 from koskari.reader import default_reader, source_str
 
 
@@ -851,6 +853,64 @@ class TestDecorateSubject(unittest.IsolatedAsyncioTestCase):
         """
         expr, _mod = self.compile_expr(src)
         self.assertEqual([True, 2], await expr())
+
+
+class TestDecoratorLineKeywords(unittest.IsolatedAsyncioTestCase):
+    """
+    A decorator called with a keyword argument on a bare @ line
+    """
+
+    async def load(self, src):
+        module = new_module("decoratorlinetest")
+        ns = vars(module)
+        ns['__file__'] = "<decoratorlinetest>"
+        await load_module_source_async(module, dedent(src))
+        return ns
+
+
+    async def test_bare_line_keyword_argument(self):
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        @lru_cache maxsize: 8
+        def tacos [x]:
+          + x 1
+
+        var served (tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['tacos'].cache_info().maxsize)
+
+
+    async def test_bare_line_keyword_argument_in_class(self):
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        class Lunch []:
+          @staticmethod
+          @lru_cache maxsize: 8
+          def tacos [x]:
+            + x 1
+
+        var served (Lunch.tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['Lunch'].tacos.cache_info().maxsize)
+
+
+    async def test_parenthesised_keyword_argument(self):
+        # control
+        ns = await self.load("""
+        import-from functools lru_cache
+
+        @(lru_cache maxsize: 8)
+        def tacos [x]:
+          + x 1
+
+        var served (tacos 1)
+        """)
+        self.assertEqual(2, ns['served'])
+        self.assertEqual(8, ns['tacos'].cache_info().maxsize)
 
 
 # The end.
