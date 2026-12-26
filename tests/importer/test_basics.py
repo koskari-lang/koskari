@@ -180,6 +180,22 @@ class TestLetStarMacro(unittest.IsolatedAsyncioTestCase):
         result = await expr()
         self.assertEqual(2, result)
 
+    async def test_let_star_binding_names_a_prior_binding(self):
+        src_str = """
+        (let* [[pizza 10] (tacos pizza)]
+          (call add tacos 0))
+        """
+        expr, mod = self.compile_expr(src_str, add=lambda x, y: x + y)
+        self.assertEqual(10, await expr())
+
+    async def test_let_star_as_form_names_a_prior_binding(self):
+        src_str = """
+        (let* [[pizza 10] (pizza as: tacos)]
+          (call add tacos 0))
+        """
+        expr, mod = self.compile_expr(src_str, add=lambda x, y: x + y)
+        self.assertEqual(10, await expr())
+
 
 class TestCarCdrMacros(unittest.IsolatedAsyncioTestCase):
     """

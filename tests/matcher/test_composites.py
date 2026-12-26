@@ -257,6 +257,45 @@ class TestBINDING(unittest.TestCase):
         self.assertIsNone(result)
 
 
+    def test_binding_name_symbol_expr_form(self):
+        """
+        BINDING captures (name expr) when the expr is a symbol
+        """
+
+        m = MATCH(BINDING("b")).build()
+        tacos = symbol("tacos")
+        pizza = symbol("pizza")
+        result = demand(m)((_list(tacos, pizza),))
+        self.assertIsNotNone(result)
+        self.assertIs(_ucaps(result)["b"]["name"], tacos)
+        self.assertIs(_ucaps(result)["b"]["expr"], pizza)
+
+
+    def test_binding_symbol_expr_as_name_form(self):
+        """
+        BINDING captures (expr as: name) when the expr is a symbol, as
+        it captures the same binding written (name expr)
+        """
+
+        m = MATCH(BINDING("b")).build()
+        tacos = symbol("tacos")
+        pizza = symbol("pizza")
+        result = demand(m)((_list(pizza, keyword("as"), tacos),))
+        self.assertIsNotNone(result)
+        self.assertIs(_ucaps(result)["b"]["name"], tacos)
+        self.assertIs(_ucaps(result)["b"]["expr"], pizza)
+
+
+    def test_binding_rejects_symbol_as_non_symbol(self):
+        """
+        BINDING rejects (expr as: 7): the name of an as form is a symbol
+        """
+
+        m = MATCH(BINDING("b")).build()
+        subj = (_list(symbol("pizza"), keyword("as"), 7),)
+        self.assertIsNone(demand(m)(subj))
+
+
 class TestBINDINGS(unittest.TestCase):
 
 
@@ -316,6 +355,50 @@ class TestBINDINGS(unittest.TestCase):
         pat = MATCH(BINDINGS("bs"), CAPTURE("tail"))
         m = pat.build()
         self.assertIsNone(demand(m)((42, "tail")))
+
+
+    def test_bindings_name_symbol_expr_rows(self):
+        """
+        BINDINGS captures a (name expr) row whose expr is a symbol
+        beside a second row
+        """
+
+        m = MATCH(BINDINGS("bs"), CAPTURE("tail")).build()
+        tacos = symbol("tacos")
+        pizza = symbol("pizza")
+        beer = symbol("beer")
+        subj = (_list(_list(tacos, pizza), _list(beer, 2)), "tail")
+        result = demand(m)(subj)
+        self.assertIsNotNone(result)
+        frames = _ucaps(result)["bs"]
+        self.assertEqual(len(frames), 2)
+        self.assertIs(frames[0]["name"], tacos)
+        self.assertIs(frames[0]["expr"], pizza)
+        self.assertIs(frames[1]["name"], beer)
+        self.assertEqual(frames[1]["expr"], 2)
+
+
+    def test_bindings_symbol_expr_as_name_rows(self):
+        """
+        BINDINGS captures an (expr as: name) row whose expr is a symbol
+        beside a second row, as it captures the row written (name expr)
+        """
+
+        m = MATCH(BINDINGS("bs"), CAPTURE("tail")).build()
+        tacos = symbol("tacos")
+        pizza = symbol("pizza")
+        beer = symbol("beer")
+        subj = (
+            _list(_list(pizza, keyword("as"), tacos), _list(beer, 2)),
+            "tail")
+        result = demand(m)(subj)
+        self.assertIsNotNone(result)
+        frames = _ucaps(result)["bs"]
+        self.assertEqual(len(frames), 2)
+        self.assertIs(frames[0]["name"], tacos)
+        self.assertIs(frames[0]["expr"], pizza)
+        self.assertIs(frames[1]["name"], beer)
+        self.assertEqual(frames[1]["expr"], 2)
 
 
 class TestUSING(unittest.TestCase):

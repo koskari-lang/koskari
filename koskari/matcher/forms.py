@@ -55,7 +55,10 @@ __all__ = (
 def binding_inner_pattern():
     """
     Build the inner shape of a single koskari binding cell as matcher
-    primitives: FORM around ONEOF of (SYM EXPR) or (EXPR as: SYM).
+    primitives: FORM around ONEOF of (EXPR as: SYM) or (SYM EXPR).
+    The as form comes first: the two-element shape is committed to
+    once it matches, also on the first two elements of (SYM as: SYM),
+    and the as form's three elements skip it on a two-element cell.
     The outer FORM descends into one spine element that is already a
     binding pair (SYM EXPR). For a grouped cell such as ``((t 1))`` from
     ``[[t 1]]``, use :func:`bindings_grouped_list_cell_pattern` inside
@@ -72,8 +75,8 @@ def binding_inner_pattern():
     """
 
     return FORM(ONEOF(
-        MATCH(SYMBOL("name"), VALUE("expr")),
         MATCH(VALUE("expr"), LITERAL_KW("as"), SYMBOL("name")),
+        MATCH(SYMBOL("name"), VALUE("expr")),
     ))
 
 

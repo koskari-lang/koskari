@@ -175,6 +175,30 @@ class TestForEachSpecial(SpecialsTestCase):
         self.assertEqual(col, [1, 2, "first", "second"])
 
 
+    async def test_foreach_binding_names_a_symbol(self):
+        col = []
+        src = """
+        (for-each [taco tacos]
+          (call append col taco))
+        """
+        expr, mod = self.compile_expr(
+            src, tacos=range(0, 3), col=col, append=_append)
+        self.assertIsNone(await expr())
+        self.assertEqual(col, [0, 1, 2])
+
+
+    async def test_foreach_as_form_names_a_symbol(self):
+        col = []
+        src = """
+        (for-each [tacos as: taco]
+          (call append col taco))
+        """
+        expr, mod = self.compile_expr(
+            src, tacos=range(0, 3), col=col, append=_append)
+        self.assertIsNone(await expr())
+        self.assertEqual(col, [0, 1, 2])
+
+
 # The end.
 
 

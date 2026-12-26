@@ -7,7 +7,7 @@
 - Named: `(let NAME BINDINGS BODY ...)`
 
 **Bindings:** A list of binding forms; each is `[SYM EXPR]` or `(EXPR as: SYM)`.
-Parsed with `gather_bindings` (see helpers). Matcher shape: **BINDINGS** with
+Matcher shape: **BINDINGS** with
 [`koskari.matcher`](../api/koskari-matcher.md).
 
 **Use-case:** Lexical bindings for the duration of the body. Unnamed let pushes a

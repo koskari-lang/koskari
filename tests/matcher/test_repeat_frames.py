@@ -59,7 +59,7 @@ class TestRepeatCapture(unittest.TestCase):
 
     def test_repeat_capture_expr_as_name_branch(self):
         """
-        The ONEOF second branch matches (expr as: name) inside each
+        The ONEOF as-form branch matches (expr as: name) inside each
         repeated cell
         """
 

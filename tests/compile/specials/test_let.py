@@ -104,6 +104,51 @@ class TestLetSpecial(SpecialsTestCase):
         self.assertEqual(3, await expr())
 
 
+    async def test_let_binding_names_a_symbol(self):
+        expr, mod = self.compile_expr("(let [(tacos pizza)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_as_form_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(let [(pizza as: tacos)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_bracket_as_form_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(let [[pizza as: tacos]] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_as_form_names_a_call(self):
+        expr, mod = self.compile_expr(
+            "(let [((call beer) as: tacos)] tacos)", beer=lambda: 20)
+        self.assertEqual(20, await expr())
+
+
+    async def test_let_as_form_beside_a_binding(self):
+        src_str = """
+        (let [[beer 2] (pizza as: tacos)]
+          (call + beer tacos))
+        """
+        expr, mod = self.compile_expr(
+            src_str, pizza=10, **{"+": lambda x, y: x + y})
+        self.assertEqual(12, await expr())
+
+
+    async def test_named_let_binding_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(let order [(tacos pizza)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+
+    async def test_named_let_as_form_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(let order [(pizza as: tacos)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+
 class TestLetInitScope(SpecialsTestCase):
     """
     A let's init expressions run before its scope opens, in the
@@ -168,6 +213,21 @@ class TestLetrecSpecial(SpecialsTestCase):
         expr, mod = self.compile_expr(src_str)
         result = await expr()
         self.assertEqual(120, result)
+
+    async def test_letrec_binding_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(letrec [(tacos pizza)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+    async def test_letrec_as_form_names_a_symbol(self):
+        expr, mod = self.compile_expr(
+            "(letrec [(pizza as: tacos)] tacos)", pizza=10)
+        self.assertEqual(10, await expr())
+
+    async def test_letrec_as_form_reads_a_prior_binding(self):
+        expr, mod = self.compile_expr(
+            "(letrec [[beer 2] (beer as: tacos)] tacos)")
+        self.assertEqual(2, await expr())
 
 
 # The end.
