@@ -50,10 +50,15 @@
    to an empty suite, with no install, so the instance is a plain
    Python callable called through its tp_call. The metatype's tp_new
    classifies a new type and its tp_setattro reclassifies a type and
-   its subclasses when __call__ is set or deleted. Two limits: a
-   second base whose metaclass does not derive from this one raises
-   CPython's metaclass conflict, and type.__setattr__ called on the
-   type directly bypasses the hook, so the type keeps its last kind.
+   its subclasses when __call__ is set or deleted on it. A __call__
+   set or deleted on a base of another metatype, and a __bases__
+   assignment, reach no hook, so the record is read against the
+   type's tp_call (KosEvaluated_CallSlots): the static type's suite
+   applies only while tp_call is the static type's, and a type whose
+   tp_call differs under an INHERIT record is a plain Python
+   callable. A second base whose metaclass does not derive from this
+   one raises CPython's metaclass conflict, and type.__setattr__
+   called on the type directly is refused by CPython.
 */
 
 
@@ -362,21 +367,33 @@ static inline KosEvaluatedTypeObject *KosEvaluated_Resolve(PyTypeObject *t) {
 
 /**
    Resolve a type to its call suite. A static type's is its own. A heap
-   type's is the override suite its recorded kind names, or for
-   INHERIT the suite of the first static type in its tp_base chain.
-   The caller has established membership (KosEvaluated_CheckType), so
-   the walk ends on a static type.
+   type's is that of the first static type in its tp_base chain while
+   its tp_call is that static type's: CPython's slot update gives a
+   heap type another tp_call whenever a __call__ ahead of the static
+   type's enters its MRO, and the static type's back when the last one
+   leaves, so the compare sees a __call__ set or deleted on any base
+   and a __bases__ assignment. A heap type with another tp_call takes
+   the override suite of its recorded kind, and the empty one when the
+   record is INHERIT: the __call__ arrived by a route the metatype
+   does not see. The caller has established membership
+   (KosEvaluated_CheckType), so the walk ends on a static type.
 */
 static inline KosCallSlots *KosEvaluated_CallSlots(PyTypeObject *t) {
 
   if (unlikely(t->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-    uint8_t kind = ((KosEvaluatedHeapTypeObject *) t)->kos_call_kind;
+    PyTypeObject *heap = t;
 
-    if (kind)
-      return &kos_call_override_suites[kind - 1];
     do
       t = t->tp_base;
     while (t->tp_flags & Py_TPFLAGS_HEAPTYPE);
+
+    if (heap->tp_call != t->tp_call) {
+      uint8_t kind = ((KosEvaluatedHeapTypeObject *) heap)->kos_call_kind;
+
+      if (! kind)
+        kind = KOS_CALL_KIND_PY;
+      return &kos_call_override_suites[kind - 1];
+    }
   }
   return &((KosEvaluatedTypeObject *) t)->kos_call;
 }

@@ -63,4 +63,26 @@ def call_given [obj x]:
     (obj x)
 
 
+;; A partial subclass over a plain mixin that gains its __call__ only
+;; after an instance exists
+
+class Mixin []:
+    pass
+
+
+class Order [Mixin partial]:
+    pass
+
+
+def mixin_call [self x]:
+    #("tacos" x)
+
+
+def call_order [x]:
+    var c (Order target "pizza")
+    var before (c x)
+    (setattr Mixin "__call__" mixin_call)
+    #(before (c x))
+
+
 ;; The end.

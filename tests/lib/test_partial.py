@@ -34,7 +34,7 @@ import unittest
 import pytest
 
 from koskari.lib import (
-    FormalsSpec, KosPartial, demand, demand_call, symbol)
+    FormalsSpec, KosMap, KosPartial, demand, demand_call, symbol)
 from koskari.types import is_symbol
 from tests import make_callable
 from tests.lib.opcode import build_code, build_expr
@@ -722,6 +722,221 @@ class TestKosPartialSubclassDispatch(unittest.TestCase):
 
         self.assertIs(_call_through_bytecode(is_symbol, symbol("x")), True)
         self.assertIs(_call_through_bytecode(is_symbol, "x"), False)
+
+
+class TestKosPartialSubclassLateCall(unittest.TestCase):
+    """
+    A __call__ that reaches a heap subclass of KosPartial after the
+    class is built, through a base rather than the class itself, is
+    the one a call from koskari bytecode runs
+    """
+
+    def test_call_assigned_on_mixin(self):
+        """
+        A __call__ assigned on a plain mixin base is honoured on the
+        next call; deleting it returns the instance to the partial's
+        own dispatch
+        """
+
+        class Mixin:
+            pass
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+        Mixin.__call__ = lambda self, *args: ("tacos", args)
+        self.assertEqual(kp("beer"), ("tacos", ("beer",)))
+        self.assertEqual(
+            _call_through_bytecode(kp, "beer"), ("tacos", ("beer",)))
+        self.assertEqual(
+            _call_names_through_bytecode(kp, ("beer",), (), ()),
+            ("tacos", ("beer",)))
+
+        del Mixin.__call__
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+
+    def test_call_assigned_on_mixin_reaches_grandchild(self):
+        """
+        A __call__ assigned on a plain mixin base is honoured by a
+        class two levels below it
+        """
+
+        class Mixin:
+            pass
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        class Special(Order):
+            pass
+
+        kp = Special(_make_concat_fn(), "pizza")
+        Mixin.__call__ = lambda self, *args: ("tacos", args)
+        self.assertEqual(
+            _call_through_bytecode(kp, "beer"), ("tacos", ("beer",)))
+
+
+    def test_bases_gain_mixin_with_call(self):
+        """
+        Assigning __bases__ to bring in a mixin defining __call__ is
+        honoured on the next call, and assigning it away again returns
+        the instance to the partial's own dispatch
+        """
+
+        class Mixin:
+            def __call__(self, *args):
+                return ("tacos", args)
+
+        class Order(KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Order.__bases__ = (Mixin, KosPartial)
+        self.assertEqual(kp("beer"), ("tacos", ("beer",)))
+        self.assertEqual(
+            _call_through_bytecode(kp, "beer"), ("tacos", ("beer",)))
+
+        Order.__bases__ = (KosPartial,)
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+
+    def test_bases_gain_subclass_with_call(self):
+        """
+        Assigning __bases__ to a KosPartial subclass that defines
+        __call__ is honoured on the next call
+        """
+
+        class Marked(KosPartial):
+            def __call__(self, *args):
+                return ("tacos", args)
+
+        class Order(KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Order.__bases__ = (Marked,)
+        self.assertEqual(
+            _call_through_bytecode(kp, "beer"), ("tacos", ("beer",)))
+
+
+    def test_mixin_call_deleted(self):
+        """
+        Deleting the __call__ a mixin had when the class was built
+        returns the instance to the partial's own dispatch
+        """
+
+        class Mixin:
+            def __call__(self, *args):
+                return ("tacos", args)
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        self.assertEqual(
+            _call_through_bytecode(kp, "beer"), ("tacos", ("beer",)))
+
+        del Mixin.__call__
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+
+    def test_bases_lose_mixin_with_call(self):
+        """
+        Assigning __bases__ to drop the mixin whose __call__ the class
+        was built with returns the instance to the partial's own
+        dispatch
+        """
+
+        class Mixin:
+            def __call__(self, *args):
+                return ("tacos", args)
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Order.__bases__ = (KosPartial,)
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+
+    def test_mixin_behind_the_partial_is_not_reached(self):
+        """
+        A __call__ assigned on a mixin that follows KosPartial in the
+        MRO is shadowed by the partial's own
+        """
+
+        class Mixin:
+            pass
+
+        class Order(KosPartial, Mixin):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Mixin.__call__ = lambda self, *args: ("tacos", args)
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "pizzabeer")
+
+
+    def test_koskari_call_assigned_on_mixin(self):
+        """
+        A koskari function assigned as a mixin's __call__ is the one
+        run, with the instance as its first argument
+        """
+
+        class Mixin:
+            pass
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        code, base_ns = build_expr([
+            ["VAR", "order"],
+            ["RETURN", 1],
+        ])
+        fspec = FormalsSpec(("self", "order"), None, ())
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Mixin.__call__ = code.function(fspec(), base_ns)
+        self.assertEqual(_call_through_bytecode(kp, "beer"), "beer")
+
+
+    def test_demand_after_call_assigned_on_mixin(self):
+        """
+        demand over an instance calls the __call__ assigned on its
+        mixin base
+        """
+
+        class Mixin:
+            pass
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        Mixin.__call__ = lambda self, *args: ("tacos", args)
+        self.assertEqual(demand(kp)("beer"), ("tacos", ("beer",)))
+
+
+    def test_held_by_map_before_call_assigned_on_mixin(self):
+        """
+        A map that took the instance before its mixin base gained a
+        __call__ runs that __call__ for each element
+        """
+
+        class Mixin:
+            pass
+
+        class Order(Mixin, KosPartial):
+            pass
+
+        kp = Order(_make_concat_fn(), "pizza")
+        held = KosMap(kp, ["beer", "tacos"])
+        Mixin.__call__ = lambda self, *args: ("tacos", args)
+        self.assertEqual(
+            list(held), [("tacos", ("beer",)), ("tacos", ("tacos",))])
 
 
 def _swapped(*a, **k):

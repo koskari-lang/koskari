@@ -101,4 +101,16 @@ class TestPartialSubclassCall(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await mod.call_given(obj, 2), ("py-called", 2))
 
 
+    async def test_call_assigned_on_mixin_after_instance(self):
+        """
+        A __call__ set on a mixin base after an instance exists is the
+        one the next call runs
+        """
+
+        mod = await self.load_module()
+        self.assertEqual(
+            await mod.call_order("beer"),
+            (("target", "pizza", "beer"), ("tacos", "beer")))
+
+
 # The end.
