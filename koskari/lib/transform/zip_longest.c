@@ -141,7 +141,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_longest_resume_deliver(
   KosZipLongest *z = (KosZipLongest *) state;
   KosTransform *t = &z->multi.base;
 
-  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
+  int spent = kos_transform_source_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element) {
     if (! spent)

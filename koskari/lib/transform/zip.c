@@ -155,11 +155,18 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_deliver(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
+  int spent = kos_transform_source_fetched(ctx, &t->reqs[t->idx], element);
 
   if (! element) {
-    if (! ((KosZip *) z)->strict || ! spent)
+    if (! spent)
       return kos_transform_decline(ctx, t);
+
+    /* a source's end is the zip's, unless strict has the lengths
+       still to compare */
+    if (! ((KosZip *) z)->strict) {
+      t->closed = 1;
+      return kos_transform_decline(ctx, t);
+    }
 
     PyErr_Clear();
     if (t->idx) {
@@ -204,6 +211,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_fetch(
   }
 
   /* every source ended with the first: the zip's own end */
+  t->closed = 1;
   PyErr_SetNone(PyExc_StopIteration);
   return kos_transform_decline(ctx, t);
 }
@@ -220,7 +228,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult zip_resume_tail_deliver(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  int spent = kos_transform_fetched(ctx, &t->reqs[t->idx], element);
+  int spent = kos_transform_source_fetched(ctx, &t->reqs[t->idx], element);
 
   if (element) {
     Py_DECREF(element);

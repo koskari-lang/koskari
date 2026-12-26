@@ -122,7 +122,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult filter_resume_do_invoke(
 
   KosTransform *f = (KosTransform *) state;
 
-  kos_transform_fetched(ctx, &f->src, element);
+  kos_transform_fetched(ctx, f, &f->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, f);

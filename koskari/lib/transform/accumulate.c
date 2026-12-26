@@ -96,7 +96,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult accumulate_resume_fold(
   KosAccumulate *a = (KosAccumulate *) state;
   KosTransform *t = &a->base;
 
-  kos_transform_fetched(ctx, &t->src, element);
+  kos_transform_fetched(ctx, t, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

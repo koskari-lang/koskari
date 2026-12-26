@@ -171,8 +171,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult demand_iter_resume_deliver(
 
   KosTransform *t = (KosTransform *) state;
 
-  if (kos_transform_fetched(ctx, &t->src, element))
-    t->closed = 1;
+  kos_transform_fetched(ctx, t, &t->src, element);
 
   if (! element) {
     if (PyErr_ExceptionMatches(PyExc_GeneratorExit))

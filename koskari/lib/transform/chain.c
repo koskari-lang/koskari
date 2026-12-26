@@ -135,7 +135,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_deliver(
   KosChain *c = (KosChain *) state;
   KosTransform *t = &c->base;
 
-  int spent = kos_transform_fetched(ctx, &c->srcs[CHAIN_SOURCE], element);
+  int spent = kos_transform_source_fetched(
+      ctx, &c->srcs[CHAIN_SOURCE], element);
 
   if (! element) {
     if (! spent)
@@ -162,7 +163,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult chain_resume_series(
   KosChain *c = (KosChain *) state;
   int r;
 
-  int spent = kos_transform_fetched(ctx, &c->srcs[CHAIN_SERIES], iterable);
+  int spent = kos_transform_fetched(
+      ctx, &c->base, &c->srcs[CHAIN_SERIES], iterable);
 
   if (! iterable) {
     if (! spent)

@@ -178,7 +178,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_after_fetch(
   KosTransform *m = (KosTransform *) state;
   KosOpResult r;
 
-  kos_transform_fetched(ctx, &m->src, element);
+  kos_transform_fetched(ctx, m, &m->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, m);
@@ -270,7 +270,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult map_resume_deliver_row(
   KosTransformMulti *z = (KosTransformMulti *) state;
   KosTransform *t = &z->base;
 
-  kos_transform_fetched(ctx, &t->reqs[t->idx], element);
+  kos_transform_fetched(ctx, t, &t->reqs[t->idx], element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

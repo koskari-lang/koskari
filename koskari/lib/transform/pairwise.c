@@ -90,10 +90,8 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult pairwise_resume_deliver(
   KosTransform *t = &p->base;
   PyObject *row;
 
-  if (kos_transform_fetched(ctx, &t->src, element)) {
+  if (kos_transform_fetched(ctx, t, &t->src, element))
     Py_CLEAR(p->held);
-    t->closed = 1;
-  }
 
   if (! element)
     return kos_transform_decline(ctx, t);

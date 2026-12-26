@@ -168,7 +168,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult batched_resume_deliver(
   KosBatched *b = (KosBatched *) state;
   KosTransform *t = &b->base;
 
-  int spent = kos_transform_fetched(ctx, &t->src, element);
+  int spent = kos_transform_fetched(ctx, t, &t->src, element);
 
   if (! element) {
     PyObject *shorter;

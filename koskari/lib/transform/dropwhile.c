@@ -102,7 +102,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult dropwhile_resume_invoke(
   KosDropWhile *d = (KosDropWhile *) state;
   KosTransform *t = &d->base;
 
-  kos_transform_fetched(ctx, &t->src, element);
+  kos_transform_fetched(ctx, t, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

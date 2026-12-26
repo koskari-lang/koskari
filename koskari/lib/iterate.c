@@ -1882,12 +1882,23 @@ static PyObject *pyiter_step_run(
       default:
         if (! durable && PyErr_Occurred()
             && PyErr_ExceptionMatches(PyExc_StopIteration)) {
-          /* Exhaustion surfacing at the context root: mark the provider
-             closed; StopIteration is already the sync protocol's end
-             signal. */
-          islots->ki_finish(v->provider, 1);
+          /* A throw answered with StopIteration finished the
+             provider. */
+          if (throw_exc) {
+            islots->ki_finish(v->provider, 1);
+            iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
+            pyiter_release_state(v);
+            return NULL;
+          }
+
+          /* A step's StopIteration surfacing at the context root ends
+             this iteration and not the provider, as it does for the
+             async adapter (stepper_take_truncation): a mapped
+             function's StopIteration is a truncation the provider
+             goes on from, and a provider at its own end has closed
+             itself, which its next step reports. */
+          islots->ki_finish(v->provider, 0);
           iterate_reset_context(islots, &v->ctx, &v->ctx_owned);
-          pyiter_release_state(v);
           return NULL;
         }
         {

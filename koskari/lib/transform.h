@@ -343,11 +343,16 @@ KOS_OP_INLINE KosIterStepResult kos_transform_step(
    when the delivery is its end; a plain iterator needs nothing. The
    transform owns its source, so the finish is its own.
 
+   This is the form for a provider whose step goes on past one
+   source's end (chain's live source, cycle, zip-longest, a strict
+   zip): it clears the pending StopIteration, and closes itself where
+   its own end is reached. Every other delivery goes through
+   kos_transform_fetched.
+
    :return: 1 when the delivery is the source's end, StopIteration
-     pending, which a provider that carries on past one source's end
-     (chain, cycle, batched, zip-longest) clears; else 0
+     pending; else 0
 */
-static inline int kos_transform_fetched(
+static inline int kos_transform_source_fetched(
     KosContext *ctx,
     const KosIterRequest *req,
     PyObject *element) {
@@ -365,6 +370,31 @@ static inline int kos_transform_fetched(
   }
   if (req->islots)
     kos_iter_finish(req->iter, req->islots, spent);
+  return spent;
+}
+
+
+/**
+   kos_transform_source_fetched for a transform that ends with the
+   source: the source's end closes the transform here, as
+   KOS_TRANSFORM_FETCH closes it for a source that answered without
+   the evaluator. No consumer does it: the end reaches the consumer as
+   the step's StopIteration, which a mapped function may also raise,
+   so a transform's finish is never told of it (kos_iter_finish).
+
+   :return: 1 when the delivery is the source's end, StopIteration
+     pending and the transform closed; else 0
+*/
+static inline int kos_transform_fetched(
+    KosContext *ctx,
+    KosTransform *t,
+    const KosIterRequest *req,
+    PyObject *element) {
+
+  int spent = kos_transform_source_fetched(ctx, req, element);
+
+  if (spent)
+    t->closed = 1;
   return spent;
 }
 

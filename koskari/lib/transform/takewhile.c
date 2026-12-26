@@ -11,9 +11,10 @@
 
    The first element the predicate rejects ends the run. That element
    is consumed and dropped, and the source is left open rather than
-   closed, which is what itertools does and what natural exhaustion
-   already gives here: ki_finish marks the provider closed without
-   closing the source, and kos_transform_close declines once closed.
+   closed, which is what itertools does and what the source's own end
+   gives here: the provider is marked closed and its source is not
+   closed. The source is let go of when the provider is closed or
+   dropped (kos_transform_close).
 
    The fast path is pure C: a sync source element and an immediate
    verdict emit or stop with the evaluator untouched. Anything
@@ -90,7 +91,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult takewhile_resume_invoke(
 
   KosTransform *t = (KosTransform *) state;
 
-  kos_transform_fetched(ctx, &t->src, element);
+  kos_transform_fetched(ctx, t, &t->src, element);
 
   if (! element)
     return kos_transform_decline(ctx, t);

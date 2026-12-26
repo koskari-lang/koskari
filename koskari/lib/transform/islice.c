@@ -163,7 +163,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_discard(
 
   KosISlice *s = (KosISlice *) state;
 
-  kos_transform_fetched(ctx, &s->base.src, element);
+  kos_transform_fetched(ctx, &s->base, &s->base.src, element);
 
   if (! element)
     return kos_transform_decline(ctx, &s->base);
@@ -184,7 +184,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult islice_resume_emit(
 
   KosISlice *s = (KosISlice *) state;
 
-  kos_transform_fetched(ctx, &s->base.src, element);
+  kos_transform_fetched(ctx, &s->base, &s->base.src, element);
 
   if (! element)
     return kos_transform_decline(ctx, &s->base);

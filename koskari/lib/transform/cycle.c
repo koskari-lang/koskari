@@ -113,7 +113,7 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult cycle_resume_deliver(
   KosCycle *c = (KosCycle *) state;
   KosTransform *t = &c->base;
 
-  int spent = kos_transform_fetched(ctx, &t->src, element);
+  int spent = kos_transform_source_fetched(ctx, &t->src, element);
 
   if (! element) {
     if (! spent)
