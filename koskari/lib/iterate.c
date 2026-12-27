@@ -1757,9 +1757,9 @@ static PyObject *pyiter_finish_exhausted(
    sends and throws through the eval ingress, exhausts on every root
    return, and releases on error; a fresh-step provider receives
    throws through ki_throw, marks a value graft's root return as the
-   element, converts a root StopIteration to exhaustion, and stays
-   iterable after other errors. send_val and the throw pair are
-   borrowed.
+   element, stays open after a step's root StopIteration and is
+   finished by a throw's, and stays iterable after other errors.
+   send_val and the throw pair are borrowed.
 */
 static PyObject *pyiter_step_run(
     KosPyIterView *v,

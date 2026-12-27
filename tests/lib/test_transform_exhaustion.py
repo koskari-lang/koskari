@@ -27,10 +27,12 @@ import unittest
 import pytest
 
 from koskari.lib import (
-    KosAccumulate, KosBatched, KosChain, KosCompress, KosCycle,
-    KosDemandIterator, KosDropWhile, KosFilter, KosFilterFalse, KosISlice,
-    KosMap, KosPairwise, KosStarMap, KosTakeWhile, KosZip, KosZipLongest)
+    FormalsSpec, KosAccumulate, KosBatched, KosChain, KosCompress,
+    KosCycle, KosDemandIterator, KosDropWhile, KosFilter, KosFilterFalse,
+    KosISlice, KosMap, KosPairwise, KosStarMap, KosTakeWhile, KosZip,
+    KosZipLongest)
 import koskari.lib
+from tests.lib.opcode import build_expr
 
 
 pytestmark = pytest.mark.phase_lib
@@ -405,19 +407,43 @@ def join_until_beer(a, b):
     return f"{a} {b}"
 
 
+def koskari_calling(fn):
+    """
+    A koskari function of fn's parameters that returns fn applied to
+    them, so the transform's call installs a frame and what fn raises
+    leaves that frame, rather than coming back from a call into Python
+    """
+
+    names = fn.__code__.co_varnames[:fn.__code__.co_argcount]
+    rows = [["CONST", fn]]
+    rows.extend(["FAST", slot] for slot in range(len(names)))
+    rows.append(["CALL", len(names)])
+    rows.append(["RETURN", 1])
+    code, base_ns = build_expr(rows, local_syms=names)
+    return code.function(FormalsSpec(names, None, ())(), base_ns)
+
+
 class FunctionStopCases:
     """
     A StopIteration raised by the function a transform calls ends that
     iteration and not the transform, as it does for Python's own map,
     filter and itertools: the next iteration goes on from the source.
-    One case per provider that calls a function, over the source kind
-    and the drive the concrete class gives.
+    One case per provider that calls a function, over the source kind,
+    the drive and the kind of function the concrete class gives.
     """
 
     source = None
 
     async def drain(self, transform, limit=8):
         raise NotImplementedError
+
+    def function(self, fn):
+        """
+        The function a case gives its transform: fn itself, a Python
+        function
+        """
+
+        return fn
 
     async def check_drains(self, build, drains,
                            items=("pizza", "beer", "tacos")):
@@ -427,42 +453,44 @@ class FunctionStopCases:
             self.assertEqual(await self.drain(transform), expected)
 
     async def test_map(self):
-        await self.check_drains(lambda s: KosMap(stop_at_beer, s),
-                                [["PIZZA"], ["TACOS"], []])
+        await self.check_drains(
+            lambda s: KosMap(self.function(stop_at_beer), s),
+            [["PIZZA"], ["TACOS"], []])
 
     async def test_map_row(self):
         await self.check_drains(
-            lambda s: KosMap(join_until_beer, s, ["one"] * 8),
+            lambda s: KosMap(self.function(join_until_beer), s, ["one"] * 8),
             [["pizza one"], ["tacos one"], []])
 
     async def test_filter(self):
-        await self.check_drains(lambda s: KosFilter(keep_until_beer, s),
-                                [["pizza"], ["tacos"], []])
+        await self.check_drains(
+            lambda s: KosFilter(self.function(keep_until_beer), s),
+            [["pizza"], ["tacos"], []])
 
     async def test_filterfalse(self):
         await self.check_drains(
-            lambda s: KosFilterFalse(drop_until_beer, s),
+            lambda s: KosFilterFalse(self.function(drop_until_beer), s),
             [["pizza"], ["tacos"], []])
 
     async def test_starmap(self):
         await self.check_drains(
-            lambda s: KosStarMap(join_until_beer, s),
+            lambda s: KosStarMap(self.function(join_until_beer), s),
             [["pizza one"], ["tacos three"], []],
             items=[("pizza", "one"), ("beer", "two"), ("tacos", "three")])
 
     async def test_accumulate(self):
         await self.check_drains(
-            lambda s: KosAccumulate(s, join_until_beer),
+            lambda s: KosAccumulate(s, self.function(join_until_beer)),
             [["pizza"], ["pizza tacos"], []])
 
     async def test_takewhile(self):
         await self.check_drains(
-            lambda s: KosTakeWhile(keep_until_beer, s),
+            lambda s: KosTakeWhile(self.function(keep_until_beer), s),
             [["pizza"], ["tacos"], []])
 
     async def test_dropwhile(self):
         await self.check_drains(
-            lambda s: KosDropWhile(drop_until_beer, s),
+            lambda s: KosDropWhile(self.function(drop_until_beer), s),
             [[], ["pizza", "tacos"], []],
             items=("beer", "pizza", "tacos"))
 
@@ -493,6 +521,42 @@ class TestFunctionStopSyncSourceAsyncDrive(
 
     source = ReturningSync
     drain = TestAsyncSourceAsyncDrive.drain
+
+
+class TestKoskariFunctionStopAsyncSourceSyncDrive(
+        FunctionStopCases, unittest.IsolatedAsyncioTestCase):
+    """
+    The function is a koskari function, whose StopIteration leaves its
+    frame and reaches the drive from the evaluator
+    """
+
+    source = ReturningAsync
+    drain = TestAsyncSourceSyncDrive.drain
+    function = staticmethod(koskari_calling)
+
+
+class TestKoskariFunctionStopAsyncSourceAsyncDrive(
+        FunctionStopCases, unittest.IsolatedAsyncioTestCase):
+
+    source = ReturningAsync
+    drain = TestAsyncSourceAsyncDrive.drain
+    function = staticmethod(koskari_calling)
+
+
+class TestKoskariFunctionStopSyncSourceSyncDrive(
+        FunctionStopCases, unittest.IsolatedAsyncioTestCase):
+
+    source = ReturningSync
+    drain = TestAsyncSourceSyncDrive.drain
+    function = staticmethod(koskari_calling)
+
+
+class TestKoskariFunctionStopSyncSourceAsyncDrive(
+        FunctionStopCases, unittest.IsolatedAsyncioTestCase):
+
+    source = ReturningSync
+    drain = TestAsyncSourceAsyncDrive.drain
+    function = staticmethod(koskari_calling)
 
 
 class TestNestedTransforms(unittest.IsolatedAsyncioTestCase):
