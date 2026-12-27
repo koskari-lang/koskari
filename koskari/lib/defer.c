@@ -50,6 +50,15 @@ static int is_awaitable(PyObject *obj) {
 
 
 /**
+   Set the refusal a defer gives while one of its own steps is in
+   flight, as a running coroutine gives it.
+*/
+static void defer_set_executing_error(void) {
+  PyErr_SetString(PyExc_ValueError, "defer already executing");
+}
+
+
+/**
    Adopt donor's state into self (O(1)). Donor becomes MOVED_FROM.
    Caller must hold refs; adoption transfers ownership of donor's payload.
 */
@@ -86,7 +95,8 @@ static void defer_adopt(KosDefer *self, KosDefer *donor) {
 /**
    Normalize the deferred call's result into self: a defer is adopted,
    an awaitable is delegated to, anything else is a done value. result
-   is consumed. Returns 0; -1 with PyErr set when result is NULL.
+   is consumed. Returns 0; -1 with PyErr set when result is NULL, or
+   is a defer with a step in flight, which stays with that step.
 */
 static int defer_normalize_result(KosDefer *self, PyObject *result) {
 
@@ -95,6 +105,13 @@ static int defer_normalize_result(KosDefer *self, PyObject *result) {
 
   if (KosDefer_CheckExact(result)) {
     KosDefer *other = (KosDefer *) result;
+
+    if (other->in_send) {
+      defer_set_executing_error();
+      Py_DECREF(result);
+      return -1;
+    }
+
     defer_adopt(self, other);
     Py_DECREF(result);
     return 0;
@@ -153,6 +170,7 @@ static KosDefer *defer_alloc(void) {
      normalize failure (or a payload-less adopt) must not switch on a
      garbage state. */
   self->state = KOS_DEFER_SPENT;
+  self->in_send = 0;
   self->u.inner = NULL;
   return self;
 }
@@ -520,16 +538,24 @@ static void defer_raise_thrown(PyObject *typ, PyObject *val, PyObject *tb) {
    kos_iter_send steps every iterator: the am_send slot when the type
    has one, next for a None send on an iterator, else its send method.
    A yield stays ITERATING; a completion or failure spends the handle.
-   The inner is held across the step, since the step can spend this
-   defer from inside the inner body (a close on it), dropping u.iter's
-   reference while the step is in flight. *result is owned on RETURN
-   and NEXT, NULL on ERROR.
+   The iterator is held and in_send set across the step, so a send, a
+   throw, a close or an adoption made from inside the inner body is
+   refused where it enters and leaves the defer as it is: the inner
+   refuses a nested step itself, and taking that for its failure would
+   spend the handle under the step in flight. *result is owned on
+   RETURN and NEXT, NULL on ERROR.
 */
 static PySendResult defer_forward_step(
     KosDefer *self, PyObject *value, PyObject **result) {
+
   PyObject *iter = Py_NewRef(self->u.iter);
-  PySendResult r = kos_iter_send(iter, value ? value : Py_None, result);
+  PySendResult r;
+
+  self->in_send = 1;
+  r = kos_iter_send(iter, value ? value : Py_None, result);
   Py_DECREF(iter);
+  self->in_send = 0;
+
   if (r != PYGEN_NEXT)
     defer_spend(self);
   return r;
@@ -569,7 +595,8 @@ static PyObject *defer_forward_send(KosDefer *self, PyObject *value) {
    value (stay ITERATING), or NULL with the handle SPENT and
    StopIteration (carrying the return value) or the raised error set.
    A defer that building the exception left dead takes no throw: NULL
-   with the reuse error.
+   with the reuse error. in_send is set across the forward, as in
+   defer_forward_step.
 */
 static PyObject *defer_forward_throw(
     KosDefer *self,
@@ -593,8 +620,10 @@ static PyObject *defer_forward_throw(
   }
 
   iter = Py_NewRef(self->u.iter);  /* see defer_forward_step */
+  self->in_send = 1;
   r = kos_iter_throw(iter, exc, &result);
   Py_DECREF(iter);
+  self->in_send = 0;
   Py_DECREF(cls);
   Py_DECREF(exc);
 
@@ -608,9 +637,17 @@ static PyObject *defer_forward_throw(
 
 
 /**
-   Core drive shared by send and __next__.
+   Core drive shared by send and __next__. A send made while a step of
+   this defer is in flight is refused, as a running coroutine refuses
+   one, and the defer stays as it is.
 */
 static PyObject *defer_do_send(KosDefer *self, PyObject *value) {
+
+  if (self->in_send) {
+    defer_set_executing_error();
+    return NULL;
+  }
+
   switch (self->state) {
     case KOS_DEFER_DONE:
       if (value && value != Py_None) {
@@ -657,6 +694,12 @@ static PySendResult defer_am_send(
   KosDefer *d = (KosDefer *) self;
 
   *result = NULL;
+
+  if (d->in_send) {
+    defer_set_executing_error();
+    return PYGEN_ERROR;
+  }
+
   switch (d->state) {
     case KOS_DEFER_DONE:
       if (value && value != Py_None) {
@@ -695,6 +738,11 @@ static PyObject *defer_throw(PyObject *self, PyObject *args) {
   if (! PyArg_ParseTuple(args, "O|OO:throw", &typ, &val, &tb))
     return NULL;
 
+  if (d->in_send) {
+    defer_set_executing_error();
+    return NULL;
+  }
+
   switch (d->state) {
     case KOS_DEFER_DONE:
       defer_spend(d);
@@ -725,6 +773,14 @@ static PyObject *defer_close(PyObject *self, PyObject *ignored) {
   KosDefer *d = (KosDefer *) self;
 
   PyObject *target = NULL;
+
+  /* a close made while a step of this defer is in flight is refused,
+     as a running coroutine refuses one, and the defer stays as it is */
+  if (d->in_send) {
+    defer_set_executing_error();
+    return NULL;
+  }
+
   switch (d->state) {
     case KOS_DEFER_SPENT:
     case KOS_DEFER_MOVED_FROM:
@@ -750,11 +806,17 @@ static PyObject *defer_close(PyObject *self, PyObject *ignored) {
 
   /* Delegate close when the payload supports it; the delegate raises
      the "ignored GeneratorExit" RuntimeError itself, and errors from
-     it propagate. The handle is consumed either way. */
+     it propagate. The handle is consumed whether the delegate's close
+     returns or raises. in_send is set across the close, which runs
+     the inner body, as in defer_forward_step. */
   {
     PyObject *held = Py_NewRef(target);
-    int r = kos_iter_close_or_raise(held);
+    int r;
+
+    d->in_send = 1;
+    r = kos_iter_close_or_raise(held);
     Py_DECREF(held);
+    d->in_send = 0;
     defer_spend(d);
     if (r < 0)
       return NULL;
@@ -772,7 +834,9 @@ static PyObject *defer_await(PyObject *self) {
 
   switch (d->state) {
     case KOS_DEFER_DELEGATING:
-      if (defer_start_iterating(d) < 0)
+      /* one whose inner a close is closing is given its iterator
+         unstarted; the step that follows is refused */
+      if (! d->in_send && defer_start_iterating(d) < 0)
         return NULL;
       return KosAwaitIter_New(self);
 

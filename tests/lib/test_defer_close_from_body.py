@@ -15,9 +15,8 @@
 tests.lib.test_defer_close_from_body
 
 A coroutine driven through a defer closes that defer from inside its
-own body. The close is refused by the coroutine's re-entry guard and
-spends the defer, which drops the defer's reference to the running
-coroutine; the step in flight must still complete on a live object.
+own body. The close is refused, as a running coroutine refuses one,
+and the step in flight completes on the defer it began on.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3

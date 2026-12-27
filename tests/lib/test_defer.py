@@ -1002,4 +1002,191 @@ class TestDeferThrowReentry(unittest.TestCase):
             d.throw(self.closing_error(d))
 
 
+REENTRY_SRC = """
+(define [reentering box action wait]
+  (box.append
+    (try
+      (action (item box 0))
+      ([e ValueError] (str e))))
+  (await (wait))
+  "tacos")
+"""
+
+
+class TestDeferReentryFromStep(unittest.IsolatedAsyncioTestCase):
+    """
+    A step of a defer runs the inner's body, which can reach the same
+    defer. A send, a throw, a close or an adoption it makes there is
+    refused as a running coroutine refuses one, and the step in flight
+    returns to a defer that can still be stepped. Each sequence runs on
+    a plain coroutine first, as the control
+    """
+
+    def check_reentry(self, wrap, action, refusal):
+        box = []
+        seen = []
+
+        async def work():
+            try:
+                seen.append(action(box[0]))
+            except ValueError as e:
+                seen.append(str(e))
+            await Suspend()
+            return "tacos"
+
+        handle = wrap(work)
+        box.append(handle)
+        self.assertEqual(handle.send(None), "suspended")
+        self.assertEqual(seen, [refusal])
+        with self.assertRaises(StopIteration) as done:
+            handle.send(None)
+        self.assertEqual(done.exception.value, "tacos")
+        box.clear()
+
+
+    def check_reentry_both(self, action):
+        self.check_reentry(
+            lambda work: work(), action, "coroutine already executing")
+        self.check_reentry(lib.defer, action, "defer already executing")
+
+
+    def test_send_from_body(self):
+        self.check_reentry_both(lambda handle: handle.send(None))
+
+
+    def test_throw_from_body(self):
+        self.check_reentry_both(lambda handle: handle.throw(KeyError("beer")))
+
+
+    def test_close_from_body(self):
+        self.check_reentry_both(lambda handle: handle.close())
+
+
+    def test_await_iterator_step_from_body(self):
+        self.check_reentry_both(lambda handle: next(handle.__await__()))
+
+
+    def test_adopt_from_body(self):
+        """
+        A defer whose step is in flight stays with that step: the call
+        that would adopt it is refused and it is left as it was
+        """
+
+        self.check_reentry(
+            lib.defer,
+            lambda handle: lib.defer(lambda: handle),
+            "defer already executing")
+
+
+    def check_reentry_under(self, wrap, entry, refusal):
+        box = []
+        seen = []
+
+        async def work():
+            try:
+                await Suspend()
+            except BaseException:
+                try:
+                    seen.append(box[0].close())
+                except ValueError as e:
+                    seen.append(str(e))
+                raise
+
+        handle = wrap(work)
+        box.append(handle)
+        self.assertEqual(handle.send(None), "suspended")
+        entry(handle)
+        self.assertEqual(seen, [refusal])
+        with self.assertRaisesRegex(RuntimeError, "cannot reuse"):
+            handle.send(None)
+        box.clear()
+
+
+    def throw_pizza(self, handle):
+        with self.assertRaisesRegex(KeyError, "pizza"):
+            handle.throw(KeyError("pizza"))
+
+
+    def test_close_from_body_under_throw(self):
+        self.check_reentry_under(
+            lambda work: work(), self.throw_pizza,
+            "coroutine already executing")
+        self.check_reentry_under(
+            lib.defer, self.throw_pizza, "defer already executing")
+
+
+    def test_close_from_body_under_close(self):
+        def close(handle):
+            self.assertIsNone(handle.close())
+
+        self.check_reentry_under(
+            lambda work: work(), close, "coroutine already executing")
+        self.check_reentry_under(
+            lib.defer, close, "defer already executing")
+
+
+    async def test_send_from_koskari_body(self):
+        module = new_module("defer_reentry_from_step")
+        vars(module)["__file__"] = "<defer_reentry_from_step>"
+        await load_module_source_async(module, REENTRY_SRC, layout=False)
+        reentering = vars(module)["reentering"]
+
+        def check(wrap, refusal):
+            box = []
+            handle = wrap(
+                reentering, box, lambda handle: handle.send(None), Suspend)
+            box.insert(0, handle)
+            self.assertEqual(handle.send(None), "suspended")
+            self.assertEqual(box[1:], [refusal])
+            with self.assertRaises(StopIteration) as done:
+                handle.send(None)
+            self.assertEqual(done.exception.value, "tacos")
+            box.clear()
+
+        check(lambda fn, *args: fn(*args), "coroutine already executing")
+        check(lib.defer, "defer already executing")
+
+
+    def check_reentry_from_inner_close(self, action):
+        """
+        A close of a defer not yet started closes its inner, whose
+        close can reach the defer: it is refused there too, and the
+        inner being closed is not started
+        """
+
+        seen = []
+
+        class Closing:
+            def __init__(self):
+                self.defer = None
+                self.awaited = 0
+
+            def __await__(self):
+                self.awaited += 1
+                return iter(("pizza", "beer"))
+
+            def close(self):
+                try:
+                    seen.append(action(self.defer))
+                except ValueError as e:
+                    seen.append(str(e))
+
+        inner = Closing()
+        d = lib.defer(lambda: inner)
+        inner.defer = d
+        self.assertIsNone(d.close())
+        inner.defer = None
+        self.assertEqual(seen, ["defer already executing"])
+        self.assertEqual(inner.awaited, 0)
+        self.assertIn("spent", repr(d))
+
+
+    def test_send_from_inner_close(self):
+        self.check_reentry_from_inner_close(lambda d: d.send(None))
+
+
+    def test_await_iterator_step_from_inner_close(self):
+        self.check_reentry_from_inner_close(lambda d: next(d.__await__()))
+
+
 # The end.

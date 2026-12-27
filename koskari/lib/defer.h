@@ -39,6 +39,7 @@ typedef enum {
 typedef struct KosDefer {
   PyObject_HEAD
   KosDeferState state;
+  int in_send;              /* re-entrancy guard */
   union {
     PyObject *inner;
     PyObject *value;
