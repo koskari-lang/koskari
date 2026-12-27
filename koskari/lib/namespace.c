@@ -3759,6 +3759,16 @@ static PyObject *mdl_new(PyTypeObject *type,
 }
 
 
+/* Module's own free. The __class__ setter refuses two types whose
+   tp_free differ, and without this it lets a module of the base's
+   layout become a Module, whose dict slot is then read as a namespace,
+   and a Module become a plain module, which reads the namespace as a
+   dict. */
+static void mdl_free(void *self) {
+  PyObject_GC_Del(self);
+}
+
+
 /* A types.ModuleType whose dict slot holds the Koskari namespace, so
    the stdlib's module tools (inspect, doctest, pydoc, pickle) take it
    for a module and the base's dealloc, traverse, clear and repr serve.
@@ -3781,6 +3791,7 @@ PyTypeObject KosModuleType = {
   .tp_methods = mdl_methods,
   .tp_getattro = mdl_getattro,
   .tp_setattro = mdl_setattro,
+  .tp_free = mdl_free,
 };
 
 

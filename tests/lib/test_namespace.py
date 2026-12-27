@@ -21,6 +21,7 @@ Unit tests for namespace types
 
 import unittest
 from operator import itemgetter
+from types import ModuleType
 
 import pytest
 
@@ -1452,6 +1453,79 @@ class TestModule(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(TypeError):
             Module({})
+
+
+    async def test_plain_module_refuses_module_class(self):
+        """
+        A plain module cannot be given Module as its class: its dict
+        slot holds a dict, which Module would read as a namespace
+        """
+
+        m = ModuleType("pizza")
+        m.beer = 1
+
+        with self.assertRaises(TypeError):
+            m.__class__ = Module
+
+        self.assertIs(type(m), ModuleType)
+        self.assertEqual(m.beer, 1)
+
+
+    async def test_module_subclass_instance_refuses_module_class(self):
+        """
+        An instance of a Python subclass of ModuleType cannot be given
+        Module as its class
+        """
+
+        class Tacos(ModuleType):
+            pass
+
+        m = Tacos("pizza")
+        m.beer = 1
+
+        with self.assertRaises(TypeError):
+            m.__class__ = Module
+
+        self.assertIs(type(m), Tacos)
+        self.assertEqual(m.beer, 1)
+
+
+    async def test_module_class_setter_refuses_module(self):
+        """
+        The refusal is the __class__ setter's own, however it is reached
+        """
+
+        m = ModuleType("pizza")
+
+        with self.assertRaises(TypeError):
+            object.__setattr__(m, "__class__", Module)
+        with self.assertRaises(TypeError):
+            object.__dict__["__class__"].__set__(m, Module)
+
+        self.assertIs(type(m), ModuleType)
+
+
+    async def test_module_refuses_plain_module_class(self):
+        """
+        A Module cannot be given ModuleType or a Python subclass of it
+        as its class: either would read the namespace as a dict
+        """
+
+        class Tacos(ModuleType):
+            pass
+
+        mod = ModuleNamespace("pizza", {})
+        m = Module(mod)
+        m.beer = 1
+
+        with self.assertRaises(TypeError):
+            m.__class__ = ModuleType
+        with self.assertRaises(TypeError):
+            m.__class__ = Tacos
+
+        self.assertIs(type(m), Module)
+        self.assertEqual(m.beer, 1)
+        self.assertIs(m.__dict__, mod)
 
 
 class TestRefOperationsUnderRebind(unittest.IsolatedAsyncioTestCase):
