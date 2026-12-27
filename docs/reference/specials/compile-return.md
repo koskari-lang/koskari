@@ -3,12 +3,14 @@
 
 **Syntax:** `(return VAL ...)` -- variadic.
 
-| Form                | Result                                           |
-|---------------------|--------------------------------------------------|
-| `(return)`          | returns `None`                                   |
-| `(return VAL)`      | returns `VAL`                                     |
-| `(return VAL ...)`  | returns a `tuple` of the values                  |
+| Form | Result |
+|------|--------|
+| `(return)` | returns `None` |
+| `(return VAL)` | returns `VAL` |
+| `(return VAL ...)` | returns a `tuple` of the values |
+| `(return VAL ... *: SEQ)` | returns a `tuple` of the values and the elements of `SEQ` |
 | `(return K: V ...)` | returns a `values` object over the keyword pairs |
+| `(return VAL ... K: V ... **: MAP)` | returns a `values` object over the positionals and the keywords |
 
 **Bare form:** the lone symbol `return` (as in `unless ok: return`) expands to
 `(return)`, so the Python-style spelling returns `None` from the current
@@ -23,11 +25,27 @@ caller. `return` is variadic. With no argument it returns `None`; with one it
 returns that value; with two or more positional arguments it returns a `tuple`;
 and with keyword arguments it returns a multi-value `values` object.
 
-**Behaviour:** Compiles each positional argument and emits `RETURN N`, where `N`
-is the argument count. `RETURN 0` returns `None`, `RETURN 1` returns the single
-value, and `RETURN N` (for `N > 1`) packages the values as a tuple. A keyword
-argument re-heads the form as `(values ...)`, so `(return a: 1 b: 2)` returns a
-`values` object; positional and keyword arguments must not be mixed.
+**Behaviour:** The arguments are those of a call: positional values,
+`NAME: VALUE` keywords, `*:` to spread an iterable and `**:` to spread a
+mapping, in any mix a call accepts. Their shape decides the result:
+
+| Arguments | Result |
+|-----------|--------|
+| none | `None` |
+| one positional | that value |
+| two or more positionals | a `tuple` |
+| any `*:`, no keyword and no `**:` | a `tuple`, whatever its length |
+| any keyword or `**:` | a `values` object over all of the arguments |
+
+Positional arguments alone compile to `RETURN N`, where `N` is their count:
+`RETURN 0` returns `None`, `RETURN 1` returns the single value, and `RETURN N` (for
+`N > 1`) packages the values as a tuple. With a `*:` the tuple is built first,
+the spread elements in their place among the positionals, and `RETURN 1`
+returns it; a `*:` over one element gives a one-element tuple and over none
+the empty tuple. With a keyword or a `**:` the `values` object is built as
+[`#values`](object-operators/index.md#values) builds it, and `RETURN 1`
+returns it. The `values` class is not looked up, so a variable named `values`
+in scope has no effect on the result.
 
 At runtime, `return` leaves every `try` and `with` open in the current
 function, innermost first, running each `finally:` and exit, then gives the
@@ -59,5 +77,7 @@ var [x y] (swap 1 2)   ;; x = 2, y = 1
 (return)                    ;; -> None
 (return result)             ;; -> result
 (return a b c)              ;; -> #(a b c)  (a tuple)
+(return a *: more)          ;; -> #(a ...)  (a tuple, whatever its length)
 (return a: a b: b c: c)     ;; -> values(a=a, b=b, c=c)
+(return a b: b **: more)    ;; -> values(a, b=b, ...)
 ```

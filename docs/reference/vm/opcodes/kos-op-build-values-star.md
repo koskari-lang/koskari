@@ -1,0 +1,5 @@
+# KOS_OP_BUILD_VALUES_STAR
+- **Style**: STAR. Arg = bitflags: 1 = a positionals tuple is on the stack, 2 = a keywords dict is on the stack.
+- **Stack**: `[..., pos, kwd] -> [..., values]`, with `pos` and `kwd` each present per its flag and `kwd` at TOS. Pop them and push a `values` object over both. An absent `pos` is no positionals; an absent or empty `kwd` is no keywords.
+- **Invariants**: `pos` is a tuple and `kwd` a dict that no other holder shares; the instruction keeps both rather than copying them. A key of `kwd` that is not a string raises `TypeError: keywords must be strings`, as the `values` class does, and a key of a str subclass is kept as a plain str.
+- **Compiler form:** `compile/#values`, and through it `compile/return` / `compile/yield` given a keyword or a `**:`, when any argument is a `*:` or `**:`. The compiler builds `pos` with BUILD_ARGS and COMBINE_ARGS and `kwd` with BUILD_KWDS_NAMES and COMBINE_KWDS, so a `*:` operand is iterated by COMBINE_ARGS and a `**:` operand copied by COMBINE_KWDS, never by this instruction.

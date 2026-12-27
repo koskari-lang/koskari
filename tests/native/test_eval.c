@@ -1346,6 +1346,129 @@ static int test_eval_pop_cc_without_push_cc(void) {
 }
 
 
+/* === Test: BUILD_VALUES and BUILD_VALUES_STAR === */
+
+
+static int test_eval_build_values(void) {
+    /*
+      Bytecode: CONST "pizza", CONST "beer", BUILD_VALUES (1,
+      ("drink",)), RETURN 1. Expect a values object of one positional
+      and one keyword.
+    */
+    PyObject *nspec = create_test_nspec();
+    TEST_ASSERT_NOT_NULL(nspec, "create nspec");
+
+    PyObject *pizza = PyUnicode_FromString("pizza");
+    PyObject *beer = PyUnicode_FromString("beer");
+    PyObject *row = Py_BuildValue("(i(s)ii)", 1, "drink", 0, 0);
+    TEST_ASSERT_NOT_NULL(row, "create row");
+
+    PyObject *instr = PyList_New(4);
+    PyList_SET_ITEM(instr, 0, make_instr(KOS_OP_CONST, pizza));
+    PyList_SET_ITEM(instr, 1, make_instr(KOS_OP_CONST, beer));
+    PyList_SET_ITEM(instr, 2, make_instr(KOS_OP_BUILD_VALUES, row));
+    PyList_SET_ITEM(instr, 3, make_instr_int(KOS_OP_RETURN, 1));
+
+    PyObject *code_obj = KosCode_New(nspec, instr, NULL, NULL, 1, 1);
+    TEST_ASSERT_NOT_NULL(code_obj, "create Code");
+
+    Py_DECREF(row);
+    Py_DECREF(instr);
+    Py_DECREF(nspec);
+
+    PyObject *ns = PyDict_New();
+    TEST_ASSERT_NOT_NULL(ns, "create ns");
+
+    KosDynFrame *frame = kos_dynframe_new(NULL, (KosCode *) code_obj, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create frame");
+
+    KosContext *ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create context");
+
+    KosOpResult ev = koskari_eval(ctx, NULL, NULL, NULL, NULL);
+
+    TEST_ASSERT(ev.kind == KOS_RES_RETURN, "event is RETURN");
+    TEST_ASSERT_NOT_NULL(ev.val, "val not NULL");
+    TEST_ASSERT(KosValues_CheckExact(ev.val), "result is a values");
+    TEST_ASSERT_EQ(PyTuple_GET_SIZE(KosValues_ARGS(ev.val)), 1,
+                   "one positional");
+    TEST_ASSERT(PyTuple_GET_ITEM(KosValues_ARGS(ev.val), 0) == pizza,
+                "the positional is the operand");
+    TEST_ASSERT_NOT_NULL(KosValues_KWDS(ev.val), "keywords stored");
+    TEST_ASSERT(PyDict_GetItemString(KosValues_KWDS(ev.val), "drink") == beer,
+                "the keyword is the operand");
+
+    Py_XDECREF(ev.val);
+    Py_DECREF(ctx);
+    Py_DECREF(code_obj);
+    Py_DECREF(pizza);
+    Py_DECREF(beer);
+
+    return 0;
+}
+
+
+static int test_eval_build_values_star(void) {
+    /*
+      Bytecode: CONST "pizza", BUILD_ARGS 1, CONST "beer",
+      BUILD_KWDS_NAMES ("drink",), BUILD_VALUES_STAR 3, RETURN 1.
+      Expect a values object of one positional and one keyword.
+    */
+    PyObject *nspec = create_test_nspec();
+    TEST_ASSERT_NOT_NULL(nspec, "create nspec");
+
+    PyObject *pizza = PyUnicode_FromString("pizza");
+    PyObject *beer = PyUnicode_FromString("beer");
+    PyObject *names = Py_BuildValue("(s)", "drink");
+    TEST_ASSERT_NOT_NULL(names, "create names");
+
+    PyObject *instr = PyList_New(6);
+    PyList_SET_ITEM(instr, 0, make_instr(KOS_OP_CONST, pizza));
+    PyList_SET_ITEM(instr, 1, make_instr_int(KOS_OP_BUILD_ARGS, 1));
+    PyList_SET_ITEM(instr, 2, make_instr(KOS_OP_CONST, beer));
+    PyList_SET_ITEM(instr, 3, make_instr(KOS_OP_BUILD_KWDS_NAMES, names));
+    PyList_SET_ITEM(instr, 4, make_instr_int(KOS_OP_BUILD_VALUES_STAR, 3));
+    PyList_SET_ITEM(instr, 5, make_instr_int(KOS_OP_RETURN, 1));
+
+    PyObject *code_obj = KosCode_New(nspec, instr, NULL, NULL, 1, 1);
+    TEST_ASSERT_NOT_NULL(code_obj, "create Code");
+
+    Py_DECREF(names);
+    Py_DECREF(instr);
+    Py_DECREF(nspec);
+
+    PyObject *ns = PyDict_New();
+    TEST_ASSERT_NOT_NULL(ns, "create ns");
+
+    KosDynFrame *frame = kos_dynframe_new(NULL, (KosCode *) code_obj, ns);
+    TEST_ASSERT_NOT_NULL(frame, "create frame");
+
+    KosContext *ctx = KosContext_New(frame, kos_tls_current());
+    TEST_ASSERT_NOT_NULL(ctx, "create context");
+
+    KosOpResult ev = koskari_eval(ctx, NULL, NULL, NULL, NULL);
+
+    TEST_ASSERT(ev.kind == KOS_RES_RETURN, "event is RETURN");
+    TEST_ASSERT_NOT_NULL(ev.val, "val not NULL");
+    TEST_ASSERT(KosValues_CheckExact(ev.val), "result is a values");
+    TEST_ASSERT_EQ(PyTuple_GET_SIZE(KosValues_ARGS(ev.val)), 1,
+                   "one positional");
+    TEST_ASSERT(PyTuple_GET_ITEM(KosValues_ARGS(ev.val), 0) == pizza,
+                "the positional is the operand");
+    TEST_ASSERT_NOT_NULL(KosValues_KWDS(ev.val), "keywords stored");
+    TEST_ASSERT(PyDict_GetItemString(KosValues_KWDS(ev.val), "drink") == beer,
+                "the keyword is the operand");
+
+    Py_XDECREF(ev.val);
+    Py_DECREF(ctx);
+    Py_DECREF(code_obj);
+    Py_DECREF(pizza);
+    Py_DECREF(beer);
+
+    return 0;
+}
+
+
 /* === Test: PUSH_COLLECT / POP_COLLECT / BUILD_CLASS - empty class C === */
 
 
@@ -3795,6 +3918,8 @@ int run_eval_tests(void) {
     RUN_TEST(test_eval_call_continuation_underrun);
     RUN_TEST(test_eval_call_wrong_type);
     RUN_TEST(test_eval_build_function_no_defaults);
+    RUN_TEST(test_eval_build_values);
+    RUN_TEST(test_eval_build_values_star);
     RUN_TEST(test_eval_push_collect_pop_collect_build_class_empty);
     RUN_TEST(test_eval_push_collect_invalid_spec_refused_at_construction);
     RUN_TEST(test_eval_pop_collect_without_push_collect);

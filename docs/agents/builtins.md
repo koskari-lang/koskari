@@ -187,6 +187,7 @@ Handled by the compiler when the name heads a form.
 - [`unquote`](../reference/specials/compile-unquote.md)
 - [`unquote-splicing`](../reference/specials/compile-unquote-splicing.md)
 - [`use`](../reference/specials/use.md)
+- [`#values`](../reference/specials/object-operators/index.md#values)
 - [`var`](../reference/specials/compile-var.md)
 - [`vars`](../reference/specials/compile-vars.md)
 - [`vars`](../reference/specials/object-operators/index.md#unary-and-inspection-operators)

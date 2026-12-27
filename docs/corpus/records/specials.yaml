@@ -1822,6 +1822,156 @@ tags:
   - idiom
 notes: keyword arguments to yield produce a values object labelling each result; dict exposes its fields.
 ---
+id: special-return-keyword-values-declared-name-001
+feature: special/compile/return
+source: |-
+  begin:
+    def order [values]:
+      return dish: "pizza" drink: values
+    (dict (order "beer"))
+verify:
+  eval: "{\"dish\": \"pizza\", \"drink\": \"beer\"}"
+references:
+  - reference/specials/compile-return.md
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - return
+  - keyword-argument
+  - name-resolution
+  - "surface:block"
+notes: a keyword return builds its values object without looking up the name values, so a formal named values is only the argument it was given.
+---
+id: special-return-splat-tuple-001
+feature: special/compile/return
+source: "((lambda [xs] (return 0 *: xs)) #[1 2])"
+verify:
+  read: "((lambda [xs] (return 0 *: xs)) (#list 1 2))"
+  expand: "((lambda [xs] (return 0 *: xs)) (#list 1 2))"
+  eval: "tuple:(0,1,2)"
+references:
+  - reference/specials/compile-return.md
+stability: evolving
+tags:
+  - special
+  - return
+  - variadic
+  - "surface:sexpr"
+notes: "a *: argument to return spreads into the positionals; with no keyword the result is a tuple."
+---
+id: special-return-splat-one-element-001
+feature: special/compile/return
+source: "((lambda [xs] (return *: xs)) #[1])"
+verify:
+  read: "((lambda [xs] (return *: xs)) (#list 1))"
+  expand: "((lambda [xs] (return *: xs)) (#list 1))"
+  eval: "tuple:(1)"
+references:
+  - reference/specials/compile-return.md
+stability: evolving
+tags:
+  - special
+  - return
+  - variadic
+  - "surface:sexpr"
+  - surprising
+notes: "a *: argument makes a tuple whatever its length: one element gives a one-element tuple, not the element."
+---
+id: special-return-mixed-values-001
+feature: special/compile/return
+source: |-
+  begin:
+    def order [extra]:
+      return "pizza" drink: "beer" **: extra
+    var got (order (dict side: "salsa"))
+    #(got[0] (dict got))
+verify:
+  eval: "tuple:(\"pizza\",{\"drink\":\"beer\",\"side\":\"salsa\"})"
+references:
+  - reference/specials/compile-return.md
+stability: evolving
+tags:
+  - special
+  - return
+  - keyword-argument
+  - variadic
+  - "surface:block"
+notes: "return takes the arguments of a call; a positional beside a keyword and a **: gives one values object over all of them."
+---
+id: special-yield-keyword-values-declared-name-001
+feature: special/compile/yield
+source: |-
+  begin:
+    def menu [values]:
+      yield dish: "tacos" drink: values
+    (dict (list (menu "beer"))[0])
+verify:
+  eval: "{\"dish\": \"tacos\", \"drink\": \"beer\"}"
+references:
+  - reference/specials/compile-yield.md
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - yield
+  - generator
+  - keyword-argument
+  - name-resolution
+  - "surface:block"
+notes: a keyword yield builds its values object without looking up the name values, so a formal named values is only the argument it was given.
+---
+id: special-hash-values-keywords-001
+feature: "special/compile/#values"
+source: "(dict (#values 1 2 tacos: 3))"
+verify:
+  read: "(dict (#values 1 2 tacos: 3))"
+  expand: "(dict (#values 1 2 tacos: 3))"
+  eval: "{\"tacos\": 3}"
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - construct
+  - keyword-argument
+  - "surface:sexpr"
+notes: "#values builds a values object from positional and keyword arguments; dict exposes its keywords."
+---
+id: special-hash-values-positionals-001
+feature: "special/compile/#values"
+source: "(#tuple *: (#values 1 2 tacos: 3))"
+verify:
+  read: "(#tuple *: (#values 1 2 tacos: 3))"
+  expand: "(#tuple *: (#values 1 2 tacos: 3))"
+  eval: "tuple:(1,2)"
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - construct
+  - iterate
+  - "surface:sexpr"
+notes: iterating a values object gives its positionals.
+---
+id: special-hash-values-double-splat-001
+feature: "special/compile/#values"
+source: "(dict (#values pizza: 1 **: (dict tacos: 3)))"
+verify:
+  read: "(dict (#values pizza: 1 **: (dict tacos: 3)))"
+  expand: "(dict (#values pizza: 1 **: (dict tacos: 3)))"
+  eval: "{\"pizza\": 1, \"tacos\": 3}"
+references:
+  - reference/specials/object-operators/index.md
+stability: evolving
+tags:
+  - special
+  - construct
+  - keyword-argument
+  - "surface:sexpr"
+notes: "#values takes the arguments of a call, so **: spreads a mapping into its keywords."
+---
 id: special-return-bare-word-001
 feature: special/compile/return
 source: "(begin (def f [x] (begin (when x return) 99)) #[(f True) (f False)])"

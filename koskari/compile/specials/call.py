@@ -84,14 +84,19 @@ class CallRows(object):
     builders indexed by the var path flag (stack path, var path); a
     builder takes the shape's data and returns (opcode, arg). A site
     whose stack-path names row reads the names tuple from the stack
-    sets names_const so the emitter pushes it first
+    sets names_const so the emitter pushes it first. A site whose star
+    row takes a built tuple and a built dict, and iterates nothing
+    itself, sets built so a splat standing alone is closed by a combine
+    of its own
     """
 
-    def __init__(self, plain, names, star, names_const=False):
+    def __init__(
+            self, plain, names, star, names_const=False, built=False):
         self.plain = plain
         self.names = names
         self.star = star
         self.names_const = names_const
+        self.built = built
 
 
 def emit_call(compiler, fragment, args_src, pos, use_var_path, rows):
@@ -123,7 +128,8 @@ def emit_call(compiler, fragment, args_src, pos, use_var_path, rows):
         # where it is written: one with code still to run after it is
         # settled at once, into a tuple by COMBINE_ARGS 1 or a dict by
         # COMBINE_KWDS 1, which the closing combine joins without
-        # running anything.
+        # running anything. A site that takes its operands built has a
+        # splat that stands alone closed too.
         arg_chunks = _partition_args(args_seq) if args_seq else []
         kwd_chunks = _partition_kwds(kwds_seq) if kwds_seq else []
 
@@ -156,11 +162,15 @@ def emit_call(compiler, fragment, args_src, pos, use_var_path, rows):
             elif kind == "star":
                 fragment.merge(frags)
                 # the closing combine follows the last one at once
-                if settle[index] and not (combine_args and index == last_arg):
+                if combine_args:
+                    close = settle[index] and index != last_arg
+                else:
+                    close = settle[index] or rows.built
+                if close:
                     fragment.instruction(OpCode.COMBINE_ARGS, 1)
             else:
                 fragment.merge(frags)
-                if settle[index]:
+                if settle[index] or (rows.built and len(kwd_chunks) == 1):
                     fragment.instruction(OpCode.COMBINE_KWDS, 1)
 
             if combine_args and index == last_arg:

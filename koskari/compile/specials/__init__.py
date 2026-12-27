@@ -27,7 +27,8 @@ from .bytecode import special_bytecode
 from .call import special_call, special_call_attr
 from .class_ import special_build_class
 from .collections import (
-    special_build_list, special_build_tuple, special_list_append)
+    special_build_list, special_build_tuple, special_build_values,
+    special_list_append)
 from .conditionals import special_and, special_cond, special_or, special_switch
 from .context import (
     special_dyn_with, special_parameter, special_parameterize, special_with)
@@ -102,6 +103,7 @@ __all__ = (
     "special_bit_xor",
     "special_build_list",
     "special_build_tuple",
+    "special_build_values",
     "special_import",
     "special_import_all_from",
     "special_import_from",

@@ -1146,9 +1146,8 @@ class Compiler:
 
         Identity is exempt from the cycle check: a special may mutate
         its source in place and return the same object to request a
-        recompile (the return/yield keyword-values fixup), which is
-        progress, not a cycle. A genuinely stuck identical form falls
-        to the settling limit instead.
+        recompile, which is progress, not a cycle. A genuinely stuck
+        identical form falls to the settling limit instead.
 
         The settling limit comes from the compiler/rewrite-limit
         pragma setting; 0 disables the limit while the cycle check

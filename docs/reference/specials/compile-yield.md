@@ -3,12 +3,14 @@
 
 **Syntax:** `(yield VAL ...)` -- variadic.
 
-| Form               | Result                                          |
-|--------------------|-------------------------------------------------|
-| `(yield)`          | yields `None`                                   |
-| `(yield VAL)`      | yields `VAL`                                     |
-| `(yield VAL ...)`  | yields a `tuple` of the values                  |
+| Form | Result |
+|------|--------|
+| `(yield)` | yields `None` |
+| `(yield VAL)` | yields `VAL` |
+| `(yield VAL ...)` | yields a `tuple` of the values |
+| `(yield VAL ... *: SEQ)` | yields a `tuple` of the values and the elements of `SEQ` |
 | `(yield K: V ...)` | yields a `values` object over the keyword pairs |
+| `(yield VAL ... K: V ... **: MAP)` | yields a `values` object over the positionals and the keywords |
 
 **Use-case:** Yield from a generator (or coroutine). Suspends the current
 frame and returns the value to the consumer; the consumer's next step
@@ -22,11 +24,27 @@ Python-style spelling yields `None`. Governed by the
 module being compiled (`convert` by default, or `warn` / `error`); because the
 bare symbol always expands, `yield` can never name a variable.
 
-**Behaviour:** Compiles each positional argument and emits `YIELD N`, where `N`
-is the argument count. `YIELD 0` yields `None`, `YIELD 1` yields the single
-value, and `YIELD N` (for `N > 1`) packages the values as a tuple. A keyword
-argument re-heads the form as `(values ...)`, so `(yield a: 1 b: 2)` yields a
-`values` object; positional and keyword arguments must not be mixed.
+**Behaviour:** The arguments are those of a call: positional values,
+`NAME: VALUE` keywords, `*:` to spread an iterable and `**:` to spread a
+mapping, in any mix a call accepts. Their shape decides the result:
+
+| Arguments | Result |
+|-----------|--------|
+| none | `None` |
+| one positional | that value |
+| two or more positionals | a `tuple` |
+| any `*:`, no keyword and no `**:` | a `tuple`, whatever its length |
+| any keyword or `**:` | a `values` object over all of the arguments |
+
+Positional arguments alone compile to `YIELD N`, where `N` is their count:
+`YIELD 0` yields `None`, `YIELD 1` yields the single value, and `YIELD N` (for
+`N > 1`) packages the values as a tuple. With a `*:` the tuple is built first,
+the spread elements in their place among the positionals, and `YIELD 1`
+yields it; a `*:` over one element gives a one-element tuple and over none
+the empty tuple. With a keyword or a `**:` the `values` object is built as
+[`#values`](object-operators/index.md#values) builds it, and `YIELD 1`
+yields it. The `values` class is not looked up, so a variable named `values`
+in scope has no effect on the result.
 
 At runtime, `yield` suspends the generator. A `dyn-wind` or `dyn-with`
 around the yield is left, its after segment or `__exit__` run innermost
@@ -101,5 +119,7 @@ runs out is an error, not the end of the generator.
 (yield)                     ;; -> None
 (yield (compute-next))      ;; -> the computed value
 (yield a b c)               ;; -> #(a b c)  (a tuple)
+(yield a *: more)           ;; -> #(a ...)  (a tuple, whatever its length)
 (yield a: a b: b c: c)      ;; -> values(a=a, b=b, c=c)
+(yield a b: b **: more)     ;; -> values(a, b=b, ...)
 ```

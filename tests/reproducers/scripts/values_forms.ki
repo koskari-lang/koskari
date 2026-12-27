@@ -1,0 +1,64 @@
+;; Reproducer: return and yield given a keyword or a **: argument
+;; build a values object without reading the name values, so a
+;; declaration of that name does not take them. A *:
+;; argument alone makes a tuple, and its elements are taken on the
+;; evaluator that runs the form.
+
+
+(import-from asyncio sleep)
+
+
+def order-formal [values]:
+    ;; the formal holds what the caller passed
+    return dish: "pizza" drink: values
+
+
+def order-var []:
+    var values "beer"
+    return dish: "pizza" drink: values
+
+
+def order-plain [drink]:
+    return dish: "pizza" drink: drink
+
+
+def menu-formal [values]:
+    yield dish: "tacos" drink: values
+
+
+def toppings [pause]:
+    for-each [name #("pizza" "beer" "tacos")]:
+        (pause)
+        yield name
+
+
+def nap []:
+    (sleep 0)
+    None
+
+
+def idle []:
+    None
+
+
+def spread-return [pause]:
+    return *: (toppings pause)
+
+
+def spread-return-after [pause]:
+    return "first" *: (toppings pause)
+
+
+def spread-yield [pause]:
+    yield *: (toppings pause)
+
+
+def spread-values [pause]:
+    (#values *: (toppings pause) count: 3)
+
+
+def spread-return-keyword [pause]:
+    return *: (toppings pause) count: 3
+
+
+;; The end.

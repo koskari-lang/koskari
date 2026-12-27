@@ -65,6 +65,19 @@ PyObject *KosValues_New(PyObject *args, PyObject *kwds);
 
 
 /**
+   The values object over parts the caller gives up: args, an exact
+   tuple, and kwds, an exact dict no one else holds, or NULL. Steals
+   both, also on failure, and copies neither unless a key is no plain
+   str: a str subclass key is kept as a plain str, and any other key
+   raises TypeError, as values(**kwds) does. An empty kwds is stored
+   as none.
+
+   :return: new reference, or NULL with an exception set
+*/
+PyObject *KosValues_FromParts(PyObject *args, PyObject *kwds);
+
+
+/**
    The value a multi-value delivery carries, as return and yield build
    it: None for no arguments, the one argument itself, a tuple of two
    or more, and a values instance over all of them whenever keywords

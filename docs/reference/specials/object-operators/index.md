@@ -248,6 +248,7 @@ elements are all constants reduces to a single instruction.
 | `#list` | Build a list; what `#[...]` reads to | `(#list 1 2 3)` -> `#[1 2 3]` |
 | `#tuple` | Build a tuple; what `#(...)` reads to | `(#tuple 1 2 3)` -> `#(1 2 3)` |
 | `#list-append` | Append to a list binding or list expression; its value is `None` | `(#list-append lst 3)` |
+| `#values` | Build a `values` object from positional and keyword arguments | `(#values 1 2 tacos: 3)` -> `(values 1 2 tacos: 3)` |
 
 ```koskari
 >>> var lst #[1 2]
@@ -257,6 +258,48 @@ elements are all constants reduces to a single instruction.
 ```
 
 **Also:** functions [`#list`, `#tuple`, `#list-append`](../../runtime/functions.md#collection-builders).
+
+### `#values`
+
+**Syntax:** `(#values ARG ...)`
+
+Builds a `values` object. The arguments are those of a call: positional
+values, `NAME: VALUE` keywords, `*:` to spread an iterable into the
+positionals, and `**:` to spread a mapping into the keywords, in any mix a
+call accepts. They are evaluated left to right.
+
+```koskari
+>>> (#values "pizza" "beer")
+(values "pizza" "beer")
+>>> (#values "pizza" drink: "beer")
+(values "pizza" drink: "beer")
+>>> var more #("beer" "tacos")
+>>> (#values "pizza" *: more)
+(values "pizza" "beer" "tacos")
+>>> var extra (dict side: "salsa")
+>>> (#values drink: "beer" **: extra)
+(values drink: "beer" side: "salsa")
+>>> (#values)
+(values)
+```
+
+A keyword written twice is refused at compile time. A key that `**:` brings
+replaces an earlier keyword of the same name. A `**:` key that is not a
+string raises `TypeError: keywords must be strings`.
+
+`#values` is syntax only: it has no value of its own, and nothing a program
+declares takes its place. The `values` class is not looked up, so the form
+builds a `values` object in a scope that declares a variable named `values`.
+
+[`return`](../compile-return.md) and [`yield`](../compile-yield.md) build
+their `values` result through this form.
+
+```koskari
+>>> def order [values]:
+...   (values "pizza" drink: values)
+>>> (order "beer")
+(values "pizza" drink: "beer")
+```
 
 ## In-place update
 

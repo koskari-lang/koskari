@@ -96,6 +96,7 @@ lists each of those with all its pages.
 | [`instance?`](specials/compile-instance.md), [`subclass?`](specials/compile-subclass.md) | Type tests; a tuple as the second operand tests several types |
 | [`#str`](specials/compile-str.md), [`format`](specials/compile-format.md) | String conversion; `format` with an optional bare format spec |
 | [`#list`, `#tuple`, `#list-append`](specials/object-operators/index.md#collection-builders) | Build a list or tuple; append to a list |
+| [`#values`](specials/object-operators/index.md#values) | Build a `values` object from positional and keyword arguments |
 
 ### Operators
 

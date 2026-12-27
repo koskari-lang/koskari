@@ -43,6 +43,9 @@ static PyObject *kos_quoted(PyObject *u) {
 /* === values type methods === */
 
 
+static PyObject *values_from_owned(PyObject *args, PyObject *kwds);
+
+
 static PyObject *values_new(
     PyTypeObject *type,
     PyObject *args,
@@ -345,7 +348,6 @@ static int values_bool(PyObject *self) {
 
 
 static PyObject *values_add(PyObject *left, PyObject *right) {
-  KosValues *result = NULL;
   PyObject *args = NULL, *kwds = NULL, *tmp;
 
   if (KosValues_CheckExact(left)) {
@@ -441,15 +443,7 @@ static PyObject *values_add(PyObject *left, PyObject *right) {
   if (kwds && ! PyDict_Size(kwds))
     Py_CLEAR(kwds);
 
-  result = (KosValues *) KosValues_New(args, NULL);
-  if (result) {
-    KosValues_KWDS(result) = kwds;  /* just to avoid another copy */
-  } else {
-    Py_XDECREF(kwds);
-  }
-  Py_DECREF(args);
-
-  return (PyObject *) result;
+  return values_from_owned(args, kwds);
 }
 
 
@@ -563,43 +557,86 @@ KosEvaluatedTypeObject KosValuesType = {
 };
 
 
+/**
+  The values object over args, a tuple, and kwds, a dict of str keys
+  or NULL. Steals both, also on failure. An empty kwds is released and
+  stored as none.
+*/
+static PyObject *values_from_owned(PyObject *args, PyObject *kwds) {
+
+  KosValues *self = PyObject_GC_New(
+      KosValues, KOS_EVALUATED_PYTYPE(KosValuesType));
+
+  if (! self) {
+    Py_DECREF(args);
+    Py_XDECREF(kwds);
+    return NULL;
+  }
+
+  if (kwds && ! PyDict_GET_SIZE(kwds))
+    Py_CLEAR(kwds);
+
+  KosValues_ARGS(self) = args;
+  KosValues_KWDS(self) = kwds;
+  KosValues_HASHED(self) = 0;
+  self->vectorcall = values_vectorcall;
+
+  PyObject_GC_Track((PyObject *) self);
+  return (PyObject *) self;
+}
+
+
 PyObject *KosValues_New(PyObject *args, PyObject *kwds) {
-  KosValues *self = NULL;
+  PyObject *tup;
+  PyObject *copy = NULL;
 
   if (! args) {
     PyErr_SetString(PyExc_TypeError, "values require arguments");
     return NULL;
   }
 
-  self = PyObject_GC_New(KosValues, KOS_EVALUATED_PYTYPE(KosValuesType));
-  if (! self)
+  tup = PySequence_Tuple(args);
+  if (! tup)
     return NULL;
-
-  KosValues_KWDS(self) = NULL;
-
-  KosValues_ARGS(self) = PySequence_Tuple(args);
-  if (! KosValues_ARGS(self)) {
-    Py_DECREF(self);
-    return NULL;
-  }
 
   if (kwds) {
-    KosValues_KWDS(self) = PyDict_New();
-    if (! KosValues_KWDS(self)
-      || KosKeywords_Update(KosValues_KWDS(self), kwds) < 0) {
-      Py_DECREF(self);
+    copy = PyDict_New();
+    if (! copy || KosKeywords_Update(copy, kwds) < 0) {
+      Py_XDECREF(copy);
+      Py_DECREF(tup);
       return NULL;
     }
-    /* no keywords stores none: an empty dict is released, not kept */
-    if (! PyDict_Size(KosValues_KWDS(self)))
-      Py_CLEAR(KosValues_KWDS(self));
   }
 
-  KosValues_HASHED(self) = 0;
-  self->vectorcall = values_vectorcall;
+  return values_from_owned(tup, copy);
+}
 
-  PyObject_GC_Track((PyObject *) self);
-  return (PyObject *) self;
+
+PyObject *KosValues_FromParts(PyObject *args, PyObject *kwds) {
+  PyObject *key, *val;
+  Py_ssize_t pos = 0;
+
+  if (kwds) {
+    while (PyDict_Next(kwds, &pos, &key, &val)) {
+      if (PyUnicode_CheckExact(key))
+        continue;
+
+      /* a key that is no plain str: the copy refuses one that is no
+         str at all and keeps a str subclass as a plain str */
+      PyObject *copy = PyDict_New();
+
+      if (! copy || KosKeywords_Update(copy, kwds) < 0) {
+        Py_XDECREF(copy);
+        Py_DECREF(args);
+        Py_DECREF(kwds);
+        return NULL;
+      }
+      Py_SETREF(kwds, copy);
+      break;
+    }
+  }
+
+  return values_from_owned(args, kwds);
 }
 
 

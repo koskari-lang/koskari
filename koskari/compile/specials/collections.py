@@ -14,8 +14,8 @@
 """
 koskari.compile.specials.collections
 
-Special form handlers for compile/#tuple, compile/#list, and
-compile/#list-append.
+Special form handlers for compile/#tuple, compile/#values,
+compile/#list, and compile/#list-append.
 
 :author: Christopher O'Brien <obriencj@preoccupied.net>
 :license: GNU General Public License v3
@@ -27,10 +27,11 @@ from ...exceptions import SpecialError
 from ...lib import OpCode
 from ...matcher import CALLEDBY, MATCH, REST, SYMBOL, VALUE
 from ...syntax import special
-from ...types import is_nil, is_pair, is_symbol
+from ...types import get_position, is_nil, is_pair, is_symbol
 from ..helpers import (
     call_form_reroute, const_only_expr, effects_follow, gather_parameters,
     partition_collection_runs)
+from .call import CallRows, emit_call
 
 
 _DEFAULT_LIST_PATTERNS = (MATCH(CALLEDBY(), REST("rest")),)
@@ -114,6 +115,38 @@ def special_build_tuple(compiler, source):
     # it to a fresh tuple. Several chunks around a splat always combine.
     frag.instruction(OpCode.COMBINE_ARGS, len(chunks))
 
+    return frag
+
+
+# the terminal rows of a values form: no callee, the names in the row,
+# and a star row that takes its tuple and dict built
+VALUES_ROWS = CallRows(
+    plain=(lambda n: (OpCode.BUILD_VALUES, (n, (), 0, 0)),) * 2,
+    names=(lambda kw, n: (OpCode.BUILD_VALUES, (n, kw, 0, 0)),) * 2,
+    star=(lambda opa: (OpCode.BUILD_VALUES_STAR, opa),) * 2,
+    built=True)
+
+
+@builtin("compile/#values")
+@special("#values", patterns=_DEFAULT_LIST_PATTERNS)
+def special_build_values(compiler, source):
+    """
+    Build a values object from the arguments of a call: positionals,
+    keywords, *: and **:.
+
+    The arguments are evaluated left to right and the object is built
+    by BUILD_VALUES, or by BUILD_VALUES_STAR over a tuple and a dict
+    when an argument is a splat. The values class is not read from
+    the namespace, so the form is the same in a scope that declares
+    the name values.
+    """
+
+    called_by, body = source
+
+    frag = compiler.fragment(called_by)
+    frag.position_of(source)
+    emit_call(
+        compiler, frag, body, get_position(source), False, VALUES_ROWS)
     return frag
 
 

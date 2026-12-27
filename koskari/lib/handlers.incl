@@ -221,6 +221,8 @@
 #include "opcode/BUILD_KWDS_NAMES.c"
 #include "opcode/COMBINE_ARGS.c"
 #include "opcode/COMBINE_KWDS.c"
+#include "opcode/BUILD_VALUES.c"
+#include "opcode/BUILD_VALUES_STAR.c"
 #include "opcode/CALL.c"
 #include "opcode/CALL_NAMES.c"
 #include "opcode/CALL_STAR.c"

@@ -29,13 +29,13 @@ from ...exceptions import SpecialError
 from ...lib import OpCode, cons, nil, symbol
 from ...matcher import BODY, CALLEDBY, MATCH, REST, SYMBOL, VALUE
 from ...syntax import special
-from ...types import is_keyword
-from ..helpers import helper_begin
+from ...types import is_keyword, unpack
+from ..helpers import gather_parameters, helper_begin
 from ..processor import YIELD_OPS
 
 
-_symbol_values = symbol("values")
-
+_symbol_tuple = symbol("#tuple")
+_symbol_values = symbol("#values")
 
 _ONE_PATTERNS = [
     MATCH(CALLEDBY("called_by"), VALUE("expr")),
@@ -338,29 +338,30 @@ def special_abort_at(compiler, called_by, tag, body):
 def emit_values_form(compiler, source, opcode):
     """
     Compile a form that delivers zero, one, or several values, as
-    return and yield do: each value in turn, then opcode with the
-    count. A keyword among the values makes it a values form instead:
-    the source is rewritten to (KIND (values ...)) and returned for the
-    compiler to expand
+    return and yield do. Positionals alone are pushed for opcode with
+    their count, which delivers None, the one value, or a tuple of
+    several. Any other argument of a call makes it one built value:
+    the form is returned as (KIND (#values ...)) when a keyword or a
+    **: is among them, and as (KIND (#tuple ...)) for a *: without
+    one, for the compiler to expand
 
     :param compiler: the Compiler
     :param source: the whole form; called-by at its head
     :param opcode: RETURN or YIELD
-    :return: the fragment, or the rewritten source
+    :return: the fragment, or the form to compile in its place
     """
 
     called_by, rest = source
+
+    if any(is_keyword(arg) for arg in unpack(rest)):
+        args_seq, kwds_seq = gather_parameters(rest, source=rest)
+        head = _symbol_values if kwds_seq else _symbol_tuple
+        return cons(called_by, cons(head, rest), nil)
+
     frag = compiler.fragment(called_by)
 
     count = 0
     while rest:
-        if is_keyword(rest.car):
-            # discard work in progress and return as a transform to
-            # invoke the form on the values instead.
-            fixup = cons(cons(_symbol_values, source.cdr), nil)
-            source.cdr = fixup
-            return source
-
         frag.position_of(rest)
         frag.merge(compiler.full_compile(rest.car))
 

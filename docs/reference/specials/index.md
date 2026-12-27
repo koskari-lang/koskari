@@ -68,6 +68,7 @@ special, a macro, and a call is in
 | [`instance?`](compile-instance.md), [`subclass?`](compile-subclass.md) | Type tests; a tuple as the second operand tests several types |
 | [`#str`](compile-str.md), [`format`](compile-format.md) | String conversion; `format` with an optional bare format spec |
 | [`#list`, `#tuple`, `#list-append`](object-operators/index.md#collection-builders) | Build a list or tuple; append to a list |
+| [`#values`](object-operators/index.md#values) | Build a `values` object from positional and keyword arguments |
 
 ## Operators
 

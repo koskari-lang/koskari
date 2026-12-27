@@ -166,6 +166,122 @@ static int test_values_null_args_error(void) {
 }
 
 
+/* === from parts tests === */
+
+
+static int test_values_from_parts_takes_both(void) {
+    /*
+      KosValues_FromParts keeps the tuple and the dict it is given
+      rather than copying them, and releases them when the values
+      object goes.
+    */
+    PyObject *args = Py_BuildValue("(ss)", "pizza", "beer");
+    PyObject *kwds = Py_BuildValue("{s:i}", "tacos", 3);
+    TEST_ASSERT_NOT_NULL(args, "create args");
+    TEST_ASSERT_NOT_NULL(kwds, "create kwds");
+
+    /* a second reference to each, to watch the first one move */
+    Py_INCREF(args);
+    Py_INCREF(kwds);
+
+    PyObject *v = KosValues_FromParts(args, kwds);
+    TEST_ASSERT_NOT_NULL(v, "create values");
+    TEST_ASSERT(KosValues_CheckExact(v), "values type check");
+    TEST_ASSERT(KosValues_ARGS(v) == args, "the tuple is kept");
+    TEST_ASSERT(KosValues_KWDS(v) == kwds, "the dict is kept");
+    TEST_ASSERT_EQ(Py_REFCNT(args), 2, "args held by values and test");
+    TEST_ASSERT_EQ(Py_REFCNT(kwds), 2, "kwds held by values and test");
+
+    Py_DECREF(v);
+    TEST_ASSERT_EQ(Py_REFCNT(args), 1, "args released by dealloc");
+    TEST_ASSERT_EQ(Py_REFCNT(kwds), 1, "kwds released by dealloc");
+
+    Py_DECREF(kwds);
+    Py_DECREF(args);
+    return 0;
+}
+
+
+static int test_values_from_parts_no_kwds(void) {
+    /*
+      NULL keywords and an empty dict both store none.
+    */
+    PyObject *v = KosValues_FromParts(PyTuple_New(0), NULL);
+    TEST_ASSERT_NOT_NULL(v, "create values with NULL kwds");
+    TEST_ASSERT_NULL(KosValues_KWDS(v), "no keywords stored");
+    Py_DECREF(v);
+
+    v = KosValues_FromParts(PyTuple_New(0), PyDict_New());
+    TEST_ASSERT_NOT_NULL(v, "create values with empty kwds");
+    TEST_ASSERT_NULL(KosValues_KWDS(v), "empty keywords stored as none");
+    Py_DECREF(v);
+    return 0;
+}
+
+
+static int test_values_from_parts_non_str_key(void) {
+    /*
+      A key that is no str raises TypeError, and both parts are
+      released.
+    */
+    PyObject *args = Py_BuildValue("(s)", "pizza");
+    PyObject *kwds = Py_BuildValue("{i:s}", 7, "beer");
+    TEST_ASSERT_NOT_NULL(args, "create args");
+    TEST_ASSERT_NOT_NULL(kwds, "create kwds");
+
+    Py_INCREF(args);
+    Py_INCREF(kwds);
+
+    PyObject *v = KosValues_FromParts(args, kwds);
+    TEST_ASSERT_NULL(v, "non-str key should fail");
+    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_TypeError), "TypeError is set");
+    PyErr_Clear();
+    TEST_ASSERT_EQ(Py_REFCNT(args), 1, "args released on failure");
+    TEST_ASSERT_EQ(Py_REFCNT(kwds), 1, "kwds released on failure");
+
+    Py_DECREF(kwds);
+    Py_DECREF(args);
+    return 0;
+}
+
+
+static int test_values_from_parts_str_subclass_key(void) {
+    /*
+      A key of a str subclass is kept as a plain str, in a dict of
+      the values object's own; the one given is released.
+    */
+    PyObject *topping = PyObject_CallFunction(
+        (PyObject *) &PyType_Type, "s(O){}", "Topping", &PyUnicode_Type);
+    TEST_ASSERT_NOT_NULL(topping, "create str subclass");
+
+    PyObject *key = PyObject_CallFunction(topping, "s", "tacos");
+    TEST_ASSERT_NOT_NULL(key, "create key");
+
+    PyObject *kwds = PyDict_New();
+    PyObject *val = PyLong_FromLong(3);
+    PyDict_SetItem(kwds, key, val);
+    Py_DECREF(val);
+    Py_DECREF(key);
+    Py_INCREF(kwds);
+
+    PyObject *v = KosValues_FromParts(PyTuple_New(0), kwds);
+    TEST_ASSERT_NOT_NULL(v, "create values");
+    TEST_ASSERT(KosValues_KWDS(v) != kwds, "the dict is replaced");
+    TEST_ASSERT_EQ(Py_REFCNT(kwds), 1, "the given dict is released");
+
+    PyObject *stored_key, *stored_val;
+    Py_ssize_t pos = 0;
+    TEST_ASSERT(PyDict_Next(KosValues_KWDS(v), &pos, &stored_key, &stored_val),
+                "one keyword stored");
+    TEST_ASSERT(PyUnicode_CheckExact(stored_key), "the key is a plain str");
+
+    Py_DECREF(v);
+    Py_DECREF(kwds);
+    Py_DECREF(topping);
+    return 0;
+}
+
+
 /* === refcount tests === */
 
 
@@ -817,6 +933,12 @@ int run_values_tests(void) {
     /* Call tests */
     RUN_TEST(test_values_call);
     RUN_TEST(test_values_call_no_args_error);
+
+    /* From parts tests */
+    RUN_TEST(test_values_from_parts_takes_both);
+    RUN_TEST(test_values_from_parts_no_kwds);
+    RUN_TEST(test_values_from_parts_non_str_key);
+    RUN_TEST(test_values_from_parts_str_subclass_key);
 
     /* Stress tests */
     RUN_TEST(test_values_stress_alloc);

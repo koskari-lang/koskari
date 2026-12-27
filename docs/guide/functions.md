@@ -98,7 +98,8 @@ def stats [xs]:
 (stats #[10 20 30])   ;; (values count: 3 first: 10)
 ```
 
-Positional and keyword arguments cannot be mixed in one `return`.
+Positional and keyword arguments mix as they do in a call, and give a
+`values` object over both. A `*:` argument alone gives a tuple.
 Destructure a tuple result with
 [`var`](../reference/specials/compile-var.md) over a pattern or
 [`let-values`](../reference/macros/compile-let-values.md).
