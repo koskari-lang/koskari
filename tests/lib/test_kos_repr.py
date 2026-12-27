@@ -20,6 +20,7 @@ Unit tests for kos_repr and __kos_repr__
 
 import unittest
 from collections import OrderedDict, namedtuple
+from enum import Enum
 
 import pytest
 
@@ -310,6 +311,126 @@ class TestKosRepr(unittest.TestCase):
 
         with self.assertRaises(TypeError):
             kos_repr(Weird())
+
+
+class TestKosReprTypeLookup(unittest.TestCase):
+    """
+    __kos_repr__ is found on the type of the object, as Python finds
+    __repr__: a class is shown by its metaclass and never by the method
+    its instances carry
+    """
+
+    def test_class_is_shown_by_its_metaclass_repr(self):
+        """
+        A class whose metaclass has a __repr__ is shown by it, alone
+        and inside a container
+        """
+
+        class Menu(type):
+            def __repr__(cls):
+                return f"<menu {cls.__name__}>"
+
+        class Pizza(metaclass=Menu):
+            def __kos_repr__(self):
+                return "pizza"
+
+        self.assertEqual(kos_repr(Pizza()), "pizza")
+        self.assertEqual(kos_repr(Pizza), "<menu Pizza>")
+        self.assertEqual(kos_repr([Pizza]), "#[<menu Pizza>]")
+
+
+    def test_enum_class_is_shown_by_its_own_repr(self):
+        """
+        An Enum whose members have a __kos_repr__ is itself shown as
+        Python shows it
+        """
+
+        class Drink(Enum):
+            BEER = 1
+
+            def __kos_repr__(self):
+                return "beer"
+
+        self.assertEqual(kos_repr(Drink.BEER), "beer")
+        self.assertEqual(kos_repr(Drink), repr(Drink))
+        self.assertEqual(kos_repr((Drink,)), f"#({Drink!r})")
+
+
+    def test_class_is_shown_by_its_metaclass_kos_repr(self):
+        """
+        A metaclass __kos_repr__ shows the class, whether or not the
+        instances have one of their own
+        """
+
+        class Board(type):
+            def __kos_repr__(cls):
+                return f"(board {cls.__name__})"
+
+        class Beer(metaclass=Board):
+            pass
+
+        class Tacos(metaclass=Board):
+            def __kos_repr__(self):
+                return "tacos"
+
+        self.assertEqual(kos_repr(Beer), "(board Beer)")
+        self.assertEqual(kos_repr(Tacos()), "tacos")
+        self.assertEqual(kos_repr(Tacos), "(board Tacos)")
+
+
+    def test_kos_repr_set_on_an_instance_is_not_used(self):
+        """
+        A __kos_repr__ in an instance's own dict is ignored, as Python
+        ignores a __repr__ set there
+        """
+
+        class Pizza(object):
+            def __kos_repr__(self):
+                return "pizza"
+
+        class Tacos(object):
+            pass
+
+        pizza = Pizza()
+        pizza.__kos_repr__ = lambda: "beer"
+        tacos = Tacos()
+        tacos.__kos_repr__ = lambda: "beer"
+
+        self.assertEqual(kos_repr(pizza), "pizza")
+        self.assertEqual(kos_repr(tacos), repr(tacos))
+
+
+    def test_descriptors_are_bound_to_the_instance(self):
+        """
+        A __kos_repr__ that is a staticmethod, a classmethod or a
+        property is bound as the descriptor binds, and one inherited
+        from a base is found; each class is shown by plain repr
+        """
+
+        class Pizza(object):
+            @staticmethod
+            def __kos_repr__():
+                return "pizza"
+
+        class Beer(object):
+            @classmethod
+            def __kos_repr__(cls):
+                return f"beer {cls.__name__}"
+
+        class Tacos(object):
+            @property
+            def __kos_repr__(self):
+                return lambda: "tacos"
+
+        class Calzone(Pizza):
+            pass
+
+        self.assertEqual(kos_repr(Pizza()), "pizza")
+        self.assertEqual(kos_repr(Beer()), "beer Beer")
+        self.assertEqual(kos_repr(Tacos()), "tacos")
+        self.assertEqual(kos_repr(Calzone()), "pizza")
+        for cls in (Pizza, Beer, Tacos, Calzone):
+            self.assertEqual(kos_repr(cls), repr(cls))
 
 
 class TestKosReprContainerMutation(unittest.TestCase):

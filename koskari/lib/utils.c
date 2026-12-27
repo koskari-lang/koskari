@@ -619,12 +619,14 @@ static int kos_utils_repr_registry_dispatch(
 
 /**
    The repr of obj below the recursion gate: the registry's handler
-   for its type, else its __kos_repr__, else Python's repr. New
-   reference; NULL with an exception set.
+   for its type, else the __kos_repr__ of its type, else Python's
+   repr. New reference; NULL with an exception set.
 */
 static PyObject *kos_utils_repr_dispatch(PyObject *obj) {
 
-  PyObject *meth = NULL;
+  PyTypeObject *tp = Py_TYPE(obj);
+  PyObject *descr;
+  PyObject *meth;
   PyObject *out = NULL;
   int r;
 
@@ -634,29 +636,40 @@ static PyObject *kos_utils_repr_dispatch(PyObject *obj) {
     return out;
   }
 
-  // would it literally be faster for our builtin lib types if
-  // I just used the registry dispatch for __kos_repr__, avoiding
-  // the bound method creation?
+  /* __kos_repr__ is found on the type, as Python finds __repr__, and
+     never through the object: a class is shown by its metaclass, not
+     by the method its instances carry. */
+  descr = PyType_Lookup(tp, _str_kos_repr);
+  if (! descr)
+    return PyObject_Repr(obj);
 
-  // TODO: Use PyObject_GetOptionalAttr for 3.13+
-  meth = PyObject_GetAttr(obj, _str_kos_repr);
-  if (! meth) {
-    if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
+  /* A method descriptor is called with the object as its argument, so
+     no bound method is made. Any other descriptor is bound first, and
+     one whose binding raises AttributeError has no __kos_repr__ to
+     give. What is no descriptor is called as it is. */
+  Py_INCREF(descr);
+  if (PyType_HasFeature(Py_TYPE(descr), Py_TPFLAGS_METHOD_DESCRIPTOR)) {
+    out = Koskari_DemandSyncVector(descr, &obj, 1, NULL);
+  } else if (Py_TYPE(descr)->tp_descr_get) {
+    meth = Py_TYPE(descr)->tp_descr_get(descr, obj, (PyObject *) tp);
+    if (meth) {
+      out = Koskari_DemandSyncVector(meth, NULL, 0, NULL);
+      Py_DECREF(meth);
+    } else if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
       PyErr_Clear();
+      Py_DECREF(descr);
       return PyObject_Repr(obj);
     }
-    return NULL;
+  } else {
+    out = Koskari_DemandSyncVector(descr, NULL, 0, NULL);
   }
+  Py_DECREF(descr);
 
-  // CallNoArgs for object. Formals apply for koscallable accepts NULL
-  // for no args.
-  out = Koskari_DemandSync(meth, NULL, NULL);
-  Py_DECREF(meth);
   if (! out)
     return NULL;
 
   if (! PyUnicode_CheckExact(out)) {
-    Py_XDECREF(out);
+    Py_DECREF(out);
     PyErr_SetString(PyExc_TypeError, "__kos_repr__ must return str");
     return NULL;
   }
@@ -1008,15 +1021,6 @@ static PyObject *dict_kos_repr(PyObject *self, PyObject *_unused) {
 }
 
 
-/* A type object reprs via normal repr, not via the __kos_repr__ method
-   its instances carry: looking up __kos_repr__ on the class itself would
-   otherwise find the unbound instance method and try to call it. */
-static PyObject *type_kos_repr(PyObject *self, PyObject *_unused) {
-  (void) _unused;
-  return PyObject_Repr(self);
-}
-
-
 /* Ellipsis is an immutable builtin singleton; PyObject_Repr yields
    "Ellipsis", but Koskari source writes it as "...". */
 static PyObject *ellipsis_kos_repr(PyObject *self, PyObject *_unused) {
@@ -1028,11 +1032,6 @@ static PyObject *ellipsis_kos_repr(PyObject *self, PyObject *_unused) {
 
 static PyMethodDef list_kos_repr_def = {
   "list_kos_repr", (PyCFunction) list_kos_repr, METH_NOARGS, NULL
-};
-
-
-static PyMethodDef type_kos_repr_def = {
-  "type_kos_repr", (PyCFunction) type_kos_repr, METH_NOARGS, NULL
 };
 
 
@@ -1604,7 +1603,7 @@ static PyMethodDef utils_methods[] = {
   { "repr", (PyCFunction) m_kos_repr, METH_O,
     "repr(obj) -> str\n"
     "Koskari-style string: str uses double quotes; then type registry;\n"
-    "then __kos_repr__; otherwise repr(obj)." },
+    "then the __kos_repr__ of its type; otherwise repr(obj)." },
 
   { "kos_repr_register", (PyCFunction) m_kos_repr_register, METH_VARARGS,
     "kos_repr_register(type, handler) -> None\n"
@@ -1783,23 +1782,6 @@ int koskari_utils_init(PyObject *mod) {
       return -1;
 
     if (KosUtils_ReprRegister((PyObject *) &PyDict_Type, handler) < 0) {
-      Py_DECREF(handler);
-      return -1;
-    }
-
-    Py_DECREF(handler);
-  }
-
-  {
-    /* registered against the type metaclass: any class object dispatches
-       here (Py_TYPE(cls) is type) and reprs normally, rather than falling
-       through to its instances' __kos_repr__ method. */
-    PyObject *handler = PyCFunction_New(&type_kos_repr_def, NULL);
-
-    if (! handler)
-      return -1;
-
-    if (KosUtils_ReprRegister((PyObject *) &PyType_Type, handler) < 0) {
       Py_DECREF(handler);
       return -1;
     }

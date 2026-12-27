@@ -173,4 +173,34 @@ class TestKosHelp(unittest.IsolatedAsyncioTestCase):
         self.assertIn('legacy text', text)
 
 
+    async def test_kos_help_of_class_is_not_its_instances_help(self):
+        class Tacos:
+            """
+            Tacos doc line
+            """
+
+            def __kos_help__(self, formatter):
+                formatter.paragraph("tacos help")
+
+        class Beer:
+            """
+            Beer doc line
+            """
+
+            def __help__(self):
+                return "beer help"
+
+        text = _plain_help(await kos_help_text('tacos', {'tacos': Tacos()}))
+        self.assertIn('tacos help', text)
+        text = _plain_help(await kos_help_text('beer', {'beer': Beer()}))
+        self.assertIn('beer help', text)
+
+        text = _plain_help(await kos_help_text('tacos', {'tacos': Tacos}))
+        self.assertIn('Tacos doc line', text)
+        self.assertNotIn('tacos help', text)
+        text = _plain_help(await kos_help_text('beer', {'beer': Beer}))
+        self.assertIn('Beer doc line', text)
+        self.assertNotIn('beer help', text)
+
+
 # The end.

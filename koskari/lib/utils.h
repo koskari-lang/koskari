@@ -72,9 +72,12 @@ PyObject *KosUtils_Constantly(PyObject *value);
    Koskari-style string for an object.
 
    Dispatch order: plain ``str`` uses double-quote wrapping; then the
-   type registry (``tp_base`` walk); then a callable ``__kos_repr__`` on
-   the demand path; otherwise ``repr(obj)``. A user ``__kos_repr__`` or
-   registry handler must return ``str`` or ``TypeError`` is raised.
+   type registry (``tp_base`` walk); then the ``__kos_repr__`` of the
+   object's type, on the demand path; otherwise ``repr(obj)``. The
+   lookup is on the type, as Python's is for ``__repr__``: one set on
+   the object itself is not used, and a class is shown by its
+   metaclass. A user ``__kos_repr__`` or registry handler must return
+   ``str`` or ``TypeError`` is raised.
 
    :param obj: any Python object
    :return: new unicode string, or NULL with an exception set

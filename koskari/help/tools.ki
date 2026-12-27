@@ -213,22 +213,24 @@ def _default_help [obj formatter]:
 
 def _help_protocol [obj formatter]:
   """
-  Invoke __kos_help__ or legacy __help__ on obj
+  Invoke the __kos_help__ or legacy __help__ of obj's type on obj
   """
 
   ;; the attribute names the calling convention: __kos_help__ renders
   ;; into the formatter, the legacy __help__ takes nothing and returns
   ;; text. Each is called once, so an error raised inside a handler
-  ;; propagates as itself.
+  ;; propagates as itself. The method is read from the type, as Python
+  ;; reads a special method, so a class is not handed the method its
+  ;; instances carry.
   for-each [attrname #("__kos_help__" "__help__")]:
-    var meth (getattr obj attrname None)
+    var meth (getattr (type obj) attrname None)
     unless (callable? meth):
       continue
 
     if (== attrname "__kos_help__"):
-      (meth formatter)
+      (meth obj formatter)
     else:
-      var text (meth)
+      var text (meth obj)
       when (and (str? text) (text.strip)):
         (formatter.paragraph (text.strip))
 
