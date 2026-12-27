@@ -20,6 +20,8 @@ Unit tests for koskari.parse
 :license: GNU General Public License v3
 """
 
+import gc
+import weakref
 from io import StringIO
 from unittest import IsolatedAsyncioTestCase, TestCase
 
@@ -30,7 +32,8 @@ from koskari.lib import (
     BaseSourceStream, car, cdr, cons, keyword, kos_repr, nil, symbol)
 from koskari.types import is_pair
 from koskari.layout import IndentAwareStream, LayoutReader
-from koskari.reader import READ_EOF, default_reader, source_str
+from koskari.reader import (
+    READ_EOF, SourceStream, default_reader, source_str)
 
 
 pytestmark = pytest.mark.phase_infra
@@ -1065,6 +1068,141 @@ class TestBaseSourceStreamUninitialized(TestCase):
             s.peek()
         with self.assertRaises(ValueError):
             s.mark()
+
+
+    def test_scanning_methods_raise_value_error(self):
+        s = BaseSourceStream.__new__(BaseSourceStream)
+        with self.assertRaises(ValueError):
+            s.readline()
+        with self.assertRaises(ValueError):
+            s.skip_whitespace()
+        with self.assertRaises(ValueError):
+            s.read_until(str.isspace)
+        with self.assertRaises(ValueError):
+            s.read_until_chars(" ")
+        with self.assertRaises(ValueError):
+            s.rewind((0, 1, 0))
+
+
+    def test_survives_a_collection(self):
+        s = BaseSourceStream.__new__(BaseSourceStream)
+        gc.collect()
+        self.assertIsNone(s.stream)
+        self.assertIsNone(s.filename)
+        self.assertEqual(s.position(), (1, 0))
+
+
+class Kitchen(StringIO):
+    """
+    A text stream that takes attributes
+    """
+
+
+class Menu(tuple):
+    """
+    A stream that holds its items where no clear of its own reaches
+    """
+
+
+class TestBaseSourceStreamGC(TestCase):
+    """
+    The stream and the filename a BaseSourceStream holds are reported
+    to the collector, which frees a cycle through either
+    """
+
+    def test_gc_tracked(self):
+        s = BaseSourceStream(StringIO("pizza"), "<unittest>")
+        self.assertTrue(gc.is_tracked(s))
+
+
+    def test_stream_without_cycle_dies_by_refcount(self):
+        """
+        A SourceStream whose stream holds no way back to it dies by
+        refcount, and the stream with it
+        """
+
+        kitchen = Kitchen("pizza beer tacos")
+        s = SourceStream(kitchen, "<unittest>")
+        kitchen.special = ["pizza", "beer"]
+
+        stream_ref = weakref.ref(s)
+        kitchen_ref = weakref.ref(kitchen)
+        del s, kitchen
+        self.assertIsNone(stream_ref())
+        self.assertIsNone(kitchen_ref())
+
+
+    def test_stream_holding_its_reader_is_collected(self):
+        """
+        A SourceStream stored on the stream it reads is a cycle the
+        collector breaks. test_stream_without_cycle_dies_by_refcount is
+        the same pair with no cycle
+        """
+
+        kitchen = Kitchen("pizza beer tacos")
+        s = SourceStream(kitchen, "<unittest>")
+        kitchen.reader = s
+
+        stream_ref = weakref.ref(s)
+        kitchen_ref = weakref.ref(kitchen)
+        del s, kitchen
+        self.assertIsNotNone(stream_ref())
+        gc.collect()
+        self.assertIsNone(stream_ref())
+        self.assertIsNone(kitchen_ref())
+
+
+    def test_filename_holding_its_reader_is_collected(self):
+        """
+        A SourceStream stored in its own filename is a cycle the
+        collector breaks
+        """
+
+        label = ["tacos.ki"]
+        s = SourceStream(StringIO("pizza beer tacos"), label)
+        label.append(s)
+
+        stream_ref = weakref.ref(s)
+        del s, label
+        self.assertIsNotNone(stream_ref())
+        gc.collect()
+        self.assertIsNone(stream_ref())
+
+
+    def test_tuple_holding_its_reader_is_collected(self):
+        """
+        A BaseSourceStream held as an item of the tuple it was given as
+        its stream is a cycle only the BaseSourceStream can break, a
+        tuple having no clear
+        """
+
+        s = BaseSourceStream.__new__(BaseSourceStream)
+        special = Kitchen("tacos")
+        menu = Menu((s, special))
+        s.__init__(menu, "<unittest>")
+
+        special_ref = weakref.ref(special)
+        del s, menu, special
+        self.assertIsNotNone(special_ref())
+        gc.collect()
+        self.assertIsNone(special_ref())
+
+
+    def test_init_again_replaces_stream(self):
+        """
+        A second __init__ drops the first stream and reads the second
+        """
+
+        first = StringIO("pizza")
+        s = BaseSourceStream(first, "pizza.ki")
+        first_ref = weakref.ref(first)
+        del first
+
+        s.__init__(StringIO("beer"), "beer.ki")
+        gc.collect()
+        self.assertIsNone(first_ref())
+        self.assertEqual(s.filename, "beer.ki")
+        self.assertEqual(s.read(4), "beer")
 
 
 class TestDeepNesting(TestCase):

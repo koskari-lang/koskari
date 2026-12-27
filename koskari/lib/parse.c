@@ -253,7 +253,8 @@ PyObject *KosBaseSourceStream_New(
 
 
 /* 0 when the stream is present, else -1 with ValueError set: an
-   instance from a bare __new__ has no stream to read */
+   instance from a bare __new__ has no stream to read, nor has one
+   the collector cleared */
 static int bss_require_stream(KosBaseSourceStream *s) {
   if (s->stream)
     return 0;
@@ -262,7 +263,27 @@ static int bss_require_stream(KosBaseSourceStream *s) {
 }
 
 
+/* The stream and the filename are whatever the caller passed, so
+   either can lead back to this object. Both are NULL on an instance
+   from a bare __new__ */
+static int bss_traverse(PyObject *self, visitproc visit, void *arg) {
+  Py_VISIT(STREAM_STREAM(self));
+  Py_VISIT(STREAM_FILENAME(self));
+  return 0;
+}
+
+
+/* Leaves the instance as a bare __new__ does: the getters answer None
+   and each reading method refuses through bss_require_stream */
+static int bss_clear(PyObject *self) {
+  Py_CLEAR(STREAM_STREAM(self));
+  Py_CLEAR(STREAM_FILENAME(self));
+  return 0;
+}
+
+
 static void bss_dealloc(PyObject *self) {
+  PyObject_GC_UnTrack(self);
   Py_CLEAR(STREAM_STREAM(self));
   Py_CLEAR(STREAM_FILENAME(self));
   Py_TYPE(self)->tp_free(self);
@@ -773,13 +794,15 @@ PyTypeObject KosBaseSourceStreamType = {
   sizeof(KosBaseSourceStream),
   0,
 
-  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
   .tp_doc = "Native base class for source stream with position tracking.",
   .tp_methods = bss_methods,
   .tp_getset = bss_getset,
   .tp_new = bss_new,
   .tp_init = bss_init,
   .tp_dealloc = bss_dealloc,
+  .tp_traverse = bss_traverse,
+  .tp_clear = bss_clear,
 };
 
 
