@@ -47,6 +47,14 @@ code steps one with `next` or `for-each`, sends a value in with
 `(it.aclose)`; each is awaited in place. The generator has no `send`,
 `throw` or `close` method, and calling one raises `AttributeError`.
 
+Only a function is a generator. A `yield` that no function encloses is
+refused at compile time with `CompilerError: yield outside function`:
+at the top level of a module or a script, in a REPL entry, and in a
+form given to `evaluate` or `compile`, whether it stands alone or
+inside a `let`, a conditional, a loop, a `try`, a `with` or a class
+body there. A `yield` in a class body written inside a function is
+that function's.
+
 A generator let go before it has finished is closed for it, as Python
 closes an abandoned generator: `GeneratorExit` is raised at the `yield`
 it rests at, so its `finally` blocks and `with` exits run. A `for-each`

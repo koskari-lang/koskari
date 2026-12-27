@@ -44,7 +44,9 @@ is closed at once and nothing can be awaited: a cleanup that awaits gets
 `KoskariSyncViolation` raised at the `await`, the cleanup outside it still
 runs, and a refusal nothing catches is reported as
 `RuntimeError: async generator ignored GeneratorExit`. Like
-`compile/yield`, a `yield-from` makes the enclosing function a generator.
+`compile/yield`, a `yield-from` makes the enclosing function a generator,
+and one that no function encloses is refused at compile time with
+`CompilerError: yield-from outside function`.
 Opcode behaviour is documented in
 [YIELD_FROM](../vm/opcodes/kos-op-yield-from.md).
 

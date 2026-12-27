@@ -30,6 +30,7 @@ import unittest
 
 import pytest
 
+from koskari.exceptions import CompilerError
 from koskari.importer import (
     KoskariSourceFileLoader, install, is_installed, uninstall)
 from tests import needs_pwd_builtin
@@ -224,6 +225,22 @@ class TestKiImport(unittest.IsolatedAsyncioTestCase):
         mod = importlib.import_module('ki_multi')
         self.assertEqual(1, mod.x)
         self.assertEqual(2, mod.y)
+
+
+    async def test_top_level_yield_is_refused(self):
+        """
+        A yield at the top level of an imported module is a compile
+        error naming the module's file and the form's line
+        """
+
+        path = self._write_ki(
+            'ki_yield', '(var order "pizza")\n(yield order)\n(var side "beer")')
+        with self.assertRaises(CompilerError) as caught:
+            importlib.import_module('ki_yield')
+        exc = caught.exception
+        self.assertEqual(exc.message, "yield outside function")
+        self.assertEqual(exc.line, 2)
+        self.assertEqual(exc.filename, path)
 
 
 class TestExecModuleDemand(unittest.TestCase):

@@ -434,6 +434,7 @@ def special_yield_from(compiler, called_by, expr):
     frag = compiler.fragment(called_by.datum)
     frag.position(called_by.position)
     frag.merge(compiler.full_compile(expr.datum))
+    frag.position(called_by.position)
     frag.instruction(OpCode.YIELD_FROM, 0)
     return frag
 

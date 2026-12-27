@@ -27,7 +27,7 @@ import sys
 
 import pytest
 
-from koskari.exceptions import SpecialError
+from koskari.exceptions import CompilerError, SpecialError
 from koskari.compile.processor import YIELD_OPS
 from koskari.lib import OpCode
 
@@ -66,7 +66,8 @@ async def _collect_async_pairs(agen):
 class TestCompileYieldFrom(SpecialsTestCase):
 
     async def test_yield_from_emits_opcode(self):
-        code = self.compile_to_code("(yield-from (quote 1))")
+        code = self.lambda_body_code(
+            self.compile_to_code("(lambda [] (yield-from (quote 1)))"))
         ops = _opcodes(code)
         self.assertIn(OpCode.YIELD_FROM, ops)
         yf = ops.index(OpCode.YIELD_FROM)
@@ -76,7 +77,8 @@ class TestCompileYieldFrom(SpecialsTestCase):
 
 
     async def test_yield_from_arg_zero(self):
-        code = self.compile_to_code("(yield-from (quote x))")
+        code = self.lambda_body_code(
+            self.compile_to_code("(lambda [] (yield-from (quote x)))"))
         pairs = _opcodes_with_arg(code)
         yf_idx = _opcodes(code).index(OpCode.YIELD_FROM)
         op, arg = pairs[yf_idx]
@@ -90,6 +92,101 @@ class TestCompileYieldFrom(SpecialsTestCase):
 
         with self.assertRaises(SpecialError):
             self.compile_to_code("(yield-from a b)")
+
+
+class TestYieldOutsideFunction(SpecialsTestCase):
+    """
+    A yield or yield-from no function encloses is refused when its
+    fragment completes as an expression
+    """
+
+    def refused(self, src_str):
+        with self.assertRaises(CompilerError) as caught:
+            self.compile_to_code(src_str)
+        return caught.exception
+
+
+    async def test_yield_in_an_expression_is_refused(self):
+        exc = self.refused('(yield "pizza")')
+        self.assertEqual(exc.message, "yield outside function")
+        self.assertEqual(exc.line, 1)
+
+
+    async def test_yield_from_in_an_expression_is_refused(self):
+        exc = self.refused('(yield-from (quote "pizza"))')
+        self.assertEqual(exc.message, "yield-from outside function")
+        self.assertEqual(exc.line, 1)
+
+
+    async def test_refusal_names_the_line_of_the_yield(self):
+        exc = self.refused(
+            """
+            (begin
+              "pizza"
+              (yield "beer"))
+            """)
+        self.assertEqual(exc.message, "yield outside function")
+        self.assertEqual(exc.line, 4)
+
+
+    async def test_refusal_is_at_the_yield_form(self):
+        """
+        The refusal reports where the yield form opens, not where its
+        compound operand does
+        """
+
+        exc = self.refused(
+            """
+            (begin
+              "pizza"
+              (begin "beer" (yield (call tacos 1 2))))
+            """)
+        self.assertEqual(exc.message, "yield outside function")
+        self.assertEqual((exc.line, exc.column), (4, 16))
+
+
+    async def test_refusal_is_at_the_yield_from_form(self):
+        """
+        The refusal reports where the yield-from form opens, not where
+        its compound operand does
+        """
+
+        exc = self.refused(
+            """
+            (begin
+              "pizza"
+              (begin "beer" (yield-from (call tacos 1 2))))
+            """)
+        self.assertEqual(exc.message, "yield-from outside function")
+        self.assertEqual((exc.line, exc.column), (4, 16))
+
+
+    async def test_yield_in_a_scope_of_an_expression_is_refused(self):
+        exc = self.refused('(let [[x "tacos"]] (yield x))')
+        self.assertEqual(exc.message, "yield outside function")
+
+
+    async def test_yield_in_a_loop_of_an_expression_is_refused(self):
+        exc = self.refused(
+            '(for-each [x (quote ("pizza" "beer"))] (yield x))')
+        self.assertEqual(exc.message, "yield outside function")
+
+
+    async def test_as_expression_refuses_a_yield(self):
+        with self.assertRaises(CompilerError) as caught:
+            self.compile_expr('(yield "pizza")')
+        self.assertEqual(caught.exception.message, "yield outside function")
+
+
+    async def test_yield_in_a_function_of_an_expression_compiles(self):
+        expr, _module = self.compile_expr(
+            """
+            (let [[x "tacos"]]
+              (lambda [] (yield x) (yield "beer")))
+            """)
+        gen = await expr()
+        self.assertEqual(
+            await _collect_async_pairs(gen()), ["tacos", "beer"])
 
 
 class TestYieldFromWithForEach(SpecialsTestCase):

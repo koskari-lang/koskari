@@ -40,7 +40,8 @@ from .pragma import (
     StrayHash)
 from .pragma.settings import CODE_PROTECTION
 from .processor import (
-    Aside, ByteCodeProcessor, carries_asides, merge_function_constant_needs)
+    YIELD_OPS, Aside, ByteCodeProcessor, carries_asides,
+    merge_function_constant_needs)
 
 
 class Compiled(ABC):
@@ -1548,6 +1549,10 @@ class Compiler:
 
         reso = fragment.resolution
 
+        # only a function is a generator
+        if mode != CompilerMode.FUNCTION:
+            self.refuse_expression_yield(fragment)
+
         if ancestors is None:
             ancestors = tuple(self.lexical_stack)
 
@@ -1743,6 +1748,28 @@ class Compiler:
                 break
         return CompilerError(str(ex), position=position,
                              filename=self.filename)
+
+
+    def refuse_expression_yield(self, fragment):
+        """
+        Raise CompilerError when a fragment completing as an expression
+        holds a yield or yield-from, at the position of its form. One
+        written in a function defined in the expression is in that
+        function's fragment, and an aside refuses its own
+
+        :param fragment: the fragment completing as an expression
+        :raises CompilerError: on a yield or yield-from
+        """
+
+        position = None
+        for op, arg in fragment.instructions:
+            if op is OpCode.POSITION:
+                position = tuple(arg[:2])
+            elif op in YIELD_OPS:
+                form = "yield-from" if op is OpCode.YIELD_FROM else "yield"
+                raise CompilerError(
+                    f"{form} outside function",
+                    position=position, filename=self.filename)
 
 
     def complete_function(self, fragment, ancestors):

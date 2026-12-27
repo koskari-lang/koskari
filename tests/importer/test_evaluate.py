@@ -34,6 +34,7 @@ from textwrap import dedent
 import pytest
 
 from koskari.compile import Compiler
+from koskari.exceptions import CompilerError
 from koskari.lib import Code, Expression, Module, ModuleNamespace, demand_call
 from koskari.module import (
     find_module_reader, load_module_source_async, new_module)
@@ -131,6 +132,34 @@ class TestEvaluate(unittest.IsolatedAsyncioTestCase):
         compiled = await expr()
         self.assertIsInstance(compiled, Expression)
         self.assertIsInstance(compiled.code, Code)
+
+
+    async def test_evaluate_refuses_a_yield(self):
+        """
+        a form given to evaluate is an expression, so a yield no
+        function in it encloses is refused when it compiles
+        """
+
+        src_str = """
+        (call evaluate '(yield "pizza") (vars))
+        """
+        expr, _mod = self.compile_expr(src_str)
+        with self.assertRaises(CompilerError) as caught:
+            await expr()
+        self.assertEqual(caught.exception.message, "yield outside function")
+
+
+    async def test_evaluate_runs_a_generator_function(self):
+        """
+        a yield inside a function in the evaluated form is that
+        function's
+        """
+
+        src_str = """
+        (list (call (call evaluate '(lambda [] (yield "tacos")) (vars))))
+        """
+        expr, _mod = self.compile_expr(src_str)
+        self.assertEqual(await expr(), ["tacos"])
 
 
 class TestGetCompiler(unittest.IsolatedAsyncioTestCase):

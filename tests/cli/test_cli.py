@@ -1212,6 +1212,20 @@ class TestMain(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(['a', 'b'], out.split())
 
 
+    async def test_main_command_refuses_a_top_level_yield(self):
+        """
+        A yield at the top level of a -c string is a compile error
+        naming the form's line
+        """
+
+        code, err = await self._capture_main_stderr(
+            '-c', '(var order "pizza") (yield order)')
+        self.assertEqual(1, code, err)
+        self.assertIn('CompilerError: yield outside function', err)
+        self.assertIn('<string>:1', err)
+        self.assertNotIn('AsyncGenerator', err)
+
+
     async def test_main_command_pragma_keeps_sexpr(self):
         """
         A pragma form in a -c string leaves the later forms on the line
