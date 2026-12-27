@@ -26,8 +26,8 @@ import weakref
 import pytest
 
 from koskari.lib import (
-    Arena, Code, CodeAllocator, FormalsSpec, NamespaceSpec, OpCode,
-    build_flags)
+    Arena, Code, CodeAllocator, FormalsSpec, FunctionSpec, NamespaceSpec,
+    OpCode, build_flags)
 from tests import make_callable
 from tests.lib.opcode import build_expr
 
@@ -74,6 +74,19 @@ def make_sized(name, pairs, allocator=None):
     instr = [[OpCode.CONST, None], [OpCode.POP, 1]] * pairs
     instr.append([OpCode.RETURN, 0])
     return Code(nspec, instr, name, "<test-arena>", allocator=allocator)
+
+
+def make_nested(name):
+    """
+    Build a Code whose constant pool holds a FunctionSpec over a second
+    Code, the shape a function that builds a lambda compiles to
+
+    :return: the outer Code and the inner Code
+    """
+
+    inner = make_code(f"{name}-inner")
+    spec = FunctionSpec(f"{name}-inner", FormalsSpec((), ()), inner)
+    return make_code(name, payload=spec), inner
 
 
 def block_size(code):
@@ -370,7 +383,7 @@ class TestCodeProtect(unittest.TestCase):
 
 
 class TestCodeGC(unittest.TestCase):
-    """Code is weakref-able and GC-tracked for its cache slots"""
+    """Code is weakref-able and GC-tracked"""
 
     def test_gc_tracked(self):
         code = make_code("tracked")
@@ -397,6 +410,87 @@ class TestCodeGC(unittest.TestCase):
         self.assertIsNotNone(code_ref())
         del fn
         self.assertIsNone(code_ref())
+
+
+    def test_extras_without_cycle_dies_by_refcount(self):
+        """
+        A Code whose extras hold no way back to it dies by refcount
+        """
+
+        code = make_code("pizza")
+        code.extras["toppings"] = ["beer", "tacos"]
+
+        code_ref = weakref.ref(code)
+        del code
+        self.assertIsNone(code_ref())
+
+
+    def test_extras_holding_own_code_is_collected(self):
+        """
+        A Code stored in its own extras is a cycle the collector breaks
+        """
+
+        code = make_code("pizza")
+        code.extras["owner"] = code
+
+        code_ref = weakref.ref(code)
+        del code
+        self.assertIsNotNone(code_ref())
+        gc.collect()
+        self.assertIsNone(code_ref())
+
+
+    def test_extras_holding_function_is_collected(self):
+        """
+        A function stored in the extras of its own Code is a cycle the
+        collector breaks. test_code_dies_by_refcount is the same pair
+        with no cycle
+        """
+
+        code, ns = build_expr([["CONST", None], ["RETURN", 1]])
+        fn = make_callable(code, ns, FormalsSpec((), ()))
+        code.extras["owner"] = fn
+
+        code_ref = weakref.ref(code)
+        del code, fn, ns
+        self.assertIsNotNone(code_ref())
+        gc.collect()
+        self.assertIsNone(code_ref())
+
+
+    def test_pool_without_cycle_dies_by_refcount(self):
+        """
+        A Code holding a second Code in its constant pool dies by
+        refcount, and the second with it, when neither's extras lead
+        back
+        """
+
+        outer, inner = make_nested("tacos")
+        inner.extras["toppings"] = ["pizza", "beer"]
+
+        outer_ref = weakref.ref(outer)
+        inner_ref = weakref.ref(inner)
+        del outer, inner
+        self.assertIsNone(outer_ref())
+        self.assertIsNone(inner_ref())
+
+
+    def test_pool_code_extras_holding_outer_code_is_collected(self):
+        """
+        A Code stored in the extras of a Code in its own constant pool
+        is a cycle the collector breaks
+        """
+
+        outer, inner = make_nested("tacos")
+        inner.extras["owner"] = outer
+
+        outer_ref = weakref.ref(outer)
+        inner_ref = weakref.ref(inner)
+        del outer, inner
+        self.assertIsNotNone(outer_ref())
+        gc.collect()
+        self.assertIsNone(outer_ref())
+        self.assertIsNone(inner_ref())
 
 
 # The end.

@@ -3413,17 +3413,29 @@ static PyObject *code_new(
 
 
 /*
-   KosCode is GC-tracked for its trailing per-site cache slots alone.
-   Everything else a Code reaches was created before the Code and is
-   immutable from Python (cpool consts and FunctionSpecs, the resolved
-   operands inlined into instruction rows, READONLY nspec name tuples,
-   the synthesized faux), so a reference cycle cannot route through it
-   and tp_traverse does not walk it. A populated cache slot is
-   different: a method slot owns the receiver type and the resolved
-   function, so a class whose methods call through a cached site forms
-   type -> function -> code -> slot -> type. tp_traverse visits the
-   owned references of every populated slot and tp_clear releases them,
-   which is all the collector needs to break that cycle.
+   A reference cycle can route through a Code three ways, and
+   tp_traverse reports each.
+
+   A populated cache slot: a method slot owns the receiver type and the
+   resolved function, so a class whose methods call through a cached
+   site forms type -> function -> code -> slot -> type.
+
+   extras: a dict Python updates in place, so a value stored in it can
+   hold the Code or a function over it.
+
+   The constant pool: a FunctionSpec or an aside leads to another Code
+   and so to that Code's extras, which can hold this one.
+
+   name, filename, nspec, faux and arena are not reported. None is a
+   collector object and none leads to one that Python can change.
+
+   tp_clear releases the cache slots alone. extras stays a dict and the
+   pool stays whole for the life of the Code: instruction rows borrow
+   the pool's entries, and a cleared Code can still be reached before
+   the collection that cleared it ends. A cycle through extras or the
+   pool passes through a dict or another container Python changed
+   after the Code was built, and that container's own tp_clear breaks
+   it.
 */
 
 
@@ -3483,11 +3495,18 @@ static int cache_slot_visit(KosCacheSlot *slot, visitproc visit, void *arg) {
 
 
 static int code_traverse(PyObject *self, visitproc visit, void *arg) {
+
   for (uint16_t i = KosCode_CACHE_LEN(self); i--; ) {
     int res = cache_slot_visit(&KosCode_CACHE(self)[i], visit, arg);
     if (res)
       return res;
   }
+
+  Py_VISIT(KosCode_EXTRAS(self));
+
+  for (uint32_t i = KosCode_CPOOL_LEN(self); i--; )
+    Py_VISIT(KosCode_GET_CONST(self, i));
+
   return 0;
 }
 
@@ -3757,7 +3776,8 @@ PyObject *KosCode_NewWithAllocator(
      KosCacheSlot entries, zeroed by tp_alloc. Zero = UNCACHED, so the table
      needs no init pass. ob_size holds the count (KosCode_CACHE_LEN). The
      type is GC-tracked, so tp_alloc also tracks the object; traverse
-     reads only the (already zeroed) slots, which is safe from here on. */
+     reads the slots, extras and the pool count, all zeroed by tp_alloc,
+     which is safe from here on. */
   PyObject *self = PyType_GenericAlloc(&KosCodeType, (Py_ssize_t) cache_slots);
   if (! self) {
     Py_DECREF(instr);
