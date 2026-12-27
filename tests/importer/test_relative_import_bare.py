@@ -85,4 +85,48 @@ class TestBareRelativeImport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(7, mod.sib.SIB)
 
 
+class TestRelativeImportAnchor(unittest.IsolatedAsyncioTestCase):
+    """
+    The package a relative import resolves against comes from the
+    module's __package__, then its __spec__, as it does for a Python
+    module
+    """
+
+    def setUp(self):
+        uninstall()
+        install()
+        self._tmpdir = tempfile.mkdtemp(prefix='koskari_relative_anchor_')
+        self._prev_path = sys.path[:]
+        sys.path.insert(0, self._tmpdir)
+
+        pkg = os.path.join(self._tmpdir, 'pizza')
+        sub = os.path.join(pkg, 'toppings')
+        os.makedirs(sub)
+        self.write(os.path.join(pkg, '__init__.py'), "")
+        self.write(os.path.join(pkg, 'tacos.ki'), "var BEER 7\n")
+        self.write(os.path.join(sub, '__init__.ki'),
+                   "set! __package__ None\n"
+                   "import-from ..tacos BEER\n")
+
+
+    def tearDown(self):
+        uninstall()
+        install()
+        sys.path[:] = self._prev_path
+        for name in [n for n in sys.modules
+                     if n == 'pizza' or n.startswith('pizza.')]:
+            del sys.modules[name]
+        shutil.rmtree(self._tmpdir, ignore_errors=True)
+
+
+    def write(self, path, content):
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(content)
+
+
+    async def test_package_of_none_resolves_through_the_spec(self):
+        mod = importlib.import_module('pizza.toppings')
+        self.assertEqual(7, mod.BEER)
+
+
 # The end.

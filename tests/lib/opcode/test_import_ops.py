@@ -20,6 +20,8 @@ Runtime tests for the IMPORT, IMPORT_FROM, and IMPORT_STAR opcodes.
 
 import sys
 import types
+import warnings
+from importlib.machinery import ModuleSpec
 
 import pytest
 
@@ -100,6 +102,38 @@ class TestImportOpcode(_ImportTest):
             values={"__name__": "kospkg_i.mod", "__package__": "kospkg_i"})
         self.assertIs(ns.get("sub"), sys.modules["kospkg_i.sub"])
 
+    async def test_import_relative_without_package_raises_import_error(self):
+        code, ns = build_expr([
+            ["IMPORT", ("tacos", 1, _LEAF, "tacos")],
+            ["RETURN", 0],
+        ], local_syms=("tacos",), values={"__name__": "__main__"})
+        with self.assertRaises(ImportError):
+            await make_callable(code, ns)()
+
+    async def test_import_relative_anchor_from_spec(self):
+        self.synth_module("kospkg_s")
+        self.synth_module("kospkg_s.tacos", beer=42)
+        ns = await self.run_import(
+            [["IMPORT", ("tacos", 1, _LEAF, "tacos")]],
+            ("tacos",),
+            values={"__name__": "kospkg_s.pizza",
+                    "__spec__": ModuleSpec("kospkg_s.pizza", None)})
+        self.assertIs(ns.get("tacos"), sys.modules["kospkg_s.tacos"])
+
+    async def test_import_relative_anchor_from_name_and_path(self):
+        # neither __package__ nor __spec__: Python falls back on
+        # __name__, which names the package itself when __path__ is
+        # present, and says so with an ImportWarning
+        self.synth_module("kospkg_p")
+        self.synth_module("kospkg_p.tacos", beer=42)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', ImportWarning)
+            ns = await self.run_import(
+                [["IMPORT", ("tacos", 1, _LEAF, "tacos")]],
+                ("tacos",),
+                values={"__name__": "kospkg_p", "__path__": []})
+        self.assertIs(ns.get("tacos"), sys.modules["kospkg_p.tacos"])
+
 
 class TestImportFromOpcode(_ImportTest):
 
@@ -137,6 +171,14 @@ class TestImportFromOpcode(_ImportTest):
             ("futures",))
         self.assertIs(ns.get("futures"), sys.modules["concurrent.futures"])
         self.assertIs(concurrent.futures, sys.modules["concurrent.futures"])
+
+    async def test_relative_without_package_raises_import_error(self):
+        code, ns = build_expr([
+            ["IMPORT_FROM", ("tacos", 1, ("beer",), ("beer",))],
+            ["RETURN", 0],
+        ], local_syms=("beer",), values={"__name__": "__main__"})
+        with self.assertRaises(ImportError):
+            await make_callable(code, ns)()
 
 
 class TestImportStarOpcode(_ImportTest):
@@ -183,6 +225,14 @@ class TestImportStarOpcode(_ImportTest):
             ["RETURN", 0],
         ], local_syms=("ghost",))
         with self.assertRaises(AttributeError):
+            await make_callable(code, ns)()
+
+    async def test_star_relative_without_package_raises_import_error(self):
+        code, ns = build_expr([
+            ["IMPORT_STAR", ("tacos", 1, 0, 0)],
+            ["RETURN", 0],
+        ], local_syms=("beer",), values={"__name__": "__main__"})
+        with self.assertRaises(ImportError):
             await make_callable(code, ns)()
 
 

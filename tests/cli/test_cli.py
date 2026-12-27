@@ -812,6 +812,24 @@ class TestMain(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Hello, koskari!', out)
 
 
+    async def test_main_script_relative_import_raises_import_error(self):
+        """
+        A script has no parent package, so a relative import in it
+        raises ImportError, as it does in a Python script
+        """
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'tacotruck.ki')
+            with open(path, 'w') as fh:
+                fh.write("try:\n"
+                         "    import-from .tacos beer\n"
+                         "except [ImportError as: e]:\n"
+                         "    print \"caught\" (type e).__name__\n")
+            code, out = await self._capture_main(path)
+        self.assertEqual(0, code, out)
+        self.assertIn("caught ImportError", out)
+
+
     async def _capture_main_stderr(self, *argv):
         """
         Call main() with the given arguments in a thread, capturing stderr.

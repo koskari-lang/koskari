@@ -88,6 +88,8 @@ static PyObject *str_aenter = NULL;
 static PyObject *str_aexit = NULL;
 static PyObject *str_name = NULL;
 static PyObject *str_package = NULL;
+static PyObject *str_spec = NULL;
+static PyObject *str_path = NULL;
 static PyObject *str_empty = NULL;   /* "" : the name of a dots-only import */
 static PyObject *str_asyncio_future_blocking = NULL;
 
@@ -1317,9 +1319,12 @@ static PyObject *frame_ns_ref(KosContext *ctx, PyObject *name) {
    Resolve a module for the IMPORT / IMPORT_FROM / IMPORT_STAR opcodes.
 
    For a relative import (level > 0) the frame's globals namespace
-   supplies __name__ and __package__; a temporary dict holding those keys
-   is passed to PyImport_ImportModuleLevelObject (which requires dict or
-   NULL, not KosNamespace) so Python can resolve the anchor package.
+   supplies the names Python resolves the anchor package from: __name__,
+   __package__, __spec__ and __path__. A temporary dict holding those of
+   them that have a value is passed to PyImport_ImportModuleLevelObject
+   (which requires dict or NULL, not KosNamespace). A name with no value
+   is left out, as it is absent from a Python module's globals, and the
+   import machinery raises what it raises there.
 
    The leaf flag selects the fromlist: the ("*",) sentinel returns the
    deepest (leaf) submodule, matching importlib.import_module; a NULL
@@ -1349,34 +1354,31 @@ static PyObject *kos_import_module(
     name = level > 0 ? str_empty : NULL;
 
   if (level > 0) {
+    PyObject *const keys[] = { str_name, str_package, str_spec, str_path };
     PyObject *globals_ns = KosContext_GlobalsNamespace(ctx);
 
-    PyObject *name_val = KosNamespace_Deref(globals_ns, str_name);
-    if (! name_val)
+    if (! globals_ns)
       return NULL;
-
-    PyObject *package_val = KosNamespace_Deref(globals_ns, str_package);
-    if (! package_val) {
-      Py_DECREF(name_val);
-      return NULL;
-    }
 
     globals_dict = PyDict_New();
-    if (! globals_dict) {
-      Py_DECREF(name_val);
-      Py_DECREF(package_val);
+    if (! globals_dict)
       return NULL;
-    }
 
-    if (PyDict_SetItem(globals_dict, str_name, name_val) ||
-        PyDict_SetItem(globals_dict, str_package, package_val)) {
-      Py_DECREF(name_val);
-      Py_DECREF(package_val);
-      Py_DECREF(globals_dict);
-      return NULL;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+      int held = KosNamespace_HasValue(globals_ns, keys[i]);
+      PyObject *val = NULL;
+
+      if (held > 0)
+        val = KosNamespace_Deref(globals_ns, keys[i]);
+
+      if (held < 0 || (held && ! val)
+          || (val && PyDict_SetItem(globals_dict, keys[i], val) < 0)) {
+        Py_XDECREF(val);
+        Py_DECREF(globals_dict);
+        return NULL;
+      }
+      Py_XDECREF(val);
     }
-    Py_DECREF(name_val);
-    Py_DECREF(package_val);
   }
 
   PyObject *mod = PyImport_ImportModuleLevelObject(
@@ -4891,6 +4893,8 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_exit, "__exit__");
   STR_CONST(str_name, "__name__");
   STR_CONST(str_package, "__package__");
+  STR_CONST(str_spec, "__spec__");
+  STR_CONST(str_path, "__path__");
   STR_CONST(str_empty, "");
   STR_CONST(str_target, "target");
   STR_CONST(str_rec_name, "name");
@@ -4975,6 +4979,8 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_exit);
   Py_CLEAR(str_name);
   Py_CLEAR(str_package);
+  Py_CLEAR(str_spec);
+  Py_CLEAR(str_path);
   Py_CLEAR(str_empty);
   Py_CLEAR(str_target);
   Py_CLEAR(str_rec_name);

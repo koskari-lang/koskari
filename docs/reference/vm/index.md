@@ -1948,7 +1948,8 @@ stack, chain a module between instructions, or need a compensating POP. See
 `special_import_all_from`) for the compiler forms.
 
 For a relative import (`level > 0`), the resolver builds a temporary globals
-dict holding `__name__` / `__package__` from the frame's globals namespace so
+dict holding whichever of `__name__`, `__package__`, `__spec__` and `__path__`
+have a value in the frame's globals namespace so
 `PyImport_ImportModuleLevelObject` can resolve the anchor package. A leaf
 import passes the sentinel `_import_fromlist = ("*",)` to return the deepest
 submodule; a root import passes a NULL fromlist to return the root package
