@@ -32,7 +32,7 @@ from koskari.lib import (
     KoskariSyncViolation, KosPartial, ParamRef, demand, demand_apply,
     demand_call)
 from koskari.module import load_module_source_async, new_module
-from tests import make_callable
+from tests import make_callable, needs_native_stack
 from tests.lib.opcode import build_code, build_expr
 
 
@@ -1867,6 +1867,40 @@ class TestDemandHandledException(unittest.IsolatedAsyncioTestCase):
 
         next(g)
         self.assertIsNone(seen[1])
+
+
+@needs_native_stack
+class TestDeepDemandChainRelease(unittest.TestCase):
+    """
+    A Demand wrapping a Demand wrapping ..., each dealloc releasing the
+    next, is dropped with bounded C stack. demand(d) hands a Demand
+    back as it is, so the chain is made by initializing each link over
+    the one before
+    """
+
+    def _drop_chain(self, depth):
+        def tacos():
+            return "tacos"
+
+        ref = weakref.ref(tacos)
+        d = demand(tacos)
+        del tacos
+        for _ in range(depth):
+            link = demand(len)
+            link.__init__(d)
+            d = link
+        del link
+        del d
+        gc.collect()
+        self.assertIsNone(ref())
+
+
+    def test_short_chain(self):
+        self._drop_chain(1000)
+
+
+    def test_deep_chain(self):
+        self._drop_chain(1000000)
 
 
 # The end.

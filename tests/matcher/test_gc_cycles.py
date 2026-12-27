@@ -28,6 +28,7 @@ import pytest
 
 from koskari.lib import Datum, DatumFrame, cons, demand, nil
 from koskari.matcher import CAPTURE, LITERAL, MATCH, TEST_ANY, VALUE
+from tests import needs_native_stack
 
 
 pytestmark = pytest.mark.phase_infra
@@ -125,6 +126,50 @@ class TestDatumFrameRelease(unittest.TestCase):
         self.assertEqual(len(result), 0)
         del result
         self.assertEqual(Collecting.finalized, 1)
+
+
+@needs_native_stack
+class TestDeepDatumChainRelease(unittest.TestCase):
+    """
+    A Datum holding a Datum holding ..., each dealloc releasing the
+    next, is dropped with bounded C stack, and the freelist it refills
+    hands out sound Datums
+    """
+
+    DEPTH = 1000000
+
+    def _drop_chain(self, depth, wrap):
+        s = Sentinel()
+        ref = weakref.ref(s)
+        d = s
+        del s
+        for _ in range(depth):
+            d = wrap(d)
+        del d
+        gc.collect()
+        self.assertIsNone(ref())
+
+        fresh = [Datum("pizza", "beer", "tacos") for _ in range(100)]
+        for f in fresh:
+            self.assertEqual(
+                (f.datum, f.position, f.binding),
+                ("pizza", "beer", "tacos"))
+
+
+    def test_short_chain_through_datum(self):
+        self._drop_chain(1000, Datum)
+
+
+    def test_deep_chain_through_datum(self):
+        self._drop_chain(self.DEPTH, Datum)
+
+
+    def test_deep_chain_through_position(self):
+        self._drop_chain(self.DEPTH, lambda d: Datum("pizza", d))
+
+
+    def test_deep_chain_through_binding(self):
+        self._drop_chain(self.DEPTH, lambda d: Datum("pizza", None, d))
 
 
 # The end.

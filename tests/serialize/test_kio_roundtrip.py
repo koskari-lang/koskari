@@ -341,6 +341,49 @@ class TestKioRoundTrip(unittest.TestCase):
         self.assertEqual(demand_call(inner_expr), 7)
 
 
+    def function_spec_kio(self, swap):
+        """
+        The bytes of a .kio holding one FunctionSpec record, with its
+        name index rewritten to its formals index (swap 'name') or its
+        formals index rewritten to its name index (swap 'formals')
+        """
+
+        nspec = NamespaceSpec("t", (), ())
+        inner = Code(nspec, [[OpCode.CONST, "pizza"], [OpCode.RETURN, 1]], "t")
+        spec = FunctionSpec("tacos", FormalsSpec(), inner)
+        outer = Code(nspec, [[OpCode.CONST, spec], [OpCode.RETURN, 1]], "t")
+        buf = io.BytesIO()
+        dump_kio(buf, [outer])
+        data = buf.getvalue()
+
+        pool = load_kio(data).pool
+        loaded = [v for v in pool if type(v) is FunctionSpec]
+        self.assertEqual(len(loaded), 1)
+        ni = [i for i, v in enumerate(pool) if v is loaded[0].name]
+        fi = [i for i, v in enumerate(pool) if v is loaded[0].formals_spec]
+        self.assertEqual((len(ni), len(fi)), (1, 1))
+        ni, fi = ni[0], fi[0]
+        record = struct.pack('<BII', PoolKind.FUNCTION_SPEC, ni, fi)
+        self.assertEqual(data.count(record), 1)
+        if swap == 'name':
+            bad = struct.pack('<BII', PoolKind.FUNCTION_SPEC, fi, fi)
+        else:
+            bad = struct.pack('<BII', PoolKind.FUNCTION_SPEC, ni, ni)
+        return data.replace(record, bad)
+
+
+    def test_function_spec_record_with_non_formals_is_refused(self):
+        with self.assertRaisesRegex(
+                TypeError, "^function spec formals must be FormalsSpec, not "):
+            load_kio(self.function_spec_kio('formals'))
+
+
+    def test_function_spec_record_with_non_str_name_is_refused(self):
+        with self.assertRaisesRegex(
+                TypeError, "^function spec name must be None or str, not "):
+            load_kio(self.function_spec_kio('name'))
+
+
     def test_annotated_build_function_roundtrip(self):
         inner_code, _ = build_expr([
             ['CONST', 7],

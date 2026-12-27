@@ -437,11 +437,16 @@ static PyObject *function_spec_new(
 
 
 static void function_spec_dealloc(PyObject *self) {
+  /* a spec's code can hold a spec among its constants, so a nest of
+     them releases one per dealloc; the trashcan keeps that off the C
+     stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, function_spec_dealloc);
   Py_CLEAR(KosFunctionSpec_NAME(self));
   Py_CLEAR(KosFunctionSpec_FORMALS_SPEC(self));
   Py_CLEAR(KosFunctionSpec_CODE(self));
   Py_TYPE(self)->tp_free(self);
+  Py_TRASHCAN_END;
 }
 
 
@@ -489,6 +494,15 @@ PyObject *KosFunctionSpec_New(PyObject *name, PyObject *formals_spec,
 
   if (name == Py_None)
     name = NULL;
+
+  if (name && ! PyUnicode_Check(name)) {
+    PyErr_Format(
+      PyExc_TypeError,
+      "function spec name must be None or str, not %R",
+      name
+    );
+    return NULL;
+  }
 
   if (! KosFormalsSpec_CheckExact(formals_spec)) {
     PyErr_Format(
@@ -928,10 +942,14 @@ static KosOpResult kos_vinstall_boundmethod(
 
 
 static void boundmethod_dealloc(PyObject *self) {
+  /* a method bound to a bound method releases one per dealloc; the
+     trashcan keeps that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, boundmethod_dealloc);
   Py_CLEAR(KosBoundMethod_FUNC(self));
   Py_CLEAR(KosBoundMethod_SELF(self));
   Py_TYPE(self)->tp_free(self);
+  Py_TRASHCAN_END;
 }
 
 

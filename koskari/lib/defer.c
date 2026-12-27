@@ -269,8 +269,14 @@ static PyObject *defer_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
 
 
 static void defer_dealloc(PyObject *self) {
-  PyObject_GC_UnTrack(self);
   KosDefer *d = (KosDefer *) self;
+
+  /* a defer whose value leads back to a defer, through its await
+     iterator or a bound method, releases one per dealloc; the trashcan
+     keeps that off the C stack */
+  PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, defer_dealloc);
+
   switch (d->state) {
     case KOS_DEFER_DELEGATING:
       Py_CLEAR(d->u.inner);
@@ -286,6 +292,8 @@ static void defer_dealloc(PyObject *self) {
       break;
   }
   PyObject_GC_Del(self);
+
+  Py_TRASHCAN_END;
 }
 
 

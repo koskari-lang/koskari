@@ -455,7 +455,11 @@ static void kospartial_dealloc(PyObject *self) {
 
   KosPartialObject *p = (KosPartialObject *) self;
 
+  /* a partial whose func is a partial, as __setstate__ allows,
+     releases one per dealloc; the trashcan keeps that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, kospartial_dealloc);
+
   if (p->weakreflist)
     PyObject_ClearWeakRefs(self);
 
@@ -464,6 +468,8 @@ static void kospartial_dealloc(PyObject *self) {
   Py_CLEAR(p->keywords);
   Py_CLEAR(p->dict);
   Py_TYPE(self)->tp_free(self);
+
+  Py_TRASHCAN_END;
 }
 
 

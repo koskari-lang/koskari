@@ -484,9 +484,13 @@ static int domain_scope_clear(PyObject *self) {
 
 
 static void domain_scope_dealloc(PyObject *self) {
+  /* a block's token holds the block beneath, so a stack of blocks
+     releases one per dealloc; the trashcan keeps that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, domain_scope_dealloc);
   domain_scope_clear(self);
   Py_TYPE(self)->tp_free(self);
+  Py_TRASHCAN_END;
 }
 
 
@@ -900,10 +904,16 @@ static int param_node_clear(PyObject *self) {
 
 
 static void param_node_dealloc(PyObject *self) {
+  /* a span holds the span beneath, so a stack of spans releases one
+     per dealloc; the trashcan keeps that off the C stack. The count
+     drops inside it, once for the span and not once more for a
+     release the trashcan held back */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, param_node_dealloc);
   kos_param_spans_held--;
   param_node_clear(self);
   Py_TYPE(self)->tp_free(self);
+  Py_TRASHCAN_END;
 }
 
 

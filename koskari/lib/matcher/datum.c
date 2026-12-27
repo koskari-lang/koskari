@@ -133,7 +133,13 @@ static PyTypeObject KosDatumIterType = {
 
 static void datum_dealloc(PyObject *self) {
   KosDatum *d = (KosDatum *) self;
+
+  /* a Datum holding a Datum releases one per dealloc; the trashcan
+     keeps that off the C stack, and a Datum it holds back reaches the
+     freelist only when its body runs */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, datum_dealloc);
+
   Py_CLEAR(d->datum);
   Py_CLEAR(d->position);
   Py_CLEAR(d->binding);
@@ -148,6 +154,8 @@ static void datum_dealloc(PyObject *self) {
     KOS_TRACE_FL_RETURN("datum", 1);
     PyObject_GC_Del(self);
   }
+
+  Py_TRASHCAN_END;
 }
 
 

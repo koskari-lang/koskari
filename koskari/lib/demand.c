@@ -637,8 +637,12 @@ static PyObject *demand_repr(PyObject *self) {
 
 
 static void demand_dealloc(PyObject *self) {
-  PyObject_GC_UnTrack(self);
   KosDemandObject *d = (KosDemandObject *) self;
+
+  /* a Demand wrapping a Demand releases one per dealloc; the trashcan
+     keeps that off the C stack */
+  PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, demand_dealloc);
 
   Py_CLEAR(d->wrapped);
   if (d->cached_frame) {
@@ -646,6 +650,8 @@ static void demand_dealloc(PyObject *self) {
     d->cached_frame = NULL;
   }
   Py_TYPE(self)->tp_free(self);
+
+  Py_TRASHCAN_END;
 }
 
 

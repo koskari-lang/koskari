@@ -31,7 +31,7 @@ import pytest
 
 from koskari.lib import (
     BoundMethod, Code, Expression, FormalsSpec, Function, FunctionSpec,
-    NamespaceSpec, OpCode)
+    NamespaceSpec, OpCode, symbol)
 from tests import make_callable
 from tests.lib.opcode import _lower_instr
 
@@ -564,6 +564,48 @@ class TestFormalsAgainstCodeLocals(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((1, 2), await fn(1, 2))
         spec = FunctionSpec("f", FormalsSpec(("a", "b"), None, ()), code)
         self.assertEqual((1, 2), await spec({}, ns)(1, 2))
+
+
+class TestFunctionSpecName(unittest.TestCase):
+    """
+    A FunctionSpec's name is None or a str
+    """
+
+    def build(self, name):
+        code = Code(
+            NamespaceSpec("t", (), ()),
+            [[OpCode.CONST, "pizza"], [OpCode.RETURN, 1]], "t")
+        return FunctionSpec(name, FormalsSpec(), code)
+
+
+    def refused(self, name):
+        with self.assertRaisesRegex(
+                TypeError, "^function spec name must be None or str, not "):
+            self.build(name)
+
+
+    def test_none_name_is_accepted(self):
+        self.assertIsNone(self.build(None).name)
+
+
+    def test_str_name_is_accepted(self):
+        self.assertEqual(self.build("tacos").name, "tacos")
+
+
+    def test_int_name_is_refused(self):
+        self.refused(7)
+
+
+    def test_bytes_name_is_refused(self):
+        self.refused(b"tacos")
+
+
+    def test_symbol_name_is_refused(self):
+        self.refused(symbol("tacos"))
+
+
+    def test_function_spec_name_is_refused(self):
+        self.refused(self.build("beer"))
 
 
 # The end.

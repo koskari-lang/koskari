@@ -283,10 +283,14 @@ static int bss_clear(PyObject *self) {
 
 
 static void bss_dealloc(PyObject *self) {
+  /* a stream over a stream releases one per dealloc; the trashcan
+     keeps that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, bss_dealloc);
   Py_CLEAR(STREAM_STREAM(self));
   Py_CLEAR(STREAM_FILENAME(self));
   Py_TYPE(self)->tp_free(self);
+  Py_TRASHCAN_END;
 }
 
 

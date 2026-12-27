@@ -24,17 +24,27 @@ defer deep releases through CPython's trashcan, entered before the
 finalizer; without it a chain a few tens of thousands long overflowed
 the stack.
 
+The same holds for a nest of transforms and for the other objects that
+hold one of their own kind with no pair, tuple or other trashcan user
+between the links: source streams, partials, bound methods, defers and
+their await iterators, Code and FunctionSpec, and the Domain blocks
+and Parameterize spans a context is left holding. Each of those
+deallocs enters the trashcan too.
+
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
 """
 
 import asyncio
+import contextvars
 import gc
 import unittest
 
 import pytest
 
-from koskari.lib import KosMap
+from koskari.lib import (
+    BaseSourceStream, Code, Domain, FormalsSpec, FunctionSpec, KosMap,
+    NamespaceSpec, OpCode, Parameterize, defer, demand, partial)
 from koskari.module import load_module_source_async, new_module
 from tests import needs_native_stack
 
@@ -45,6 +55,14 @@ pytestmark = pytest.mark.phase_reproducers
 DEPTH = 100000
 
 NEST_DEPTH = 300000
+
+HOLDER_DEPTH = 1000000
+
+DEFER_DEPTH = 500000
+
+CODE_DEPTH = 300000
+
+SPAN_DEPTH = 500000
 
 
 SRC = """
@@ -132,6 +150,104 @@ class TestDeepTransformNestRelease(unittest.TestCase):
         for _ in range(NEST_DEPTH):
             m = KosMap(abs, m)
         del m
+        gc.collect()
+
+
+@needs_native_stack
+class TestDeepHolderChainRelease(unittest.TestCase):
+    """
+    A chain of objects each holding the next, with no pair, tuple or
+    other trashcan user between the links, is dropped with bounded C
+    stack
+    """
+
+    def test_source_stream_over_source_stream(self):
+        s = "pizza"
+        for _ in range(HOLDER_DEPTH):
+            s = BaseSourceStream(s)
+        del s
+        gc.collect()
+
+
+    def test_partial_set_over_partial(self):
+        p = partial(len)
+        for _ in range(HOLDER_DEPTH):
+            link = partial(len)
+            link.__setstate__((p, (), {}, None))
+            p = link
+        del link
+        del p
+        gc.collect()
+
+
+    def test_bound_method_bound_to_bound_method(self):
+        f = demand(len)
+        m = "pizza"
+        for _ in range(HOLDER_DEPTH):
+            m = f.__get__(m)
+        del m
+        gc.collect()
+
+
+    def test_defer_holding_await_iterator(self):
+        d = "pizza"
+        for _ in range(DEFER_DEPTH):
+            d = defer(lambda v=d: v).__await__()
+        del d
+        gc.collect()
+
+
+    def test_defer_holding_bound_method(self):
+        f = demand(len)
+        d = "pizza"
+        for _ in range(DEFER_DEPTH):
+            d = defer(lambda v=d: f.__get__(v))
+        del d
+        gc.collect()
+
+
+    def test_code_holding_function_spec(self):
+        # the shape a .kio pool decodes to: each record's code names the
+        # record before it
+        nspec = NamespaceSpec("t", (), ())
+        fspec = FormalsSpec((), ())
+        spec = "pizza"
+        for _ in range(CODE_DEPTH):
+            code = Code(
+                nspec, [[OpCode.CONST, spec], [OpCode.RETURN, 1]], "t",
+                protect=False)
+            spec = FunctionSpec("t", fspec, code)
+        del code
+        del spec
+        gc.collect()
+
+
+    def test_domain_blocks_left_open(self):
+        def enter():
+            for _ in range(CODE_DEPTH):
+                Domain().__enter__()
+
+        ctx = contextvars.copy_context()
+        ctx.run(enter)
+        del ctx
+        gc.collect()
+
+
+    def test_parameterize_spans_left_open(self):
+        # handles, then the context, then the spans: the order the
+        # collector clears them in, so the context lets go of the top
+        # span while every span beneath is held by the one above
+        handles = [Parameterize({"pizza": i}) for i in range(SPAN_DEPTH)]
+        ctx = contextvars.copy_context()
+
+        def enter():
+            for h in handles:
+                h.__enter__()
+
+        ctx.run(enter)
+        del ctx
+        del handles
+        del enter
         gc.collect()
 
 

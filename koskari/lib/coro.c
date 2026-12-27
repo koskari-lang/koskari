@@ -1118,9 +1118,13 @@ PyObject *KosAwaitIter_New(PyObject *awaitable) {
 
 static void await_iter_dealloc(PyObject *self) {
 
+  /* an iterator over a defer whose value is an iterator over a defer
+     releases one per dealloc; the trashcan keeps that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, await_iter_dealloc);
   Py_CLEAR(((KosAwaitIter *) self)->awaitable);
   PyObject_GC_Del(self);
+  Py_TRASHCAN_END;
 }
 
 

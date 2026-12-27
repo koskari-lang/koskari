@@ -3521,7 +3521,11 @@ static int code_clear(PyObject *self) {
 
 static void code_dealloc(PyObject *self) {
 
+  /* a Code whose constants hold a FunctionSpec or a Code releases one
+     per dealloc, to the depth a .kio pool gives it; the trashcan keeps
+     that off the C stack */
   PyObject_GC_UnTrack(self);
+  Py_TRASHCAN_BEGIN(self, code_dealloc);
 
   if (((KosCode *) self)->weakreflist) {
     PyObject_ClearWeakRefs(self);
@@ -3571,6 +3575,8 @@ static void code_dealloc(PyObject *self) {
   code_clear(self);
 
   Py_TYPE(self)->tp_free(self);
+
+  Py_TRASHCAN_END;
 }
 
 
