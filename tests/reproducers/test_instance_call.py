@@ -100,4 +100,52 @@ class TestInstanceCall(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await m(2), ("type", 2))
 
 
+    async def test_descriptor_call_in_expression(self):
+        """
+        An instance call through a __call__ whose __get__ returns it
+        passes the arguments alone and leaves the operands around the
+        call in place
+        """
+
+        mod = await self.load_module()
+        self.assertEqual(
+            await mod.descriptor_in_expression(),
+            ("beer", ("keeps", True, ("tacos",)), "pizza"))
+
+
+    async def test_descriptor_call_in_tail(self):
+        mod = await self.load_module()
+        self.assertEqual(
+            await mod.descriptor_in_tail(mod.KeepsCall()),
+            ("keeps", True, ("tacos",)))
+
+
+    async def test_descriptor_get_result_is_called(self):
+        """
+        What __get__ returns is what the instance call runs
+        """
+
+        mod = await self.load_module()
+        self.assertEqual(
+            await mod.descriptor_in_tail(mod.GivesCall()),
+            ("other", ("tacos",)))
+
+
+    async def test_descriptor_get_raises(self):
+        mod = await self.load_module()
+        with self.assertRaises(ValueError):
+            await mod.descriptor_in_tail(mod.RefusesCall())
+
+
+    async def test_next_descriptor_get_result_is_called(self):
+        """
+        A __next__ whose __get__ returns a function is stepped by
+        calling that function with no arguments
+        """
+
+        mod = await self.load_module()
+        self.assertEqual(
+            list(await mod.hands()), [("beer", ()), ("tacos", ())])
+
+
 # The end.

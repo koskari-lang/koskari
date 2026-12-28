@@ -736,7 +736,8 @@ int kos_iter_request_ended(const KosIterRequest *req);
    kind is not kept; a caller that needs it again keeps it. Returns 1
    when the site remembers, 0 when iter is stepped by nothing a site can
    keep: no iterator, a heap subclass of a provider, a class that lost
-   its method, a type that can change and has no version to guard it.
+   its method, a method bound through its own __get__ or of a type that
+   can change, a type that can change and has no version to guard it.
    iter is borrowed.
 */
 int KosContext_NextSiteElect(
@@ -2213,6 +2214,25 @@ KosOpResult KosContext_CallMethod(
     int tail_call,
     const KosResumeKind *resume,
     void *state);
+
+
+/**
+   Call instance through the __call__ its type holds as a KosCallable
+   (kos_instance_call_target), bound to it as Python binds a special
+   method, in the running evaluator; an instance whose type holds none
+   is called through tp_call. The install of a heap subclass that
+   overrides __call__ (kos_call_override_suites) and the instance arm
+   of the call dispatch. Reports as an install does: an installed
+   frame, or RETURN with the value in hand. args and kwnames are
+   borrowed.
+*/
+KosOpResult KosContext_CallInstance(
+    KosContext *ctx,
+    PyObject *instance,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call);
 
 
 /**

@@ -59,8 +59,10 @@ lookups.
   a class's Koskari `__next__`.
 - **Detection is built.** Those sites look the method up on the
   receiver's type (`kos_instance_iter_target`), test it for a Koskari
-  callable, and keep type, version and method in the site's
-  `KOS_CACHE_METHOD` slot. Nothing is written on the class.
+  callable, bind it to the receiver (`bind_special_method`), and keep
+  type, version and method in the site's `KOS_CACHE_METHOD` slot when
+  the method needs no `__get__` and its type cannot change. Nothing is
+  written on the class.
 - **The demand mark refuses only an await.** Yield and continuation
   capture are not refused (`eval_event_await`).
 
@@ -101,7 +103,8 @@ through the site's slot.
 ## Core (stage 0)
 
 **One lookup.** Generalise `kos_instance_iter_target` to any dunder
-name: the Koskari callable found on a type, and whether it binds. A
+name: the Koskari callable found on a type, bound to the receiver by
+`bind_special_method`. A
 static type answers with no lookup. Sites with a method slot cache the
 answer under type and version; sites without one look up each time, on
 the path that already calls into CPython.

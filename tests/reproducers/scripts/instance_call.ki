@@ -62,4 +62,101 @@ def shadowed_from_koskari []:
     (m 2)
 
 
+;; A __call__ that is a descriptor of its own kind: a partial subclass
+;; with a __get__. What __get__ returns is what an instance call runs,
+;; with the arguments alone, as CPython calls it.
+
+
+class Keeps [partial]:
+
+    def __call__ [self *: args]:
+        #("keeps" (is self keeps) args)
+
+    def __get__ [self obj typ]:
+        self
+
+
+var keeps (Keeps target "pizza")
+
+
+class KeepsCall []:
+
+    var __call__ keeps
+
+
+var keeps_call (KeepsCall)
+
+
+def descriptor_in_expression []:
+    #("beer" (keeps_call "tacos") "pizza")
+
+
+def descriptor_in_tail [c]:
+    (c "tacos")
+
+
+def other [*: args]:
+    #("other" args)
+
+
+class Gives [partial]:
+
+    def __get__ [self obj typ]:
+        other
+
+
+class GivesCall []:
+
+    var __call__ (Gives target "pizza")
+
+
+class Refuses [partial]:
+
+    def __get__ [self obj typ]:
+        raise (ValueError "tacos")
+
+
+class RefusesCall []:
+
+    var __call__ (Refuses target "pizza")
+
+
+;; A __next__ a class gains after it is built, a partial subclass
+;; whose __get__ returns a function: each step calls what __get__
+;; returns, with no arguments, as CPython does.
+
+
+var taps #[]
+
+
+def pour [*: args]:
+    if taps:
+        #((taps.pop) args)
+    else:
+        raise (StopIteration)
+
+
+class HandsPour [partial]:
+
+    def __get__ [self obj typ]:
+        pour
+
+
+class Tap []:
+
+    def __iter__ [self]:
+        self
+
+
+(setattr Tap "__next__" (HandsPour target))
+
+
+def hands []:
+    (taps.extend #["tacos" "beer"])
+    var out #[]
+    for-each [v (Tap)]:
+        (out.append v)
+    out
+
+
 ;; The end.

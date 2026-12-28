@@ -19,9 +19,20 @@ Current corrective work:
 - **Bound methods.** `kos_vinstall_boundmethod` (`func.c`) calls the
   function through `KosContext_CallMethod` with self as the receiver.
 - **Instance calls.** `kos_instance_call_target` (`object.c`) reports
-  the KosCallable `__call__` found on the type and whether it binds.
-  The class dispatch re-enters on the target with the instance as the
-  receiver when it binds, and without it otherwise.
+  the KosCallable `__call__` found on the type, and
+  `bind_special_method` (`eval/eval_cache.c`) binds it to the instance
+  as Python binds a special method. A method descriptor (a function,
+  the Demand family) takes the instance as its receiver, and no bound
+  method is built. Any other descriptor has its `__get__` called,
+  through its slot, and what that returns is called with the arguments
+  alone. An attribute with no `__get__` is called as it is. The class
+  dispatch (`kos_call_invoke_instance`) re-enters the call core on the
+  result; `KosContext_CallInstance` does the same for the call
+  dispatch and for the install of a `partial` subclass that overrides
+  `__call__`. Both refuse, with `RecursionError`, a `__call__` that
+  binds to the instance itself. The iteration sites bind `__iter__`,
+  `__next__`, `__aiter__` and `__anext__` through the same function,
+  and `with` its enter and exit methods.
 - **`partial` and `values`.** Each install merges its bound tuple and
   dict with the call vector into one borrowed vector
   (`KosArgSpread_InitMerged`) and calls the inner through
@@ -99,7 +110,9 @@ Current corrective work:
   later, or held by a class declared in Python, is found the same
   way; a static type answers on its flags with no lookup. A next,
   send or for-each step instruction remembers the answer for the
-  receiver's type in its cache slots. A for-each's request and a
+  receiver's type in its cache slots, except a method bound through
+  its own `__get__` or of a type that can change, which is bound
+  again at every step. A for-each's request and a
   yield-from's in-hand drive hold the answer for the loop, and take
   it again when the iterator's type has changed: the request keeps
   the type's version and each step compares it. Nothing is

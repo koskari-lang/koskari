@@ -148,6 +148,13 @@ static KosOpResult kos_call_result_deliver(
     void *state);
 
 
+/* defined in eval/eval_cache.c, included after this file */
+static int bind_special_method(
+    PyObject *obj,
+    PyObject *descr,
+    PyObject **out);
+
+
 /**
    Call callable with self as its receiver: self is injected as the
    first positional through a small buffer (no bound method, no
@@ -194,6 +201,58 @@ KOS_NOINLINE KosOpResult KosContext_CallMethod(
 }
 
 
+/* instance's __call__ bound to instance itself: calling that would
+   bind it again, without end and with no frame installed between. */
+static KOS_NOINLINE void kos_call_instance_is_self(PyObject *instance) {
+
+  PyErr_Format(PyExc_RecursionError,
+               "__call__ of '%.200s' object is the object itself",
+               Py_TYPE(instance)->tp_name);
+}
+
+
+KosOpResult KosContext_CallInstance(
+    KosContext *ctx,
+    PyObject *instance,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames,
+    int tail_call) {
+
+  PyObject *descr = kos_instance_call_target(instance);
+  PyObject *target;
+  KosOpResult r;
+  int binds;
+
+  if (! descr) {
+    /* PEP 590: keyword values follow args[nargs .. nargs + nkw - 1]. */
+    PyObject *result = PyObject_Vectorcall(
+        instance, args, (size_t) nargs, kwnames);
+
+    return result ? EVAL_RETURN(result) : EVAL_RAISE();
+  }
+
+  binds = bind_special_method(instance, descr, &target);
+  if (binds < 0)
+    return EVAL_RAISE();
+
+  if (unlikely(target == instance)) {
+    Py_DECREF(target);
+    kos_call_instance_is_self(instance);
+    return EVAL_RAISE();
+  }
+
+  if (binds)
+    r = KosContext_CallMethod(ctx, target, instance, args, nargs, kwnames,
+                              tail_call, NULL, NULL);
+  else
+    r = KosContext_Call(ctx, target, args, nargs, kwnames, tail_call,
+                        NULL, NULL);
+  Py_DECREF(target);
+  return r;
+}
+
+
 /**
    The one call dispatch: run a KosCallable's install through its
    resolved suite (slots), or vectorcall anything else, and report the
@@ -206,9 +265,10 @@ KOS_NOINLINE KosOpResult KosContext_CallMethod(
    reported as it is, for the caller to tail into. The prologue polls
    when the breaker is up before it delivers, and the native callers
    of the CPS entries take REPROLOGUE as the installed outcome. A plain
-   callable's result, and an instance's KosCallable __call__ run with
-   self injected, report as the install contract does: RETURN with the
-   value in hand, nothing pushed. args and kwnames are borrowed.
+   callable's result, and an instance's KosCallable __call__
+   (KosContext_CallInstance), report as the install contract does:
+   RETURN with the value in hand, nothing pushed. args and kwnames are
+   borrowed.
 */
 static KosOpResult kos_call_dispatch(
     KosContext *ctx,
@@ -235,22 +295,9 @@ static KosOpResult kos_call_dispatch(
     return r;
   }
 
-  if (KosInstanceCall_Check(callable)) {
-    int binds;
-    PyObject *target = kos_instance_call_target(callable, &binds);
-
-    if (target && binds)
-      return KosContext_CallMethod(
-          ctx, target, callable, args, nargs, kwnames, tail_call, NULL,
-          NULL);
-    if (target) {
-      KosCallSlots *target_slots = NULL;
-
-      (void) KosCallable_CheckSlots(target, &target_slots);
-      return kos_call_dispatch(ctx, target_slots, target, args, nargs,
-                               kwnames, tail_call);
-    }
-  }
+  if (KosInstanceCall_Check(callable))
+    return KosContext_CallInstance(ctx, callable, args, nargs, kwnames,
+                                   tail_call);
 
   /* PEP 590: keyword values follow args[nargs .. nargs + nkw - 1]. */
   result = PyObject_Vectorcall(callable, args, (size_t) nargs, kwnames);
@@ -663,14 +710,19 @@ KOS_OP_INLINE KosOpResult kos_call_invoke(
 
 /**
    An instance call from the class dispatch: re-enter the call core
-   with the __call__ target as the callable, and the instance as the
-   receiver when the target binds one. The instance stays where it is:
-   a window slot under the arguments (WINDOW_CALLABLE becomes
+   with target, the instance's __call__ as bind_special_method bound
+   it, a reference the re-entry consumes, and with the instance as the
+   receiver when binds says so. The instance stays where it is: a
+   window slot under the arguments (WINDOW_CALLABLE becomes
    WINDOW_UNDER, same width) that drops with the window, or a
-   reference the handler owns, released once the invoke returns. The
-   target is borrowed from the type, so the owned-callable flag is
-   cleared for the re-entry. window is unused: kos_call_invoke
-   recomputes it from the rewritten flags.
+   reference the handler owns, released once the invoke returns.
+   window is unused: kos_call_invoke recomputes it from the rewritten
+   flags and nargs. The vector here is therefore never a prepended one
+   (KOS_CALL_ARGV_PREPENDED), whose nargs counts a receiver the block
+   does not hold: a receiver is prepended only for a method
+   descriptor, and no instance of a method descriptor type carries the
+   call sentinel, which only a class a metaclass builds gets and
+   CPython gives no such class the flag.
 */
 static KOS_NOINLINE KosOpResult kos_call_invoke_instance(
         KosContext *ctx,
@@ -683,7 +735,7 @@ static KOS_NOINLINE KosOpResult kos_call_invoke_instance(
         PyObject *kwnames,
         unsigned flags) {
 
-  unsigned reentry = flags & ~KOS_CALL_CALLABLE_OWNED;
+  unsigned reentry = flags | KOS_CALL_CALLABLE_OWNED;
   KosOpResult r;
 
   (void) window;
@@ -903,13 +955,25 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
 
   /* Class: an instance whose __call__ is a KosCallable -- the call
      core re-entered on the target, with the instance as the window's
-     under-slot and as the receiver when the target binds one. */
+     under-slot and as the receiver when the target is bound that
+     way. A __get__ that raises fails the call. */
   if (KosInstanceCall_Check(callable)) {
-    int binds;
-    PyObject *target = kos_instance_call_target(callable, &binds);
-    if (target)
+    PyObject *descr = kos_instance_call_target(callable);
+
+    if (descr) {
+      PyObject *target;
+      int binds = bind_special_method(callable, descr, &target);
+
+      if (unlikely(binds < 0))
+        goto fail;
+      if (unlikely(target == callable)) {
+        Py_DECREF(target);
+        kos_call_instance_is_self(callable);
+        goto fail;
+      }
       return kos_call_invoke_instance(ctx, window, callable, target, binds,
                                       argv, nargs, kwnames, flags);
+    }
   }
 
   /* Class: plain Python callable -- vectorcall reading argv in place;

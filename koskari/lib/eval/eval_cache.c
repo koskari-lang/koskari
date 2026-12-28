@@ -69,6 +69,38 @@ static int is_plain_instance_method(PyObject *descr) {
 
 
 /**
+   Bind descr, a special method found on obj's type, to obj, as Python
+   binds one: a method descriptor (is_plain_instance_method) is left
+   unbound for the caller to pass obj as its first positional, any
+   other descriptor is bound through its __get__, and an attribute
+   with no __get__ is taken as it is. Every site that calls a special
+   method itself binds it here. descr is borrowed.
+
+   :return: 1 when *out is called with obj first, 0 when *out is
+     called as it is, -1 when __get__ raised; *out is a new reference
+*/
+static int bind_special_method(
+    PyObject *obj,
+    PyObject *descr,
+    PyObject **out) {
+
+  descrgetfunc get = Py_TYPE(descr)->tp_descr_get;
+
+  if (! get || is_plain_instance_method(descr)) {
+    Py_INCREF(descr);
+    *out = descr;
+    return get != NULL;
+  }
+
+  /* descr is held across its own __get__ */
+  Py_INCREF(descr);
+  *out = get(descr, obj, (PyObject *) Py_TYPE(obj));
+  Py_DECREF(descr);
+  return *out ? 0 : -1;
+}
+
+
+/**
    True if descr has __set__ or __delete__ (data descriptor).
 */
 static int descr_is_data(PyObject *descr) {

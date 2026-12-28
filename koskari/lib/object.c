@@ -653,10 +653,9 @@ static PyObject *resolve_prepare_namespace(
    tp_call shim installed on classes whose __call__ resolves to a
    KosCallable. It doubles as a sentinel: the evaluator recognizes it via
    KosInstanceCall_Check and inlines the call through the target's install
-   slot instead of starting a fresh eval loop (see kos_call_dispatch), with
-   self injected when the target binds its receiver and without it for a
-   non-descriptor such as a partial. This shim follows the same rule for a
-   call from Python.
+   slot instead of starting a fresh eval loop (see kos_call_dispatch), the
+   target bound to self as any special method is. This shim follows the
+   same rule for a call from Python.
 
    Unlike the demand-wrapped dunders this preserves async semantics -- a
    bound async __call__ returns a coroutine here, exactly as CPython's
@@ -694,25 +693,18 @@ PyObject *kos_instance_call(PyObject *self, PyObject *args, PyObject *kwds) {
 
 
 /**
-   Resolve the __call__ of self's type for inline dispatch: a BORROWED
+   The __call__ of self's type for inline dispatch: a BORROWED
    reference to the KosCallable found on the type, or NULL when __call__ is
-   absent or not a KosCallable. *binds says whether that callable binds
-   its receiver (its type has tp_descr_get: a function, the Demand family),
-   in which case the evaluator injects self as the first positional itself
-   and no bound method is built; a non-descriptor such as a partial is
-   called without self, as CPython's slot_tp_call and kos_instance_call
-   call it. Uses the type method cache (PyType_Lookup) -- no allocation,
-   no descriptor binding, no transient string.
+   absent or not a KosCallable. It is the attribute as the type holds
+   it; the caller binds it to self. Uses the type method cache
+   (PyType_Lookup) -- no allocation, no descriptor binding, no
+   transient string.
 */
-PyObject *kos_instance_call_target(PyObject *self, int *binds) {
+PyObject *kos_instance_call_target(PyObject *self) {
 
   PyObject *fn = PyType_Lookup(Py_TYPE(self), str_call_name);
 
-  *binds = 0;
-  if (! fn || ! KosCallable_Check(fn))
-    return NULL;
-  *binds = Py_TYPE(fn)->tp_descr_get != NULL;
-  return fn;
+  return (fn && KosCallable_Check(fn)) ? fn : NULL;
 }
 
 
@@ -736,16 +728,11 @@ static void install_call_sentinel(PyTypeObject *type) {
 
 PyObject *kos_instance_iter_target(
     PyObject *self,
-    KosInstanceIterMethod which,
-    int *binds) {
+    KosInstanceIterMethod which) {
 
   PyObject *fn = PyType_Lookup(Py_TYPE(self), iter_method_names[which]);
 
-  *binds = 0;
-  if (! fn || ! KosCallable_Check(fn))
-    return NULL;
-  *binds = Py_TYPE(fn)->tp_descr_get != NULL;
-  return fn;
+  return (fn && KosCallable_Check(fn)) ? fn : NULL;
 }
 
 
@@ -759,9 +746,7 @@ PyObject *kos_instance_iter_lookup(
 
 int kos_instance_iter_holds(PyObject *self, KosInstanceIterMethod which) {
 
-  int binds;
-
-  return kos_instance_iter_target(self, which, &binds) != NULL;
+  return kos_instance_iter_target(self, which) != NULL;
 }
 
 

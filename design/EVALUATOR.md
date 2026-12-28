@@ -1339,7 +1339,7 @@ Yield-from needs nothing of its own: the inner generator winds out at its yield 
   resolves the call suite once via `KosCallable_CheckSlots` and
   dispatches through `kos_call_dispatch`: a KosCallable's install slot,
   an instance's KosCallable `__call__` through
-  `kos_instance_call_target`, or `PyObject_Vectorcall` for a plain
+  `KosContext_CallInstance`, or `PyObject_Vectorcall` for a plain
   Python callable. A value in hand is reported as RETURN, or handed to
   the resume when one is given.
 - **`KosContext_CallInto` / `KosContext_SettleInto`**: the native

@@ -571,36 +571,6 @@ static inline int iter_request_stepped_async(
 }
 
 
-/* The sync step of an iterator classified as async, taken under
-   demand: the Koskari __next__ its type holds, or the slot. */
-static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
-    KosContext *ctx,
-    PyObject *iter,
-    int keep,
-    PyObject **out) {
-
-  if (Py_TYPE(iter)->tp_flags & Py_TPFLAGS_HEAPTYPE) {
-    int binds;
-    PyObject *meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
-
-    if (meth)
-      return iter_method_call(ctx, meth, binds, iter, NULL,
-                              PyExc_StopIteration, out);
-  }
-  return iter_next_sync(iter, keep, out);
-}
-
-
-/* defined in eval/eval_cache.c, included after this file */
-static int method_guard_ok(PyTypeObject *tp, KosCacheSlot *slot);
-static int method_slot_keep(
-    KosCacheSlot *slot,
-    PyTypeObject *tp,
-    uint64_t ver,
-    KosMethodMode mode,
-    PyObject *descr,
-    uint8_t misses);
-
 /* defined below */
 static KosIterRequestStatus iter_method_call_owned(
     KosContext *ctx,
@@ -610,6 +580,44 @@ static KosIterRequestStatus iter_method_call_owned(
     PyObject *arg,
     PyObject *end,
     PyObject **out);
+
+
+/* The sync step of an iterator classified as async, taken under
+   demand: the Koskari __next__ its type holds, bound to the iterator,
+   or the slot. */
+static KOS_NOINLINE KosIterRequestStatus iter_fetch_sync_preferred(
+    KosContext *ctx,
+    PyObject *iter,
+    int keep,
+    PyObject **out) {
+
+  if (Py_TYPE(iter)->tp_flags & Py_TPFLAGS_HEAPTYPE) {
+    PyObject *meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT);
+
+    if (meth) {
+      PyObject *bound;
+      int binds = bind_special_method(iter, meth, &bound);
+
+      if (binds < 0)
+        return iter_method_failed(PyExc_StopIteration, out);
+      return iter_method_call_owned(
+          ctx, bound, binds, iter, NULL, PyExc_StopIteration, out);
+    }
+  }
+  return iter_next_sync(iter, keep, out);
+}
+
+
+/* defined in eval/eval_cache.c, included after this file */
+static int is_plain_instance_method(PyObject *descr);
+static int method_guard_ok(PyTypeObject *tp, KosCacheSlot *slot);
+static int method_slot_keep(
+    KosCacheSlot *slot,
+    PyTypeObject *tp,
+    uint64_t ver,
+    KosMethodMode mode,
+    PyObject *descr,
+    uint8_t misses);
 
 
 /**
@@ -638,12 +646,21 @@ static uint8_t kos_method_call(PyObject *meth) {
 
 
 /* Keep meth, the method a step of tp calls, or NULL, in a site's
-   method slot, with how to call it. */
+   method slot, with how to call it. A method bound through its own
+   __get__ is bound again at every step, so it is not kept; nor is one
+   whose type can change, since tp's version does not move when the
+   type of a method gains a __get__. */
 static int iter_site_keep(
     KosCacheSlot *slot,
     PyTypeObject *tp,
     uint64_t ver,
     PyObject *meth) {
+
+  if (meth
+      && (! kos_type_is_immutable(Py_TYPE(meth))
+          || (Py_TYPE(meth)->tp_descr_get
+              && ! is_plain_instance_method(meth))))
+    return 0;
 
   if (! method_slot_keep(
       slot, tp, ver, KOS_METHOD_DIRECT_OBJECT_GUARDED, meth, 0))
@@ -684,13 +701,14 @@ static KosIterRequestStatus iter_function_call(
 }
 
 
-/* The instance kinds: the Koskari __next__ or __anext__ called in the
-   running evaluator. A site with a method slot remembers the method
-   for the iterator's type and skips the lookup while the type is
-   unchanged. A type that lost the method since it was classified is
-   stepped through its slot. A method looked up is held across the
-   site's refill: dropping the slot's old entry can run a finalizer
-   that removes the method from its class. */
+/* The instance kinds: the Koskari __next__ or __anext__, bound to the
+   iterator (bind_special_method) and called in the running
+   evaluator. A site with a method slot remembers the method for the
+   iterator's type (iter_site_keep) and skips the lookup while the
+   type is unchanged. A type that lost the method since it was
+   classified is stepped through its slot. A method looked up is held
+   across the site's refill: dropping the slot's old entry can run a
+   finalizer that removes the method from its class. */
 static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
     KosContext *ctx,
     PyObject *iter,
@@ -714,7 +732,7 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
         return iter_function_call(ctx, fn, iter, iter_step_end(is_async),
                                   out);
     }
-    binds = Py_TYPE(meth)->tp_descr_get != NULL;
+    binds = is_plain_instance_method(meth);
     return iter_method_call(ctx, meth, binds, iter, NULL,
                             iter_step_end(is_async), out);
   }
@@ -722,13 +740,20 @@ static KOS_NOINLINE KosIterRequestStatus iter_fetch_instance(
   if (slot)
     ver = kos_type_version_assign(Py_TYPE(iter));
   meth = kos_instance_iter_target(
-      iter, is_async ? KOS_INSTANCE_ANEXT : KOS_INSTANCE_NEXT, &binds);
+      iter, is_async ? KOS_INSTANCE_ANEXT : KOS_INSTANCE_NEXT);
 
   if (meth) {
+    PyObject *bound;
+
     Py_INCREF(meth);
     if (slot)
       (void) iter_site_keep(slot, Py_TYPE(iter), ver, meth);
-    return iter_method_call_owned(ctx, meth, binds, iter, NULL,
+    binds = bind_special_method(iter, meth, &bound);
+    Py_DECREF(meth);
+
+    if (binds < 0)
+      return iter_method_failed(iter_step_end(is_async), out);
+    return iter_method_call_owned(ctx, bound, binds, iter, NULL,
                                   iter_step_end(is_async), out);
   }
   if (is_async)

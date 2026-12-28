@@ -57,11 +57,11 @@ PyObject *kos_instance_call(PyObject *self, PyObject *args, PyObject *kwds);
 
 
 /**
-   Resolve the unbound __call__ KosCallable of self's type for inline
-   dispatch. Borrowed reference, or NULL. *binds says whether the caller
-   injects self as the first positional.
+   The __call__ of self's type for inline dispatch, when it is a
+   KosCallable: a borrowed reference to the attribute as the type holds
+   it, not yet bound to self, or NULL.
 */
-PyObject *kos_instance_call_target(PyObject *self, int *binds);
+PyObject *kos_instance_call_target(PyObject *self);
 
 
 /**

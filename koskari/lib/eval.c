@@ -1095,11 +1095,9 @@ static void trace_stack(const char *prefix, KosSegment *stack) {
 
 /**
    Resolve one protocol method of mgr the way Python resolves a special
-   method: on the type, never on the instance. A plain function
-   (KosFunction or PyFunction) is returned unbound with *self_bind set,
-   so the caller passes mgr as the first argument and no bound-method
-   object is built; any other descriptor is bound through its __get__;
-   a plain class attribute is returned as is.
+   method: on the type, never on the instance, and bound to mgr by
+   bind_special_method. *self_bind is set when the caller passes mgr as
+   the first argument.
 
    :return: 1 found (*out is a new ref), 0 absent with no error set,
      -1 on error
@@ -1110,28 +1108,18 @@ static int resolve_special_method(
     PyObject **out,
     int *self_bind) {
 
-  PyTypeObject *tp = Py_TYPE(mgr);
-  PyObject *descr = PyType_Lookup(tp, name);   /* borrowed */
+  PyObject *descr = PyType_Lookup(Py_TYPE(mgr), name);   /* borrowed */
+  int bound;
 
   *self_bind = 0;
   if (! descr)
     return 0;
 
-  if (is_plain_instance_method(descr)) {
-    Py_INCREF(descr);
-    *out = descr;
-    *self_bind = 1;
-    return 1;
-  }
-  if (Py_TYPE(descr)->tp_descr_get) {
-    PyObject *bound = Py_TYPE(descr)->tp_descr_get(descr, mgr, (PyObject *) tp);
-    if (! bound)
-      return -1;
-    *out = bound;
-    return 1;
-  }
-  Py_INCREF(descr);
-  *out = descr;
+  bound = bind_special_method(mgr, descr, out);
+  if (bound < 0)
+    return -1;
+
+  *self_bind = bound;
   return 1;
 }
 
@@ -2671,7 +2659,6 @@ int KosContext_NextSiteElect(
   int heap = (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0;
   uint64_t ver = kos_type_version_assign(tp);
   PyObject *meth = NULL;
-  int binds;
 
   switch (kind) {
     case KOS_IREQ_KIND_PROVIDER:
@@ -2694,13 +2681,13 @@ int KosContext_NextSiteElect(
       break;
 
     case KOS_IREQ_KIND_INSTANCE_SYNC:
-      meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT, &binds);
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_NEXT);
       if (! meth)
         return 0;
       break;
 
     case KOS_IREQ_KIND_INSTANCE_ASYNC:
-      meth = kos_instance_iter_target(iter, KOS_INSTANCE_ANEXT, &binds);
+      meth = kos_instance_iter_target(iter, KOS_INSTANCE_ANEXT);
       if (! meth)
         return 0;
       break;
@@ -2928,8 +2915,7 @@ static inline PyObject *iter_acquire_slot(
 static KOS_NOINLINE PyObject *iter_acquire_now_cold(
     PyObject *iterable,
     int in_demand,
-    PyObject **meth,
-    int *binds) {
+    PyObject **meth) {
 
   PyTypeObject *tp = Py_TYPE(iterable);
   unaryfunc aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
@@ -2937,7 +2923,7 @@ static KOS_NOINLINE PyObject *iter_acquire_now_cold(
 
   if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) && (sync || aiter)) {
     *meth = kos_instance_iter_target(
-        iterable, sync ? KOS_INSTANCE_ITER : KOS_INSTANCE_AITER, binds);
+        iterable, sync ? KOS_INSTANCE_ITER : KOS_INSTANCE_AITER);
     if (*meth)
       return NULL;
   }
@@ -2958,9 +2944,9 @@ static KOS_NOINLINE PyObject *iter_acquire_now_cold(
    iter, for-each and the collector through KosContext_IterResume,
    and a held record's source through kos_iter_request_set_source. A
    class whose __iter__ or __aiter__ is a Koskari callable is not
-   asked here: *meth is that method, borrowed, with *binds as
-   kos_instance_iter_target sets it, for the caller to call in an
-   evaluator. ctx is the running evaluator's, whose demand state
+   asked here: *meth is that method, borrowed, as
+   kos_instance_iter_target finds it, for the caller to bind and call
+   in an evaluator. ctx is the running evaluator's, whose demand state
    picks the sync protocol for an iterable with both, or NULL for a
    caller with none, which takes the async protocol.
 
@@ -2970,8 +2956,7 @@ static KOS_NOINLINE PyObject *iter_acquire_now_cold(
 static inline PyObject *iter_acquire_now(
     KosContext *ctx,
     PyObject *iterable,
-    PyObject **meth,
-    int *binds) {
+    PyObject **meth) {
 
   PyTypeObject *tp = Py_TYPE(iterable);
   unaryfunc aiter;
@@ -2984,7 +2969,7 @@ static inline PyObject *iter_acquire_now(
   aiter = tp->tp_as_async ? tp->tp_as_async->am_aiter : NULL;
   in_demand = aiter && ctx && kos_eval_in_demand(ctx);
   if (unlikely((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || in_demand))
-    return iter_acquire_now_cold(iterable, in_demand, meth, binds);
+    return iter_acquire_now_cold(iterable, in_demand, meth);
 
   if (aiter)
     return iter_acquire_slot(aiter, iterable);
@@ -2994,22 +2979,27 @@ static inline PyObject *iter_acquire_now(
 }
 
 
-/* The acquire that calls a class's Koskari method in the running
-   evaluator, its answer routed to resume. An answer in hand is held
-   to the rule the resume holds a delivered one to
-   (iter_acquired_check). */
+/* The acquire that binds meth, a class's Koskari method, to iterable
+   (bind_special_method) and calls it in the running evaluator, its
+   answer routed to resume. An answer in hand is held to the rule the
+   resume holds a delivered one to (iter_acquired_check). */
 static KOS_NOINLINE KosOpResult iter_acquire_call(
     KosContext *ctx,
     PyObject *iterable,
     PyObject *meth,
-    int binds,
     const KosResumeKind *resume,
     void *state) {
 
   KosDynFrame *frame = KosContext_FRAME(ctx);
+  PyObject *bound;
   PyObject *out;
-  KosIterRequestStatus status = iter_method_call(
-      ctx, meth, binds, iterable, NULL, NULL, &out);
+  KosIterRequestStatus status;
+  int binds = bind_special_method(iterable, meth, &bound);
+
+  if (binds < 0)
+    return EVAL_RAISE();
+  status = iter_method_call_owned(
+      ctx, bound, binds, iterable, NULL, NULL, &out);
 
   if (status == KOS_IREQ_DELIVERED
       && unlikely(iter_acquired_check(out) < 0)) {
@@ -3028,13 +3018,12 @@ KosOpResult KosContext_IterResume(
     void *state) {
 
   PyObject *meth;
-  int binds;
-  PyObject *res = iter_acquire_now(ctx, iterable, &meth, &binds);
+  PyObject *res = iter_acquire_now(ctx, iterable, &meth);
 
   if (likely(res))
     return EVAL_RETURN(res);
   if (meth)
-    return iter_acquire_call(ctx, iterable, meth, binds, resume, state);
+    return iter_acquire_call(ctx, iterable, meth, resume, state);
   return EVAL_RAISE();
 }
 
@@ -3042,8 +3031,7 @@ KosOpResult KosContext_IterResume(
 int kos_iter_request_set_source(KosIterRequest *req, PyObject *iterable) {
 
   PyObject *meth;
-  int binds;
-  PyObject *source = iter_acquire_now(NULL, iterable, &meth, &binds);
+  PyObject *source = iter_acquire_now(NULL, iterable, &meth);
 
   if (source) {
     kos_iter_request_set_next(req, source);

@@ -590,18 +590,16 @@ typedef enum KosInstanceIterMethod {
 /**
    The method which names, found on self's type, when it is a Koskari
    callable the evaluator calls itself (object.c): a borrowed
-   reference, or NULL for any other method and for none. A generator
+   reference, or NULL for any other method and for none. It is the
+   attribute as the type holds it, not yet bound to self. A generator
    function's __iter__, a Demand as every __iter__ is, answers in hand
-   with its sync generator. *binds says whether
-   the caller injects self as the first positional, as
-   kos_instance_call_target says it. The lookup is the type's own
+   with its sync generator. The lookup is the type's own
    (PyType_Lookup), so a method set on the class or a base at any time
    is the one found, on a class built by anything.
 */
 PyObject *kos_instance_iter_target(
     PyObject *self,
-    KosInstanceIterMethod which,
-    int *binds);
+    KosInstanceIterMethod which);
 
 
 /**
