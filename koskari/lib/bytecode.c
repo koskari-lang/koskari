@@ -1528,6 +1528,7 @@ static int code_collect(PyObject *self, PyObject *instr, CodeCollect *coll) {
   coll->pos_count = 0;
   coll->pos_cap = 64;
   if (! coll->args || ! coll->pos_entries) {
+    PyErr_NoMemory();
     goto failure;
   }
 

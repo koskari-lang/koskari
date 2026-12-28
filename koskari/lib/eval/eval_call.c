@@ -603,6 +603,7 @@ static KOS_NOINLINE KosOpResult kos_call_legacy_spill(
     if (unlikely(! vals)) {
       if (flags & KOS_CALL_CALLABLE_OWNED)
         Py_DECREF(callable);
+      PyErr_NoMemory();
       return EVAL_RAISE();
     }
   }
