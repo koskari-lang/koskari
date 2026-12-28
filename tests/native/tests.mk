@@ -91,6 +91,16 @@ LDFLAGS := $(PYTHON_LDFLAGS)
 ASAN_CFLAGS := -fsanitize=address -fno-omit-frame-pointer
 ASAN_LDFLAGS := -fsanitize=address
 
+# Python's cflags on aarch64 carry -mbranch-protection=standard, which
+# marks the harness as BTI. The static ASan runtime's interceptor
+# trampolines (clang 18) have no BTI landing pad, so on a CPU that
+# enforces BTI the first malloc reached through the PLT raises SIGILL.
+# The ASan harness is built without branch protection there. x86_64
+# clang rejects the flag.
+ifneq ($(filter aarch64 arm64,$(shell uname -m)),)
+ASAN_CFLAGS += -mbranch-protection=none
+endif
+
 # ASan options
 # Note: detect_leaks=0 because Python's allocator causes false positives.
 # We're testing for use-after-free, double-free, buffer overflows - not leaks.
