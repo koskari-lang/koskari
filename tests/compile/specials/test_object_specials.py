@@ -1520,6 +1520,12 @@ class TestObjectFormat(SpecialsTestCase):
         self.assertIn("0007", consts)
 
 
+    async def test_format_const_fold_bad_rules_is_special_error(self):
+        with self.assertRaises(SpecialError) as caught:
+            self.compile_to_code('(list (format "pizza" "q"))')
+        self.assertEqual((1, 6), caught.exception.position)
+
+
     async def test_format_requires_at_least_one_arg(self):
         with self.assertRaises(SyntaxMatchError):
             self.compile_to_code("(format)")

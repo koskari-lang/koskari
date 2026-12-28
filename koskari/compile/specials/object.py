@@ -284,7 +284,8 @@ def emit_reduce_op(
                 value = py_unary(const_val)
             except (TypeError, ValueError, ArithmeticError) as exc:
                 raise SpecialError(
-                    f"{head} cannot be applied to {const_val!r}: {exc}",
+                    f"{head} cannot be applied to a constant"
+                    f" {type(const_val).__name__}: {exc}",
                     head, position=pos)
             frag.instruction(OpCode.CONST, value)
             return frag
@@ -452,6 +453,8 @@ def special_format(compiler, caps):
     """
 
     called_by = caps["called_by"]
+    head = called_by.datum
+    pos = called_by.position
 
     obj_expr = caps["obj"].datum
     obj_frag = compiler.full_compile(obj_expr)
@@ -467,29 +470,41 @@ def special_format(compiler, caps):
     else:
         rules_expr = None
 
-    frag = compiler.fragment(called_by.datum)
-    frag.position(called_by.position)
+    frag = compiler.fragment(head)
+    frag.position(pos)
 
     # presence is the capture, not the form's truthiness: 0, "" and ()
     # are rules values that format judges at runtime
-    if rules_expr is not None:
-        if obj_is_const and rules_is_const:
-            frag.instruction(OpCode.CONST, format(obj_const, rules_const))
-        elif rules_is_const:
-            frag.merge(obj_frag)
-            frag.instruction(OpCode.CONST, rules_const)
-            frag.instruction(OpCode.OBJECT_FORMAT, 2)
-        else:
-            frag.merge(obj_frag)
-            frag.merge(rules_frag)
-            frag.instruction(OpCode.OBJECT_FORMAT, 2)
+    if rules_expr is None:
+        operands = (obj_const,) if obj_is_const else None
+    elif obj_is_const and rules_is_const:
+        operands = (obj_const, rules_const)
+    else:
+        operands = None
+
+    if operands is not None:
+        try:
+            value = format(*operands)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise SpecialError(
+                f"{head} cannot be applied to a constant"
+                f" {type(obj_const).__name__}: {exc}",
+                head, position=pos)
+        frag.instruction(OpCode.CONST, value)
+
+    elif rules_expr is None:
+        frag.merge(obj_frag)
+        frag.instruction(OpCode.OBJECT_FORMAT, 1)
+
+    elif rules_is_const:
+        frag.merge(obj_frag)
+        frag.instruction(OpCode.CONST, rules_const)
+        frag.instruction(OpCode.OBJECT_FORMAT, 2)
 
     else:
-        if obj_is_const:
-            frag.instruction(OpCode.CONST, format(obj_const))
-        else:
-            frag.merge(obj_frag)
-            frag.instruction(OpCode.OBJECT_FORMAT, 1)
+        frag.merge(obj_frag)
+        frag.merge(rules_frag)
+        frag.instruction(OpCode.OBJECT_FORMAT, 2)
 
     return frag
 

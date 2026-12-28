@@ -13,7 +13,7 @@ specification (string or quoted symbol constant).
 
 ```koskari
 (format 42)
-(format 255 "{:x}")
+(format 255 "x")
 ```
 
 See [Object operator overview](object-operators/index.md).
