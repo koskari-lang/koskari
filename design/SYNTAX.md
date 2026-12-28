@@ -89,12 +89,12 @@ In block mode `:` is terminating, so it can never be part of an atom:
 
 ```bnf
 <integer>       ::= "-"? <digit>+
-<binary>        ::= "0b" ( "0" | "1" )+
-<octal>         ::= "0o" ( "0"-"7" )+
-<hex>           ::= "0x" <hex-digit>+
+<binary>        ::= "-"? "0b" ( "0" | "1" )+
+<octal>         ::= "-"? "0o" ( "0"-"7" )+
+<hex>           ::= "-"? "0x" <hex-digit>+
 <float>         ::= "-"? ( ( <digit>* "." <digit>+ | <digit>+ "." <digit>* )
-                              ( "e" "-"? <digit>+ )? "f"?
-                          | <digit>+ "e" "-"? <digit>+ "f"?
+                              ( "e" ( "+" | "-" )? <digit>+ )? "f"?
+                          | <digit>+ "e" ( "+" | "-" )? <digit>+ "f"?
                           | <digit>+ "f" )
 <decimal>       ::= "-"? ( <digit>* "." <digit>+ | <digit>+ "." <digit>* | <digit>+ ) "d"
 <fraction>      ::= "-"? <digit>+ "/" <digit>+

@@ -496,6 +496,7 @@ class Reader:
         self.suffix_macros = {}
         self.terminating = set(_BASE_TERMINATORS)
         self._terms = "".join(sorted(self.terminating))
+        self._base_terms = self._terms
         self.bracket_pairs = bracket_pairs
         # raw reader defaults stay bare; the pragma is what turns switches
         # on, so a baseline-on setting still reads off here until a pragma

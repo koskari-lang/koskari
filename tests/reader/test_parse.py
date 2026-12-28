@@ -139,15 +139,27 @@ class TestAtomics(IsolatedAsyncioTestCase):
         col = parse_source(src)
         self.assertEqual(col, 0xfe)
 
+        src = "-0x10"
+        col = parse_source(src)
+        self.assertEqual(col, -0x10)
+
     async def test_octal(self):
         src = "0o74"
         col = parse_source(src)
         self.assertEqual(col, 0o74)
 
+        src = "-0o7"
+        col = parse_source(src)
+        self.assertEqual(col, -0o7)
+
     async def test_binary(self):
         src = "0b101"
         col = parse_source(src)
         self.assertEqual(col, 0b101)
+
+        src = "-0b1"
+        col = parse_source(src)
+        self.assertEqual(col, -0b1)
 
 
 class TestFloats(IsolatedAsyncioTestCase):
@@ -179,6 +191,16 @@ class TestFloats(IsolatedAsyncioTestCase):
         src = "5e-1"
         col = parse_source(src)
         self.assertEqual(col, 5e-1)
+
+        src = "1e+5"
+        col = parse_source(src)
+        self.assertIsInstance(col, float)
+        self.assertEqual(col, 1e+5)
+
+        src = "1.5e+2"
+        col = parse_source(src)
+        self.assertIsInstance(col, float)
+        self.assertEqual(col, 1.5e+2)
 
     async def test_float_suffix(self):
         src = "1.5f"

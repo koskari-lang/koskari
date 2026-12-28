@@ -42,12 +42,12 @@ __all__ = (
 
 
 INTEGER_RE = regex(r"^-?\d+$")
-BIN_RE = regex(r"^0b[01]+$")
-OCT_RE = regex(r"^0o[0-7]+$")
-HEX_RE = regex(r"^0x[\da-f]+$")
+BIN_RE = regex(r"^-?0b[01]+$")
+OCT_RE = regex(r"^-?0o[0-7]+$")
+HEX_RE = regex(r"^-?0x[\da-f]+$")
 FLOAT_RE = regex(r"^-?("
-                 r"(\d*\.\d+|\d+\.\d*)(e-?\d+)?f?"
-                 r"|(\d+e-?\d+)f?"
+                 r"(\d*\.\d+|\d+\.\d*)(e[+-]?\d+)?f?"
+                 r"|(\d+e[+-]?\d+)f?"
                  r"|\d+f"
                  ")$")
 DECIMAL_RE = regex(r"^-?((\d*\.\d+)|(\d+\.\d*)|\d+)d$")

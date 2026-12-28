@@ -29,9 +29,9 @@ Numbers. Each numeric shape is a distinct literal:
 | Written | Reads as | Notes |
 |---|---|---|
 | `42`, `-7` | integer | |
-| `0xff`, `0o17`, `0b1010` | integer | hex digits are lowercase |
+| `0xff`, `0o17`, `0b1010`, `-0x10` | integer | hex digits are lowercase |
 | `3.14`, `.5`, `6.` | float | |
-| `1e9`, `2.5e-3` | float | exponent form |
+| `1e9`, `2.5e-3`, `1e+16` | float | exponent form |
 | `3f`, `1.0f` | float | trailing `f` forces float |
 | `1/2` | fraction | `fractions.Fraction` |
 | `9.99d`, `5d` | decimal | trailing `d`, `decimal.Decimal` |
@@ -182,7 +182,8 @@ operator: `-x` is `(- x)`, `+foo.bar` is `(+ (attr foo bar))`, `~(f y)` is
 `-foo["a"]` is `(- (item foo "a"))`. The one-argument builtins call the Python
 unary methods, so `+x` reaches `__pos__`, which is how a `Decimal` rounds to
 its context and a `Counter` drops its non-positive counts. A `-` before a
-digit is a signed number, so `-1` and `-.5` are literals rather than calls. An
+digit is a signed number, so `-1`, `-.5` and `-0x10` are literals rather than
+calls. An
 operator standing alone is its bare symbol, and one followed by any other
 character, `->`, `-=`, `--x`, and `+=` included, is an ordinary symbol; a `-`
 before a quote is the `-'` prefix above, whatever the pragma. The unary
