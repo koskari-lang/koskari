@@ -258,14 +258,23 @@ int koskari_lib_init(PyObject *mod) {
 
 /* A single-phase module has one set of statics for the process. A
    re-import after a collection or an import from a legacy
-   subinterpreter runs PyInit_lib again over them, and the guarded unit
-   inits leave what stands in place while filling the new module dict.
+   subinterpreter runs PyInit_lib again over them and fills the new
+   module dict. That run leaves the static types, the intern tables,
+   the string constants and the exception classes in place. It creates
+   the enums, the context variables for the Domain and parameterize
+   blocks, and the sentinels again, most over the earlier value with
+   no release, so an enum member or an open Domain or parameterize
+   block from before the run no longer matches the statics. A second
+   init while Koskari code runs or holds objects from the first is not
+   supported.
+
    No module slot clears the statics: the static types and their
    instances hold no reference to the module object, so they outlive
    it, and a finalizer that runs after the module's collection at
    interpreter shutdown still interns a symbol or renders a pair. The
    clear is for a host that fills a module of its own and tears it down
-   itself, as the native test harness does. */
+   itself, as the native test harness does; the init after it creates
+   every static again. */
 int koskari_lib_clear(PyObject *mod) {
   if (! mod)
     return -1;

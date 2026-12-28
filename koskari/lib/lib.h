@@ -119,10 +119,14 @@ struct KosTlsState;         typedef struct KosTlsState         KosTlsState;
   Units can get the module dict via PyModule_GetDict(mod).
 */
 
-/** Call every unit init over mod: the process statics are created where
-    a clear left them empty and left alone where they stand, and the
-    module dict is filled. Re-runnable; PyInit_lib and a re-import both
-    call it. */
+/** Call every unit init over mod and fill the module dict. After a
+    clear, every process static is created again. Over statics that
+    stand, as on a re-import, the static types, the intern tables, the
+    string constants and the exception classes are left in place; the
+    enums, the context variables for the Domain and parameterize
+    blocks, the sentinels and the module's functions are created again
+    in place of the earlier ones. A second init while Koskari code runs
+    or holds objects from the first is not supported. */
 int koskari_lib_init(PyObject *mod);
 
 /** Call all unit clear functions and clear the module dict. A second

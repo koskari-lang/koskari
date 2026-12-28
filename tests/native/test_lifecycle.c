@@ -16,8 +16,7 @@
 
 /**
    Module lifecycle: the statics a clear empties come back on the next
-   init over a fresh module object, which is the sequence a re-import
-   after a collection performs.
+   init over a fresh module object.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -64,7 +63,7 @@ static int test_lifecycle_init_clear_init(void) {
                    "the module dict stays empty");
   Py_DECREF(mod);
 
-  /* a re-import makes a new module object and runs the init over it */
+  /* the host makes a new module object and runs the init over it */
   mod = PyModule_Create(&lifecycle_mod);
   TEST_ASSERT_NOT_NULL(mod, "a fresh module after the clear");
   if (koskari_lib_init(mod) < 0) {
