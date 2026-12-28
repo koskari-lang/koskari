@@ -34,8 +34,11 @@ pytestmark = pytest.mark.phase_lib
 
 
 # The module object dies in interpreter shutdown, which only a process
-# of its own can run to the end; the probe lives beside this module.
-PROBE = os.path.join(os.path.dirname(__file__), "lib_shutdown_probe.py")
+# of its own can run to the end. The probes live in a directory of
+# their own: a script's directory is first on its import path, and this
+# one holds a package named opcode that would hide the standard one.
+PROBE = os.path.join(
+    os.path.dirname(__file__), "scripts", "lib_shutdown_probe.py")
 
 
 OPS = (
@@ -71,7 +74,7 @@ class TestTypesOutliveModule(unittest.TestCase):
 # The module dict of koskari.lib is emptied in interpreter shutdown; the
 # probe's finalizer runs Koskari code after that.
 EXCEPTION_PROBE = os.path.join(
-    os.path.dirname(__file__), "exception_shutdown_probe.py")
+    os.path.dirname(__file__), "scripts", "exception_shutdown_probe.py")
 
 
 EXCEPTION_OPS = {
