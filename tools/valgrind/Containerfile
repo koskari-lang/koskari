@@ -37,7 +37,7 @@ WORKDIR /build
 # python3-devel; a plain pip install handles both in one step.
 COPY tools/regen_version.py /build/tools/
 COPY setup.py setup.cfg pyproject.toml MANIFEST.in \
-     LICENSE README.md koskari.pth ./
+     LICENSE LICENSE-PSF PYPI.md README.md koskari.pth ./
 COPY koskari/ ./koskari/
 
 RUN mkdir .eggs && \

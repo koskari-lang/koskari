@@ -13,7 +13,7 @@ RUN apk add clang lld gcc musl-dev python3-dev && \
 WORKDIR /build
 COPY tools/regen_version.py /build/tools/
 COPY setup.py setup.cfg pyproject.toml MANIFEST.in \
-     LICENSE README.md koskari.pth ./
+     LICENSE LICENSE-PSF PYPI.md README.md koskari.pth ./
 COPY koskari/ ./koskari/
 
 ARG KOSKARI_COMMIT=
