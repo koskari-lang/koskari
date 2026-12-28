@@ -27,11 +27,11 @@ import pytest
 
 from koskari.exceptions import CompilerError
 from koskari.hygiene import (
-    equal_by_base, expand_template_with_hygiene, extern_atoms,
-    finalize_expansion, mark_expansion)
+    candidates, equal_by_base, expand_template_with_hygiene, extern_atoms,
+    finalize_expansion, mark_atom, mark_expansion)
 from koskari.lib import (
-    Datum, bracket_cons, bracket_nil, bracket_pair, cons, gensym, keyword,
-    kos_repr, nil, pair, symbol)
+    Datum, ModuleNamespace, bracket_cons, bracket_nil, bracket_pair, cons,
+    gensym, keyword, kos_repr, nil, pair, symbol)
 from koskari.types import build_proper, get_position, unpack
 
 
@@ -423,6 +423,42 @@ class TestExternAtoms(unittest.TestCase):
         pattern = cons(kind, symbol("Kind"), nil)
         with self.assertRaises(CompilerError):
             extern_atoms(pattern, ("Kind",))
+
+
+class TestAtomOrigin(unittest.TestCase):
+
+
+    def test_first_mark_sets_the_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = mark_atom(symbol("t"), 1, ns)
+        self.assertIs(g.origin, ns)
+        self.assertIsNone(mark_atom(symbol("u"), 1).origin)
+        self.assertIs(mark_atom(keyword("k"), 1, ns), keyword("k"))
+
+
+    def test_later_mark_keeps_the_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        other = ModuleNamespace("origin-b", {})
+        g = mark_atom(mark_atom(symbol("t"), 1, ns), 2, other)
+        self.assertEqual(g.marks, (1, 2))
+        self.assertIs(g.origin, ns)
+
+
+    def test_later_mark_adds_no_origin(self):
+        other = ModuleNamespace("origin-b", {})
+        g = mark_atom(gensym("t", marks=1), 2, other)
+        self.assertIsNone(g.origin)
+
+
+    def test_candidates_carry_the_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym("t", marks=(1, 2, 3), origin=ns)
+        found = candidates(g)
+        self.assertEqual(
+            [str(c) for c in found], ["t#1#2#3", "t#1#2", "t#1", "t"])
+        for cand in found[:-1]:
+            self.assertIs(cand.origin, ns)
+        self.assertIsNone(found[-1].origin)
 
 
 # The end.

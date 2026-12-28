@@ -44,15 +44,16 @@ syntax pragma:
           var vals s["values"]
           `#(',key (values ,@vals))
 
-      `(setq __pragma__ (.rebuild __pragma__ ,@fixed))
+      ;; the pragma of the module the form is written in
+      `(setq ,-'__pragma__ (.rebuild ,-'__pragma__ ,@fixed))
 
 
     case (pragma (SYMBOL key)):
-      `(item __pragma__ ,(str key.datum.base))
+      `(item ,-'__pragma__ ,(str key.datum.base))
 
 
     case (pragma):
-      '__pragma__
+      -'__pragma__
 
 
 syntax package-pragma:
@@ -72,16 +73,16 @@ syntax package-pragma:
 
     syntax-rules []:
       case (package-pragma):
-        when &__package_pragma__:
-          __package_pragma__
+        when &-'__package_pragma__:
+          -'__package_pragma__
 
       case (package-pragma [settings ...] ...):
         (pragma [settings ...] ...)
-        (setq __package_pragma__ __pragma__)
+        (setq -'__package_pragma__ -'__pragma__)
 
       case (package-pragma setting):
-        when &__package_pragma__:
-          (item __package_pragma__ (str 'setting))
+        when &-'__package_pragma__:
+          (item -'__package_pragma__ (str 'setting))
 
 
 def help-pragma-key [key]:

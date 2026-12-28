@@ -184,16 +184,26 @@ every delivery and every receiver.
 
 Ref: [language/values-pack.md](language/values-pack.md).
 
-### Externs slot in NamespaceSpec (investigate)
+### Namespace externs: what is left
 
-A fourth name list on `NamespaceSpec`: names a frame reads from a
-fully qualified module attribute rather than a scope, so a template's
-free name can resolve in the macro's own module. Bound at frame
-creation or lazily through a cached read opcode; the qualifier comes
-from the expanding transformer. Frame-level definitions stay on the
-use-site rule.
+A template's free name resolves in the macro's module, built. Left:
+a marked module-level binding of a macro-generating macro is not
+reachable from another module, and its inner template loses its
+origin in a `.kio`; forms the Python specials and the layout handlers
+write are unmarked, so a module's own macro named `cond` or `begin`
+captures them.
 
-Ref: [namespace-externs.md](namespace-externs.md).
+Ref: [namespace-externs.md](namespace-externs.md), Open.
+
+### Called-by and seen-as names for formals
+
+A keyword formal has one name, the keyword's spelling, which is both
+what a caller writes and the variable the body binds. A template's
+keyword formal therefore cannot be a gensym, and is the one binder
+hygiene does not scope. Formals need a called-by name and a seen-as
+name, so the variable can be marked while the label stays plain.
+
+Ref: [namespace-externs.md](namespace-externs.md), Keyword formals.
 
 ### Resolver candidate spellings (investigate)
 
@@ -253,18 +263,6 @@ proof vs pragma) is settled. Backed off from the removed special
 gate options, and the equivalence obligations are recorded for review.
 
 Ref: [language/dict-literal-compression.md](language/dict-literal-compression.md).
-
-### Bundles and namespace facets
-
-Introduce **bundles** as first-class namespace facet objects: a namespace of
-implementation bindings, an exports list, and a scoped activation mechanism
-(e.g. `with-bundle`). Exports act as forwarding facades that activate the
-bundle and redispatch to bundle-local implementations. Bundles participate in
-both compile-time resolution (specials, operators, fence/layout handlers) and
-runtime name lookup, so features can ship as cohesive namespaces without
-polluting the module.
-
-Ref: [bundles-and-namespace-facets.md](bundles-and-namespace-facets.md).
 
 ### Self-hosted compiler and bootstrap (roadmap)
 

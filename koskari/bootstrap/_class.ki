@@ -42,7 +42,7 @@ extend-syntax global:
 syntax super:
   syntax-rules []:
     case (super):
-      (call super __class__ self)
+      (call super -'__class__ -'self)
     case (super args ...):
       (call super args ...)
 

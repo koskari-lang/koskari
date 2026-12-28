@@ -26,7 +26,8 @@ import weakref
 
 import pytest
 
-from koskari.lib import FormalsSpec, ModuleNamespace, Namespace, NamespaceSpec
+from koskari.lib import (
+    Code, FormalsSpec, ModuleNamespace, Namespace, NamespaceSpec, OpCode)
 from tests import make_callable
 from tests.lib.opcode import build_expr
 
@@ -89,6 +90,21 @@ class TestNamespaceCycleCollects(unittest.TestCase):
         code_ref = weakref.ref(code)
         del code, ns, fn
         gc.collect()
+        self.assertIsNone(code_ref())
+
+
+    def test_function_with_an_extern_to_its_module_collects(self):
+        ns = ModuleNamespace("gctest", {})
+        spec = NamespaceSpec(
+            "f", (), (), (), (("extern f@gctest", ns, "f", False),))
+        code = Code(spec, [[OpCode.FAST, 0], [OpCode.RETURN, 1]], "f")
+        ns["f"] = make_callable(code, ns, FormalsSpec(()))
+
+        ns_ref = weakref.ref(ns)
+        code_ref = weakref.ref(code)
+        del ns, spec, code
+        gc.collect()
+        self.assertIsNone(ns_ref())
         self.assertIsNone(code_ref())
 
 

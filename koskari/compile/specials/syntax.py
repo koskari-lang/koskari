@@ -90,20 +90,44 @@ def matcher_function(compiler, parent, tables, analysis, pattern_src, name):
         compiler, parent, body, name, FormalsSpec((str(subject),)))
 
 
+def begin_build(compiler, called_by, name_str):
+    """
+    The arguments every build builtin takes first: the transformer
+    name and the namespace of the module the form is written in
+
+    :return: the fragment holding them, two values on the stack
+    """
+
+    frag = compiler.fragment(called_by)
+    frag.instruction(OpCode.CONST, name_str)
+    frag.instruction(OpCode.GLOBALS, 0)
+    return frag
+
+
+def end_build(frag, builtin_name, count):
+    """
+    Close a build call: call the builtin over count stacked arguments
+    """
+
+    sym = symbol(builtin_name)
+    frag.request_var(sym)
+    frag.instruction(OpCode.CALL_VAR, (sym, count, 0, 0))
+    return frag
+
+
 def emit_build(compiler, called_by, builtin_name, name_str, rows):
     """
-    The call of a build builtin: the transformer name, then per rule
-    the matcher function built in the module, the repeat variables as
-    pairs, the quoted pattern source for help text and errors, and the
-    rule's tail, then the call
+    The call of a build builtin: the arguments of begin_build, then per
+    rule the matcher function built in the module, the repeat variables
+    as pairs, the quoted pattern source for help text and errors, and
+    the rule's tail, then the call
 
     :param rows: per rule ``(pattern, pattern_src, lowered, tail_form)``,
         lowered being lower_rule's result and tail_form the quoted
         template or the lambda form
     """
 
-    frag = compiler.fragment(called_by)
-    frag.instruction(OpCode.CONST, name_str)
+    frag = begin_build(compiler, called_by, name_str)
     for pattern, pattern_src, lowered, tail_form in rows:
         tables, analysis = lowered[1:3]
         constant = matcher_function(
@@ -116,10 +140,7 @@ def emit_build(compiler, called_by, builtin_name, name_str, rows):
         frag.instruction(OpCode.CONST, repeat_items)
         frag.merge(compiler.full_compile(quoted(pattern_src)))
         frag.merge(compiler.full_compile(tail_form))
-    sym = symbol(builtin_name)
-    frag.request_var(sym)
-    frag.instruction(OpCode.CALL_VAR, (sym, 1 + 4 * len(rows), 0, 0))
-    return frag
+    return end_build(frag, builtin_name, 2 + 4 * len(rows))
 
 
 def quoted(form):
@@ -244,17 +265,17 @@ def special_compile_bare_syntax(compiler, called_by, name, slot, template):
     rather than at the head of a call form. ``SLOT`` names the called-by
     capture, the only binding ``TEMPLATE`` may refer to.
 
-    Lowers to ``(build-bare-syntax NAME-STR SLOT-STR (quote-syntax
-    TEMPLATE))`` for recompilation. The result is a ``Syntax`` carrying
-    only that arm; use ``(compile/define NAME ...)`` to bind it, or
-    ``extend-syntax`` to attach it to an existing syntax.
+    Lowers to a call of ``build-bare-syntax`` with the slot name and the
+    quoted template. The result is a ``Syntax`` carrying only that arm;
+    use ``(compile/define NAME ...)`` to bind it, or ``extend-syntax``
+    to attach it to an existing syntax.
     """
 
     check_template_ellipses(template.datum, {symbol(str(slot.datum)): 0})
-    return cons(symbol("build-bare-syntax"),
-                str(name.datum), str(slot.datum),
-                cons(_sym_quote_syntax, template.datum, nil),
-                nil)
+    frag = begin_build(compiler, called_by, str(name.datum))
+    frag.instruction(OpCode.CONST, str(slot.datum))
+    frag.merge(compiler.full_compile(quoted(template.datum)))
+    return end_build(frag, "build-bare-syntax", 4)
 
 
 @builtin("compile/macro-rules")

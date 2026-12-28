@@ -25,7 +25,8 @@ import unittest
 
 import pytest
 
-from koskari.lib import cons, gensym, keyword, kos_repr, nil, symbol
+from koskari.lib import (
+    ModuleNamespace, cons, gensym, keyword, kos_repr, nil, symbol)
 from tests import needs_processes
 
 
@@ -252,6 +253,108 @@ class TestGensymLifetime(unittest.TestCase):
         self.assertEqual(str(g), seen[1])
         rejected = symbol(seen[0])
         self.assertIs(type(rejected), symbol)
+
+
+class TestGensymOrigin(unittest.TestCase):
+
+
+    def test_origin_reads_back(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        self.assertIs(g.origin, ns)
+        self.assertIs(gensym("s", marks=(1, 2), origin=ns).origin, ns)
+
+
+    def test_origin_is_none_by_default(self):
+        self.assertIsNone(gensym(symbol("t"), marks=1).origin)
+        self.assertIsNone(gensym("t").origin)
+        self.assertIsNone(
+            gensym(symbol("t"), marks=1, origin=None).origin)
+
+
+    def test_other_atoms_have_no_origin(self):
+        self.assertIsNone(symbol("x").origin)
+        self.assertIsNone(keyword("x").origin)
+
+
+    def test_origin_is_read_only(self):
+        g = gensym(symbol("t"), marks=1)
+        with self.assertRaises(AttributeError):
+            g.origin = ModuleNamespace("origin-a", {})
+
+
+    def test_origin_does_not_change_the_spelling(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        self.assertEqual(str(g), "t#1")
+
+
+    def test_origin_dies_with_the_namespace(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        # the namespace reaches the gensym, as quoted data does
+        ns["quoted"] = g
+        del ns
+        gc.collect()
+        self.assertIsNone(g.origin)
+
+
+    def test_intern_hit_with_the_same_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        self.assertIs(gensym(symbol("t"), marks=1, origin=ns), g)
+
+
+    def test_intern_hit_without_an_origin_keeps_it(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        self.assertIs(gensym(symbol("t"), marks=1), g)
+        self.assertIs(g.origin, ns)
+
+
+    def test_intern_hit_with_another_origin_raises(self):
+        ns = ModuleNamespace("origin-a", {})
+        other = ModuleNamespace("origin-b", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        with self.assertRaisesRegex(ValueError, "origin-a"):
+            gensym(symbol("t"), marks=1, origin=other)
+        self.assertIs(g.origin, ns)
+
+
+    def test_intern_hit_adopts_an_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1)
+        self.assertIs(gensym(symbol("t"), marks=1, origin=ns), g)
+        self.assertIs(g.origin, ns)
+
+
+    def test_intern_hit_replaces_a_dead_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        del ns
+        gc.collect()
+        other = ModuleNamespace("origin-b", {})
+        self.assertIs(gensym(symbol("t"), marks=1, origin=other), g)
+        self.assertIs(g.origin, other)
+
+
+    def test_origin_requires_marks(self):
+        ns = ModuleNamespace("origin-a", {})
+        with self.assertRaises(TypeError):
+            gensym("t", origin=ns)
+
+
+    def test_origin_is_a_module_namespace(self):
+        with self.assertRaises(TypeError):
+            gensym(symbol("t"), marks=1, origin="origin-a")
+        with self.assertRaises(TypeError):
+            gensym(symbol("t"), marks=1, origin={})
+
+
+    def test_fresh_mark_on_a_gensym_keeps_the_origin(self):
+        ns = ModuleNamespace("origin-a", {})
+        g = gensym(symbol("t"), marks=1, origin=ns)
+        self.assertIs(gensym(g).origin, ns)
 
 
 class TestGensymPrinting(unittest.TestCase):

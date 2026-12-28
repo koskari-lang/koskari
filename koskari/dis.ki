@@ -166,7 +166,8 @@ def _write_nspec_cpool_entry [file cpool_idx nspec]:
   var local_syms nspec.local_syms
   var closure_syms nspec.closure_syms
   var global_syms nspec.global_syms
-  var all_captured (+ (tuple closure_syms) (tuple global_syms))
+  var aliases (tuple (list-each [entry nspec.extern_syms] entry[0]))
+  var all_captured (+ (tuple closure_syms) (tuple global_syms) aliases)
 
   file.write f"  ns#{cpool_idx}: NamespaceSpec {name_repr}\n"
   file.write f"          locals:   {(repr (tuple local_syms))}\n"
@@ -451,15 +452,35 @@ def _local_and_closure_syms [nspec]:
   """
   Return (local_syms tuple, closure_syms tuple) from a NamespaceSpec, in
   fast slot order: the locals, then the captured refs. Closure syms
-  include both closure_syms and global_syms (all captured refs).
+  include closure_syms, global_syms, and the extern aliases (all
+  captured refs).
   """
 
   if (None? nspec):
     return #() #()
 
   else:
-    var all_captured #(*: nspec.closure_syms *: nspec.global_syms)
+    var aliases (list-each [entry nspec.extern_syms] entry[0])
+    var all_captured #(*: nspec.closure_syms *: nspec.global_syms *: aliases)
     return nspec.local_syms all_captured
+
+
+def _extern_notes [code]:
+  """
+  Return a dict from each extern alias of code.namespace_spec to the text
+  naming the binding it reads: MODULE.NAME, and whether code writes it.
+  """
+
+  var nspec code.namespace_spec
+  var notes (dict)
+  unless (None? nspec):
+    for-each [[alias origin name written] nspec.extern_syms]:
+      var module (cond [(None? origin) "<gone>"]
+                       [(instance? origin str) origin]
+                       [else: origin.name])
+      var suffix (if written " (written)" "")
+      set-item notes alias f" -> {module}.{name}{suffix}"
+  return notes
 
 
 def _resolve_file [file]:
@@ -559,9 +580,11 @@ def dis [x file: None]:
 
   out.write f"Closure refs ({(len closure_syms)}):\n"
   if closure_syms:
+    var notes (_extern_notes code)
     var i 0
     while (< i (len closure_syms)):
-      out.write f"""  {i "3d"}: {(repr closure_syms[i])}\n"""
+      var note (notes.get closure_syms[i] "")
+      out.write f"""  {i "3d"}: {(repr closure_syms[i])}{note}\n"""
       incr! i
   else:
     out.write "  (none)\n"

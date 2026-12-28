@@ -405,7 +405,7 @@ static PyObject *context_get_namespace(PyObject *self, void *unused) {
   PyObject *ns = KosContext_NAMESPACE(self);
   if (! ns)
     Py_RETURN_NONE;
-  return KosNamespace_Reveal(ns);
+  return KosContext_RevealNamespace(self);
 }
 
 

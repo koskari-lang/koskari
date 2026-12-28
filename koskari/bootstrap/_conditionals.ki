@@ -95,7 +95,7 @@ syntax when-main:
 
   syntax-rules []:
     case (when-main body ...):
-      when (equal? __name__ "__main__"):
+      when (equal? -'__name__ "__main__"):
         (begin body ...)
 
 

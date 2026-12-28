@@ -95,8 +95,9 @@ binding at the use site. A name the caller supplies is bound as written.
 
 Each expansion marks the symbols its template wrote, and the compiler
 binds and resolves a marked name under its own spelling, `tmp#1a` for
-the `tmp` of one expansion. A marked name that nothing bound falls back
-to the plain name, so a template's `cons` is the caller's `cons`. A
+the `tmp` of one expansion. A marked name that nothing bound is read
+in the module that defined the macro, so a template's `cons` is that
+module's `cons` whatever the caller binds under the name. A
 marked name passed into another macro keeps its mark, so a binder
 written through a nested macro is still the template's own, and a
 marked name inside `quote` or a backtick comes out plain; `#'` and
@@ -181,6 +182,8 @@ head goes through expansion.
 
 - [Hygiene](hygiene.md): marks, `quote-syntax`, `quasiquote-syntax`,
   and the `#'` and `` #` `` prefixes
+- [Writing syntax for other modules](writing-syntax.md): what a macro
+  used from another module may name, and what it exports
 - [Macros](../reference/macros/index.md): `syntax`,
   `extend-syntax`, and the rule forms
 - [compile/let-syntax](../reference/macros/compile-let-syntax.md):

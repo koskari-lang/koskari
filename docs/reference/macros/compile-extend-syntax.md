@@ -30,6 +30,11 @@ extending `foo` in the importing module adds cases that route there
 while the base rules still apply to inputs the new cases do not match.
 A library can ship a base macro and let each consumer specialize it.
 
+The extended transformer is bound in the extending module only. A
+template in another module that names `foo` plainly still expands the
+original; one written to pick up extensions names it raw, `(-'foo ...)`.
+See [Extension points](../../guide/writing-syntax.md#extension-points).
+
 **Examples:**
 
 ```koskari

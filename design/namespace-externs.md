@@ -2,84 +2,525 @@
 
 ## Status
 
-Concept only, recorded 2026-09-24 during the hygiene rework. Not
-planned for branch `hygiene-rework`.
+Implemented as of 2026-12-28, apart from what Open lists. First
+recorded 2026-09-24 during the hygiene rework.
 
-## Problem
+## The model
 
-A template's free name resolves at the use site. A caller who binds
-the same name locally around a macro use captures it, and a macro
-whose module is not imported at the use site cannot reach its own
-module's bindings except by emitting an import. Full hygiene resolves
-a template's free name in the macro's definition environment. For a
-module-level macro that environment has a name; for one defined
-inside a let or a function body it is a frame, which no compiled form
-can address, so the frame case is out of scope and keeps today's rule.
+1. A name a template binds belongs to that expansion.
+2. A name a template reads and does not bind means what it means in
+   the module that defined the macro.
+3. A name a template writes raw, `-'name` or `(datumq name)`, or one
+   placed in a `datum`, means what it means where the macro is used.
 
-## Concept
+Rule 1 is binder hygiene: a template's binders are gensyms and
+`Resolver.choose` finds them. Rule 2 is this design. Before it, a
+template's free name resolved at the use site, as a value and as a
+macro head: a caller who bound the same name around a macro use
+captured it, and a macro's module had to export every helper its
+templates named.
 
-`NamespaceSpec` gains a fourth list beside `local_syms`,
+The definition environment of a macro is a module and nothing
+narrower. A template does not close over a `let` or a function body
+around its definition; see Scopes.
+
+## Origin on the gensym
+
+`KosGensym` has an optional `origin`: the namespace of the module
+whose template wrote the symbol, or None. It is the namespace object,
+not a name. A module made by `new_module` is in `sys.modules` only
+when asked, and the modules the test helpers and source loaders make
+are not, so a name cannot find them. The name is taken from the
+namespace only to write an extern entry into a `.kio`.
+
+The reference is weak. A gensym is interned and is not tracked by the
+collector, and a module namespace reaches gensyms through the quoted
+data in its code, so a strong reference would keep discarded modules
+alive. The gensym answers None once the namespace is gone;
+`ModuleNamespace` supports weak references for it. A transformer
+holds its origin strongly, so an origin lives as long as a macro
+defined in it.
+
+- `mark_atom` sets it when it first marks a plain symbol, from the
+  expanding transformer, and copies it when it adds a mark to a
+  gensym. The origin is therefore that of the oldest mark. In a
+  macro-generating macro, `secret#outer#inner` was written in the
+  outer macro's module, and that is where its free reference belongs.
+- A mark belongs to one expansion, which has one transformer and one
+  module. One spelling implies one origin, so interning under the
+  derived spelling stays sound and the spelling does not change.
+- `gensym_intern` checks base and marks on a hit. A gensym with no
+  live origin adopts the one given; another live origin is refused,
+  which only an explicit `marks:` construction can cause.
+- The lowering of `syntax-rules` and its siblings (`emit_build`,
+  `koskari/compile/specials/syntax.py`) passes the module namespace
+  to the builder, which records it on each transform.
+- `extend-syntax` lowers to `(+ compile/name (syntax-rules ...))`
+  bound in the extending module. The new arm is built there and takes
+  that module as origin, so origin is per transform.
+
+Origin is None for:
+
+- a hand-made `(gensym "t")`;
+- a Syntax built from Python;
+- a transformer installed in a compile-time overlay, by `let-syntax`
+  or by `syntax` inside a body (`Syntax.without_origin`). See Scopes.
+
+## Resolution of a value
+
+A gensym records how a symbol was written: which expansion (marks)
+and which module (origin). Its role is not a property of the atom.
+The expander cannot tell a binder from a free reference; the resolver
+decides once the declarations around the reference are final:
+
+1. A visible scope declares a candidate spelling: the reference is
+   that declaration. Origin is not consulted.
+2. Nothing declares it and origin is set: the reference is an extern
+   to the origin module, whether or not that module binds the base
+   yet.
+3. Origin is None: the bare name at the use site.
+
+Step 2 asks nothing of the origin module at compile time, so the
+order of definitions in it, and an import cycle through it, change
+nothing. The extern takes the module's cell for the name, filled or
+not, and a name the module never binds raises NameError at the read.
+The error names the origin module and the raw escape.
+
+There is no fallback from step 2 to the use site and no setting that
+restores one. Of an implicit use-site fallback, independence from
+definition order, and a decision made at compile time, only two can
+hold; this rule gives up the first.
+
+One gensym may take two roles in one expansion: declared inside a
+template's `let`, and an extern in a sibling scope that `let` does
+not reach.
+
+Narrowing, to keep slot counts down: when origin is the module being
+compiled and no visible scope declares the base, the reference is the
+bare name, which reaches the same binding. When a visible scope does
+declare it, the reference is an extern to this module, since one
+scope cannot hold the local and the global under one spelling.
+Shadowing is decided once per fragment.
+
+A procedural macro that computes a name chooses by how it returns
+it. A symbol returned bare is marked with the rest of the output and
+takes the transformer's origin. A symbol returned inside a `datum` is
+not marked and stays use-site.
+
+### Keyword formals
+
+A keyword formal binds under the keyword's spelling, and a keyword is
+never marked, so a template's `(lambda [y: 7] y)` declares bare `y`
+and reads `y#1a`. No marked candidate is declared, and step 2 would
+send the reference to the origin module.
+
+Until formals carry a called-by name and a seen-as name, a marked
+reference whose base a visible keyword formal declares resolves to
+that formal, ahead of the origin. The cost is a gap that predates
+this design: a caller's keyword formal of the same name captures a
+template's free name. The exception goes when formals gain the
+split; see `TODO.md`.
+
+A parameter a template writes raw, `-'x`, gets no such exception. The
+template reads it raw as well.
+
+## Resolution of a head
+
+Macros are module bindings spelled `compile/<name>`. A head a
+template writes is a gensym like any other template symbol, and
+`find_compiled` resolves one with an origin in this order:
+
+1. The marked candidate spellings where the form is compiled, the
+   compile-time overlay included. This finds a macro the same
+   expansion defined.
+2. `compile/<base>` in the origin module's namespace. The lookup
+   passes through the module to its builtins, where the core forms
+   live.
+3. No macro: the form is an ordinary call. Its operator is a template
+   reference, and the value rule makes it an extern to the origin's
+   binding of the base. This step has no code of its own.
+
+The bare spelling is not tried in the module being compiled, nor in
+its overlay: a `let-syntax` or a module macro at the use site does
+not capture a template's head. If the origin has not defined the
+macro when the form expands, the form compiles as a call and fails at
+the read with the NameError that names the origin.
+
+A head with origin None keeps the use-site search: a caller's own
+form, `datum` output, a raw `-'name`, and the template of a local
+macro. A template that names an extension point another module
+supplies writes the head raw.
+The core `decorate` writes
+`-'decorate-subject` for that reason: a module's `extend-syntax` arms
+on it are bound in that module.
+
+A core template is a template like any other: its heads resolve in
+the builtins. A module's own macro under a core name changes the
+forms written in that module, which includes what the reader and the
+Python specials lower those forms to, and does not change a core
+macro built on that name. With `cond` redefined in a module, its
+`if x:` blocks and its own `(cond ...)` use the module's macro, and
+`unless` still expands through the core `cond`. A core form meant to
+be extended from other modules is written raw in the templates that
+reach it.
+
+`find_bare_compiled` and `symbol_is_variable` go through
+`find_compiled` and follow it. This is compile time only: nothing in
+the runtime or in a `.kio` records a head.
+
+## How the information moves
+
+A transformer records its origin and nothing else. A template cannot
+tell which of its symbols are references, binders, labels, heads or
+quoted data, so there is no list of refs to capture when it is
+defined.
+
+1. Definition: the transformer records its origin.
+2. Expansion: each symbol the template writes is stamped with the
+   expansion's mark and the origin.
+3. Completion of the use-site fragment: the resolver finds the marked
+   names nothing declared and writes each into the base spec as an
+   extern entry.
+4. Namespace construction: the runtime takes the cells.
+
+A macro expansion is a function body inlined into its caller, and
+the extern entries are that body's closure cells, hoisted into the
+caller's spec. Within a base fragment there is one alias per origin
+and name, so every expansion that reads the same binding shares one
+slot.
+
+## Values: `extern_syms`
+
+`NamespaceSpec` has a fourth list beside `local_syms`,
 `closure_syms`, and `global_syms`: `extern_syms`, each entry the
-local spelling the code reads under and the fully qualified module
-and attribute it comes from. The compiler emits ordinary reads of the
-local spelling; the runtime supplies the value from the named module.
+local spelling the code reads under, the origin, the name in that
+module, and whether the code writes it. The compiler emits ordinary
+reads and writes of the local spelling. In a spec built by the
+compiler the origin is the namespace itself, held weakly; a namespace
+built after its origin is gone raises NameError.
 
-Two runtime shapes, to be chosen by measurement:
+The runtime binds an extern slot when a namespace is built from its
+spec, in the pass that binds globals (`namespace.c`), with a cell from
+the origin's namespace. The cell is the module's own, so a later
+rebind is seen and a template's `set!` writes the module's binding.
+No read opcode and no per-site cache are needed. A function's
+template namespace is built once and copied per call, so an extern
+costs one lookup per function definition; inside a function it takes
+the place of the closure slot the bare name would have had.
 
-- Bind at frame creation, as closure names are bound from the
-  enclosing namespace today: import the module, read the attribute,
-  store the cell. Simple, one lookup per call.
-- Resolve lazily through a read opcode with a per-site cache slot, so
-  a frame pays only for externs it reads. Fits the existing cache
-  framework; needs the compiler to know at emission which reads are
-  externs, which the gensym gives it.
+Which lookup supplies the cell depends on the written flag:
 
-## Where the qualifier comes from
+- An extern the code only reads takes `mdl_ns_borrow_ref`. A name the
+  module binds answers with its cell. A name only the builtins hold
+  answers with the module's ref for that builtin, which is kept apart
+  from the module's bindings, so the module does not come to bind
+  `+` because a template wrote it. If the module binds the name
+  later, that same ref moves into its bindings and the slot sees the
+  module's value.
+- An extern the code writes takes `mdl_ns_claim_binding`, as an
+  explicit global does: the name becomes a binding of the module.
 
-A scoped name reaches the compiler as a gensym. The compiler needs to
-know, for a gensym no visible declaration matches, which module the
-template that wrote it lives in and whether that module binds the
-base. Two ways to carry that:
+The alias spelling is `extern <name>@<module name>`. It holds no
+mark, so it is the same in every compile of the source and in a
+`.kio`; the space keeps it out of source; `~2`, `~3` follow when one
+scope holds two origins of one name. The message for an unbound
+extern is built from it.
 
-- The gensym carries the module qualifier, set by the transformer at
-  expansion from its own definition module. Marks stay lexical; the
-  qualifier rides with the symbol through captures and nested
-  expansions.
-- The compiler records the transformer per expansion mark in a
-  per-turn table and maps a gensym's newest mark to a module. No
-  change to the atom; the mapping is per compile turn.
+Externs are hoisted to the base spec, a function's or a root
+expression's. An inline scope, whose `PUSH_NS` carries a spec of its
+own, captures an extern from the base as it captures a closure name.
+A function defined inside another carries its own extern entries and
+captures none.
 
-Either way the transformer must know its module, which the
-`define-syntax` lowering can pass to the builder.
+### Top-level expressions
 
-## Resolution rule
+A top-level expression runs on the module namespace, which is not
+built from a spec. Its `Code` carries an `nspec` all the same, so the
+extern list needs no new field on `Code`.
 
-Resolution runs as it does (`Resolver.resolve`). A scoped name a visible declaration
-matches is that declaration, so a template's own binders are
-unaffected. A scoped name nothing visible declares, whose qualifier
-names a module that binds the base, becomes an extern entry; one
-whose module does not bind the base falls to the bare name as today.
+When a root `Code`'s spec lists externs, the evaluator runs it in an
+expression namespace (`KosExpressionNamespaceType`): its parent is
+the module and its only slots are the extern cells. Root code is not
+lowered to fast opcodes, so the namespace is reached by name only.
+
+- A read of an extern spelling takes the slot. Every other read falls
+  through to the module and its builtins.
+- A store, a declaration, a clear, and a bind of any other name are
+  the parent's. A top-level `var` binds the module, the
+  bound-but-empty state included.
+- The namespace dies with the expression. Nothing is written into the
+  module, so `globals()` shows no extern spellings.
+- A root `Code` with no externs runs on the module directly.
+
+### The builtins as an origin
+
+The core macros are compiled into a module namespace named
+`koskari.builtins`, and their templates take it as origin. It is an
+ordinary origin: it stays alive, held by the functions and
+transformers defined in it, and it binds every builtin name as its
+own.
+
+A module reads a builtin through a ref of its own, so a module that
+binds `cons` changes `cons` for itself and for no other. A core
+template's `cons` reads the bootstrap namespace's ref, which no user
+module holds for writing, so a use-site module that binds `cons`
+does not change what the template reads.
+
+- The bootstrap namespace's refs are shared by every expansion of a
+  core macro, so a core template that writes a builtin's name is a
+  compile error.
+- A builtin registered after the bootstrap is assembled is in the
+  Python module's dict and not in this namespace. A core template
+  that names one reads an empty ref.
+- A core template that means the caller's module writes the name
+  raw. `super` writes `-'__class__` and `-'self`; `pragma` and
+  `package-pragma` write `-'__pragma__` and `-'__package_pragma__`;
+  `when-main` writes `-'__name__`. Each is bound in the bootstrap
+  namespace as well, so the plain spelling reads the wrong module
+  without failing.
 
 ## Serialization
 
-An extern entry is two strings and serializes in the `NamespaceSpec`
-pool record. Loading a `.kio` that reads an extern requires the named
-module to be importable at load, the same dependency an emitted
-import has. This is linking against the macro's module, and it is the
-whole capability: a `.kio` cannot hold a reference to a binding cell.
+In memory an origin is a namespace object. In a `.kio` it is the
+module's name, as a function holds its globals by identity and
+pickles by qualified name. An extern entry serializes in the
+`NamespaceSpec` pool record with its origin written as a name, None
+for the module the file belongs to. The codex imports the named
+module while it decodes the record and puts the namespace in the
+entry, so the module must be importable when the `.kio` loads, the
+same dependency an emitted import has. The import happens in the
+loader and never while a namespace is built: that runs inside the
+evaluator, and an import there would nest an evaluation.
 
-## Non-goals
+The name `koskari.builtins` maps to the bootstrap namespace. A module
+whose name does not lead back to its namespace through `sys.modules`
+is refused by the codex (`UnnamedOriginError`), and the importer then
+leaves the using module uncached.
 
-Capturing a frame environment for a macro defined under a let. The
-reference cell that would make it work in-process has no coordinate
-in a `.kio`, and no other Lisp offers a globally usable macro that
-reaches a let's bindings from outside it.
+A `.kio` holds a module and a name. It cannot hold a reference to a
+binding cell, which is why an origin is never narrower than a module.
+
+Gensyms are not serialized. A template in a `.kio` is stored unmarked
+and marked afresh when it expands; see Open for the case that loses.
+
+## Scopes
+
+A template resolves in its module only. It does not close over a
+scope around its definition:
+
+```koskari
+@let [[x 5]]
+syntax foobar:
+  syntax-rules []:
+    case (_):
+      x
+```
+
+`(foobar)` reads the module's `x`, and raises the NameError for the
+module when there is none. The `let`'s `x` has no qualified name, so
+no compiled use of `foobar` could name it in a `.kio`, and the model
+does not offer in memory what it cannot store.
+
+Referential transparency over a closure is a function's job. The
+template names a module-level function and the function holds the
+scope:
+
+```koskari
+@let [[x 5]]
+def foobar-value []:
+  x
+
+syntax foobar:
+  syntax-rules []:
+    case (_):
+      (foobar-value)
+```
+
+`(foobar)` is 5 in any module and under any use-site `x` or
+`foobar-value`. A template that must assign such state calls a
+setter, or the state is a module binding.
+
+What does close over the scope is a procedural macro's body, which is
+a function. State used while expanding works:
+
+```koskari
+@let [[count 0]]
+syntax next-id:
+  macro-rules []:
+    case (_):
+      (setq count (+ count 1))
+      count
+```
+
+The line is between the code a macro runs and the code it emits.
+
+`decorate` has arms for `syntax` and `define-syntax`: the transformer
+is bound in the module and the decorators wrap the expression that
+builds it. A decorated `syntax` inside a body is refused, since a
+syntax there is not a binding.
+
+A local macro, from `let-syntax` or from `syntax` inside a body, has
+origin None and resolves at the use site. Its use is lexically inside
+its definition scope, so that usually reaches the enclosing locals it
+means; a scope opened between the definition and the use that
+declares the same name captures it.
+
+## Effect on existing code
+
+- A template that means a use-site name writes it raw. Tests whose
+  template reached a use-site local, or a binder the caller's form
+  introduced, were changed to do so: the `inc-i` templates and the
+  raw-parameter example in `tests/reproducers/test_mark_hygiene.py`,
+  a `match` template in `tests/compile/specials/test_match.py`, and
+  the two-module cycle in
+  `tests/compile/specials/test_define_syntax.py`, which writes each
+  head raw.
+- Two `.kio` tests that expected a cross-module template's free name
+  to read the use site expect the macro's module.
+- A use site that rebinds a name a template reads free, to stub it,
+  no longer affects the expansion.
+- A name both the macro's module and the use site bind resolves to
+  the macro's module without a diagnostic. `__name__` and `__file__`
+  are the usual cases.
+- `examples/scheduler`, by reading only: no break. The
+  `default/<type>` slots are written raw, the dispatch heads are
+  built inside `datum`, and the sub-item heads are the caller's
+  forms, so all three stay use-site. The config and job classes
+  become externs to the objects the use site imports today. The
+  `configure-logging` wrapper, and the export of `with-subitems` and
+  of classes named only by templates, become unnecessary. Its tests
+  were not run.
+
+## Rejected
+
+Carriers for the origin:
+
+- A field on every symbol. Plain symbols are interned by spelling and
+  compared by identity; one `cons` is shared by every module's
+  source, so a namespace on it is shared mutable state or it splits
+  the atom.
+- A second symbol subtype. It would need marks of its own to stay
+  hygienic as a binder, and every gensym test and `candidates` would
+  gain a second case.
+- A table from mark to module. The same information, but it outlives
+  the atoms it describes.
+- The module's name in place of the namespace. A name has to be found
+  in `sys.modules`, which unregistered modules are not in, and a
+  reload would retarget every live gensym.
+- The ref in place of the namespace. Nothing is known to be a
+  reference when a symbol is marked, so every template symbol would
+  fetch one, and a fetch for an unbound name leaves an empty ref in
+  the module. A head needs `compile/<base>`, a `.kio` needs the
+  owner, and a `Ref` records neither. Putting the ref in the extern
+  entry when the resolver creates it remains possible and is not
+  done.
+
+Runtime shapes:
+
+- Extern opcodes over a table on `Code`. Variable reads are fused
+  into many opcodes, and a name is known to be an extern only at
+  completion, after emission.
+- Alias cells bound into the use-site module. They last as long as
+  the module, hidden from the dict view or not.
+
+Resolution:
+
+- A use-site fallback for a name the origin does not bind, as a
+  default or behind a pragma. It makes a name's meaning depend on
+  definition order.
+- Explicit markup for origin references, `$name`. It makes hygiene
+  opt-in.
+
+Closure capture by a template:
+
+- The scope namespace as origin. The builder can be handed the `let`
+  scope or the frame, and its chain lookup finds the right cells, but
+  a use compiled into a `.kio` has no name for the scope. Addressing
+  it through the transformer's module binding fails for a transformer
+  no module binds and needs resolution to wait until the defining
+  form has run.
+- Capturing the cells at definition and binding them into the module
+  under generated names. It serializes, at the cost of generated
+  module names, a scan of every template for enclosing locals, and a
+  wrong answer when two transformers from one definition site are
+  live.
+
+## Prior art
+
+- Common Lisp interns a symbol in the package current when it is
+  read, so a macro's free symbols name its own package's bindings,
+  and binders use `gensym`. This is the field-on-every-symbol design,
+  which works there because symbols are per package.
+- Clojure's syntax-quote qualifies each symbol with the namespace it
+  resolves in at read time and offers `name#` for fresh binders. A
+  qualified symbol cannot be bound by `let`, which is what stops
+  capture.
+- Elixir's quoted variables carry the module that wrote them as a
+  context, and aliases and imports inside `quote` resolve in the
+  macro's module. This is the closest match to origin on the atom.
+- Julia resolves a macro's free names in the macro's module and
+  offers `esc` for the use site. Neither Julia nor Elixir lets a
+  template close over a local scope.
+- Explicit renaming (Clinger, "Hygienic macros through explicit
+  renaming", 1991; Clinger and Rees, "Macros that work", 1991): a
+  renamed identifier is an alias that reverts to the original name in
+  the macro's definition environment when nothing in the expansion
+  binds it. The value rule is this rule with a module as the
+  environment.
+- Marks come from Dybvig, Hieb, and Bruggeman, "Syntactic abstraction
+  in Scheme" (1992). Racket's compiled modules refer to another
+  module's variable by module path and name and link at
+  instantiation, which is the `.kio` behaviour.
+- Rust's `macro_rules!` is hygienic for locals and use-site for
+  items, with `$crate` as the hand-written reference to the defining
+  crate. That was Koskari's state before this change, with exported
+  helpers in the role of `$crate`.
 
 ## Open
 
-- Which cell a creation-time bind captures when the module binds the
-  name lazily or rebinds it later.
-- Whether the outer-import macros in the tree become extern users or
-  stay as they are.
-- Cost on frame creation for functions that read no externs, which
-  decides between the two runtime shapes.
+- Macro-generating macros across modules. A reference from another
+  module to a marked module-level binding the outer expansion left
+  reads the plain base in the macro's module: the resolver looks for
+  marked spellings only in the module being compiled, and a marked
+  module-level name is not stable across processes, so it could not
+  be written as an extern.
+- Templates in a `.kio`. A template is stored unmarked and marked
+  afresh when it expands, so the inner template of a macro-generating
+  macro takes the origin of the module that loaded it, not of the
+  outer macro's module. Writing such a symbol module-qualified in the
+  codex would keep it.
+- Layout. A template's blocks are lowered when the macro's module is
+  read, with that module's reader, so they take the origin's layouts
+  already: a stored `syntax-rules` template for `if c:` is
+  `(cond (c v) (else None))`. `_finalize_macro_output` also applies
+  layout to an expansion, with the reader of the module being
+  compiled, for a block form that survives into one. Which paths
+  produce such a form is unchecked; for those the head takes the use
+  site's layout.
+- Forms the compiler and the reader write. A special implemented in
+  Python that rewrites to a form (`begin`, `lambda`, `cond`, `call`
+  and others in `koskari/compile/specials/`) and a layout handler
+  that lowers a block (`if x:` to `(cond ...)`) both write plain
+  symbols, which resolve where the form is compiled. A module that
+  defines a macro named `cond` changes what its own `if x:` blocks
+  mean. Not planned: a module that rebinds a core form has changed
+  the language for itself, and that is how `extend-syntax` on a core
+  form reaches the forms that module writes. It does not reach a core
+  template, whose heads are marked.
+- A macro defined in `__main__`, or in a module not importable by
+  name, has externs a `.kio` cannot hold. Whether the REPL's module
+  is registered is unchecked.
+- Audited 2026-12-28: every dunder a core template or procedural
+  macro writes is raw or quoted, and every template symbol the
+  builtins do not bind is a binder, a quoted label or an import the
+  template makes. The audit was a scan of the 218 `syntax-rules`
+  arms and a reading of the 11 procedural macros.
+- A template in a scope that names an enclosing local reads the
+  module's binding of that name if there is one, without complaint. A
+  check needs the transformer to remember the locals visible at its
+  definition.
+- Heads the caller writes. A DSL's sub-form heads that its users write
+  are imported one by one; a scoped way to bring a set of them in is
+  undecided.
+- Literal matching in `syntax-rules` compares by base. Comparing by
+  resolved binding is a separate question.

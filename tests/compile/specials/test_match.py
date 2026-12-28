@@ -915,11 +915,12 @@ class TestMatchExternResolution(SpecialsTestCase):
 
     async def test_macro_pattern_and_user_pattern_both_naming_int(self):
         # a core type name goes through no hygiene table, so the
-        # macro's own (a :: int) and the user's (b :: int) coexist
+        # macro's own (a :: int) and the user's (b :: int) coexist. The
+        # template reads the name the user's pattern binds raw
         src_str = """
         (define m
           (syntax-rules m []
-            [(m v p) (match v [[#[(a :: int) p]] (+ a b)] [else: 0])]))
+            [(m v p) (match v [[#[(a :: int) p]] (+ a -'b)] [else: 0])]))
         """
         expr, mod = self.compile_expr(src_str)
         await expr()

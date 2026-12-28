@@ -2771,10 +2771,11 @@ static int validate_iter_next_in_foreach(
    FAST slot count for a NamespaceSpec.
 
    Matches ``convert_fast`` / compiler ordering: locals, then closures, then
-   globals. Indices 0 .. limit-1 are the only valid FASTVAR operands.
+   globals, then externs. Indices 0 .. limit-1 are the only valid FASTVAR
+   operands.
 
    :param nspec: NamespaceSpec instance
-   :param out_limit: set to ``len(local)+len(closure)+len(global)``
+   :param out_limit: set to the sum of the four lists' lengths
 
    :return: 0 on success, -1 on error
 */
@@ -2798,7 +2799,8 @@ static int namespace_spec_fast_slot_limit(
     return -1;
   }
 
-  Py_ssize_t total = nloc + nclo + nglo;
+  Py_ssize_t total = nloc + nclo + nglo
+      + PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(nspec));
 
   if ((size_t) total > 0xFFFFFFFFu) {
     PyErr_SetString(PyExc_ValueError, "namespace symbol count too large");
@@ -2914,7 +2916,7 @@ static int record_function_slots(PyObject *constant, PyObject *scope) {
 
 /**
    Whether two namespace specs lay a namespace out the same way: the
-   same local, closure and global names in the same order.
+   same local, closure, global and extern names in the same order.
 
    :return: 1 or 0, or -1 with PyErr set
 */
@@ -2934,6 +2936,10 @@ static int same_namespace_layout(PyObject *a, PyObject *b) {
   if (same > 0)
     same = PyObject_RichCompareBool(
         KosNamespaceSpec_GLOBAL_SYMS(a), KosNamespaceSpec_GLOBAL_SYMS(b),
+        Py_EQ);
+  if (same > 0)
+    same = PyObject_RichCompareBool(
+        KosNamespaceSpec_EXTERN_SYMS(a), KosNamespaceSpec_EXTERN_SYMS(b),
         Py_EQ);
   return same;
 }

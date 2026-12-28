@@ -161,7 +161,7 @@ These appear in [language/special-forms.md](language/special-forms.md) or older 
 | **`method-call` / `!`** | Call-attr and dot-prefix sugar |
 | **`doc`** special | Docstrings via leading string on **`lambda`** / **`function`** / class body |
 | **`build-tuple`**, **`build-list`**, … as specials | Runtime **`build_tuple`**, **`build_list`**, … in bootstrap ([api/builtins.md](api/builtins.md)) |
-| Bundles, … | [TODO.md](TODO.md) |
+| Bundles | Superseded by template names resolving in the macro's module; history in [archive/bundles-and-namespace-facets.md](archive/bundles-and-namespace-facets.md) |
 
 ---
 

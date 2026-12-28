@@ -105,6 +105,44 @@ syntax decorate-subject:
       (deco subject)
 
 
+syntax decorate-syntax:
+  """
+  Applies decorators to a transformer definition. The transformer is
+  bound as `syntax` binds it at module top level, and the decorators
+  wrap the transformer expression, so a `let` in decorator position
+  spans the building of the transformer. A docstring, when given, is
+  appended to the bound transformer. Refused inside a body, where a
+  syntax is not a binding.
+  """
+
+  special-rules []:
+    case [c (decorate-syntax decorators name transformer)]:
+      (c.full_compile
+        `(decorate-syntax ,decorators.datum ,name.datum None
+                          ,transformer.datum))
+
+    case [c (decorate-syntax decorators name docstr transformer)]:
+      ;; the conditional macros are not defined yet
+      (cond
+        [(> c.scope_depth 0)
+         (raise (CompilerError
+           f"a decorated syntax is a module binding: {name.datum} is"-
+           " defined inside a body"
+           None name.position c.filename))])
+
+      var n (str name.datum)
+      var bound (symbol (cond ((n.startswith "compile/") n)
+                              (else: f"compile/{n}")))
+      var form transformer.datum
+      var built `(define-global ,bound
+                   (decorate ,decorators.datum
+                     (,(car form) ,name.datum ,@(cdr form))))
+      (c.full_compile
+        (cond ((is docstr.datum None) built)
+              (else: `(begin ,built
+                             ((attr ,bound append_doc) ,docstr.datum)))))
+
+
 syntax decorate:
   """
   Handler for the decorator layout syntax, can also be used to apply
@@ -114,9 +152,24 @@ syntax decorate:
   `decorate-subject`, outermost decorator first.
   """
 
-  syntax-rules [define define-global def var global class]:
+  syntax-rules [define define-global def var global class
+                syntax define-syntax]:
     case (decorate [] fn):
       fn
+
+    ;; a transformer is bound under its compile/ name and the
+    ;; decorators wrap the expression that builds it
+    case (decorate [decorators ...] (syntax name transformer)):
+      decorate-syntax [decorators ...] name transformer
+
+    case (decorate [decorators ...] (syntax name docstr transformer)):
+      decorate-syntax [decorators ...] name docstr transformer
+
+    case (decorate [decorators ...] (define-syntax name transformer)):
+      decorate-syntax [decorators ...] name transformer
+
+    case (decorate [decorators ...] (define-syntax name docstr transformer)):
+      decorate-syntax [decorators ...] name docstr transformer
 
     case (decorate [decorators ...] (def name rest ...)):
       var name (decorate [decorators ...] (function name rest ...))
@@ -233,8 +286,10 @@ syntax decorate:
     case (decorate [decorators ...] (define-global name type: type)):
       decorate-nothing (define-global name type: type)
 
+    ;; decorate-subject is the extension point: written raw, so the
+    ;; arms a module registered with extend-syntax are the ones found
     case (decorate [d rest ...] fn):
-      decorate-subject d (decorate [rest ...] fn)
+      -'decorate-subject d (decorate [rest ...] fn)
 
 
 ;; The end.

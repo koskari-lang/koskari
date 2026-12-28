@@ -31,7 +31,8 @@ import pytest
 
 from koskari.importer import install
 from koskari.lib import (
-    BoundMethod, Code, CoreType, FormalsSpec, NamespaceSpec, OpCode)
+    BoundMethod, Code, CoreType, FormalsSpec, ModuleNamespace, NamespaceSpec,
+    OpCode)
 from tests import make_callable
 
 
@@ -320,6 +321,26 @@ class TestDisOutput(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"b"', text)
         self.assertIn("Closure refs (1):", text)
         self.assertIn('"outer"', text)
+
+    async def test_dis_lists_externs(self):
+        """
+        an extern is a closure ref whose line names the module binding
+        it reads, and says when the code writes it
+        """
+        origin = ModuleNamespace("origin", {})
+        nspec = NamespaceSpec(None, ("a",), ("outer",), (), (
+            ("extern x@origin", origin, "x", False),
+            ("extern y@origin", origin, "y", True)))
+        code = Code(nspec, ([OpCode.FAST, 2], [OpCode.RETURN, 1]),
+                    "fn", "file.ki")
+        buf = io.StringIO()
+        await _dis().dis(code, file=buf)
+        text = buf.getvalue()
+        self.assertIn("Closure refs (3):", text)
+        self.assertIn('0: "outer"\n', text)
+        self.assertIn('"extern x@origin" -> origin.x\n', text)
+        self.assertIn('"extern y@origin" -> origin.y (written)\n', text)
+        self.assertIn('2 (closure "extern x@origin")', text)
 
     async def test_dis_header_names_the_self_slot(self):
         nspec = NamespaceSpec(None, ("a", "f"), ())

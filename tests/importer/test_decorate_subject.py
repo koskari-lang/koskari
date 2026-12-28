@@ -36,6 +36,7 @@ import pytest
 
 from koskari.asyncio import coroutine_fn
 from koskari.compile import Compiler
+from koskari.exceptions import CompilerError
 from koskari.lib import Module, ModuleNamespace
 from koskari.module import load_module_source_async, new_module
 from koskari.reader import default_reader, source_str
@@ -1022,6 +1023,161 @@ class TestDecoratorBlocks(unittest.IsolatedAsyncioTestCase):
         """)
         self.assertEqual(2, ns['served'])
         self.assertEqual(8, ns['tacos'].cache_info().maxsize)
+
+
+
+class TestDecoratedSyntax(unittest.IsolatedAsyncioTestCase):
+    """
+    A decorator over a syntax definition wraps the expression that
+    builds the transformer, and the transformer is bound as an
+    undecorated one is
+    """
+
+    async def load(self, src):
+        module = new_module("decoratedsyntaxtest")
+        ns = vars(module)
+        ns['__file__'] = "<decoratedsyntaxtest>"
+        await load_module_source_async(module, dedent(src))
+        return ns
+
+
+    async def test_runtime_decorator_takes_the_transformer(self):
+        ns = await self.load("""
+        var seen (list)
+
+        def note [s]:
+          (seen.append (attr (type s) __name__))
+          s
+
+        @note
+        syntax twice:
+          syntax-rules []:
+            case (_ v):
+              (+ v v)
+
+        var tacos (twice 4)
+        """)
+        self.assertEqual(["Syntax"], ns['seen'])
+        self.assertEqual(8, ns['tacos'])
+        self.assertIn("compile/twice", ns)
+
+
+    async def test_let_decorator_leaves_the_syntax_bound(self):
+        ns = await self.load("""
+        @let [[pizza 5]]
+        syntax twice:
+          syntax-rules []:
+            case (_ v):
+              (+ v v)
+
+        var tacos (twice 4)
+        """)
+        self.assertEqual(8, ns['tacos'])
+        self.assertNotIn("pizza", ns)
+
+
+    async def test_docstring_is_kept(self):
+        ns = await self.load("""
+        def note [s] s
+
+        @note
+        syntax twice:
+          "Doubles its argument"
+          syntax-rules []:
+            case (_ v):
+              (+ v v)
+        """)
+        self.assertIn("Doubles its argument", ns['compile/twice'].__doc__)
+
+
+    async def test_define_syntax_subject(self):
+        ns = await self.load("""
+        (def note [s] s)
+        (decorate [note]
+          (define-syntax twice (syntax-rules [] [(_ v) (+ v v)])))
+        (var tacos (twice 4))
+        """)
+        self.assertEqual(8, ns['tacos'])
+
+
+    async def test_macro_rules_subject(self):
+        ns = await self.load("""
+        def note [s] s
+
+        @note
+        syntax twice:
+          macro-rules []:
+            case (_ v):
+              `(+ ,v ,v)
+
+        var tacos (twice 4)
+        """)
+        self.assertEqual(8, ns['tacos'])
+
+
+    async def test_refused_inside_a_body(self):
+        with self.assertRaises(CompilerError) as caught:
+            await self.load("""
+            def note [s] s
+
+            def beer []:
+              @note
+              syntax inner:
+                syntax-rules []:
+                  case (_):
+                    1
+              (inner)
+            """)
+        self.assertIn(
+            "a decorated syntax is a module binding", str(caught.exception))
+
+
+
+class TestDecorateSubjectExtension(unittest.IsolatedAsyncioTestCase):
+    """
+    An arm a module registers on decorate-subject with extend-syntax
+    is found when that module decorates a form
+    """
+
+    async def load(self, src):
+        module = new_module("decorateextensiontest")
+        ns = vars(module)
+        ns['__file__'] = "<decorateextensiontest>"
+        await load_module_source_async(module, dedent(src))
+        return ns
+
+
+    async def test_registered_arm_applies(self):
+        ns = await self.load("""
+        extend-syntax compile/decorate-subject:
+          syntax-rules [shout]:
+            case (decorate-subject shout subject):
+              (let [[inner subject]]
+                (lambda [x] (.upper (inner x))))
+
+        @shout
+        def greet [name]:
+          f"hi {name}"
+
+        var served (greet "tacos")
+        """)
+        self.assertEqual("HI TACOS", ns['served'])
+
+
+    async def test_core_arms_remain(self):
+        ns = await self.load("""
+        extend-syntax compile/decorate-subject:
+          syntax-rules [shout]:
+            case (decorate-subject shout subject):
+              subject
+
+        @let [[pizza 3]]
+        def beer []:
+          pizza
+
+        var served (beer)
+        """)
+        self.assertEqual(3, ns['served'])
 
 
 # The end.

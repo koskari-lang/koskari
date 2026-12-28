@@ -51,6 +51,7 @@ one whose topic has come up in your code.
 |------|--------|
 | [Macros and hygiene](macros-and-hygiene.md) | What a macro is for, `syntax`, templates versus procedures, hygiene, expansion order |
 | [Hygiene](hygiene.md) | What capture is, the gensym a template symbol becomes, how the expander scopes an expansion, how the compiler resolves it |
+| [Writing syntax for other modules](writing-syntax.md) | What a template may name, names shared with the caller, dispatch by name, extension points, what to export, limits |
 | [Fences](fences.md) | Foreign literals as compile-time transliteration; when a format earns one |
 | [Pragmas and feature settings](pragma.md) | Setting and reading a pragma; every `reader/*`, `compiler/*`, and `pragma/*` setting |
 
@@ -81,6 +82,7 @@ documenting-with-sphinx
 runtime-tuning
 macros-and-hygiene
 hygiene
+writing-syntax
 fences
 pragma
 ```

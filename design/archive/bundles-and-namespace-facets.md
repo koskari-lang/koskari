@@ -2,6 +2,14 @@
 
 ## Status
 
+Superseded, 2026-12-29. Never built. Its motivation was a feature's
+internal helpers having to be imported at every use site; a template's
+names now resolve in the module that defines the macro
+([namespace-externs.md](../namespace-externs.md)), so importing a macro
+is enough. The facades, trampolines and activation scopes below have no
+remaining purpose. The one question left over, a scoped way to bring in
+the heads a DSL's caller writes, is in that note's Open list.
+
 Exploratory design.
 
 **Settled: the import seam.** The `use` special and its `IMPORT_USE`

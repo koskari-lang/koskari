@@ -40,7 +40,7 @@ from .pragma import (
     StrayHash)
 from .pragma.settings import CODE_PROTECTION
 from .processor import (
-    YIELD_OPS, Aside, ByteCodeProcessor, carries_asides,
+    YIELD_OPS, Aside, ByteCodeProcessor, carries_asides, find_asides,
     merge_function_constant_needs)
 
 
@@ -53,6 +53,17 @@ class Compiled(ABC):
         """
 
         ...
+
+
+    def without_origin(self):
+        """
+        The object as a compile-time overlay installs it. A Syntax
+        answers with a copy whose templates record no origin
+
+        :return: self
+        """
+
+        return self
 
 
 def _label_generator(formatstr="label_%04x"):
@@ -111,7 +122,8 @@ def map_closure_names(nspec, choose, scopes):
         return nspec
 
     return NamespaceSpec(
-        nspec.name, nspec.local_syms, tuple(closure), nspec.global_syms)
+        nspec.name, nspec.local_syms, tuple(closure), nspec.global_syms,
+        nspec.extern_syms)
 
 
 def map_scope_names(nspec):
@@ -191,6 +203,30 @@ def rewrite_rows(instructions, choose, scopes):
     return out
 
 
+# the instructions the compiler emits that write the variable they
+# name; the fused rows the processor mints later are not among them
+VAR_WRITE_OPS = frozenset((
+    OpCode.VAR_BIND, OpCode.VAR_CLEAR, OpCode.VAR_INPLACE,
+    OpCode.VAR_STORE, OpCode.VAR_TAKE))
+
+
+def walk_streams(rows):
+    """
+    rows and the rows of every aside they carry, at any depth, each as
+    a pair with the aside's own NamespaceSpec, or None
+
+    :param rows: the compiler's own emission
+    :return: generator of (rows, NamespaceSpec or None)
+    """
+
+    yield rows, None
+    for aside in find_asides(rows):
+        for inner, nspec in walk_streams(aside.instructions):
+            if inner is aside.instructions:
+                nspec = aside.nspec
+            yield inner, nspec
+
+
 class ByteCodeFragment:
     """
     Holds a fragment of bytecode during compilation: instructions plus
@@ -220,8 +256,17 @@ class ByteCodeFragment:
         self.requests_for_write = []
         self._request_global = []
         self.declares = []
+
+        # the spellings of the formals this function declares by
+        # keyword. A keyword is never marked, so a template's own
+        # reference to one reaches it only by its plain name
+        self.keyword_formals = set()
         self.annotation_bindings = []
         self.doc = None
+
+        # the Externs the resolver gave this fragment: names its own
+        # Code reads from other modules, through no enclosing scope
+        self.externs = []
 
         # set by a named lambda: the symbol it binds itself under, marks
         # and all; None for any other fragment
@@ -422,6 +467,47 @@ class ByteCodeFragment:
         """
 
         self.instructions = rewrite_rows(self.instructions, choose, [])
+
+
+    def scope_spellings(self):
+        """
+        The spellings the inline scopes and asides compiled into this
+        fragment declare, wherever in it they are. Read once
+        Compiler.complete_deferred has given each its NamespaceSpec
+
+        :rtype: set of str
+        """
+
+        names = set()
+        for rows, nspec in walk_streams(self.instructions):
+            if nspec is not None:
+                names.update(map(str, nspec.local_syms))
+            for op, arg in rows:
+                if op == OpCode.PUSH_NS:
+                    names.update(map(str, arg[0].local_syms))
+                elif op == OpCode.PUSH_COLLECT:
+                    names.update(map(str, arg.local_syms))
+        return names
+
+
+    def written_vars(self):
+        """
+        The variables the instruction stream and its asides write
+
+        :rtype: set of symbol
+        """
+
+        names = set()
+        for rows, _nspec in walk_streams(self.instructions):
+            for op, arg in rows:
+                if op not in VAR_WRITE_OPS:
+                    continue
+                if op.style == OpStyle.VAR:
+                    names.add(arg)
+                    continue
+                names.update(
+                    v for v, fk in zip(arg, op.extra) if fk == OpStyle.VAR)
+        return names
 
 
     def merge(self, other):
@@ -804,6 +890,7 @@ class Compiler:
         self._macro_overlay = []
 
 
+
     @classmethod
     def from_pragma(
             cls, name, module, filename=None,
@@ -1011,20 +1098,48 @@ class Compiler:
         """
         Resolve compile/<name> in the module namespace
 
+        A head a template wrote names a transformer the same expansion
+        may have defined under the marked spelling, else the one bound
+        in the module that wrote the template, whatever the use site
+        binds under that name. A head the origin has no transformer
+        for is no transformer, and the form is a call
+
         :param name: symbol or string for the compile-time object (e.g. if, begin)
         :return: Compiled instance, or None
         """
 
-        # a marked head names a transformer the same expansion may
-        # have defined under the marked spelling, else the bare one
         if not is_symbol(name):
             return self._find_compiled_use(str(name))
 
-        for cand in candidates(name):
+        *marked, base = candidates(name)
+        for cand in marked:
             found = self._find_compiled_use(str(cand))
             if found is not None:
                 return found
-        return None
+
+        spelling = str(base)
+        origin = name.origin
+        if origin is None:
+            return self._find_compiled_use(spelling)
+
+        return self._find_compiled_in(origin, spelling)
+
+
+    def _find_compiled_in(self, ns, name):
+        """
+        Resolve one spelling as a syntax use of another module, past
+        any overlay of the one being compiled
+
+        :param ns: the module namespace that wrote the name
+        :param name: the spelling as written
+        :return: Compiled instance, or None
+        """
+
+        if name.startswith("compile/"):
+            return None
+
+        found = ns.resolve("compile/" + name, None)
+        return found if isinstance(found, Compiled) else None
 
 
     def _find_compiled_use(self, name):
@@ -1558,7 +1673,8 @@ class Compiler:
         self.complete_deferred(fragment.instructions, fragment, ancestors)
 
         if fragment.marked:
-            Resolver(fragment, ancestors, vars(self.module)).resolve(fragment)
+            Resolver(fragment, ancestors, vars(self.module)).resolve(
+                fragment)
 
         # handles compression, var-to-fast lowering, and tail-call
         # promotion, deriving the pass settings from this compiler

@@ -448,7 +448,7 @@ syntax lazy:
           var leaf (symbol (.rsplit name "." 1)[-1])
           set! bound:
             if (is (type form) gensym):
-              (gensym leaf marks: form.marks)
+              (gensym leaf marks: form.marks origin: form.origin)
             else:
               leaf
 

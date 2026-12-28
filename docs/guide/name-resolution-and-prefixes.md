@@ -174,24 +174,25 @@ it is an ordinary read of the transformer itself:
 Tooling and meta-programs hold a transformer this way. The short name is
 the use; the prefixed name is the thing.
 
-## Names a macro emits resolve at the use site
+## Names a macro emits resolve in the macro's module
 
 A macro template names other identifiers: a class it constructs, a
-helper it calls. Those names resolve where the macro is used, not where
-it is defined. A macro that expands to `(basicConfig ...)` compiles at
-its definition and fails with `No such reference: basicConfig` at every
-use site that has not imported `basicConfig`.
+helper it calls, another macro. Those names resolve in the module that
+defined the macro, not where it is used. A macro that expands to
+`(basicConfig ...)` works in every module that uses it, provided the
+macro's own module imports `basicConfig`; the using module imports the
+macro and nothing else. A head a template writes is looked up the same
+way: `compile/<name>` in the macro's module.
 
-A macro shipped in a library must emit only names its caller can reach.
-Route the expansion through the library's exported helpers, an exported
-`(configure-logging ...)` rather than `basicConfig`, and export both.
-Import the macro with [`use`](../reference/specials/use.md), which
-carries a name's facets together: `(use your-lib your-macro)` brings the
-transformer and any runtime sibling in one member.
+Two kinds of name resolve where the macro is used: one a template
+writes raw, as `-'name`, and one a procedural macro builds and emits
+inside `datum`. Import a macro with
+[`use`](../reference/specials/use.md), which carries a name's facets
+together: `(use your-lib your-macro)` brings the transformer and any
+runtime sibling in one member.
 
-The rule behind a working macro library: export everything a macro
-expands into. To audit one, read the expansion and check that each free
-identifier in it is exported.
+[Writing syntax for other modules](writing-syntax.md) covers what a
+macro library exports and how its users extend it.
 
 ## Summary
 

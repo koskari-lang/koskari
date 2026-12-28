@@ -37,8 +37,17 @@ typedef struct KosNamespaceSpec {
   PyObject *closure_syms;
   PyObject *global_syms;
 
+  /* The names read from another module: a tuple of
+     (alias, origin, name, written) entries, empty for most specs. The
+     alias is the slot's name here, name is what the origin binds, and
+     written says some code stores through the slot. origin is a weak
+     reference to the ModuleNamespace; the origin of a spec no loader
+     has resolved is the module's name, a str. */
+  PyObject *extern_syms;
+
   /* Cached at construction time, shared across all calls via incref. */
-  PyObject *fast_names;      // tuple of local+closure+global syms, every name
+  PyObject *fast_names;      // tuple of local+closure+global syms and
+                             // extern aliases, every name
   uint64_t fast_raw[2];      // initial raw-flag bits for slots 0-127: locals set
   uint64_t *fast_raw_more;   // bits for slots 128 and up, PyMem-owned, or NULL
 
@@ -62,6 +71,19 @@ PyObject *KosNamespaceSpec_New(
     PyObject *local_syms,
     PyObject *closure_syms,
     PyObject *global_syms);
+
+
+/**
+   KosNamespaceSpec_New with the extern entries another spec holds.
+   extern_syms is a spec's own KosNamespaceSpec_EXTERN_SYMS, taken as
+   it is, or NULL for none. Callers: the formals' spec derivation.
+*/
+PyObject *KosNamespaceSpec_NewFull(
+    PyObject *name,
+    PyObject *local_syms,
+    PyObject *closure_syms,
+    PyObject *global_syms,
+    PyObject *extern_syms);
 
 
 /**
@@ -95,6 +117,9 @@ int KosNamespaceSpec_CopyClosureSlots(PyObject *nspec, PyObject *from);
 #define KosNamespaceSpec_GLOBAL_SYMS(nspec)     \
   (((KosNamespaceSpec *) nspec)->global_syms)
 
+#define KosNamespaceSpec_EXTERN_SYMS(nspec)     \
+  (((KosNamespaceSpec *) nspec)->extern_syms)
+
 #define KosNamespaceSpec_CLOSURE_SLOT(nspec)    \
   (((KosNamespaceSpec *) nspec)->closure_slot)
 
@@ -117,6 +142,7 @@ int KosNamespaceSpec_CopyClosureSlots(PyObject *nspec, PyObject *from);
 extern PyTypeObject KosNamespaceType;
 extern PyTypeObject KosModuleNamespaceType;
 extern PyTypeObject KosCollectorNamespaceType;
+extern PyTypeObject KosExpressionNamespaceType;
 
 
 /* Fast slots a FAST-style operand can address: the immediates are 16
@@ -191,8 +217,9 @@ typedef struct KosNamespaceHead {
   uint32_t fast_count;     // number of fast slots, at most
                            // KosNamespace_FAST_SLOT_MAX
   uint32_t fast_locals;    // the slots the scope declared itself: slots 0
-                           // to fast_locals - 1; the closure and global
-                           // captures sharing the namespace follow them
+                           // to fast_locals - 1; the closure, global and
+                           // extern captures sharing the namespace follow
+                           // them
   PyObject *fast_names;    // PyTupleObject of slot names, shared across copies
   uint64_t *fast_raw_more; // bits for slots 128 and up: &fast[fast_count],
                            // inside this allocation, or NULL when unneeded
@@ -225,6 +252,9 @@ typedef struct KosNamespaceAny {
 } KosNamespaceAny;
 
 
+/* Built from the spec's local, closure and global lists alone: its
+   extern entries get no slots. KosNamespace_FromSpec lays out a whole
+   spec. */
 PyObject *KosNamespace_New(
     PyObject *parent,
     PyObject *spec);
@@ -468,13 +498,13 @@ int KosNamespace_FastBind(
 #define KosNamespace_GET_FAST_VAL(ns, i)        \
   (((KosNamespace *) ns)->fast[(i)])
 
-/* Every namespace kind: the function and collector kinds derive from
-   KosNamespaceType, the module kind derives from dict.
+/* Every namespace kind: the function, collector and expression kinds
+   derive from KosNamespaceType, the module kind derives from dict.
 
-   The test is three type compares and no call to PyType_IsSubtype.
-   The family is closed: all three types are static and none is
+   The test is four type compares and no call to PyType_IsSubtype.
+   The family is closed: all four types are static and none is
    BASETYPE, so no subclass of any of them can exist and an object is a
-   namespace only when its type is one of the three. The test runs for
+   namespace only when its type is one of the four. The test runs for
    every name a VAR opcode reads or stores, for every scope a let
    enters and for every function built, so it stays free of a call
    into libpython. The plain kind is tested first, as the most common.
@@ -483,7 +513,8 @@ int KosNamespace_FastBind(
 #define KosNamespace_Check(obj)                                 \
   ((obj) && ((obj)->ob_type == &KosNamespaceType               \
              || (obj)->ob_type == &KosModuleNamespaceType      \
-             || (obj)->ob_type == &KosCollectorNamespaceType))
+             || (obj)->ob_type == &KosCollectorNamespaceType   \
+             || (obj)->ob_type == &KosExpressionNamespaceType))
 
 #define KosNamespace_CheckExact(obj)                    \
   ((obj) && ((obj)->ob_type == &KosNamespaceType))
@@ -582,6 +613,38 @@ PyObject *KosCollectorNamespace_NewFull(
 #define KosCollectorNamespace_CheckExact(obj)                   \
   ((obj) && ((obj)->ob_type == &KosCollectorNamespaceType))
 
+/* === ExpressionNamespace === */
+
+
+extern PyTypeObject KosExpressionNamespaceType;
+
+
+/**
+   The namespace top-level code with extern entries runs in: a
+   KosNamespace whose slots are the refs of those entries and nothing
+   else, over the namespace the code was given, its parent. A name it
+   holds no slot for is the parent's at every by-name entry point, so
+   a declaration, a store or a lookup lands where it would without
+   it, and through the mapping protocol it is the parent. Root code
+   reaches it by name only; it takes no fast-slot row. Not
+   constructible from Python.
+*/
+PyObject *KosExpressionNamespace_New(PyObject *parent, PyObject *nspec);
+
+
+#define KosExpressionNamespace_CheckExact(obj)                  \
+  ((obj) && ((obj)->ob_type == &KosExpressionNamespaceType))
+
+
+/**
+   The namespace code running in ns sees as its own: the parent of an
+   expression namespace, ns itself otherwise. Borrowed; safe on NULL.
+*/
+static inline PyObject *KosNamespace_Visible(PyObject *ns) {
+  return KosExpressionNamespace_CheckExact(ns) ? KosNamespace_PARENT(ns) : ns;
+}
+
+
 #define KosNamespace_SupportsFast(ns)                                   \
   (KosNamespace_CheckExact(ns) || KosCollectorNamespace_CheckExact(ns))
 
@@ -660,6 +723,13 @@ KOS_OP_INLINE void KosNamespace_ResetToTemplate(PyObject *ns) {
 PyObject *kos_ns_deref_empty_raw(PyObject *ns, size_t idx);
 
 
+/* Out-of-line general deref of a ref slot, for kos_ns_fast_deref: a
+   ref kind the inline arm does not read, or an empty one. An empty
+   extern slot raises for its own name and module. New reference or
+   NULL with the error set. */
+PyObject *kos_ns_deref_slot_ref(PyObject *ns, size_t idx);
+
+
 static inline PyObject *kos_ns_fast_deref(PyObject *ns, size_t idx) {
   PyObject *slot = KosNamespace_GET_FAST_VAL(ns, idx);
   if (kos_ns_is_raw(ns, idx)) {
@@ -683,7 +753,7 @@ static inline PyObject *kos_ns_fast_deref(PyObject *ns, size_t idx) {
       }
     }
   }
-  return KosRef_Deref(slot);
+  return kos_ns_deref_slot_ref(ns, idx);
 }
 
 
@@ -908,12 +978,21 @@ typedef struct KosModuleNamespace {
                            // builtin, handed to functions and ref()
                            // callers; apart from BINDS until the module
                            // binds the name itself
+  PyObject *weakreflist;   // weak references; a gensym and an extern
+                           // entry hold their origin module by one
 } KosModuleNamespace;
 
 
 PyObject *KosModuleNamespace_New(
     PyObject *name,
     PyObject *builtins);
+
+
+/**
+   The module namespace a weak reference stands for. New reference, or
+   NULL with no exception set when weak is NULL or its referent is gone.
+*/
+PyObject *KosModuleNamespace_FromWeak(PyObject *weak);
 
 
 #define KosModuleNamespace_BUILTINS(mdl)        \

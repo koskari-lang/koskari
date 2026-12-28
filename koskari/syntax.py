@@ -23,6 +23,7 @@ Syntax dispatch scaffolding
 
 
 from abc import ABC, abstractmethod
+from copy import copy
 from functools import wraps
 from typing import Any
 
@@ -30,7 +31,8 @@ from koskari.bootstrap import builtin
 from koskari.compile.compiler import Compiled
 from koskari.exceptions import SyntaxMatchError
 from koskari.hygiene import expand_template_with_hygiene, finalize_expansion
-from koskari.lib import Datum, cons, demand, demand_call, gensym, nil, symbol
+from koskari.lib import (
+    Datum, ModuleNamespace, cons, demand, demand_call, gensym, nil, symbol)
 from koskari.matcher import (
     BIND, CALLEDBY, FORM, LITERAL, MATCH, REST, SAME, TEST_ANY,
     Pattern,
@@ -250,6 +252,27 @@ class Syntax(Compiled):
         return self
 
 
+    def without_origin(self):
+        """
+        A copy of this syntax whose arms record no origin on what they
+        write. A transformer defined inside a body, or by let-syntax,
+        is evaluated against the module namespace while the scope that
+        defines it compiles, and its templates name that scope's
+        bindings, not the module's
+
+        :rtype: Syntax
+        """
+
+        bare = self.bare
+        if bare is not None:
+            bare = bare.without_origin()
+
+        syn = Syntax(
+            self.name, [t.without_origin() for t in self.transforms], bare)
+        syn.__doc__ = self.__doc__
+        return syn
+
+
 class Transform(ABC):
     """
     One clause of a ``Syntax`` dispatcher: its ``matcher`` function,
@@ -260,7 +283,17 @@ class Transform(ABC):
     matcher: Any
 
 
-    def __init__(self, pattern, matcher=None, repeat_variables=None):
+    # the namespace of the module that defined the arm, recorded on the
+    # symbols its expansions introduce; None for one built from Python
+    origin = None
+
+
+    def __init__(
+            self,
+            pattern,
+            matcher=None,
+            repeat_variables=None,
+            origin=None):
         """
         :param pattern: matcher pattern tree, built here when no
             matcher is given; with a matcher, the pattern's source form,
@@ -269,6 +302,8 @@ class Transform(ABC):
             pattern
         :param repeat_variables: the variables each anonymous repeat
             slot binds, when the pattern is a form and cannot say
+        :param origin: the namespace of the defining module, held for
+            as long as the arm lives, or None
         """
 
         if matcher is None:
@@ -283,6 +318,19 @@ class Transform(ABC):
         self.pattern = pattern
         self.matcher = matcher
         self.repeat_variables = repeat_variables or {}
+        self.origin = origin
+
+
+    def without_origin(self):
+        """
+        A copy of this arm with no origin
+
+        :rtype: Transform
+        """
+
+        other = copy(self)
+        other.origin = None
+        return other
 
 
     def try_expand(self, compiler, source_obj):
@@ -321,7 +369,8 @@ class SyntaxTransform(Transform):
             template,
             pattern_src=nil,
             matcher=None,
-            repeat_variables=None):
+            repeat_variables=None,
+            origin=None):
         """
         :param pattern: matcher pattern tree, or its source form with
             a matcher
@@ -330,9 +379,10 @@ class SyntaxTransform(Transform):
         :param matcher: the matcher function a module compiled from
             the pattern
         :param repeat_variables: see Transform
+        :param origin: see Transform
         """
 
-        super().__init__(pattern, matcher, repeat_variables)
+        super().__init__(pattern, matcher, repeat_variables, origin)
 
         self.template = template
         self.pattern_src = pattern_src
@@ -353,7 +403,8 @@ class SyntaxTransform(Transform):
             bindings, repeat_variables=self.repeat_variables)
 
         subst = expand_template_with_hygiene(
-            self.template, bindings, gensym.next_mark())
+            self.template, bindings, gensym.next_mark(),
+            origin=self.origin)
 
         return _finalize_macro_output(compiler, subst)
 
@@ -365,16 +416,18 @@ class BareTransform(SyntaxTransform):
     capture, bound to ``slot``, so the arm has no pattern and no matcher
     """
 
-    def __init__(self, slot, template):
+    def __init__(self, slot, template, origin=None):
         """
         :param slot: symbol or str naming the called-by capture
         :param template: template form expanded with that single capture
+        :param origin: see Transform
         """
 
         self.slot = str(slot)
         self.pattern = None
         self.matcher = None
         self.repeat_variables = {}
+        self.origin = origin
         self.template = template
         self.pattern_src = nil
 
@@ -405,7 +458,13 @@ class MacroTransform(Transform):
     Procedural arm: invoke handler, then mark and finalize its output
     """
 
-    def __init__(self, pattern, handler, matcher=None, repeat_variables=None):
+    def __init__(
+            self,
+            pattern,
+            handler,
+            matcher=None,
+            repeat_variables=None,
+            origin=None):
         """
         :param pattern: matcher pattern tree, or its source form with
             a matcher
@@ -415,13 +474,14 @@ class MacroTransform(Transform):
         :param matcher: the matcher function a module compiled from
             the pattern
         :param repeat_variables: see Transform
+        :param origin: see Transform
         """
 
         if not callable(handler):
             raise TypeError("MacroTransform handler must be callable,"
                             f" got {handler!r}")
 
-        super().__init__(pattern, matcher, repeat_variables)
+        super().__init__(pattern, matcher, repeat_variables, origin)
         self.handler = handler
 
 
@@ -439,7 +499,7 @@ class MacroTransform(Transform):
             compiler, **_captures_for_procedure(
                 captures, self.repeat_variables))
         return _finalize_macro_output(
-            compiler, expanded, gensym.next_mark())
+            compiler, expanded, gensym.next_mark(), self.origin)
 
 
 class SpecialTransform(Transform):
@@ -447,7 +507,13 @@ class SpecialTransform(Transform):
     Special arm: handler return is the compile result (no marking)
     """
 
-    def __init__(self, pattern, handler, matcher=None, repeat_variables=None):
+    def __init__(
+            self,
+            pattern,
+            handler,
+            matcher=None,
+            repeat_variables=None,
+            origin=None):
         """
         :param pattern: matcher pattern tree, or its source form with
             a matcher
@@ -457,13 +523,14 @@ class SpecialTransform(Transform):
         :param matcher: the matcher function a module compiled from
             the pattern
         :param repeat_variables: see Transform
+        :param origin: see Transform
         """
 
         if not callable(handler):
             raise TypeError("SpecialTransform handler must be callable,"
                             f" got {handler!r}")
 
-        super().__init__(pattern, matcher, repeat_variables)
+        super().__init__(pattern, matcher, repeat_variables, origin)
         self.handler = handler
 
 
@@ -637,15 +704,16 @@ def _promote_repeat_frame_bindings(
     return out
 
 
-def _finalize_macro_output(compiler, form, mark=None):
+def _finalize_macro_output(compiler, form, mark=None, origin=None):
     """
     Apply layout to ``form``, mark a procedural arm's output when
-    ``mark`` is given, and peel the ``Datum`` boxes. None is a form like
-    any other: an expansion to None compiles to the constant None
+    ``mark`` is given, with ``origin`` as the module that wrote it, and
+    peel the ``Datum`` boxes. None is a form like any other: an
+    expansion to None compiles to the constant None
     """
 
     form = apply_layout(form, vars(compiler.module))
-    return finalize_expansion(form, mark)
+    return finalize_expansion(form, mark, origin)
 
 
 def _normalize_special_patterns(patterns):
@@ -1055,20 +1123,34 @@ def _wrap_special_handler(raw, repeat_variables):
     return handler
 
 
-@builtin('build-syntax')
-def build_syntax(name, *pattern_template_pairs):
+def _origin_of(ns):
     """
-    Koskari runtime: ``(build-syntax NAME ROW ...)``, each row a matcher
-    function, its repeat variables, its pattern source and a template
-    datum, as ``compile/syntax-rules`` and ``compile/syntax-match`` emit
+    The origin a builder records for a defining module's globals
+    namespace: the namespace itself, or None when the code runs over a
+    namespace that is no module's
     """
 
+    return ns if isinstance(ns, ModuleNamespace) else None
+
+
+@builtin('build-syntax')
+def build_syntax(name, origin, *pattern_template_pairs):
+    """
+    Koskari runtime: ``(build-syntax NAME ORIGIN ROW ...)``, each
+    row a matcher function, its repeat variables, its pattern source and
+    a template datum, as ``compile/syntax-rules`` and
+    ``compile/syntax-match`` emit. ORIGIN is the namespace of the module
+    the form is written in
+    """
+
+    origin = _origin_of(origin)
     transforms = []
     for pat, tail, matcher, repeat_variables in build_rows(
             "build-syntax", pattern_template_pairs):
         transforms.append(SyntaxTransform(
             pat, tail, pattern_src=pat,
-            matcher=matcher, repeat_variables=repeat_variables))
+            matcher=matcher, repeat_variables=repeat_variables,
+            origin=origin))
 
     return Syntax(name, transforms)
 
@@ -1095,45 +1177,51 @@ def build_rows(what, args):
 
 
 @builtin('build-bare-syntax')
-def build_bare_syntax(name, slot, template):
+def build_bare_syntax(name, origin, slot, template):
     """
-    Koskari runtime: ``(build-bare-syntax NAME SLOT TMPL)``, producing a
-    ``Syntax`` carrying only a bare arm. ``SLOT`` names the called-by
-    capture that ``TMPL`` refers to. Combine with ``+`` to attach the arm
-    to an existing syntax
+    Koskari runtime: ``(build-bare-syntax NAME ORIGIN SLOT TMPL)``,
+    producing a ``Syntax`` carrying only a bare arm. ``SLOT`` names the
+    called-by capture that ``TMPL`` refers to. Combine with ``+`` to
+    attach the arm to an existing syntax
     """
 
-    return Syntax(name, (), BareTransform(slot, template))
+    return Syntax(
+        name, (), BareTransform(
+            slot, template, _origin_of(origin)))
 
 
 @builtin('build-macro')
-def build_macro(name, *pattern_and_lambdas):
+def build_macro(name, origin, *pattern_and_lambdas):
     """
-    Koskari runtime: ``(build-macro NAME PAT LAMBDA ...)``
+    Koskari runtime: ``(build-macro NAME ORIGIN PAT LAMBDA ...)``
     """
 
+    origin = _origin_of(origin)
     transforms = []
     for pat, fn, matcher, repeat_variables in build_rows(
             "build-macro", pattern_and_lambdas):
         transforms.append(MacroTransform(
             pat, _wrap_macro_handler(fn),
-            matcher=matcher, repeat_variables=repeat_variables))
+            matcher=matcher, repeat_variables=repeat_variables,
+            origin=origin))
 
     return Syntax(name, transforms)
 
 
 @builtin('build-special')
-def build_special(name, *pattern_and_lambdas):
+def build_special(name, origin, *pattern_and_lambdas):
     """
-    Koskari runtime: ``(build-special NAME PAT LAMBDA ...)``
+    Koskari runtime: ``(build-special NAME ORIGIN PAT LAMBDA ...)``
     """
 
+    origin = _origin_of(origin)
     transforms = []
     for pat, fn, matcher, repeat_variables in build_rows(
             "build-special", pattern_and_lambdas):
         transforms.append(SpecialTransform(
             pat, _wrap_special_handler(fn, repeat_variables),
-            matcher=matcher, repeat_variables=repeat_variables))
+            matcher=matcher, repeat_variables=repeat_variables,
+            origin=origin))
 
     return Syntax(name, transforms)
 

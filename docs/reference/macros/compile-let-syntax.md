@@ -2,18 +2,22 @@
 
 **Symbol:** `compile/let-syntax` (surface: **`let-syntax`**)
 
-**Syntax:** **`(let-syntax NAME (syntax-rules literals rule ...) body ...)`**
+**Syntax:** **`(let-syntax NAME TRANSFORMER body ...)`**, with the same
+transformer heads as [`syntax`](compile-syntax.md), `bare-syntax` included.
 
 **Behaviour:** **`special-rules`** compile special (not a source rewrite macro).
-At expand time it builds the same **`(syntax-rules NAME literals rule ...)`** form
-**`syntax`** would compile, runs **`full_compile`** on that spec and
+At expand time it builds the transformer form **`syntax`** would compile,
+the name placed after the transformer's head, runs **`full_compile`** on
+that spec and
 evaluates the resulting expression to obtain a **`Syntax`** transformer. The body
 is compiled inside **`Compiler.macro_overlay`**, which pushes the transformer
 onto a stack consulted by **`find_compiled`** before the module namespace.
 Nested **`let-syntax`** shadows outer bindings. The overlay is discarded when
 the body compile finishes; nothing is stored in the module namespace.
 
-**Note:** Current bootstrap arm is **`syntax-rules`** only (unary binding).
+A `macro-rules` or `macro-match` body runs while the enclosing form is
+being compiled, so it sees the module's bindings and not the locals of a
+function the `let-syntax` sits in.
 
 ## Example
 
@@ -21,6 +25,16 @@ the body compile finishes; nothing is stored in the module namespace.
 (let-syntax twice
   (syntax-rules []
     [(twice x) (+ x x)])
+  (twice 5))
+;; => 10
+```
+
+A procedural transformer:
+
+```koskari
+(let-syntax twice
+  (macro-rules []
+    [(twice x) `(+ ,x ,x)])
   (twice 5))
 ;; => 10
 ```

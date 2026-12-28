@@ -108,6 +108,8 @@ def helper_function(compiler, caps, selfref):
     if star_sym:
         lamb.declare_var(star_sym)
     lamb.declare_vars(kwonly_syms)
+    lamb.keyword_formals.update(str(s) for s in pre_kwd_syms)
+    lamb.keyword_formals.update(str(s) for s in kwonly_syms)
     if starstar_sym:
         lamb.declare_var(starstar_sym)
 

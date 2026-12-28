@@ -24,15 +24,17 @@ import unittest
 
 import pytest
 
+from koskari.bootstrap import builtins_namespace
 from koskari.lib import (
-    Code, CodeAllocator, FormalsSpec, FunctionSpec, NamespaceSpec, OpCode,
-    OpStyle, bracket_nil, build_flags, demand_call, gensym, keyword, nil,
-    symbol)
+    Code, CodeAllocator, FormalsSpec, FunctionSpec, ModuleNamespace,
+    NamespaceSpec, OpCode, OpStyle, bracket_nil, build_flags, demand_call,
+    gensym, keyword, nil, symbol)
 from koskari.serialize import (
     KioFile, KioMeta, compile_ki_source_to_kio, dump_kio, load_kio)
 from koskari.serialize.codex import (
     HEADER_SIZE, KIO_MAGIC, CodeFlags, KioHeader, PoolBuilder, PoolKind,
-    SectionTag, code_flags, encode_directory, encode_pool_record_value)
+    SectionTag, UnnamedOriginError, code_flags, encode_directory,
+    encode_pool_record_value)
 
 from .. import make_callable
 from ..lib.opcode import build_code, build_expr
@@ -190,6 +192,56 @@ class TestKioRoundTrip(unittest.TestCase):
         loaded_selfed, loaded_plain = load_kio(buf).codes
         self.assertEqual(loaded_selfed.self_slot, 1)
         self.assertEqual(loaded_plain.self_slot, -1)
+
+    def _extern_code(self, origin):
+        nspec = NamespaceSpec(
+            None, (), (), (), (("extern v@o", origin, "v", True),))
+        return Code(nspec, build_code(
+            [['VAR', "extern v@o"], ['RETURN', 1]]).soften(), 'f')
+
+    def test_extern_roundtrip(self):
+        """an extern entry is stored by module name and read back whole"""
+        import koskari.dis as registered
+        origin = vars(registered)
+        buf = io.BytesIO()
+        dump_kio(buf, [self._extern_code(origin)])
+        code, = load_kio(io.BytesIO(buf.getvalue())).codes
+        self.assertEqual(
+            code.namespace_spec.extern_syms,
+            (("extern v@o", origin, "v", True),))
+
+    def test_extern_to_the_builtins_roundtrip(self):
+        origin = builtins_namespace()
+        self.assertEqual(origin.name, "koskari.builtins")
+        buf = io.BytesIO()
+        dump_kio(buf, [self._extern_code(origin)])
+        code, = load_kio(io.BytesIO(buf.getvalue())).codes
+        self.assertIs(code.namespace_spec.extern_syms[0][1], origin)
+
+    def test_extern_to_an_unregistered_module_is_refused(self):
+        origin = ModuleNamespace("no_such_module_kio", {})
+        with self.assertRaises(UnnamedOriginError) as caught:
+            dump_kio(io.BytesIO(), [self._extern_code(origin)])
+        self.assertIn("no_such_module_kio", str(caught.exception))
+
+        # the name is taken by a module, but not by this one
+        origin = ModuleNamespace("koskari.dis", {})
+        with self.assertRaises(UnnamedOriginError):
+            dump_kio(io.BytesIO(), [self._extern_code(origin)])
+
+    def test_extern_to_its_own_module(self):
+        """
+        code reading its own module by an extern reads the module it
+        is loaded into
+        """
+        origin = ModuleNamespace("no_such_module_kio", {})
+        buf = io.BytesIO()
+        KioFile.from_codes([self._extern_code(origin)], home=origin).write(buf)
+        other = ModuleNamespace("loaded", {})
+        code, = KioFile.read(io.BytesIO(buf.getvalue()), home=other).codes
+        self.assertIs(code.namespace_spec.extern_syms[0][1], other)
+        with self.assertRaises(ValueError):
+            load_kio(io.BytesIO(buf.getvalue()))
 
     def test_code_self_slot_out_of_range_rejected(self):
         """a self slot names one of the code's locals or none"""

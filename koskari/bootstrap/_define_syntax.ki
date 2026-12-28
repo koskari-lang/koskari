@@ -186,10 +186,13 @@ set-attr compile/extend-syntax __doc__:
 
 define-syntax let-syntax:
   special-rules []:
-    case [c (let-syntax name (syntax-rules literals rule ...) body ...)]:
+    case [c (let-syntax name transformer body ...)]:
+      ; any transformer kind: its head stays, and the name goes in
+      ; after it, as define-syntax builds one
+      var form transformer.datum
+      var src `(,(car form) ,name.datum ,@(cdr form))
+
       ; the each macro isn't defined yet, so we use a manual generator thunk
-      var src `(syntax-rules ,name.datum ,literals.datum
-                  ,@({(for-each [r rule] (yield r.datum))}))
       var bdy `(begin ,@({(for-each [b body] (yield b.datum))}))
       var frag (c.full_compile src)
       var expr (frag.as_expression (vars c.module))
@@ -200,7 +203,10 @@ define-syntax let-syntax:
       var key (cond ((n.startswith "compile/") n)
                        (else: f"compile/{n}"))
 
-      with [(c.macro_overlay key (expr))]:
+      ; the templates name bindings of this scope, not the module's
+      var local (.without_origin (expr))
+
+      with [(c.macro_overlay key local)]:
         (c.full_compile bdy)
 
 
@@ -228,7 +234,8 @@ define-syntax syntax:
         var key (cond ((n.startswith "compile/") n)
                          (else: f"compile/{n}"))
 
-        (c.scope_overlay key (expr))
+        ;; the templates name bindings of this scope, not the module's
+        (c.scope_overlay key (.without_origin (expr)))
         (c.full_compile None)
 
 

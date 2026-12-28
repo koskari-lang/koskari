@@ -364,6 +364,65 @@ static int test_gensym_new_interns(void) {
 }
 
 
+static int test_gensym_origin(void) {
+    /*
+      Test that a gensym holds its origin weakly: the namespace is
+      freed while the gensym lives, a second request with the same
+      origin is an intern hit, and the gensym is freed after its
+      origin.
+    */
+    PyObject *text = PyUnicode_FromString("c4_origin");
+    TEST_ASSERT_NOT_NULL(text, "create name");
+    PyObject *base = KosSymbol_FromString(text);
+    TEST_ASSERT_NOT_NULL(base, "create base");
+    PyObject *marks = Py_BuildValue("(K)", 1ULL);
+    TEST_ASSERT_NOT_NULL(marks, "create marks");
+    PyObject *builtins = PyDict_New();
+    TEST_ASSERT_NOT_NULL(builtins, "create builtins");
+    PyObject *origin = KosModuleNamespace_New(text, builtins);
+    TEST_ASSERT_NOT_NULL(origin, "create origin");
+    PyObject *other = KosModuleNamespace_New(text, builtins);
+    TEST_ASSERT_NOT_NULL(other, "create another origin");
+
+    PyObject *g1 = KosGensym_New(base, marks);
+    TEST_ASSERT_NOT_NULL(g1, "create gensym with no origin");
+    TEST_ASSERT_NULL(KosGensym_ORIGIN(g1), "no origin");
+
+    PyObject *g2 = KosGensym_NewWithOrigin(base, marks, origin);
+    TEST_ASSERT_SAME(g1, g2, "an intern hit adopts the origin");
+    TEST_ASSERT_EQ(Py_REFCNT(origin), 1, "the origin is held weakly");
+
+    PyObject *g3 = KosGensym_NewWithOrigin(base, marks, other);
+    TEST_ASSERT_NULL(g3, "another origin is refused");
+    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_ValueError),
+                "another origin raises ValueError");
+    PyErr_Clear();
+
+    PyObject *found = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(g1));
+    TEST_ASSERT_SAME(found, origin, "the origin reads back");
+    Py_DECREF(found);
+
+    Py_DECREF(origin);
+    found = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(g1));
+    TEST_ASSERT_NULL(found, "the origin is gone");
+    TEST_ASSERT(! PyErr_Occurred(), "a dead origin is no error");
+
+    Py_DECREF(g2);
+    Py_DECREF(g1);
+
+    g1 = KosGensym_NewWithOrigin(base, marks, other);
+    TEST_ASSERT_NOT_NULL(g1, "create gensym with an origin");
+    Py_DECREF(g1);
+
+    Py_DECREF(other);
+    Py_DECREF(builtins);
+    Py_DECREF(marks);
+    Py_DECREF(base);
+    Py_DECREF(text);
+    return 0;
+}
+
+
 static int test_gensym_new_errors(void) {
     /*
       Test the rejected requests: a base that is not a symbol, empty
@@ -617,6 +676,7 @@ int run_atom_tests(void) {
     RUN_TEST(test_gensym_unique);
     RUN_TEST(test_gensym_no_name);
     RUN_TEST(test_gensym_new_interns);
+    RUN_TEST(test_gensym_origin);
     RUN_TEST(test_gensym_new_errors);
     RUN_TEST(test_gensym_sixteen_digit_mark);
     RUN_TEST(test_gensym_fresh_skips_explicit);

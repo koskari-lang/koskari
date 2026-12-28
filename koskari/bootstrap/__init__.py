@@ -28,6 +28,7 @@ import inspect
 import operator as _op
 from decimal import Decimal as decimal
 from fractions import Fraction as fraction
+from importlib import import_module
 from os.path import dirname, join
 from types import FunctionType
 from typing import Any, Dict
@@ -48,6 +49,7 @@ __all__ = (
     'builtin',
     'add_builtin',
     'add_builtin_type',
+    'builtins_namespace',
     'make_bootstrap',
     'make_builtins',
     'make_builtins_demand',
@@ -388,13 +390,36 @@ def make_bootstrap():
     return bltns
 
 
+# the namespace the builtins are assembled in, set as the first
+# assembly starts
+_builtins_ns = None
+
+
+def builtins_namespace():
+    """
+    The namespace the core macros were defined in, whose bindings are
+    the builtins. While the builtins load it is the one being filled.
+    vars(koskari.builtins) is a plain dict of what it holds
+
+    :rtype: ModuleNamespace
+    """
+
+    if _builtins_ns is None:
+        import_module("koskari.builtins")
+    return _builtins_ns
+
+
 def _init_ns():
     """
     Create a ModuleNamespace pre-filled with the Python bootstrap registry
     """
 
+    global _builtins_ns
+
     bootstrap = make_bootstrap()
     ns = ModuleNamespace("koskari.builtins", {})
+    if _builtins_ns is None:
+        _builtins_ns = ns
 
     for name, val in bootstrap.items():
         ns[name] = val

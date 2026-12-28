@@ -586,15 +586,15 @@ class TestSetqFreeName(unittest.IsolatedAsyncioTestCase):
 
 class TestSetqInInlineScope(unittest.IsolatedAsyncioTestCase):
     """
-    A template write expanded inside a let or class body in a function
-    reaches the function's own binding, as the same write outside the
-    inline scope does
+    A template write of a name the template writes raw, expanded
+    inside a let or class body in a function, reaches the function's
+    own binding, as the same write outside the inline scope does
     """
 
     SRC = """
 (define-syntax inc-i
   (syntax-rules []
-    [(inc-i) (setq i (+ i 1))]))
+    [(inc-i) (setq -'i (+ -'i 1))]))
 
 (define [in-let]
   (var i 10)
@@ -790,14 +790,14 @@ class TestSuperInFunctionLocalClass(unittest.IsolatedAsyncioTestCase):
 
 class TestResolvedRequestMatchesHandWritten(unittest.IsolatedAsyncioTestCase):
     """
-    A template reference that resolves to a name the function declares
+    A template reference written raw, to a name the function declares,
     is a local like the hand-written reference, not a closure need too
     """
 
     SRC = """
 (define-syntax inc-i
   (syntax-rules []
-    [(inc-i) (setq i (+ i 1))]))
+    [(inc-i) (setq -'i (+ -'i 1))]))
 
 (define [f] (var i 10) (inc-i) i)
 (define [g] (var i 10) (setq i (+ i 1)) i)
@@ -816,8 +816,8 @@ class TestResolvedRequestMatchesHandWritten(unittest.IsolatedAsyncioTestCase):
 class TestTemplateParameterLabels(unittest.IsolatedAsyncioTestCase):
     """
     A parameter a template introduces binds apart from the caller's
-    names; one the template writes raw is the caller's label, and a
-    keyword call reaches it
+    names; one the template writes raw is the caller's label, a
+    keyword call reaches it, and the template reads it raw as well
     """
 
     SRC = """
@@ -827,7 +827,7 @@ class TestTemplateParameterLabels(unittest.IsolatedAsyncioTestCase):
 
 (define-syntax make-pair-fn
   (syntax-rules []
-    [(make-pair-fn name) (define [name -'x -'y] #(x y))]))
+    [(make-pair-fn name) (define [name -'x -'y] #(-'x -'y))]))
 
 (var x "outer")
 (var wrapped ((wrap x) "param"))

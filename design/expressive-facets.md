@@ -14,7 +14,7 @@ Deliberately **out of scope** here, because they already have owners:
 | Runtime `match` / destructuring binding | [archive/match-case-form.md](archive/match-case-form.md), [language/seq-values-kwargs-formals-apply.md](language/seq-values-kwargs-formals-apply.md) |
 | Pure parser, lint, formatter | [koskari-lint.md](koskari-lint.md) |
 | Test runner (`koskari.unittest`, pytest collection) | not yet written up |
-| Bundles and namespace facets | [bundles-and-namespace-facets.md](bundles-and-namespace-facets.md) |
+| Bundles and namespace facets | superseded; history in [archive/bundles-and-namespace-facets.md](archive/bundles-and-namespace-facets.md) |
 | Concurrent `async` fan-out form | [api/async-form.md](api/async-form.md) |
 
 The `async` form appears in both lists: § Structured concurrency below argues
@@ -699,8 +699,7 @@ module can be evaluated in a namespace that simply **does not contain**
 `import`, `open`, `run-process`, or anything else you did not choose to put
 there. Not a permission check at call time; the name is not reachable.
 
-This is the natural terminus of the `#lang` / bundles direction in
-[bundles-and-namespace-facets.md](bundles-and-namespace-facets.md), and it is
+This is the natural terminus of the `#lang` direction, and it is
 the part that is genuinely novel rather than a Racket port. A jobset written by
 an agent, or submitted by a user of your product, evaluates against a namespace
 containing the jobset vocabulary and nothing else:
@@ -764,7 +763,7 @@ Ranked by value divided by cost, given what the VM already has.
    block-contract case is what makes an agent-authored DSL usable, and the
    `::`-plus-pragma framing means no new syntax.
 7. **Supervision trees** (§ 4). Composition of 2 and 3; do it after both.
-8. **Capability-scoped evaluation** (§ 9). Follows bundles; write the caveat
+8. **Capability-scoped evaluation** (§ 9). Write the caveat
    down now regardless.
 9. **Re-entrant debugging and live redefinition** (§ 8). Highest risk, hardest
    to scope, best story. Worth a prototype once § 2 exists, since restarts are

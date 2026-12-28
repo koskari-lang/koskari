@@ -11,7 +11,9 @@ the **value** of the form; bind it with **`(var NAME ...)`**.
 variable. The head of each pattern binds the symbol the macro was invoked
 as, so a template may use it. The value is a `Syntax` whose arms are the
 rules in order: a use expands the template of the first rule whose pattern
-matches.
+matches. A name the template binds is private to the expansion, and a
+name it reads resolves in the module that defined the transformer; see
+[Writing syntax for other modules](../../guide/writing-syntax.md).
 
 **Ellipsis and nesting:** A pattern variable followed by **`...`** captures zero
 or more matches. Ellipsis is **depth-aware**: a variable captured under *N*

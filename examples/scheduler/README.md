@@ -685,7 +685,9 @@ generic. Three concerns go in three places:
 2. **The `job` macro** is a thin dispatcher: `(job kafka audit ...)` becomes
    `(job/kafka audit ...)` by synthesizing the `job/<type>` symbol. Each
    `job/<type>` owns its header grammar and tag-injects each sub-item with its
-   `(<type> <name>)` address.
+   `(<type> <name>)` address. The name is looked up where the jobset is
+   written, and a type with no `job/<type>` or `config/<type>` in scope
+   there is a compile error naming the type.
 3. **The sub-item macros** (`config`, `handler`, `on-error`) route the tagged
    form to a method call on the named instance. Their base case is a generic
    fall-through:
@@ -695,9 +697,22 @@ generic. Three concerns go in three places:
        (.configure name params ...)
    ```
 
-   A variety overrides only when it must, via `extend-syntax` with its type as
-   a literal (newer rules win, so the override beats the fall-through). This is
-   the same open-dispatch trick as `(help (pragma key))` in the bootstrap.
+   A variety that needs its own meaning for a sub-item routes its sub-items
+   through a helper syntax of its own. The helper takes that sub-item by
+   literal and passes every other one on with the tag:
+
+   ```koskari
+   syntax kafka-subitem:
+       syntax-rules [config]:
+           case (kafka-subitem (tp name) (config params ...)): ...
+           case (kafka-subitem tag (subhead subrest ...)):
+               (subhead tag subrest ...)
+   ```
+
+   `job/kafka` emits `(kafka-subitem (kafka name) sub) ...`. The helper is
+   found from the variety's template, in the variety's module, so it is not
+   exported, a jobset definition imports nothing for it, and two varieties'
+   overrides of one sub-item do not meet.
 
 `config/<type>` follows the same `<prefix>/<type>` convention as `job/<type>`:
 the `jobset` macro rewrites `config kafka name: ...` into `(config/kafka name
@@ -760,7 +775,7 @@ by name.
 | File | Contents |
 |---|---|
 | [kosrunner/job.ki](kosrunner/job.ki) | `Config`, `Job` base (configure/handler/`run` tracking/enabled, `jobset` back-ref), `JobSet` (tracking + control plane incl. `retrigger`), `require-extra`, `watch-task` |
-| [kosrunner/subitems.ki](kosrunner/subitems.ki) | `jobset`, `job`, `config`, `handler`, `on-error`, `allow`, `with-subitems`, `reqenv`; the `config/logging` service config and `configure-logging` |
+| [kosrunner/subitems.ki](kosrunner/subitems.ki) | `jobset`, `job`, `config`, `handler`, `on-error`, `allow`, `reqenv`, the `config/logging` service config; internal: `config-entry`, `with-subitems` |
 | [kosrunner/store.ki](kosrunner/store.ki) | `StorageConfig` + `RunStore` (aiosqlite run history, per-run artifacts, log capture, additive column migration) + `mnemonic` + `config/storage` |
 | [kosrunner/memwatch.ki](kosrunner/memwatch.ki) | `memory-report` / `memory-census` / `vmrss` -- process memory sampling for a cron handler |
 | [kosrunner/server.ki](kosrunner/server.ki) | `ServerConfig` (host/port/prefix dataclass), `HttpServer` (FastAPI/uvicorn, interned by host:port) + `get-server`; route/listing/action/page helpers |
@@ -800,9 +815,12 @@ enumerates types, so this is the whole recipe:
 4. Define `job/<type>` (parse the header, construct the job, configure it --
    `via:` the type default when one exists, fresh otherwise -- and tag-inject
    sub-items), naming the slot the same way.
-5. Export all of it. Remember: a macro's free names resolve at the **use
-   site**, so everything a `job/<type>` or `config/<type>` expansion names
-   (its class, helpers) must be exported for `import-all-from kosrunner`.
+5. Export `job/<type>` and `config/<type>`: a jobset finds a variety by
+   those two names, where it is written. What their expansions name (the
+   class, helpers, other syntax) resolves in your module and needs no
+   export; export the classes only for code that uses them directly.
+   The variety need not live in `kosrunner`: a jobset definition can
+   import the two names from any module, or define them itself.
 
 `kosrunner/fake.ki` is the smallest complete worked example.
 

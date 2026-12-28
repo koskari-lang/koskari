@@ -48,11 +48,17 @@ typedef struct KosGensym {
 
   PyObject *base;    /* the interned symbol it spells */
   PyObject *marks;   /* tuple of int, outermost expansion first */
+  PyObject *origin;  /* weak reference to the ModuleNamespace whose
+                        template wrote the symbol, or NULL. Weak: the
+                        namespace reaches gensyms through the quoted
+                        data in its code, and a gensym is not tracked
+                        by the collector */
 } KosGensym;
 
 
 #define KosGensym_BASE(o) (((KosGensym *)(o))->base)
 #define KosGensym_MARKS(o) (((KosGensym *)(o))->marks)
+#define KosGensym_ORIGIN(o) (((KosGensym *)(o))->origin)
 
 
 /* === type objects === */
@@ -103,6 +109,19 @@ PyObject *KosKeyword_FromString(PyObject *name);
    when the derived spelling is already interned as a different atom.
 */
 PyObject *KosGensym_New(PyObject *base, PyObject *marks);
+
+
+/**
+   KosGensym_New with an origin, the ModuleNamespace whose template
+   wrote the symbol, or NULL for none. An interned gensym with no live
+   origin takes the one given; one with another live origin refuses
+   with ValueError. The origin is held weakly. New reference, or NULL
+   with an exception set.
+*/
+PyObject *KosGensym_NewWithOrigin(
+    PyObject *base,
+    PyObject *marks,
+    PyObject *origin);
 
 
 /**

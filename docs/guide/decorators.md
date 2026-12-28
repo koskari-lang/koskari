@@ -96,7 +96,10 @@ jobs.
 Name hoisting: when the subject is a `def`, `var`, `class`,
 `global def` or `global class`, or the Scheme-layer `define` or `define-global`,
 the name moves outside the decoration so the decorated value is what
-gets bound:
+gets bound. A `syntax` or `define-syntax` subject is hoisted the same
+way: the transformer is bound as an undecorated one is, and the
+decorators wrap the expression that builds it. A decorated `syntax`
+inside a body is refused, because a syntax there is not a binding:
 
 ```koskari
 (decorate [d1] (def foo [x] x))

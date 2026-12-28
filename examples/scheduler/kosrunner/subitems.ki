@@ -23,36 +23,74 @@ import-from logging basicConfig
 ;; sub-item lines into a TYPE-TAGGED form -- `(head (<type> <name>) ...)`
 ;; -- and these generic fall-throughs route them to the inherited setter
 ;; on the named job instance. `tp` is an ordinary (ignored) pattern
-;; variable, so ANY type works with no per-type syntax. A variety
-;; overrides only when it needs to, via `extend-syntax` with its type as
-;; a literal (newer rules take precedence), e.g.
+;; variable, so ANY type works with no per-type syntax. A variety that
+;; needs its own meaning for a sub-item routes its sub-items through a
+;; helper syntax of its own, which takes that sub-item by literal and
+;; passes the rest on:
 ;;
-;;     extend-syntax config:
-;;         syntax-rules [kafka]:
-;;             case (config (kafka name) params ...): ...
+;;     syntax kafka-subitem:
+;;         syntax-rules [config]:
+;;             case (kafka-subitem (tp name) (config params ...)): ...
+;;             case (kafka-subitem tag (subhead subrest ...)):
+;;                 (subhead tag subrest ...)
 ;;
-;; exactly like `(help (pragma key))`.
+;; with `job/kafka` emitting `(kafka-subitem (kafka name) sub) ...`.
+;; The helper is found from the variety's template, in the variety's
+;; module, so it is not exported and a jobset definition imports
+;; nothing for it.
 
 
-;; The generic `job` entry point is a thin DISPATCHER: it builds the
-;; per-type syntax name `job/<type>` and delegates the whole tail to it.
-;; A variety self-registers simply by defining its `job/<type>` syntax,
-;; which owns that type's header grammar and tag-injects the sub-items.
+;; `job` and a jobset's config entries dispatch by name:
+;; `(job kafka audit ...)` compiles `(job/kafka audit ...)`, and a
+;; `(config kafka ...)` entry compiles `(config/kafka ...)`. A variety
+;; self-registers by defining those two syntaxes, which own that type's
+;; grammar.
+;;
+;; The name is looked up where the form is written, so a jobset
+;; definition brings a variety into scope by importing those two names,
+;; and may define a variety of its own. An unknown type is refused here
+;; by name; left to expand, a job would fail on its first sub-item and a
+;; config when the module runs. Both are specials for that: they have
+;; the compiler to ask.
+
+def compile-variety [c prefix tp tail position]:
+    ;; the type tag is a label: its base names the variety
+    var kind (str tp.base)
+    var head (symbol f"{prefix}/{kind}")
+    when (None? (c.find_compiled head)):
+        raise (CompilerError
+            f"unknown {prefix} type {kind}: no {head} syntax is in scope"-
+            " where this jobset is written"
+            None position c.filename)
+    (c.full_compile (cons head tail))
+
 
 syntax job:
-    macro-rules []:
-        case (job tp rest ...):
-            ;; the type tag is a label: its base names the variety
-            `(,(datum (symbol f"job/{tp.datum.base}")) ,@rest)
+    special-rules []:
+        case [c (job tp rest ...)]:
+            (compile-variety c "job" tp.datum
+                `(,@(each [r rest] r.datum)) tp.position)
+
+
+;; A jobset's config entry, whole: `(config-entry (config kafka ...))`.
+;; An unnamed config (settings start with a keyword) goes on with a `()`
+;; name sentinel; a named one keeps its symbol. Not exported: the jobset
+;; template names it, and a template's names resolve in this module.
+syntax config-entry:
+    special-rules []:
+        case [c (config-entry entry)]:
+            var [head [tp rest]] entry.datum
+            var tail (if (or (nil? rest) (keyword? (car rest)))
+                         (cons nil rest)
+                         rest)
+            (compile-variety c "config" tp tail entry.position)
 
 
 ;; The `jobset` macro is a partition-and-splice over its entries. It never
-;; enumerates types: config entries are rewritten to `(config/<type> ...)`
+;; enumerates types: config entries are dispatched to `(config/<type> ...)`
 ;; and emitted FIRST (so `default/<type>` slots and named configs exist
 ;; before any job wires to them); job entries stay `(job <type> ...)` (they
-;; self-dispatch) and each resulting binding is registered by name. An
-;; unnamed config (settings start with a keyword) is rewritten with a `()`
-;; name sentinel; a named one keeps its symbol.
+;; self-dispatch) and each resulting binding is registered by name.
 syntax jobset:
     macro-rules []:
         case (jobset jsname entry ...):
@@ -65,11 +103,7 @@ syntax jobset:
             for-each [e entry]:
                 var [head [tp rest]] e.datum
                 if (== (str head.base) "config"):
-                    var newhead (symbol f"config/{tp.base}")
-                    if (or (nil? rest) (keyword? (car rest))):
-                        (configs.append (datum (cons newhead nil rest)))
-                    else:
-                        (configs.append (datum (cons newhead rest)))
+                    (configs.append `(config-entry ,e))
                 else:
                     (jobforms.append e)
                     var jname (car rest)
@@ -158,18 +192,14 @@ def reqenv [name]:
 
 ;; --- service configs (config-only types, no jobs) ------------------
 
-;; `config logging:` -> configure the stdlib logger. The expansion calls
-;; an EXPORTED helper (not basicConfig directly), because a macro's free
-;; names resolve at the USE site -- and the user module imports the
-;; kosrunner exports, not logging.basicConfig.
-def configure-logging [**: kw]:
-    (basicConfig **: kw)
-
-
+;; `config logging:` -> configure the stdlib logger. The template names
+;; basicConfig as this module imports it: a template's free names resolve
+;; in the module that defines the syntax, so a jobset definition needs
+;; no import of its own for it.
 syntax config/logging:
     syntax-rules []:
         case (config/logging () setting ...):
-            (configure-logging setting ...)
+            (basicConfig setting ...)
 
 
 ;; The end.

@@ -470,6 +470,7 @@ static PyObject *formals_nspec_impl(PyObject *pos, PyObject *pos_only,
   PyObject *name = NULL;
   PyObject *clsr = NULL;
   PyObject *glbl = NULL;
+  PyObject *extn = NULL;
 
   if (base_nspec) {
     if (list_unique_extend(lcls, KosNamespaceSpec_LOCAL_SYMS(base_nspec)) < 0) {
@@ -479,9 +480,10 @@ static PyObject *formals_nspec_impl(PyObject *pos, PyObject *pos_only,
     name = KosNamespaceSpec_NAME(base_nspec);
     clsr = KosNamespaceSpec_CLOSURE_SYMS(base_nspec);
     glbl = KosNamespaceSpec_GLOBAL_SYMS(base_nspec);
+    extn = KosNamespaceSpec_EXTERN_SYMS(base_nspec);
   }
 
-  PyObject *result = KosNamespaceSpec_New(name, lcls, clsr, glbl);
+  PyObject *result = KosNamespaceSpec_NewFull(name, lcls, clsr, glbl, extn);
   Py_DECREF(lcls);
 
   /* the closure syms are the base's own, so its recorded slots hold */

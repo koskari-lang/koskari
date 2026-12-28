@@ -1218,6 +1218,127 @@ static int test_namespace_nested_deep(void) {
 }
 
 
+static int test_namespace_extern_slots(void) {
+    /*
+      A slot filled from another module's ref: read, written, copied and
+      released, and refused once the module is gone.
+    */
+    PyObject *builtins = PyDict_New();
+    PyObject *origin_name = PyUnicode_FromString("origin");
+    PyObject *user_name = PyUnicode_FromString("user");
+    PyObject *origin = KosModuleNamespace_New(origin_name, builtins);
+    PyObject *user = KosModuleNamespace_New(user_name, builtins);
+    PyObject *x = PyUnicode_FromString("x");
+    PyObject *val = PyUnicode_FromString("a value");
+    TEST_ASSERT_NOT_NULL(origin, "create origin");
+    TEST_ASSERT_NOT_NULL(user, "create user");
+    TEST_ASSERT_EQ(KosNamespace_Store(origin, x, val), 0, "store in origin");
+
+    PyObject *spec = PyObject_CallFunction(
+        (PyObject *) &KosNamespaceSpecType, "s(s)()()((sOsO)(sOsO))", "f",
+        "local",
+        "extern x@origin", origin, "x", Py_True,
+        "extern y@origin", origin, "y", Py_False);
+    TEST_ASSERT_NOT_NULL(spec, "create spec");
+
+    PyObject *ns = KosNamespace_FromSpec(spec, user);
+    TEST_ASSERT_NOT_NULL(ns, "create namespace");
+    TEST_ASSERT_EQ(KosNamespace_FAST_COUNT(ns), 3, "one slot per name");
+
+    PyObject *copy = KosNamespace_Copy(ns);
+    TEST_ASSERT_NOT_NULL(copy, "copy namespace");
+
+    PyObject *got = KosNamespace_FastDeref(copy, 1);
+    TEST_ASSERT_SAME(got, val, "extern reads the origin");
+    Py_XDECREF(got);
+
+    TEST_ASSERT_EQ(KosNamespace_FastStore(copy, 1, x), 0, "extern store");
+    got = KosNamespace_Deref(origin, x);
+    TEST_ASSERT_SAME(got, x, "the origin sees the store");
+    Py_XDECREF(got);
+
+    got = KosNamespace_FastDeref(copy, 2);
+    TEST_ASSERT_NULL(got, "unbound extern has no value");
+    TEST_ASSERT_EQ(PyErr_ExceptionMatches(PyExc_NameError), 1, "NameError");
+    PyErr_Clear();
+
+    Py_DECREF(copy);
+    Py_DECREF(ns);
+    Py_DECREF(origin);
+
+    ns = KosNamespace_FromSpec(spec, user);
+    TEST_ASSERT_NULL(ns, "the origin is gone");
+    TEST_ASSERT_EQ(PyErr_ExceptionMatches(PyExc_NameError), 1, "NameError");
+    PyErr_Clear();
+
+    Py_DECREF(spec);
+    Py_DECREF(user);
+    Py_DECREF(val);
+    Py_DECREF(x);
+    Py_DECREF(user_name);
+    Py_DECREF(origin_name);
+    Py_DECREF(builtins);
+    return 0;
+}
+
+
+static int test_expression_namespace(void) {
+    /*
+      A namespace of extern slots over a module: its own names answer
+      from the origin, every other name from the module.
+    */
+    PyObject *builtins = PyDict_New();
+    PyObject *origin_name = PyUnicode_FromString("origin");
+    PyObject *user_name = PyUnicode_FromString("user");
+    PyObject *origin = KosModuleNamespace_New(origin_name, builtins);
+    PyObject *user = KosModuleNamespace_New(user_name, builtins);
+    PyObject *x = PyUnicode_FromString("x");
+    PyObject *alias = PyUnicode_FromString("extern x@origin");
+    PyObject *val = PyUnicode_FromString("a value");
+    TEST_ASSERT_NOT_NULL(origin, "create origin");
+    TEST_ASSERT_NOT_NULL(user, "create user");
+    TEST_ASSERT_EQ(KosNamespace_Store(origin, x, val), 0, "store in origin");
+
+    PyObject *spec = PyObject_CallFunction(
+        (PyObject *) &KosNamespaceSpecType, "s()()()((OOOO))", "root",
+        alias, origin, x, Py_False);
+    TEST_ASSERT_NOT_NULL(spec, "create spec");
+
+    PyObject *ns = KosExpressionNamespace_New(user, spec);
+    TEST_ASSERT_NOT_NULL(ns, "create expression namespace");
+    TEST_ASSERT_SAME(KosNamespace_Visible(ns), user, "seen as the module");
+
+    PyObject *got = KosNamespace_Resolve(ns, alias);
+    TEST_ASSERT_SAME(got, val, "the alias reads the origin");
+    Py_XDECREF(got);
+    TEST_ASSERT_EQ(KosNamespace_IsBound(user, alias), 0, "not the module's");
+
+    TEST_ASSERT_EQ(KosNamespace_Store(ns, x, alias), 0, "store x");
+    got = KosNamespace_Deref(user, x);
+    TEST_ASSERT_SAME(got, alias, "x is the module's");
+    Py_XDECREF(got);
+    got = KosNamespace_Deref(origin, x);
+    TEST_ASSERT_SAME(got, val, "the origin's x is untouched");
+    Py_XDECREF(got);
+
+    PyObject *found = NULL;
+    TEST_ASSERT_EQ(KosNamespace_FindRef(ns, x, &found), 0, "find x");
+    TEST_ASSERT_SAME(found, KosNamespace_BorrowRef(user, x), "module's ref");
+
+    Py_DECREF(ns);
+    Py_DECREF(spec);
+    Py_DECREF(user);
+    Py_DECREF(origin);
+    Py_DECREF(val);
+    Py_DECREF(alias);
+    Py_DECREF(x);
+    Py_DECREF(user_name);
+    Py_DECREF(origin_name);
+    Py_DECREF(builtins);
+    return 0;
+}
+
+
 /* === test suite runner === */
 
 
@@ -1245,6 +1366,8 @@ int run_namespace_tests(void) {
     RUN_TEST(test_namespace_is_revealed);
     RUN_TEST(test_namespace_fast_index);
     RUN_TEST(test_namespace_fast_store_deref);
+    RUN_TEST(test_namespace_extern_slots);
+    RUN_TEST(test_expression_namespace);
 
     /* CollectorNamespace tests */
     RUN_TEST(test_collector_create);

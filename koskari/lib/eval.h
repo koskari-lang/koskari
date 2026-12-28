@@ -1447,10 +1447,11 @@ static inline KosOpResult kos_iter_installed(KosContext *ctx) {
    : (KosSegment *) NULL)
 
 
-/* The current namespace, GC-revealed (tracked along its parent chain)
-   and INCREF'd, ready for storage. See KosNamespace_Reveal. */
+/* The current namespace as the running code sees it, GC-revealed
+   (tracked along its parent chain) and INCREF'd, ready for storage. See
+   KosNamespace_Reveal and KosNamespace_Visible. */
 #define KosContext_RevealNamespace(ctx) \
-  KosNamespace_Reveal(KosContext_NAMESPACE(ctx))
+  KosNamespace_Reveal(KosNamespace_Visible(KosContext_NAMESPACE(ctx)))
 
 #define KosContext_StackPushRef(ctx, val) \
   kos_stack_push_ref_fast(KosContext_BLOCK(ctx), (val))

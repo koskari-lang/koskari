@@ -77,6 +77,54 @@ class TestLetSyntax(BasicsCompileHelpers):
         self.assertEqual(6, result)
 
 
+    async def test_let_syntax_macro_rules(self):
+        """
+        A macro-rules transformer runs its body and expands to the
+        form the body returns
+        """
+
+        src_str = """
+        (let-syntax twice
+          (macro-rules []
+            [(twice x) `(+ ,x ,x)])
+          (twice 5))
+        """
+        expr, mod = self.compile_expr(src_str)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_syntax_syntax_match(self):
+        src_str = """
+        (let-syntax twice
+          (syntax-match
+            [(twice (VALUE x)) (+ x x)])
+          (twice 5))
+        """
+        expr, mod = self.compile_expr(src_str)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_syntax_macro_match(self):
+        src_str = """
+        (let-syntax twice
+          (macro-match
+            [(twice (VALUE x)) `(+ ,x ,x)])
+          (twice 5))
+        """
+        expr, mod = self.compile_expr(src_str)
+        self.assertEqual(10, await expr())
+
+
+    async def test_let_syntax_bare_syntax(self):
+        src_str = """
+        (let-syntax answer
+          (bare-syntax answer 42)
+          (+ answer 1))
+        """
+        expr, mod = self.compile_expr(src_str)
+        self.assertEqual(43, await expr())
+
+
 class TestInlineMacro(BasicsCompileHelpers):
 
     async def test_inline_macro_splices_source(self):

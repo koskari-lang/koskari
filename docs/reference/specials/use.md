@@ -14,7 +14,8 @@ facet of it imports together: the runtime binding `stem`, the transformer
 `compile/stem`, and the layout handler `layout/stem` -- whichever of them the
 module defines. Where `import-from` moves one binding per member,
 `use` moves one *feature* per member, so a macro and its runtime sibling
-never separate.
+never separate. What a macro's template names is not part of the import:
+those names resolve in the macro's own module.
 
 A rename substitutes the whole family: `[tacos as: burritos]` binds
 `burritos`, `compile/burritos`, and `layout/burritos` from the source

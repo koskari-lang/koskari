@@ -1,0 +1,38 @@
+;; A variety that overrides one inherited sub-item. Its job syntax
+;; routes each sub-item through a helper syntax of its own, which takes
+;; `config` for itself and passes every other sub-item on with the type
+;; tag. Only `job/tuned` is meant for a jobset to import; the helper is
+;; found from the template, in this module.
+
+import-from kosrunner Job
+
+
+class TunedJob [Job]:
+
+    def __init__ [self label]:
+        (Job.__init__ self)
+        set! self.label label
+        set! self.tuned None
+
+
+    def tune [self **: settings]:
+        set! self.tuned settings
+
+
+syntax tuned-subitem:
+    syntax-rules [config]:
+        case (tuned-subitem (tp name) (config params ...)):
+            (.tune name params ...)
+        case (tuned-subitem tag (subhead subrest ...)):
+            (subhead tag subrest ...)
+
+
+syntax job/tuned:
+    syntax-rules []:
+        case (job/tuned name sub ...):
+            (begin
+                (var name (TunedJob 'name))
+                (tuned-subitem (tuned name) sub) ...)
+
+
+;; The end.

@@ -1131,12 +1131,12 @@ class TestExpansionCycleGuard(DefineSyntaxCompileHelpers):
         spin = await self.define_macro("""
         (define spin
           (syntax-rules spin []
-            [(spin x) (spun x)]))
+            [(spin x) (-'spun x)]))
         """, 'spin')
         spun = await self.define_macro("""
         (define spun
           (syntax-rules spun []
-            [(spun x) (spin x)]))
+            [(spun x) (-'spin x)]))
         """, 'spun')
 
         defns = {'compile/spin': spin, 'compile/spun': spun}

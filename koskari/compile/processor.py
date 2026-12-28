@@ -597,7 +597,8 @@ def stringify_namespace_spec(nspec):
         nspec.name,
         tuple(map(str, nspec.local_syms)),
         tuple(map(str, nspec.closure_syms)),
-        tuple(map(str, nspec.global_syms)))
+        tuple(map(str, nspec.global_syms)),
+        nspec.extern_syms)
 
 
 def stringify_operands(rows):
@@ -1492,6 +1493,7 @@ class ByteCodeProcessor:
                 findex.extend(n.local_syms)
                 findex.extend(n.closure_syms)
                 findex.extend(n.global_syms)
+                findex.extend(entry[0] for entry in n.extern_syms)
 
         def push_nspec(n):
             nstack.append(n)

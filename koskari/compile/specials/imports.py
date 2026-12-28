@@ -209,7 +209,7 @@ def _bind_spelling(bind, atom):
     """
 
     if isinstance(atom, gensym):
-        return gensym(symbol(bind), marks=atom.marks)
+        return gensym(symbol(bind), marks=atom.marks, origin=atom.origin)
     return symbol(bind)
 
 

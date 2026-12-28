@@ -40,6 +40,28 @@ path is where it may not.
   `demand()` raises it where it raised `RuntimeError`. See
   [Demand evaluation](guide/demand-async-and-defer.md#demand-evaluation).
 
+A name a macro's template reads means what it means in the module that
+defined the macro.
+
+- A template's free name resolves in the macro's module, where it
+  resolved wherever the macro was used before. A module that uses a
+  macro imports the macro and none of its helpers, and its own names no
+  longer capture a template's. See
+  [Writing syntax for other modules](guide/writing-syntax.md).
+- A head a template writes names the macro bound in the template's
+  module. A template that means the using module's macro, an extension
+  point a user adds rules to, writes the head raw: `(-'name ...)`.
+- A template that relied on a name from the use site now raises
+  `NameError` naming the macro's module. Write the name raw, `-'name`,
+  or import it in the macro's module. See
+  [Hygiene](guide/hygiene.md#writing-a-name-the-use-site-shares).
+- A macro defined inside a `let` or a function does not read that
+  scope from its template. See
+  [A macro defined inside a scope](guide/hygiene.md#a-macro-defined-inside-a-scope).
+- Decorator lines apply to `syntax` and `define-syntax` at module top
+  level, wrapping the expression that builds the transformer. See
+  [Decorators](guide/decorators.md).
+
 ## 0.3.0
 
 Two changes to control flow alter what existing programs do: `shift`

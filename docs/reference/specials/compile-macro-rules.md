@@ -16,7 +16,10 @@ to the constant `None`, so an arm that has nothing to say returns `None`
 rather than an empty `(begin)`. An arm builds its output with a backtick,
 which is data; a `macro-rules` transformer that a template defines builds
 its output with `` #` `` instead, so the outer template's names keep their
-marks (see [Hygiene](../../guide/hygiene.md)).
+marks (see [Hygiene](../../guide/hygiene.md)). A symbol the body emits
+resolves in the module that defined the transformer; one emitted inside
+`datum` resolves where the macro is used (see
+[Writing syntax for other modules](../../guide/writing-syntax.md)).
 
 **See also:** [Macros and hygiene](../../guide/macros-and-hygiene.md),
 [Hygiene](../../guide/hygiene.md),

@@ -1,0 +1,145 @@
+;; A jobset definition imports the heads it writes and the
+;; `job/<type>` and `config/<type>` names of its varieties, and nothing
+;; for the framework's templates. Its own bindings under the names
+;; those templates use are left alone and change nothing; it may define
+;; a variety of its own; and a type with no syntax in scope is a
+;; compile error that names the type.
+
+import kosrunner
+import kosrunner.subitems
+
+import-from unittest IsolatedAsyncioTestCase
+
+import tests.tuned_variety
+(use .tuned_variety job/tuned)
+
+(use kosrunner
+     jobset job config handler Job
+     job/fake config/fake job/cron config/logging)
+
+
+;; names the framework's templates read, bound here to something else
+var JobSet "not the class"
+var FakeJob "not the class"
+var FakeConfig "not the class"
+var CronJob "not the class"
+var with-subitems "not the syntax"
+var basicConfig "not the function"
+
+
+class MineJob [Job]:
+
+    def __init__ [self label]:
+        (Job.__init__ self)
+        set! self.label label
+
+
+;; a variety defined where the jobset is written, registered nowhere
+syntax job/mine:
+    syntax-rules []:
+        case (job/mine name (subhead subrest ...) ...):
+            (begin
+                (var name (MineJob 'name))
+                (subhead (mine name) subrest ...) ...)
+
+
+jobset narrow:
+    config fake:
+        note: "hello"
+    job fake one:
+        handler []:
+            "ran one"
+    job cron tick [*/5 * * * *]:
+        handler []:
+            "ran tick"
+    job mine thing:
+        handler []:
+            "ran mine"
+
+
+;; a variety that overrides `config`, beside one that does not, with
+;; the base `config` the only one in scope
+jobset overridden:
+    job tuned fast:
+        config:
+            speed: 3
+        handler []:
+            "ran fast"
+    job fake plain:
+        config:
+            note: "base"
+
+
+class TestNarrowImport [IsolatedAsyncioTestCase]:
+
+    @coroutine-fn
+    def test-jobset-builds-from-the-heads-alone [self]:
+        (self.assertIsInstance narrow kosrunner.JobSet)
+        (self.assertEqual (list narrow.jobs) #["one" "tick" "thing"])
+
+
+    @coroutine-fn
+    def test-framework-classes-are-the-frameworks [self]:
+        (self.assertIsInstance one kosrunner.FakeJob)
+        (self.assertEqual one.config.note "hello")
+        (self.assertIsInstance tick kosrunner.CronJob)
+        (self.assertEqual tick.schedule "*/5 * * * *")
+
+
+    @coroutine-fn
+    def test-local-names-are-untouched [self]:
+        (self.assertEqual JobSet "not the class")
+        (self.assertEqual FakeJob "not the class")
+        (self.assertEqual FakeConfig "not the class")
+        (self.assertEqual CronJob "not the class")
+        (self.assertEqual with-subitems "not the syntax")
+        (self.assertEqual basicConfig "not the function")
+
+
+    @coroutine-fn
+    def test-variety-defined-by-the-consumer [self]:
+        (self.assertIsInstance thing MineJob)
+        (self.assertEqual (thing.callback) "ran mine")
+
+
+    @coroutine-fn
+    def test-variety-overrides-a-sub-item-for-its-own-jobs [self]:
+        (self.assertIsInstance fast tests.tuned_variety.TunedJob)
+        (self.assertEqual fast.tuned #{"speed": 3})
+        (self.assertIsNone fast.config)
+        (self.assertEqual (fast.callback) "ran fast")
+        ;; the other variety's config is the inherited one
+        (self.assertEqual plain.config.note "base")
+
+
+    @coroutine-fn
+    def test-config-logging-calls-the-frameworks-import [self]:
+        ;; the template names basicConfig as kosrunner.subitems binds it
+        var calls #[]
+        var real kosrunner.subitems.basicConfig
+        set! kosrunner.subitems.basicConfig (lambda [**: kw] (calls.append kw))
+        try:
+            (evaluate '(jobset logged
+                         (config logging level: "WARNING")
+                         (job fake logged-job))
+                      (globals))
+        finally:
+            set! kosrunner.subitems.basicConfig real
+        (self.assertEqual calls #[#{"level": "WARNING"}])
+
+
+    @coroutine-fn
+    def test-unknown-job-type-is-refused-by-name [self]:
+        with [caught (self.assertRaises CompilerError)]:
+            (evaluate '(jobset bad-jobs (job zzz nope)) (globals))
+        (self.assertIn "unknown job type zzz" (str caught.exception))
+
+
+    @coroutine-fn
+    def test-unknown-config-type-is-refused-by-name [self]:
+        with [caught (self.assertRaises CompilerError)]:
+            (evaluate '(jobset bad-configs (config zzz a: 1)) (globals))
+        (self.assertIn "unknown config type zzz" (str caught.exception))
+
+
+;; The end.

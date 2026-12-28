@@ -163,5 +163,32 @@ and uses it in the same block fails, because the macro is registered
 when its form finishes compiling.
 :::
 
+:::{dialogue}
+If I import a macro, do I import the functions it calls?
++++
+No. A name a template reads belongs to the module that defined the
+macro. Import the macro, and its expansion finds its own helpers:
+
+```koskari
+;; shapes.ki
+(def area [w h] (* w h))
+
+(syntax rect
+  (syntax-rules [] [(rect w h) (area w h)]))
+```
+
+```koskari
+(use shapes rect)
+
+(def area [] "mine")
+(rect 3 4)
+;; => 12
+```
+
+Your own `area` and the macro's never meet.
+:::
+
 The matching rules, hygiene, and the procedural `macro-rules` form are
-in [Macros and hygiene](../../guide/macros-and-hygiene.md).
+in [Macros and hygiene](../../guide/macros-and-hygiene.md). A macro
+meant for other modules is covered in
+[Writing syntax for other modules](../../guide/writing-syntax.md).

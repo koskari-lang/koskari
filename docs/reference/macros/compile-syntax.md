@@ -26,6 +26,13 @@ inside a body, write `global syntax`; see
 module binding, so [`extend-syntax`](compile-extend-syntax.md) cannot
 add arms to it; it extends the module's transformer of that name.
 
+A transformer bound at the module resolves its template's free names in
+that module, wherever it is used. A body-scoped one is not yet
+lexically scoped: its template's free names are looked up where it is
+used, so a binding made between its definition and its use captures
+them. See
+[Writing syntax for other modules](../../guide/writing-syntax.md).
+
 **Examples:**
 
 At top level:

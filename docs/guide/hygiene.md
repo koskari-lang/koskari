@@ -1,13 +1,21 @@
 # Hygiene
 
 A macro writes code on the caller's behalf. Hygiene is the rule that the
-names the macro writes and the names the caller writes stay apart: a
-binding the template introduces never captures a caller's name, and a
-name the template uses without binding it resolves where the macro is
-used, as a name the caller wrote would. Koskari keeps them apart by turning every symbol a template
-introduces into a `gensym`, a symbol that remembers which expansion
-wrote it, and by having the compiler resolve such a symbol against what
-that expansion bound before it falls back to the plain name.
+names the macro writes and the names the caller writes stay apart:
+
+1. A name a template binds belongs to that expansion. It never captures
+   a caller's name.
+2. A name a template reads without binding it means what it means in
+   the module that defined the macro, whatever the caller has bound
+   under that name.
+3. A name a template writes raw, as `-'name`, means what it means where
+   the macro is used.
+
+Koskari keeps them apart by turning every symbol a template introduces
+into a `gensym`, a symbol that remembers which expansion wrote it and
+which module that expansion's macro was defined in. The compiler
+resolves such a symbol against what that expansion bound, and then in
+that module.
 
 ## The problem hygiene solves
 
@@ -35,8 +43,9 @@ var other 2
 ;; tmp is 2, other is 1
 ```
 
-A name the template uses but does not bind is free. It resolves at the
-use site, as if the caller had written it:
+A name the template uses but does not bind is free. It resolves in the
+module that defined the macro, as a name in a function body resolves in
+the module that defined the function:
 
 ```koskari
 syntax twice:
@@ -49,9 +58,23 @@ def double [x] (* x 2)
 ;; => 8
 ```
 
-A macro whose free names must mean one binding wherever it is used
-needs that binding in scope at every use site, typically by exporting
-it from the macro's module.
+A caller's own `double` does not get in the way, as a local or as a
+module binding of the module that uses the macro:
+
+```koskari
+def quadruple [double]:
+  (twice double)
+
+(quadruple 4)
+;; => 8
+```
+
+The template's `double` is the function above; the `double` the caller
+passed in is the parameter. A module that imports `twice` does not need
+to import `double`, and the macro's module does not need to export it.
+The name may be defined after the macro, or after the macro's first
+use: it is looked up when the expanded code runs. A name the macro's
+module never binds raises `NameError` there, naming that module.
 
 ## How Koskari achieves it
 
@@ -179,7 +202,7 @@ outer expansion made:
 
 The outer expansion writes `secret#outer` at both the `var` and the
 inner template. When the inner macro expands, its template symbol gains
-the inner mark as well, `secret#outer#inner`, and the compiler's fallback,
+the inner mark as well, `secret#outer#inner`, and the compiler's lookup,
 below, finds `secret#outer`. This works because `syntax` quotes
 patterns and templates with `quote-syntax`, spelled `#'`, which keeps
 marks; a plain `quote` would have projected `secret#outer` to `secret`
@@ -215,9 +238,12 @@ same, since hand-written source carries no marks.
 
 ## Writing a name the use site shares
 
-A name a template binds is private to its expansion. Macros that
-cooperate through one module-level name, where one defines it and
-another reads it, need that name written raw. In a `syntax-rules` or
+A name a template binds is private to its expansion, and a name it
+reads is its own module's. A template that means a name at the use site
+writes that name raw: a variable of the caller's it assigns, a name the
+caller's own form binds, a module-level name such as `__name__` that
+must be the using module's, or a name through which macros cooperate,
+where one defines it and another reads it. In a `syntax-rules` or
 `syntax-match` template, `(datumq name)`, or its reader shorthand
 `-'name`, writes `name` as the caller would, unmarked:
 
@@ -240,11 +266,14 @@ Errors in the form point at where the template wrote it.
 
 A parameter a template introduces is private to the expansion too: its
 name is the function's local binding, so a caller cannot pass it by
-keyword. A template whose parameters callers name writes them raw:
+keyword. A template whose parameters callers name writes them raw, where
+it declares them and where it reads them. A name the template reads
+without the directive is the template's own, and does not find a
+parameter declared raw:
 
 ```koskari
 (syntax make-pair-fn
-  (syntax-rules [] [(make-pair-fn name) (def name [-'x -'y] #(x y))]))
+  (syntax-rules [] [(make-pair-fn name) (def name [-'x -'y] #(-'x -'y))]))
 
 (make-pair-fn pair-of)
 (pair-of y: 2 x: 1)
@@ -276,6 +305,56 @@ meaning in a template. In a procedural body, `(datumq name)` is the
 ordinary macro and returns the same raw form; inside a backtick it is
 data like the rest, so it is unquoted: `` `(var ,(datumq slot) 0) ``.
 
+## A macro defined inside a scope
+
+A template resolves in its module and nowhere narrower. It does not
+close over a `let` or a function body around its definition:
+
+```koskari
+@let [[x 5]]
+syntax five:
+  syntax-rules []:
+    case (_):
+      x
+```
+
+`(five)` reads the module's `x`, not the `let`'s, and raises
+`NameError` when the module has none. To give expanded code access to
+a scope, put the scope around a function and have the template call
+it:
+
+```koskari
+@let [[x 5]]
+def five-value []:
+  x
+
+syntax five:
+  syntax-rules []:
+    case (_):
+      (five-value)
+
+(five)
+;; => 5
+```
+
+The body of a `macro-rules` or `macro-match` rule is a function, and
+it does close over the scope. State the macro uses while it expands
+works as it would in any function:
+
+```koskari
+@let [[count 0]]
+syntax next-id:
+  macro-rules []:
+    case (_):
+      (setq count (+ count 1))
+      count
+
+#((next-id) (next-id))
+;; => #(1 2)
+```
+
+The line is between the code a macro runs and the code it emits.
+
 ## What the compiler does
 
 The compiler treats a gensym as a symbol with a longer spelling. A
@@ -289,21 +368,29 @@ compiler tries the candidate spellings longest first: the full spelling,
 then the spelling with the newest mark removed, down to the plain name.
 The first candidate that something visible declares wins: the inline
 scopes open around the reference, the function body, the bodies that
-enclose it, and finally the module. Failing all of those, the plain name
-is used, and the runtime resolves it as it would any free name. That is
-why a free name in a template reaches the use site's binding, and why
-the inner template of a macro-generating macro
-reaches the outer expansion's binder: `secret#outer#inner` is not
-declared, `secret#outer` is.
+enclose it, and finally the module. That is why the inner template of a
+macro-generating macro reaches the outer expansion's binder:
+`secret#outer#inner` is not declared, `secret#outer` is.
+
+Failing all of those, the name is the plain name in the module that
+defined the macro. The compiled code holds a reference to that
+module's binding, so it reads and assigns the same variable the
+macro's own module does, and no local or module binding at the use
+site stands in for it. A gensym made by hand with `(gensym)` belongs
+to no macro, and resolves as the plain name where it is used.
 
 Declarations in a sibling scope do not count. A template that writes
 `(let [[tmp 1]] tmp)` and then `tmp` again outside the `let` resolves
 the second `tmp` to the caller's binding, as written source would.
 
-A head in call position resolves the same way: a macro or special the
-same expansion defined under a scoped spelling is found from the template
-that uses it, and every other scoped head falls through to the plain
-macro or special.
+A head in call position is looked up in the module that defined the
+macro. A macro or special the same expansion defined under a scoped
+spelling is found first. Failing that, the head names the macro or
+special the defining module sees under the plain name, one it does not
+export included, and a macro of the same name at the use site does not
+replace it. A head the defining module has no macro for is not a macro
+use: the form is a call of that module's binding of the name. Write
+the head raw, as `-'name`, to name the use site's macro.
 
 Some positions read a name as a label rather than as a binding, and
 there the compiler reads the base:
@@ -357,8 +444,8 @@ var kf (kw-formal)
 ```
 
 The template's `count` in the body is a gensym; it finds no
-`count#mark` declared and falls back to the plain `count`, which the
-formal bound. A caller-supplied form spliced into that body that
+`count#mark` declared, and a keyword formal of that name in scope
+takes it. A caller-supplied form spliced into that body that
 mentions `count` reaches the same parameter, so a template that binds a
 keyword formal is the one place a template binder can shadow a caller's
 name.
@@ -387,6 +474,8 @@ different name by the process that loads it.
 
 - [Macros and hygiene](macros-and-hygiene.md): defining macros, templates
   versus procedures, expansion order
+- [Writing syntax for other modules](writing-syntax.md): the rules as
+  they apply to a macro library and its users
 - [compile/quote-syntax](../reference/specials/compile-quote-syntax.md)
   and [compile/quasiquote-syntax](../reference/specials/compile-quasiquote-syntax.md)
 - [compile/datum](../reference/macros/compile-datum.md)

@@ -2010,3 +2010,61 @@ tags:
   - item
   - idiom
 notes: requires reader/index-brackets (baseline on). an arithmetic expression is a key like any other; fixture seq is (1, 2, 3)
+---
+id: macro-item-slice-template-name-not-captured-by-param-001
+feature: macro/compile/item-slice
+source: (begin (def middle [build-slice] (item-slice seq 1 3)) (middle "a local"))
+verify:
+  eval: tuple:(2,3)
+references:
+  - guide/writing-syntax.md
+  - guide/hygiene.md
+  - reference/macros/compile-slice-and-compile-item-slice.md
+stability: evolving
+tags:
+  - macro
+  - hygiene
+  - name-resolution
+  - shadowing
+  - metaprogramming
+notes: item-slice expands to a call of build-slice, a name its template reads. A name a template reads means what it means in the module that defined the macro, so the caller's parameter named build-slice does not capture it
+---
+id: macro-set-template-name-not-captured-by-let-001
+feature: macro/compile/set!
+source: (let [[set-car "mine"] [p (cons 1 2 nil)]] (set! (car p) 9) (car p))
+verify:
+  eval: "9"
+references:
+  - guide/writing-syntax.md
+  - guide/hygiene.md
+  - reference/macros/compile-set.md
+stability: evolving
+tags:
+  - macro
+  - hygiene
+  - name-resolution
+  - shadowing
+  - metaprogramming
+notes: (set! (car p) v) expands to a call of set-car, read by the template in the module that defined set!. The let binding named set-car at the use site is a different name to the expansion and is left alone
+---
+id: syntax-rules-raw-head-extension-point-001
+feature: macro/compile/define-syntax
+source: |-
+  (define-syntax show
+    (syntax-rules [] [(show x ...) #[((datumq show-one) x) ...]]))
+verify:
+  read: (define-syntax show (syntax-rules [] [(show x ...) (#list ((datumq show-one) x) ...)]))
+  expand: (define-global compile/show (syntax-rules show [] [(show x ...) (#list ((datumq show-one) x) ...)]))
+references:
+  - guide/writing-syntax.md
+  - reference/macros/compile-extend-syntax.md
+stability: evolving
+tags:
+  - syntax
+  - define-syntax
+  - syntax-rules
+  - datumq
+  - hygiene
+  - metaprogramming
+  - idiom
+notes: A head a template writes plainly names the macro bound in the template's own module. Written raw with datumq, show-one is the macro the using module has in scope, so rules a user added with extend-syntax apply. Definition only, since a macro and its use cannot share one corpus unit

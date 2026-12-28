@@ -370,8 +370,9 @@ class TestKioImporterParity(unittest.TestCase):
     def test_generated_macro_imported_from_kio(self):
         """
         Another module imports the generated macro from the compiled
-        module. The macro's free name has no binding in the importing
-        module, so it resolves at the use site, as it does from a .ki
+        module. The macro's free name resolves in the module that
+        defined the macro, whatever the importing module binds under
+        that name
         """
 
         ki_path = self._write('gen_lib.ki', self.GENERATING)
@@ -384,7 +385,7 @@ class TestKioImporterParity(unittest.TestCase):
             "(var secret 555)\n"
             "(var here (get-secret))\n")
         user = self._load('gen_user', user_path)
-        self.assertEqual(555, user.here)
+        self.assertEqual(100, user.here)
         self.assertEqual(555, user.secret)
 
 
@@ -416,8 +417,8 @@ class TestKioImporterParity(unittest.TestCase):
     def test_generated_macro_imported_from_kio_in_fresh_process(self):
         """
         An interpreter that did not compile the module imports the
-        generated macro from its .kio. The template carries plain
-        symbols, so the macro's free name resolves at the use site
+        generated macro from its .kio. The macro's free name resolves
+        in the module that defined the macro
         """
 
         ki_path = self._write('gen_src.ki', self.GENERATING)
@@ -439,7 +440,7 @@ class TestKioImporterParity(unittest.TestCase):
             [sys.executable, '-c', script],
             capture_output=True, text=True, timeout=120)
         self.assertEqual(0, proc.returncode, proc.stderr)
-        self.assertEqual("555", proc.stdout.strip())
+        self.assertEqual("100", proc.stdout.strip())
 
 
     def test_divmod_via_kio_matches_ki(self):

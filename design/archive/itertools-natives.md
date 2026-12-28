@@ -203,4 +203,4 @@ compile that dominates `import koskari`.
 - `koskari/bootstrap/__init__.py` (`_ty`, `py-` twins)
 - `koskari/itertools.ki` (`chain`, `takewhile`)
 - [package-layout.md](package-layout.md) (where symbols are defined)
-- [../bundles-and-namespace-facets.md](../bundles-and-namespace-facets.md)
+- [bundles-and-namespace-facets.md](bundles-and-namespace-facets.md)

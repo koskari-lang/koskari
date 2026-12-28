@@ -74,14 +74,26 @@ static PyObject *expression_construct(
     return NULL;
   }
 
+  /* code that reads names of other modules runs in a namespace holding
+     their refs, over the one given. Stored here, so revealed. */
+  PyObject *nspec = KosCode_NSPEC(code);
+  if (PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(nspec)) > 0) {
+    ns = KosExpressionNamespace_New(ns, nspec);
+    if (! ns)
+      return NULL;
+    KosNamespace_TrackChain(ns);
+  } else {
+    Py_INCREF(ns);
+  }
+
   PyObject *self = type->tp_alloc(type, 0);
-  if (! self)
+  if (! self) {
+    Py_DECREF(ns);
     return NULL;
+  }
 
   Py_INCREF(code);
   KosExpression_CODE(self) = code;
-
-  Py_INCREF(ns);
   KosExpression_NS(self) = ns;
 
   return self;

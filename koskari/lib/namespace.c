@@ -302,12 +302,18 @@ static int nspec_contains(PyObject *self, PyObject *key) {
   PyObject *loc = KosNamespaceSpec_LOCAL_SYMS(self);
   PyObject *clsr = KosNamespaceSpec_CLOSURE_SYMS(self);
   PyObject *glbl = KosNamespaceSpec_GLOBAL_SYMS(self);
+  PyObject *ext = KosNamespaceSpec_EXTERN_SYMS(self);
   int hit = loc? PySequence_Contains(loc, key): 0;
 
   if (! hit && clsr)
     hit = PySequence_Contains(clsr, key);
   if (! hit && glbl)
     hit = PySequence_Contains(glbl, key);
+
+  for (Py_ssize_t i = 0; ! hit && i < PyTuple_GET_SIZE(ext); i++) {
+    PyObject *alias = PyTuple_GET_ITEM(PyTuple_GET_ITEM(ext, i), 0);
+    hit = PyObject_RichCompareBool(alias, key, Py_EQ);
+  }
   return hit;
 }
 
@@ -346,7 +352,51 @@ static PyObject *nspec_get_closure_slots(PyObject *self, void *closure) {
 }
 
 
+/* extern_syms: the entries with each origin as its namespace, or None
+   once the module is gone, or the str of an unresolved one. */
+static PyObject *nspec_get_extern_syms(PyObject *self, void *closure) {
+
+  PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(self);
+  Py_ssize_t count = PyTuple_GET_SIZE(externs);
+  PyObject *result = PyTuple_New(count);
+
+  (void) closure;
+
+  if (! result)
+    return NULL;
+
+  for (Py_ssize_t i = 0; i < count; i++) {
+    PyObject *entry = PyTuple_GET_ITEM(externs, i);
+    PyObject *origin = PyTuple_GET_ITEM(entry, 1);
+    PyObject *item;
+
+    if (PyUnicode_Check(origin)) {
+      item = Py_NewRef(entry);
+
+    } else {
+      PyObject *ns = KosModuleNamespace_FromWeak(origin);
+
+      item = PyTuple_Pack(4, PyTuple_GET_ITEM(entry, 0), ns ? ns : Py_None,
+                          PyTuple_GET_ITEM(entry, 2),
+                          PyTuple_GET_ITEM(entry, 3));
+      Py_XDECREF(ns);
+    }
+
+    if (! item) {
+      Py_DECREF(result);
+      return NULL;
+    }
+    PyTuple_SET_ITEM(result, i, item);
+  }
+  return result;
+}
+
+
 static PyGetSetDef nspec_getset[] = {
+  { "extern_syms", nspec_get_extern_syms, NULL,
+    "(alias, origin, name, written) of each name read from another module",
+    NULL },
+
   { "closure_slots", nspec_get_closure_slots, NULL,
     "slot of each closure sym in the enclosing scope, or None", NULL },
 
@@ -421,6 +471,72 @@ int KosNamespaceSpec_CopyClosureSlots(PyObject *nspec, PyObject *from) {
 }
 
 
+/* A new reference to sym, interned when it is exactly a str. */
+static PyObject *nspec_interned(PyObject *sym) {
+
+  Py_INCREF(sym);
+  if (PyUnicode_CheckExact(sym))
+    PyUnicode_InternInPlace(&sym);
+  return sym;
+}
+
+
+/* The form a spec stores one extern entry in: a tuple with the alias
+   and name interned and a namespace origin held weakly. New reference,
+   or NULL with TypeError set for an entry of another shape. */
+static PyObject *nspec_extern_entry(PyObject *given) {
+
+  PyObject *entry, *alias, *origin, *name, *written, *out;
+
+  entry = PySequence_Tuple(given);
+  if (! entry)
+    return NULL;
+
+  if (PyTuple_GET_SIZE(entry) != 4)
+    goto refuse;
+
+  alias = PyTuple_GET_ITEM(entry, 0);
+  origin = PyTuple_GET_ITEM(entry, 1);
+  name = PyTuple_GET_ITEM(entry, 2);
+  written = PyTuple_GET_ITEM(entry, 3);
+
+  if (! PyUnicode_CheckExact(alias) || ! PyUnicode_CheckExact(name)
+      || ! PyBool_Check(written)
+      || ! (PyUnicode_CheckExact(origin)
+            || KosModuleNamespace_CheckExact(origin)))
+    goto refuse;
+
+  if (PyUnicode_CheckExact(origin))
+    origin = Py_NewRef(origin);
+  else
+    origin = PyWeakref_NewRef(origin, NULL);
+  if (! origin) {
+    Py_DECREF(entry);
+    return NULL;
+  }
+
+  out = PyTuple_New(4);
+  if (! out) {
+    Py_DECREF(origin);
+    Py_DECREF(entry);
+    return NULL;
+  }
+  PyTuple_SET_ITEM(out, 0, nspec_interned(alias));
+  PyTuple_SET_ITEM(out, 1, origin);
+  PyTuple_SET_ITEM(out, 2, nspec_interned(name));
+  PyTuple_SET_ITEM(out, 3, Py_NewRef(written));
+  Py_DECREF(entry);
+  return out;
+
+ refuse:
+  PyErr_Format(PyExc_TypeError, "extern entry must be (alias str, origin"
+               " ModuleNamespace or str, name str, written bool), not %R",
+               given);
+  Py_DECREF(entry);
+  return NULL;
+}
+
+
 static PyObject *nspec_new(PyTypeObject *type,
                            PyObject *args, PyObject *kwds) {
 
@@ -428,12 +544,37 @@ static PyObject *nspec_new(PyTypeObject *type,
   PyObject *local_syms = NULL;
   PyObject *closure_syms = NULL;
   PyObject *global_syms = NULL;
+  PyObject *extern_syms = NULL;
+  PyObject *entries = NULL;
+  PyObject *result;
 
-  if (! PyArg_ParseTuple(args, "OOO|O:NamespaceSpec", &name,
-                         &local_syms, &closure_syms, &global_syms))
+  if (! PyArg_ParseTuple(args, "OOO|OO:NamespaceSpec", &name,
+                         &local_syms, &closure_syms, &global_syms,
+                         &extern_syms))
     return NULL;
 
-  return KosNamespaceSpec_New(name, local_syms, closure_syms, global_syms);
+  if (extern_syms && extern_syms != Py_None) {
+    PyObject *given = PySequence_Tuple(extern_syms);
+    if (! given)
+      return NULL;
+
+    entries = PyTuple_New(PyTuple_GET_SIZE(given));
+    for (Py_ssize_t i = 0; entries && i < PyTuple_GET_SIZE(given); i++) {
+      PyObject *entry = nspec_extern_entry(PyTuple_GET_ITEM(given, i));
+      if (entry)
+        PyTuple_SET_ITEM(entries, i, entry);
+      else
+        Py_CLEAR(entries);
+    }
+    Py_DECREF(given);
+    if (! entries)
+      return NULL;
+  }
+
+  result = KosNamespaceSpec_NewFull(name, local_syms, closure_syms,
+                                    global_syms, entries);
+  Py_XDECREF(entries);
+  return result;
 }
 
 
@@ -442,6 +583,7 @@ static void nspec_dealloc(PyObject *self) {
   Py_CLEAR(KosNamespaceSpec_LOCAL_SYMS(self));
   Py_CLEAR(KosNamespaceSpec_CLOSURE_SYMS(self));
   Py_CLEAR(KosNamespaceSpec_GLOBAL_SYMS(self));
+  Py_CLEAR(KosNamespaceSpec_EXTERN_SYMS(self));
   Py_CLEAR(KosNamespaceSpec_FAST_NAMES(self));
   PyMem_Free(KosNamespaceSpec_FAST_RAW_MORE(self));
   KosNamespaceSpec_FAST_RAW_MORE(self) = NULL;
@@ -491,8 +633,25 @@ static PyObject *nspec_repr(PyObject *self) {
     Py_INCREF(globals);
   }
 
-  result = PyUnicode_FromFormat("NamespaceSpec(%R, %R, %R, %R)",
-                               name, closures, locals, globals);
+  if (PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(self))) {
+    PyObject *externs = nspec_get_extern_syms(self, NULL);
+    PyObject *aliases = externs
+        ? PyTuple_New(PyTuple_GET_SIZE(externs)) : NULL;
+
+    for (Py_ssize_t i = 0; aliases && i < PyTuple_GET_SIZE(externs); i++)
+      PyTuple_SET_ITEM(aliases, i, Py_NewRef(
+          PyTuple_GET_ITEM(PyTuple_GET_ITEM(externs, i), 0)));
+    result = aliases
+        ? PyUnicode_FromFormat("NamespaceSpec(%R, %R, %R, %R, %R)",
+                               name, closures, locals, globals, aliases)
+        : NULL;
+    Py_XDECREF(aliases);
+    Py_XDECREF(externs);
+
+  } else {
+    result = PyUnicode_FromFormat("NamespaceSpec(%R, %R, %R, %R)",
+                                  name, closures, locals, globals);
+  }
 
   if (! KosNamespaceSpec_CLOSURE_SYMS(self))
     Py_DECREF(closures);
@@ -524,21 +683,23 @@ PyTypeObject KosNamespaceSpecType = {
 };
 
 
-/* A new reference to sym, interned when it is exactly a str. */
-static PyObject *nspec_interned(PyObject *sym) {
-
-  Py_INCREF(sym);
-  if (PyUnicode_CheckExact(sym))
-    PyUnicode_InternInPlace(&sym);
-  return sym;
-}
-
-
 PyObject *KosNamespaceSpec_New(
     PyObject *name,
     PyObject *local_syms,
     PyObject *closure_syms,
     PyObject *global_syms) {
+
+  return KosNamespaceSpec_NewFull(name, local_syms, closure_syms,
+                                  global_syms, NULL);
+}
+
+
+PyObject *KosNamespaceSpec_NewFull(
+    PyObject *name,
+    PyObject *local_syms,
+    PyObject *closure_syms,
+    PyObject *global_syms,
+    PyObject *extern_syms) {
 
   // SAYF("KosNamespaceSpec_New(%R, %R, %R, %R)",
   //      name, local_syms, closure_syms, global_syms);
@@ -594,11 +755,15 @@ PyObject *KosNamespaceSpec_New(
     }
   }
 
-  PyObject *self = PyObject_New(PyObject, &KosNamespaceSpecType);
+  extern_syms = extern_syms ? Py_NewRef(extern_syms) : PyTuple_New(0);
+
+  PyObject *self = extern_syms
+      ? PyObject_New(PyObject, &KosNamespaceSpecType) : NULL;
   if (! self) {
     Py_XDECREF(local_syms);
     Py_XDECREF(closure_syms);
     Py_XDECREF(global_syms);
+    Py_XDECREF(extern_syms);
     return NULL;
   }
 
@@ -608,6 +773,7 @@ PyObject *KosNamespaceSpec_New(
   KosNamespaceSpec_LOCAL_SYMS(self) = local_syms;
   KosNamespaceSpec_CLOSURE_SYMS(self) = closure_syms;
   KosNamespaceSpec_GLOBAL_SYMS(self) = global_syms;
+  KosNamespaceSpec_EXTERN_SYMS(self) = extern_syms;
   KosNamespaceSpec_FAST_NAMES(self) = NULL;
   KosNamespaceSpec_FAST_RAW(self)[0] = 0;
   KosNamespaceSpec_FAST_RAW(self)[1] = 0;
@@ -615,12 +781,13 @@ PyObject *KosNamespaceSpec_New(
   KosNamespaceSpec_CLOSURE_SLOT(self) = NULL;
 
   // Build the cached fast_names tuple: every local, closure, and global
-  // symbol in that order. Storage is unbounded; the compiler decides
-  // which slots its FAST operands can reach.
+  // symbol and extern alias in that order. Storage is unbounded; the
+  // compiler decides which slots its FAST operands can reach.
   Py_ssize_t n_loc = PyTuple_GET_SIZE(local_syms);
   Py_ssize_t n_clo = PyTuple_GET_SIZE(closure_syms);
   Py_ssize_t n_glo = PyTuple_GET_SIZE(global_syms);
-  Py_ssize_t total = n_loc + n_clo + n_glo;
+  Py_ssize_t n_ext = PyTuple_GET_SIZE(extern_syms);
+  Py_ssize_t total = n_loc + n_clo + n_glo + n_ext;
 
   PyObject *fast_names = PyTuple_New(total);
   if (! fast_names) {
@@ -640,11 +807,14 @@ PyObject *KosNamespaceSpec_New(
   for (Py_ssize_t gi = 0; gi < n_glo; fi++, gi++)
     PyTuple_SET_ITEM(fast_names, fi,
                      nspec_interned(PyTuple_GET_ITEM(global_syms, gi)));
+  for (Py_ssize_t ei = 0; ei < n_ext; fi++, ei++)
+    PyTuple_SET_ITEM(fast_names, fi, Py_NewRef(
+        PyTuple_GET_ITEM(PyTuple_GET_ITEM(extern_syms, ei), 0)));
   KosNamespaceSpec_FAST_NAMES(self) = fast_names;
 
-  // Precompute the raw-flag bits: locals occupy raw slots, closures and
-  // globals hold refs. Bits 0..(n_loc-1) are set, across the inline
-  // words and, past 128 slots, the overflow words.
+  // Precompute the raw-flag bits: locals occupy raw slots, closures,
+  // globals and externs hold refs. Bits 0..(n_loc-1) are set, across the
+  // inline words and, past 128 slots, the overflow words.
   size_t words = kos_ns_raw_more_words((size_t) total);
   if (words) {
     uint64_t *more = PyMem_Calloc(words, sizeof(uint64_t));
@@ -667,6 +837,32 @@ PyObject *KosNamespaceSpec_New(
 
 
 /* === Namespace === */
+
+
+/* The kinds whose slots answer lookups by name through
+   ns_borrow_ref alone, with no rule of their own: the function kind and
+   the expression kind. */
+static int ns_is_slot_kind(PyObject *ns) {
+  return KosNamespace_CheckExact(ns) || KosExpressionNamespace_CheckExact(ns);
+}
+
+
+/* The namespace that answers for key when ns is asked: ns, or the
+   parent of an expression namespace that holds no slot of that name.
+   Every by-name entry point starts here. Borrowed. Sets no error: a
+   key whose comparison raises stays with ns, whose lookup raises it. */
+static PyObject *ns_route(PyObject *ns, PyObject *key) {
+  if (likely(! KosExpressionNamespace_CheckExact(ns)))
+    return ns;
+
+  if (ns_fast_index(ns, key) >= 0)
+    return ns;
+  if (PyErr_Occurred()) {
+    PyErr_Clear();
+    return ns;
+  }
+  return KosNamespace_PARENT(ns);
+}
 
 
 static PyObject *ns_borrow_loose_ref_index(
@@ -801,7 +997,8 @@ static PyObject *ns_collector_captured_ref(
    explicit ref forms, attribute stores); value reads and membership
    tests go through KosNamespace_BorrowRef, which never creates. */
 static PyObject *ns_claim_ref(PyObject *namespace, PyObject *key) {
-  if (KosNamespace_CheckExact(namespace)) {
+  namespace = ns_route(namespace, key);
+  if (ns_is_slot_kind(namespace)) {
     return ns_borrow_ref(namespace, key);
 
   } else if (KosCollectorNamespace_CheckExact(namespace)) {
@@ -838,6 +1035,52 @@ static PyObject *find_module_in_chain(PyObject *ns) {
     ns = KosNamespace_PARENT(ns);
   }
   return NULL;
+}
+
+
+/* Put the ref of each extern entry into the slots of self from first
+   on: the origin module's own ref, which the entry names and no parent
+   chain is searched for. A name some code writes is claimed as a
+   binding of the origin; one only read is borrowed, so a builtin the
+   origin sees stays a builtin there. No Koskari code runs and nothing
+   is imported: an origin still named by a str was never resolved by
+   the loader. Returns 0, or -1 with an exception set. */
+static int ns_fill_externs(PyObject *self, PyObject *nspec, size_t first) {
+
+  PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(nspec);
+  Py_ssize_t count = PyTuple_GET_SIZE(externs);
+
+  for (Py_ssize_t i = 0; i < count; i++) {
+    PyObject *entry = PyTuple_GET_ITEM(externs, i);
+    PyObject *alias = PyTuple_GET_ITEM(entry, 0);
+    PyObject *origin = PyTuple_GET_ITEM(entry, 1);
+    PyObject *name = PyTuple_GET_ITEM(entry, 2);
+    PyObject *ref;
+
+    if (PyUnicode_Check(origin)) {
+      PyErr_Format(PyExc_RuntimeError,
+                   "origin of %R was never resolved to a module", alias);
+      return -1;
+    }
+
+    PyObject *origin_ns = KosModuleNamespace_FromWeak(origin);
+    if (! origin_ns) {
+      PyErr_Format(PyExc_NameError,
+                   "the module of %R no longer exists", alias);
+      return -1;
+    }
+
+    ref = PyTuple_GET_ITEM(entry, 3) == Py_True
+        ? mdl_ns_claim_binding(origin_ns, name)
+        : mdl_ns_borrow_ref(origin_ns, name);
+    Py_XINCREF(ref);
+    Py_DECREF(origin_ns);
+    if (! ref)
+      return -1;
+
+    KosNamespace_GET_FAST_VAL(self, first + (size_t) i) = ref;
+  }
+  return 0;
 }
 
 
@@ -944,7 +1187,7 @@ static int ns_init_syms_from_nspec(
     }
   }
 
-  return 0;
+  return ns_fill_externs(self, nspec, count);
 }
 
 
@@ -1120,7 +1363,8 @@ static int ns_init_syms(PyObject *self, PyObject *parent,
    raised. A caller whose key may be any object tests PyErr_Occurred on
    a miss. */
 static int ns_fast_index(PyObject *self, PyObject *key) {
-  if (! KosNamespace_SupportsFast(self))
+  if (! KosNamespace_SupportsFast(self)
+      && ! KosExpressionNamespace_CheckExact(self))
     return -1;
   PyObject *names = KosNamespace_FAST_NAMES(self);
   if (! names)
@@ -1137,6 +1381,74 @@ static int ns_fast_index(PyObject *self, PyObject *key) {
       return (int) index;
   }
   return -1;
+}
+
+
+/* The prefix of an extern slot's name. The space keeps the alias out
+   of reach of source and of the expander. */
+#define KOS_EXTERN_PREFIX "extern "
+
+
+static int ns_is_extern_alias(PyObject *name) {
+  const Py_ssize_t size = (Py_ssize_t) sizeof(KOS_EXTERN_PREFIX) - 1;
+
+  if (! name || ! PyUnicode_Check(name)
+      || PyUnicode_GET_LENGTH(name) <= size)
+    return 0;
+  for (Py_ssize_t i = 0; i < size; i++)
+    if (PyUnicode_READ_CHAR(name, i) != (Py_UCS4) KOS_EXTERN_PREFIX[i])
+      return 0;
+  return 1;
+}
+
+
+/* Raise the NameError for an extern nothing has bound in its module.
+   The alias is "extern NAME@MODULE", with "~2" and so on after it when
+   one scope holds two modules of the same name. */
+static void ns_raise_extern_unbound(PyObject *alias) {
+
+  Py_ssize_t start = (Py_ssize_t) sizeof(KOS_EXTERN_PREFIX) - 1;
+  Py_ssize_t end = PyUnicode_GET_LENGTH(alias);
+  Py_ssize_t at = PyUnicode_FindChar(alias, '@', start, end, -1);
+  Py_ssize_t stop = end;
+  PyObject *name = NULL;
+  PyObject *module = NULL;
+
+  if (at < 0) {
+    if (! PyErr_Occurred())
+      PyErr_Format(PyExc_NameError, "Empty reference: %S", alias);
+    return;
+  }
+
+  while (stop > at && Py_UNICODE_ISDIGIT(PyUnicode_READ_CHAR(alias, stop - 1)))
+    stop--;
+  if (stop < end && stop > at + 1
+      && PyUnicode_READ_CHAR(alias, stop - 1) == '~')
+    end = stop - 1;
+
+  name = PyUnicode_Substring(alias, start, at);
+  module = PyUnicode_Substring(alias, at + 1, end);
+  if (name && module)
+    PyErr_Format(PyExc_NameError,
+                 "name '%U' is not bound in module '%U'; a macro template"
+                 " reads it there (write -'%U to mean the use site)",
+                 name, module, name);
+  Py_XDECREF(name);
+  Py_XDECREF(module);
+}
+
+
+/* KosRef_Deref for the ref a slot or binding called name holds. An
+   extern's ref belongs to another module and carries its name there,
+   so an empty one raises here, from the alias. */
+static PyObject *ns_deref_ref(PyObject *name, PyObject *ref) {
+
+  if (Py_TYPE(ref) == &KosRefType && ! KosSymbolicRef_VALUE(ref)
+      && ns_is_extern_alias(name)) {
+    ns_raise_extern_unbound(name);
+    return NULL;
+  }
+  return KosRef_Deref(ref);
 }
 
 
@@ -1162,7 +1474,7 @@ static PyObject *ns_deref_loose(PyObject *self, PyObject *key,
     return val;
   }
 
-  return KosRef_Deref(ref);
+  return ns_deref_ref(key, ref);
 }
 
 
@@ -1170,6 +1482,7 @@ static PyObject *ns_deref_loose(PyObject *self, PyObject *key,
    key. Never consults builtins. New reference, or NULL with NameError
    when key is unbound or the binding is empty. */
 static PyObject *ns_deref_symbol(PyObject *self, PyObject *key) {
+  self = ns_route(self, key);
   PyObject *ref = KosNamespace_BorrowLooseRef(self, key);
   if (! ref) {
     if (! PyErr_Occurred())
@@ -1185,6 +1498,7 @@ static PyObject *ns_deref_symbol(PyObject *self, PyObject *key) {
    (tier 1). Never creates a binding. New reference, or NULL with
    NameError. */
 static PyObject *ns_resolve_symbol(PyObject *self, PyObject *key) {
+  self = ns_route(self, key);
   PyObject *ref = KosNamespace_BorrowLooseRef(self, key);
   if (ref)
     return ns_deref_loose(self, key, ref);
@@ -1212,7 +1526,7 @@ static PyObject *ns_loose_ref_index(
     PyObject *key,
     int *out_index) {
 
-  if (KosNamespace_CheckExact(self) ||
+  if (ns_is_slot_kind(self) ||
       KosCollectorNamespace_CheckExact(self))
     return ns_borrow_loose_ref_index(self, key, out_index);
 
@@ -1286,6 +1600,8 @@ static int mdl_ns_mirror(PyObject *self, PyObject *key, PyObject *val) {
 
 static int ns_store_symbol(PyObject *self, PyObject *key, PyObject *val) {
 
+  self = ns_route(self, key);
+
   int index = -1;
   PyObject *ref = ns_loose_ref_index(self, key, &index);
 
@@ -1331,7 +1647,14 @@ static int ns_bind_ref(PyObject *self, PyObject *key, PyObject *ref) {
     return -1;
   }
 
-  int fast = KosNamespace_FastIndex(self, key);
+  if (! PyUnicode_Check(key)) {
+    PyErr_Format(PyExc_TypeError, "expected str, got %R", key);
+    return -1;
+  }
+
+  self = ns_route(self, key);
+
+  int fast = ns_fast_index(self, key);
   // SAYF(" fast index %i", fast);
   if (fast < 0 && PyErr_Occurred())
     return -1;
@@ -1385,6 +1708,7 @@ static PyObject *ns_m_ref(PyObject *self, PyObject *key) {
 /* Tier 2: is key bound in this namespace. An emptied Ref and a raw
    fast slot both count. 1, 0, or -1 with an error set. */
 static int ns_is_bound(PyObject *self, PyObject *key) {
+  self = ns_route(self, key);
   PyObject *const ref = KosNamespace_BorrowLooseRef(self, key);
   if (ref)
     return 1;
@@ -1395,6 +1719,7 @@ static int ns_is_bound(PyObject *self, PyObject *key) {
 /* Tier 3: does this namespace's binding for key hold a value. 1, 0,
    or -1 with an error set. */
 static int ns_has_value(PyObject *self, PyObject *key) {
+  self = ns_route(self, key);
   PyObject *const ref = KosNamespace_BorrowLooseRef(self, key);
   if (! ref)
     return PyErr_Occurred()? -1: 0;
@@ -1431,7 +1756,10 @@ static int ns_has_value(PyObject *self, PyObject *key) {
    declared (the fast slots below its local count, raw or bound to a
    ref, and the dynamic dict entries), never the closure or global
    captures sharing the namespace; that set is what a class body hands
-   to its metaclass. */
+   to its metaclass.
+
+   An expression namespace's mapping, name list and repr are its
+   parent's: its slots are not names of the module it stands over. */
 
 
 /* Which declared names a namespace's mapping ranges over: 1 when key
@@ -1455,6 +1783,8 @@ static int ns_mapping_owns(PyObject *self, PyObject *key) {
    dynamic dict entries, narrowed for a collector as ns_mapping_owns
    describes when gathered is set. New list, or NULL with error set. */
 static PyObject *ns_declared_names(PyObject *self, int gathered) {
+  self = KosNamespace_Visible(self);
+
   PyObject *keys = PyList_New(0);
   if (! keys)
     return NULL;
@@ -1651,6 +1981,7 @@ static PyObject *ns_repr(PyObject *self) {
    with NameError set when the name is outside the mapping, unbound, or
    empty; other lookup errors pass through. */
 static PyObject *ns_mapping_deref(PyObject *self, PyObject *key) {
+  self = KosNamespace_Visible(self);
   int owns = ns_mapping_owns(self, key);
   if (owns < 0)
     return NULL;
@@ -1676,6 +2007,7 @@ static PyObject *ns_mapping_getitem(PyObject *self, PyObject *key) {
    delete empties an existing binding. A delete of an unbound name is a
    mapping miss and raises KeyError, claiming nothing. */
 static int ns_mapping_setitem(PyObject *self, PyObject *key, PyObject *val) {
+  self = KosNamespace_Visible(self);
   if (! val) {
     int bound = ns_is_bound(self, key);
     if (bound < 0)
@@ -1706,6 +2038,7 @@ static Py_ssize_t ns_mapping_length(PyObject *self) {
 
 
 static int ns_mapping_contains(PyObject *self, PyObject *key) {
+  self = KosNamespace_Visible(self);
   int owns = ns_mapping_owns(self, key);
   if (owns <= 0)
     return owns;
@@ -2509,7 +2842,8 @@ PyObject *KosNamespace_Empty(void) {
 
 
 PyObject *KosNamespace_BorrowLooseRef(PyObject *namespace, PyObject *key) {
-  if (KosNamespace_CheckExact(namespace) ||
+  namespace = ns_route(namespace, key);
+  if (ns_is_slot_kind(namespace) ||
       KosCollectorNamespace_CheckExact(namespace)) {
     return ns_borrow_loose_ref(namespace, key);
 
@@ -2523,7 +2857,8 @@ PyObject *KosNamespace_BorrowLooseRef(PyObject *namespace, PyObject *key) {
 
 
 PyObject *KosNamespace_BorrowRef(PyObject *namespace, PyObject *key) {
-  if (KosNamespace_CheckExact(namespace) ||
+  namespace = ns_route(namespace, key);
+  if (ns_is_slot_kind(namespace) ||
       KosCollectorNamespace_CheckExact(namespace)) {
     return ns_borrow_ref(namespace, key);
 
@@ -2567,6 +2902,8 @@ int KosNamespace_FindRef(PyObject *namespace, PyObject *key,
                    " found %R", namespace);
       return -1;
     }
+
+    namespace = ns_route(namespace, key);
 
     /* A class body (collector namespace) is not an enclosing scope for
        the functions defined in it: a method never closes over a name
@@ -2714,6 +3051,13 @@ PyObject *kos_ns_deref_empty_raw(PyObject *ns, size_t idx) {
 }
 
 
+PyObject *kos_ns_deref_slot_ref(PyObject *ns, size_t idx) {
+  return ns_deref_ref(
+      PyTuple_GET_ITEM(KosNamespace_FAST_NAMES(ns), (Py_ssize_t) idx),
+      KosNamespace_GET_FAST_VAL(ns, idx));
+}
+
+
 PyObject *KosNamespace_FastDeref(PyObject *namespace, size_t index) {
   if (! KosNamespace_SupportsFast(namespace)) {
     PyErr_Format(PyExc_TypeError,
@@ -2740,7 +3084,7 @@ PyObject *KosNamespace_FastDeref(PyObject *namespace, size_t index) {
     return value;
 
   } else {
-    return KosRef_Deref(KosNamespace_GET_FAST_VAL(namespace, index));
+    return kos_ns_deref_slot_ref(namespace, index);
   }
 }
 
@@ -2864,7 +3208,7 @@ PyObject *KosNamespace_FastTake(PyObject *namespace, size_t index) {
        would then be called on. */
     PyObject *ref = KosNamespace_GET_FAST_VAL(namespace, index);
     Py_INCREF(ref);
-    PyObject *value = KosRef_Deref(ref);
+    PyObject *value = kos_ns_deref_slot_ref(namespace, index);
     if (value && KosRef_Clear(ref) < 0)
       Py_CLEAR(value);
     Py_DECREF(ref);
@@ -2951,6 +3295,73 @@ PyObject *KosCollectorNamespace_NewFull(
   return ns_newfull_type(&KosCollectorNamespaceType,
                          name, parent,
                          local_syms, closure_syms, global_syms);
+}
+
+
+/* === ExpressionNamespace === */
+
+
+static PyObject *expr_ns_new(
+    PyTypeObject *type,
+    PyObject *args,
+    PyObject *kwds) {
+
+  (void) args;
+  (void) kwds;
+  PyErr_Format(PyExc_TypeError, "cannot create '%s' instances",
+               type->tp_name);
+  return NULL;
+}
+
+
+PyTypeObject KosExpressionNamespaceType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+
+  "ExpressionNamespace",
+  sizeof(KosNamespace),
+  sizeof(PyObject *),
+
+  .tp_base = &KosNamespaceType,
+  .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
+  .tp_traverse = ns_traverse,
+  .tp_clear = ns_clear,
+  .tp_new = expr_ns_new,
+};
+
+
+PyObject *KosExpressionNamespace_New(PyObject *parent, PyObject *nspec) {
+
+  PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(nspec);
+  Py_ssize_t count = PyTuple_GET_SIZE(externs);
+
+  PyObject *names = PyTuple_New(count);
+  if (! names)
+    return NULL;
+  for (Py_ssize_t i = 0; i < count; i++) {
+    PyObject *alias = PyTuple_GET_ITEM(PyTuple_GET_ITEM(externs, i), 0);
+    Py_INCREF(alias);
+    PyTuple_SET_ITEM(names, i, alias);
+  }
+
+  PyObject *self = ns_alloc(&KosExpressionNamespaceType, (size_t) count);
+  if (! self) {
+    Py_DECREF(names);
+    return NULL;
+  }
+
+  PyObject *name = KosNamespace_NAME(parent);
+  Py_INCREF(name);
+  KosNamespace_NAME(self) = name;
+  Py_INCREF(parent);
+  KosNamespace_PARENT(self) = parent;
+  KosNamespace_BINDS(self) = NULL;
+  KosNamespace_FAST_COUNT(self) = (uint32_t) count;
+  KosNamespace_FAST_LOCALS(self) = 0;
+  KosNamespace_FAST_NAMES(self) = names;
+
+  if (ns_fill_externs(self, nspec, 0) < 0)
+    Py_CLEAR(self);
+  return self;
 }
 
 
@@ -3068,6 +3479,8 @@ static void mdl_ns_release_core(PyObject *self) {
 static void mdl_ns_dealloc(PyObject *self) {
   /* the dict base untracks again, which is a no-op once untracked */
   PyObject_GC_UnTrack(self);
+  if (((KosModuleNamespace *) self)->weakreflist)
+    PyObject_ClearWeakRefs(self);
   mdl_ns_release_core(self);
   PyDict_Type.tp_dealloc(self);
 }
@@ -3547,6 +3960,7 @@ PyTypeObject KosModuleNamespaceType = {
   .tp_repr = mdl_ns_repr,
   .tp_new = mdl_ns_new,
   .tp_init = mdl_ns_init,
+  .tp_weaklistoffset = offsetof(KosModuleNamespace, weakreflist),
   .tp_dealloc = mdl_ns_dealloc,
   .tp_traverse = mdl_ns_traverse,
   .tp_clear = mdl_ns_clear,
@@ -3613,6 +4027,27 @@ PyObject *KosModuleNamespace_New(PyObject *name, PyObject *builtins) {
 
   // SAYF("KosModuleNamespace_New -> %R", self);
   return self;
+}
+
+
+PyObject *KosModuleNamespace_FromWeak(PyObject *weak) {
+
+  if (! weak)
+    return NULL;
+
+  PyObject *ns = NULL;
+
+#if PY_VERSION_HEX >= 0x030D0000
+  if (PyWeakref_GetRef(weak, &ns) < 0)
+    PyErr_Clear();
+#else
+  ns = PyWeakref_GET_OBJECT(weak);
+  if (ns == Py_None)
+    ns = NULL;
+  Py_XINCREF(ns);
+#endif
+
+  return ns;
 }
 
 
@@ -3862,6 +4297,7 @@ int koskari_namespace_init(PyObject *mod) {
   if (PyType_Ready(&KosNamespaceType) ||
       PyType_Ready(&KosNamespaceSpecType) ||
       PyType_Ready(&KosCollectorNamespaceType) ||
+      PyType_Ready(&KosExpressionNamespaceType) ||
       PyType_Ready(&KosModuleNamespaceType) ||
       PyType_Ready(&KosModuleType) ||
       PyType_Ready(&KosNamespaceRefsType))
@@ -3899,6 +4335,10 @@ int koskari_namespace_init(PyObject *mod) {
 
   if (PyDict_SetItemString(dict, "CollectorNamespace",
                            (PyObject *) &KosCollectorNamespaceType))
+    return -1;
+
+  if (PyDict_SetItemString(dict, "ExpressionNamespace",
+                           (PyObject *) &KosExpressionNamespaceType))
     return -1;
 
   if (PyDict_SetItemString(dict, "ModuleNamespace",

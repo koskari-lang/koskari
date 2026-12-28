@@ -69,12 +69,13 @@ def _in_module_scope(fragment):
 
 def _spellings(fragment):
     """
-    The spellings of the names a fragment declares or binds globally,
-    as a Code spells them
+    The spellings of the names a fragment declares, binds globally or
+    reads from another module, as a Code spells them
     """
 
     return [str(n) for n in fragment.declares] + [
-        str(n) for n in fragment._request_global]
+        str(n) for n in fragment._request_global] + [
+        str(e.alias) for e in fragment.externs]
 
 
 def _conflict_message(fragment, name, earlier_kind):
@@ -318,6 +319,7 @@ class KoskariPragma:
             tuple(fragment.declares),
             tuple(self.closure_names(fragment)),
             tuple(fragment._request_global),
+            tuple(e.entry() for e in fragment.externs),
         )
 
 
@@ -348,6 +350,7 @@ class KoskariPragma:
         # body still counts.
         satisfied = set(nspec.local_syms)
         satisfied.update(nspec.global_syms)
+        satisfied.update(entry[0] for entry in nspec.extern_syms)
         for ancestor in self._code_ancestors.get(id(code), ()):
             # a class body's declarations are not visible to its
             # methods, so they satisfy nothing a method writes
