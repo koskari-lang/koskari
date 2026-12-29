@@ -195,12 +195,12 @@ class TestKioRoundTrip(unittest.TestCase):
 
     def _extern_code(self, origin):
         nspec = NamespaceSpec(
-            None, (), (), (), (("extern v@o", origin, "v", True),))
+            None, (), (), (), (("o.v", origin, "v", True),))
         return Code(nspec, build_code(
-            [['VAR', "extern v@o"], ['RETURN', 1]]).soften(), 'f')
+            [['VAR', "o.v"], ['RETURN', 1]]).soften(), 'f')
 
     def test_extern_roundtrip(self):
-        """an extern entry is stored by module name and read back whole"""
+        """an extern entry is stored and read back by module name"""
         import koskari.dis as registered
         origin = vars(registered)
         buf = io.BytesIO()
@@ -208,7 +208,7 @@ class TestKioRoundTrip(unittest.TestCase):
         code, = load_kio(io.BytesIO(buf.getvalue())).codes
         self.assertEqual(
             code.namespace_spec.extern_syms,
-            (("extern v@o", origin, "v", True),))
+            (("o.v", "koskari.dis", "v", True),))
 
     def test_extern_to_the_builtins_roundtrip(self):
         origin = builtins_namespace()

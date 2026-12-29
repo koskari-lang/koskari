@@ -166,8 +166,8 @@ def _write_nspec_cpool_entry [file cpool_idx nspec]:
   var local_syms nspec.local_syms
   var closure_syms nspec.closure_syms
   var global_syms nspec.global_syms
-  var aliases (tuple (list-each [entry nspec.extern_syms] entry[0]))
-  var all_captured (+ (tuple closure_syms) (tuple global_syms) aliases)
+  var syms (tuple (list-each [entry nspec.extern_syms] entry[0]))
+  var all_captured (+ (tuple closure_syms) (tuple global_syms) syms)
 
   file.write f"  ns#{cpool_idx}: NamespaceSpec {name_repr}\n"
   file.write f"          locals:   {(repr (tuple local_syms))}\n"
@@ -452,7 +452,7 @@ def _local_and_closure_syms [nspec]:
   """
   Return (local_syms tuple, closure_syms tuple) from a NamespaceSpec, in
   fast slot order: the locals, then the captured refs. Closure syms
-  include closure_syms, global_syms, and the extern aliases (all
+  include closure_syms, global_syms, and the extern syms (all
   captured refs).
   """
 
@@ -460,26 +460,26 @@ def _local_and_closure_syms [nspec]:
     return #() #()
 
   else:
-    var aliases (list-each [entry nspec.extern_syms] entry[0])
-    var all_captured #(*: nspec.closure_syms *: nspec.global_syms *: aliases)
+    var syms (list-each [entry nspec.extern_syms] entry[0])
+    var all_captured #(*: nspec.closure_syms *: nspec.global_syms *: syms)
     return nspec.local_syms all_captured
 
 
 def _extern_notes [code]:
   """
-  Return a dict from each extern alias of code.namespace_spec to the text
+  Return a dict from each extern sym of code.namespace_spec to the text
   naming the binding it reads: MODULE.NAME, and whether code writes it.
   """
 
   var nspec code.namespace_spec
   var notes (dict)
   unless (None? nspec):
-    for-each [[alias origin name written] nspec.extern_syms]:
+    for-each [[sym origin name written] nspec.extern_syms]:
       var module (cond [(None? origin) "<gone>"]
                        [(instance? origin str) origin]
                        [else: origin.name])
       var suffix (if written " (written)" "")
-      set-item notes alias f" -> {module}.{name}{suffix}"
+      set-item notes sym f" -> {module}.{name}{suffix}"
   return notes
 
 

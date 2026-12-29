@@ -214,12 +214,11 @@ A template name the macro's module does not bind is an error when the
 expanded code reads it:
 
 ```
-NameError: name 'missing-helper' is not bound in module 'render'; a
-macro template reads it there (write -'missing-helper to mean the use
-site)
+NameError: Empty reference: render.missing-helper
 ```
 
-The message is addressed to the macro's author. Either the module is
+The message names the macro's module and the name it lacks, and is
+addressed to the macro's author. Either the module is
 missing a definition or an import, or the name was meant to be the
 caller's and wants `-'`.
 

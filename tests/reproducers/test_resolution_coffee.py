@@ -186,6 +186,23 @@ var result (count 1)
         self.assertEqual(ns["result"], 2)
 
 
+    async def test_template_write_of_a_module_name_in_a_function(self):
+        src = COFFEE + """
+var topping "pizza"
+
+(define-syntax swap-topping
+  (syntax-rules []
+    [(swap-topping x) (set! topping x)]))
+
+def order []:
+    swap-topping "beer"
+(order)
+var result topping
+"""
+        ns = await load("coffee_template_module_write", src)
+        self.assertEqual(ns["result"], "beer")
+
+
     async def test_handler_level_var_at_module_level(self):
         src = COFFEE + """
 (reset (shift k (begin (var topping "pizza") (k 1))))

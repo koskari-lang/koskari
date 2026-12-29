@@ -75,7 +75,7 @@ def _spellings(fragment):
 
     return [str(n) for n in fragment.declares] + [
         str(n) for n in fragment._request_global] + [
-        str(e.alias) for e in fragment.externs]
+        str(e.sym) for e in fragment.externs]
 
 
 def _conflict_message(fragment, name, earlier_kind):
@@ -651,7 +651,9 @@ class CoffeePragma(KoskariPragma):
         scope around the write declares the name. Outer scopes go
         first, so a declaration a write makes there answers for the
         writes inside it. A write the scope holds for another scope's
-        declaration, propagated_writes, is not its own to place
+        declaration, propagated_writes, is not its own to place, and
+        neither is a name a macro template wrote: with no declaration
+        around it, that one is its origin module's
 
         :param outermost: a scope fragment with nothing open around it
         """
@@ -669,6 +671,8 @@ class CoffeePragma(KoskariPragma):
         for scope, ancestors in held:
             for name in tuple(scope.requests_for_write):
                 if name in scope.propagated_writes:
+                    continue
+                if name.origin is not None:
                     continue
                 if not declared_around(name, scope, reversed(ancestors)):
                     scope.declare_var(

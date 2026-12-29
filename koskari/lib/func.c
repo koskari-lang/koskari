@@ -58,7 +58,8 @@ static PyObject *kos_str_doc = NULL;  // "doc", interned
 static PyObject *expression_construct(
     PyTypeObject *type,
     PyObject *code,
-    PyObject *ns) {
+    PyObject *ns,
+    int inject_externs) {
 
   if (! KosCode_Check(code)) {
     PyErr_Format(PyExc_TypeError, "Expression code must be Code, not %R", code);
@@ -74,10 +75,12 @@ static PyObject *expression_construct(
     return NULL;
   }
 
-  /* code that reads names of other modules runs in a namespace holding
-     their refs, over the one given. Stored here, so revealed. */
+  /* on request, code that reads names of other modules runs in a
+     namespace holding their refs, over the one given. Stored here, so
+     revealed. Otherwise the namespace given is the one it runs in. */
   PyObject *nspec = KosCode_NSPEC(code);
-  if (PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(nspec)) > 0) {
+  if (inject_externs
+      && PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(nspec)) > 0) {
     ns = KosExpressionNamespace_New(ns, nspec);
     if (! ns)
       return NULL;
@@ -105,14 +108,16 @@ static PyObject *expression_new(
     PyObject *args,
     PyObject *kwargs) {
 
+  static char *kwlist[] = { "", "", "inject_externs", NULL };
   PyObject *code = NULL;
   PyObject *ns = NULL;
+  int inject_externs = 0;
 
-  (void) kwargs;
-  if (! PyArg_ParseTuple(args, "OO:Expression", &code, &ns))
+  if (! PyArg_ParseTupleAndKeywords(args, kwargs, "OO|$p:Expression", kwlist,
+                                    &code, &ns, &inject_externs))
     return NULL;
 
-  return expression_construct(type, code, ns);
+  return expression_construct(type, code, ns, inject_externs);
 }
 
 
@@ -760,10 +765,10 @@ function_set_annotations(PyObject *self, PyObject *val, void *closure) {
 
 /**
    The cells the function captured, as a dict of name to current value:
-   every slot its base namespace holds as a Ref (closure and global
-   cells), an unset cell omitted. A dict, so nothing handed out reaches
-   the base namespace itself, the template every call is copied from
-   and reset against.
+   every slot its base namespace holds as a Ref (closure, global and
+   extern cells, an extern under its sym), an unset cell omitted. A
+   dict, so nothing handed out reaches the base namespace itself, the
+   template every call is copied from and reset against.
 */
 static PyObject *function_get_closures(PyObject *self, void *closure) {
 
@@ -1685,9 +1690,13 @@ KosEvaluatedTypeObject KosFunctionType = {
 };
 
 
-PyObject *KosExpression_New(PyObject *code, PyObject *ns) {
+PyObject *KosExpression_New(
+    PyObject *code,
+    PyObject *ns,
+    int inject_externs) {
 
-  return expression_construct(KOS_EVALUATED_PYTYPE(KosExpressionType), code, ns);
+  return expression_construct(KOS_EVALUATED_PYTYPE(KosExpressionType),
+                              code, ns, inject_externs);
 }
 
 

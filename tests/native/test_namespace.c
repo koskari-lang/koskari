@@ -1237,8 +1237,8 @@ static int test_namespace_extern_slots(void) {
     PyObject *spec = PyObject_CallFunction(
         (PyObject *) &KosNamespaceSpecType, "s(s)()()((sOsO)(sOsO))", "f",
         "local",
-        "extern x@origin", origin, "x", Py_True,
-        "extern y@origin", origin, "y", Py_False);
+        "origin.x", origin, "x", Py_True,
+        "origin.y", origin, "y", Py_False);
     TEST_ASSERT_NOT_NULL(spec, "create spec");
 
     PyObject *ns = KosNamespace_FromSpec(spec, user);
@@ -1293,7 +1293,7 @@ static int test_expression_namespace(void) {
     PyObject *origin = KosModuleNamespace_New(origin_name, builtins);
     PyObject *user = KosModuleNamespace_New(user_name, builtins);
     PyObject *x = PyUnicode_FromString("x");
-    PyObject *alias = PyUnicode_FromString("extern x@origin");
+    PyObject *sym = PyUnicode_FromString("origin.x");
     PyObject *val = PyUnicode_FromString("a value");
     TEST_ASSERT_NOT_NULL(origin, "create origin");
     TEST_ASSERT_NOT_NULL(user, "create user");
@@ -1301,21 +1301,21 @@ static int test_expression_namespace(void) {
 
     PyObject *spec = PyObject_CallFunction(
         (PyObject *) &KosNamespaceSpecType, "s()()()((OOOO))", "root",
-        alias, origin, x, Py_False);
+        sym, origin, x, Py_False);
     TEST_ASSERT_NOT_NULL(spec, "create spec");
 
     PyObject *ns = KosExpressionNamespace_New(user, spec);
     TEST_ASSERT_NOT_NULL(ns, "create expression namespace");
     TEST_ASSERT_SAME(KosNamespace_Visible(ns), user, "seen as the module");
 
-    PyObject *got = KosNamespace_Resolve(ns, alias);
-    TEST_ASSERT_SAME(got, val, "the alias reads the origin");
+    PyObject *got = KosNamespace_Resolve(ns, sym);
+    TEST_ASSERT_SAME(got, val, "the sym reads the origin");
     Py_XDECREF(got);
-    TEST_ASSERT_EQ(KosNamespace_IsBound(user, alias), 0, "not the module's");
+    TEST_ASSERT_EQ(KosNamespace_IsBound(user, sym), 0, "not the module's");
 
-    TEST_ASSERT_EQ(KosNamespace_Store(ns, x, alias), 0, "store x");
+    TEST_ASSERT_EQ(KosNamespace_Store(ns, x, sym), 0, "store x");
     got = KosNamespace_Deref(user, x);
-    TEST_ASSERT_SAME(got, alias, "x is the module's");
+    TEST_ASSERT_SAME(got, sym, "x is the module's");
     Py_XDECREF(got);
     got = KosNamespace_Deref(origin, x);
     TEST_ASSERT_SAME(got, val, "the origin's x is untouched");
@@ -1330,7 +1330,7 @@ static int test_expression_namespace(void) {
     Py_DECREF(user);
     Py_DECREF(origin);
     Py_DECREF(val);
-    Py_DECREF(alias);
+    Py_DECREF(sym);
     Py_DECREF(x);
     Py_DECREF(user_name);
     Py_DECREF(origin_name);

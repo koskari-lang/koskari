@@ -23,6 +23,7 @@ module the macro was defined in, whatever the use site binds
 """
 
 
+import importlib
 import subprocess
 import sys
 
@@ -193,6 +194,16 @@ class TestOtherModule(ExternsCase):
         self.assertEqual(self.provider.value, "written")
 
 
+    def test_write_under_coffee_resolution(self):
+        mod = self.user("""
+        (pragma [compiler/resolution 'coffee])
+        (def write [] (put-value "written"))
+        """)
+        demand_call(mod.write)
+        self.assertEqual(self.provider.value, "written")
+        self.assertFalse(hasattr(mod, "value"))
+
+
     def test_let_at_module_level(self):
         mod = self.user("""
         (var got
@@ -217,7 +228,7 @@ class TestOtherModule(ExternsCase):
         self.assertEqual(mod.C.got, "provider")
         self.assertEqual(demand_call(mod.C().method), "written")
         self.assertEqual(self.provider.value, "written")
-        self.assertNotIn("extern value@ext_provider", vars(mod.C))
+        self.assertNotIn("ext_provider.value", vars(mod.C))
 
 
     def test_rebind_in_the_origin_is_seen(self):
@@ -239,12 +250,12 @@ class TestOtherModule(ExternsCase):
         spec = mod.read.code.namespace_spec
         self.assertEqual(
             spec.extern_syms,
-            (("extern value@ext_provider", vars(self.provider), "value",
+            (("ext_provider.value", vars(self.provider), "value",
               False),))
         self.assertEqual(spec.closure_syms, ())
 
 
-    def test_enclosing_function_closes_over_no_alias(self):
+    def test_enclosing_function_closes_over_no_extern(self):
         mod = self.user("(def outer [] (lambda [] (get-value)))")
         outer, inner = function_specs(mod.outer)
         self.assertEqual(outer.extern_syms, ())
@@ -268,6 +279,62 @@ class TestOtherModule(ExternsCase):
         (def read [] abs)
         """)
         self.assertEqual(vars(self.provider)["abs"], "written")
+        self.assertIs(demand_call(mod.read), abs)
+
+
+    UNPACKER = """
+    (var counter 0)
+    (define-syntax put-pair
+      (syntax-rules []
+        [(put-pair a b) (setq-values (abs counter) (values a b))]))
+    (define-syntax ref-abs
+      (syntax-rules [] [(ref-abs) (ref abs)]))
+    (def callabs [] abs)
+    """
+
+
+    def test_two_name_unpack_write_claims_the_name(self):
+        """
+        A template writing two names by one unpack writes its module's
+        bindings, as it does one name at a time
+        """
+
+        provider = self.module("ext_unpacker", self.UNPACKER)
+        mod = self.module("ext_unpack_user", """
+        (import-from ext_unpacker compile/put-pair)
+        (def write [] (put-pair "written" 7))
+        (def read [] abs)
+        """)
+        flags = {
+            str(entry[2]): entry[3]
+            for spec in function_specs(mod.write)
+            for entry in spec.extern_syms}
+        self.assertEqual(
+            flags, {"values": False, "abs": True, "counter": True})
+
+        demand_call(mod.write)
+        self.assertEqual(vars(provider)["abs"], "written")
+        self.assertEqual(provider.counter, 7)
+        self.assertEqual(demand_call(provider.callabs), "written")
+        self.assertIs(demand_call(mod.read), abs)
+
+
+    def test_ref_of_a_builtin_claims_the_name(self):
+        """
+        A template taking the ref of a name hands out its module's
+        binding, so a store through the ref is a store to that binding
+        """
+
+        provider = self.module("ext_unpacker", self.UNPACKER)
+        mod = self.module("ext_ref_user", """
+        (import-from ext_unpacker compile/ref-abs)
+        (def grab [] (ref-abs))
+        (def read [] abs)
+        """)
+        cell = demand_call(mod.grab)
+        cell.store("written")
+        self.assertEqual(vars(provider)["abs"], "written")
+        self.assertEqual(demand_call(provider.callabs), "written")
         self.assertIs(demand_call(mod.read), abs)
 
 
@@ -369,6 +436,8 @@ class TestSameModule(ExternsCase):
     (def write_let []
       (let [[value "local"]] (let [[z 1]] (put-value "let") value)))
     (def plain [] (get-value))
+    (var named (lambda value [] (get-value)))
+    (var named_outer (lambda value [] (lambda [] (get-value))))
     (var at_top (let [[value "local"]] #((get-value) value)))
     (class C []
       (var value "attr")
@@ -391,6 +460,18 @@ class TestSameModule(ExternsCase):
         self.assertEqual((mod.C.value, mod.C.got), ("attr", "provider"))
 
 
+    def test_shadowed_by_a_named_lambda(self):
+        """
+        A named lambda's own name hides the module's binding in its
+        body, and a template's reference there is still the module's
+        """
+
+        mod = self.provider
+        self.assertEqual(demand_call(mod.named), "provider")
+        self.assertEqual(
+            demand_call(demand_call(mod.named_outer)), "provider")
+
+
     def test_shadowed_write(self):
         mod = self.provider
         self.assertEqual(demand_call(mod.write, "arg"), "arg")
@@ -403,6 +484,49 @@ class TestSameModule(ExternsCase):
         spec = self.provider.plain.code.namespace_spec
         self.assertEqual(spec.extern_syms, ())
         self.assertEqual(spec.closure_syms, ("value",))
+
+
+class TestSameModuleWrite(ExternsCase):
+    """
+    The macro's module and the use site are one, and nothing shadows
+    the name a template writes
+    """
+
+
+    def home(self, src):
+        return self.module("ext_home", PROVIDER + dedent(src))
+
+
+    def test_in_a_function(self):
+        mod = self.home("""
+        (def write [] (put-value "written"))
+        """)
+        demand_call(mod.write)
+        self.assertEqual(mod.value, "written")
+
+
+    def test_in_an_enclosed_function(self):
+        mod = self.home("""
+        (def write [] (lambda [] (put-value "written")))
+        """)
+        demand_call(demand_call(mod.write))
+        self.assertEqual(mod.value, "written")
+
+
+    def test_in_a_let_in_a_function(self):
+        mod = self.home("""
+        (def write [] (let [[z 1]] (put-value "written") z))
+        """)
+        self.assertEqual(demand_call(mod.write), 1)
+        self.assertEqual(mod.value, "written")
+
+
+    def test_in_a_let_at_module_level(self):
+        mod = self.home("""
+        (var after (let [[z 1]] (put-value "written") z))
+        """)
+        self.assertEqual(mod.after, 1)
+        self.assertEqual(mod.value, "written")
 
 
 class TestCoreMacros(ExternsCase):
@@ -431,6 +555,22 @@ class TestCoreMacros(ExternsCase):
         with self.assertRaises(CompilerError) as caught:
             self.compile_form(form)
         self.assertIn("'len'", str(caught.exception))
+
+
+    def test_core_template_may_not_unpack_into_a_builtin(self):
+        from koskari.hygiene import mark_atom
+        from koskari.lib import cons, nil, symbol
+
+        core = builtins_namespace()
+        names = cons(
+            mark_atom(symbol("len"), 92, core),
+            mark_atom(symbol("abs"), 92, core),
+            nil)
+        form = cons(
+            symbol("setq-values"), names,
+            cons(symbol("values"), 1, 2, nil), nil)
+        with self.assertRaises(CompilerError):
+            self.compile_form(form)
 
 
     def core_write(self, name, mark):
@@ -472,9 +612,7 @@ class TestUnboundAndLate(ExternsCase):
         mod = self.user("(def read [absent] (get-absent))")
         with self.assertRaises(NameError) as caught:
             demand_call(mod.read, "arg")
-        self.assertIn(
-            "name 'absent' is not bound in module 'ext_provider'",
-            str(caught.exception))
+        self.assertIn("ext_provider.absent", str(caught.exception))
 
 
     def test_helper_defined_below(self):
@@ -553,6 +691,99 @@ class TestKio(ExternsCase):
         self.assertEqual(
             done.stdout.strip(),
             "('provider', 'own', 1) ('provider', 'own')")
+
+
+    def compiled(self, name, src):
+        """
+        Write one module and compile it to a .kio beside its source
+        """
+
+        path = self.write(name, src)
+        compile_ki_file_to_kio(path, path[:-2] + 'kio', mod_name=name)
+
+
+    def forget(self, *names):
+        """
+        Drop modules the builds imported, so the next import loads them
+        """
+
+        for name in names:
+            sys.modules.pop(name, None)
+        importlib.invalidate_caches()
+
+
+    def test_import_cycle_through_macro_module(self):
+        """
+        Two compiled modules that import each other load, one using
+        the other's macro
+        """
+
+        user = """
+        (var base 7)
+        (import-from cyc_macros compile/get-doubled)
+        (def read [] (get-doubled))
+        """
+        macros = """
+        (import-from cyc_user base)
+        (var doubled (* base 2))
+        (define-syntax get-doubled
+          (syntax-rules [] [(get-doubled) doubled]))
+        """
+
+        # the cycle loads only when entered at cyc_user, so both are
+        # loaded from source before either is compiled
+        self.write("cyc_user", user)
+        self.write("cyc_macros", macros)
+        importlib.import_module("cyc_user")
+        self.compiled("cyc_user", user)
+        self.compiled("cyc_macros", macros)
+        self.forget("cyc_user", "cyc_macros")
+
+        user = importlib.import_module("cyc_user")
+        self.assertTrue(user.__file__.endswith('.kio'), user.__file__)
+        self.assertTrue(
+            sys.modules["cyc_macros"].__file__.endswith('.kio'))
+        self.assertEqual(demand_call(user.read), 14)
+
+
+    def test_side_effects_in_source_order(self):
+        """
+        A compiled module's form that precedes its import of a macro's
+        module runs before that module's body, as from source
+        """
+
+        self.write("order_log", """
+        (var log (list))
+        """)
+        macros = """
+        (import-from order_log log)
+        (log.append "macros")
+        (var value "pizza")
+        (define-syntax get-value
+          (syntax-rules [] [(get-value) value]))
+        """
+        user = """
+        (import-from order_log log)
+        (log.append "user")
+        (import-from order_macros compile/get-value)
+        (var got (get-value))
+        """
+        names = ("order_log", "order_macros", "order_user")
+
+        self.write("order_macros", macros)
+        self.write("order_user", user)
+        self.forget(*names)
+        importlib.import_module("order_user")
+        from_source = list(sys.modules["order_log"].log)
+
+        self.forget(*names)
+        self.compiled("order_macros", macros)
+        self.compiled("order_user", user)
+        self.forget(*names)
+        mod = importlib.import_module("order_user")
+        self.assertTrue(mod.__file__.endswith('.kio'), mod.__file__)
+        self.assertEqual(mod.got, "pizza")
+        self.assertEqual(list(sys.modules["order_log"].log), from_source)
 
 
 # The end.

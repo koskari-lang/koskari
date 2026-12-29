@@ -587,20 +587,24 @@ static PyObject *gensym_intern(
 
   PyObject *found = PyDict_GetItem(intern_syms, name);
   if (found) {
+    // the table holds no reference, and the compare and the adoption
+    // below can run a collection that drops the last one
+    Py_INCREF(found);
     Py_DECREF(name);
     if (! fresh && KosGensym_Check(found)
         && KosGensym_BASE(found) == base) {
       int same = PyObject_RichCompareBool(
           KosGensym_MARKS(found), marks, Py_EQ);
-      if (same < 0)
-        return NULL;
-      if (same) {
-        if (gensym_adopt_origin(found, origin) < 0)
-          return NULL;
-        Py_INCREF(found);
+      if (same > 0 && gensym_adopt_origin(found, origin) < 0)
+        same = -1;
+      if (same > 0)
         return found;
+      if (same < 0) {
+        Py_DECREF(found);
+        return NULL;
       }
     }
+    Py_DECREF(found);
     *taken = 1;
     return NULL;
   }

@@ -274,8 +274,7 @@ def kio_codes(module):
     load. No compiler or reader is built: the bodies were compiled
     already. Every function the file holds is decoded before any body
     runs, so the function code its build placed in arena chunks is
-    placed and sealed here, before the first body. The modules whose
-    names the code reads through a macro are imported here as well
+    placed and sealed here, before the first body
 
     :param module: koskari Module with ``__file__`` set to a .kio path
     :return: the Code objects in stored order

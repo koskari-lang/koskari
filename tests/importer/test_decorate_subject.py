@@ -36,7 +36,7 @@ import pytest
 
 from koskari.asyncio import coroutine_fn
 from koskari.compile import Compiler
-from koskari.exceptions import CompilerError
+from koskari.exceptions import CompilerError, UncaughtCompilerError
 from koskari.lib import Module, ModuleNamespace
 from koskari.module import load_module_source_async, new_module
 from koskari.reader import default_reader, source_str
@@ -1130,6 +1130,18 @@ class TestDecoratedSyntax(unittest.IsolatedAsyncioTestCase):
             """)
         self.assertIn(
             "a decorated syntax is a module binding", str(caught.exception))
+
+
+    async def test_transformer_must_be_a_form(self):
+        with self.assertRaises(CompilerError) as caught:
+            await self.load("""
+            def note [s] s
+
+            (decorate [note] (syntax inner tacos))
+            """)
+        self.assertNotIsInstance(caught.exception, UncaughtCompilerError)
+        self.assertIn("transformer", str(caught.exception))
+        self.assertIn("inner", str(caught.exception))
 
 
 

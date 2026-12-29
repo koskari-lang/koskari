@@ -904,7 +904,7 @@ static PyObject *code_m_expression(PyObject *self, PyObject *parent_ns) {
                  " not %R", parent_ns);
     return NULL;
   }
-  return KosExpression_New(self, parent_ns);
+  return KosExpression_New(self, parent_ns, 1);
 }
 
 

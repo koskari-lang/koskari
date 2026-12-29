@@ -54,9 +54,11 @@ typedef struct {
 
    :param code: KosCode instance
    :param ns: KosNamespace instance (parent/global namespace)
+   :param inject_externs: nonzero to run code whose spec lists externs
+       in an expression namespace over ns; zero to run it in ns as given
    :return: new Expression, or NULL on error
 */
-PyObject *KosExpression_New(PyObject *code, PyObject *ns);
+PyObject *KosExpression_New(PyObject *code, PyObject *ns, int inject_externs);
 
 
 /**

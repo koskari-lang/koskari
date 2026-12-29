@@ -96,7 +96,7 @@ class TestNamespaceCycleCollects(unittest.TestCase):
     def test_function_with_an_extern_to_its_module_collects(self):
         ns = ModuleNamespace("gctest", {})
         spec = NamespaceSpec(
-            "f", (), (), (), (("extern f@gctest", ns, "f", False),))
+            "f", (), (), (), (("gctest.f", ns, "f", False),))
         code = Code(spec, [[OpCode.FAST, 0], [OpCode.RETURN, 1]], "f")
         ns["f"] = make_callable(code, ns, FormalsSpec(()))
 

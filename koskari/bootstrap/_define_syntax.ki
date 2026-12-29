@@ -190,6 +190,12 @@ define-syntax let-syntax:
       ; any transformer kind: its head stays, and the name goes in
       ; after it, as define-syntax builds one
       var form transformer.datum
+      (cond
+        [(not (pair? form))
+         (raise (CompilerError
+           f"the transformer of {name.datum} must be a form such as"-
+           f" (syntax-rules ...), not {form}"
+           None name.position c.filename))])
       var src `(,(car form) ,name.datum ,@(cdr form))
 
       ; the each macro isn't defined yet, so we use a manual generator thunk
@@ -226,7 +232,13 @@ define-syntax syntax:
 
       else:
         ;; the transformer form is the last part, after any docstring
-        var form parts[-1]
+        var form (cond (parts parts[-1]) (else: None))
+        (cond
+          [(not (pair? form))
+           (raise (CompilerError
+             f"the transformer of {name.datum} must be a form such as"-
+             f" (syntax-rules ...), not {form}"
+             None name.position c.filename))])
         var src `(,(car form) ,name.datum ,@(cdr form))
         var expr ((c.full_compile src).as_expression (vars c.module))
 

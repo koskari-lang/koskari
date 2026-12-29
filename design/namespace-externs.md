@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented as of 2026-12-28, apart from what Open lists. First
+Implemented as of 2026-12-29, apart from what Open lists. First
 recorded 2026-09-24 during the hygiene rework.
 
 ## The model
@@ -80,11 +80,27 @@ decides once the declarations around the reference are final:
    yet.
 3. Origin is None: the bare name at the use site.
 
+A template's free name is a closure over the macro's module: the
+scope the template was written in, though it is not on the use site's
+lexical chain. Every resolution pragma reads and writes a closure the
+same way, with no declaration at the write, so step 2 holds for a
+read and for a write under all three, and the use site's pragma is
+not consulted. A template that wants a temporary declares it. Nothing
+checks that the module declares the name: an unbound read fails at
+the read, and a write creates the binding there.
+
+When the origin is the module being compiled and nothing in the
+fragment shadows the name, step 2 gives the bare name and no extern:
+the name is the module's already. A function that writes such a name
+takes it as a global, as `global var` declares one. Under `coffee`,
+where a write with no declaration around it declares a local, a name
+a template wrote is not placed that way.
+
 Step 2 asks nothing of the origin module at compile time, so the
 order of definitions in it, and an import cycle through it, change
 nothing. The extern takes the module's cell for the name, filled or
 not, and a name the module never binds raises NameError at the read.
-The error names the origin module and the raw escape.
+The error gives the qualified name, `pizza.slices`.
 
 There is no fallback from step 2 to the use site and no setting that
 restores one. Of an implicit use-site fallback, independence from
@@ -181,11 +197,17 @@ defined.
 3. Completion of the use-site fragment: the resolver finds the marked
    names nothing declared and writes each into the base spec as an
    extern entry.
-4. Namespace construction: the runtime takes the cells.
+4. Creation of the Function or the Expression that runs the Code: the
+   runtime takes the Refs, once, into the namespace derived from the
+   Code's spec.
+
+A Code names its externs and holds no Ref. An extern's Ref is the
+origin module's own Ref for the name: taking it means finding the
+module and asking it for the Ref. No Ref records a module.
 
 A macro expansion is a function body inlined into its caller, and
 the extern entries are that body's closure cells, hoisted into the
-caller's spec. Within a base fragment there is one alias per origin
+caller's spec. Within a base fragment there is one extern per origin
 and name, so every expansion that reads the same binding shares one
 slot.
 
@@ -202,7 +224,9 @@ built after its origin is gone raises NameError.
 The runtime binds an extern slot when a namespace is built from its
 spec, in the pass that binds globals (`namespace.c`), with a cell from
 the origin's namespace. The cell is the module's own, so a later
-rebind is seen and a template's `set!` writes the module's binding.
+store is seen and a template's `set!` writes the module's binding. A
+later rebind of the name in the origin is not seen: the slot keeps the
+cell it took.
 No read opcode and no per-site cache are needed. A function's
 template namespace is built once and copied per call, so an extern
 costs one lookup per function definition; inside a function it takes
@@ -220,11 +244,16 @@ Which lookup supplies the cell depends on the written flag:
 - An extern the code writes takes `mdl_ns_claim_binding`, as an
   explicit global does: the name becomes a binding of the module.
 
-The alias spelling is `extern <name>@<module name>`. It holds no
-mark, so it is the same in every compile of the source and in a
-`.kio`; the space keeps it out of source; `~2`, `~3` follow when one
-scope holds two origins of one name. The message for an unbound
-extern is built from it.
+An extern's sym, the name of its slot, is the qualified name
+`<module name>.<name>`, as in `pizza.slices`. It holds no mark, so it
+is the same in every compile of the source and in a `.kio`. The
+reader turns a dotted atom into an attribute access, so source
+cannot write it as a variable. When two different modules that share
+a module name both supply the same name in one scope, the second sym
+gets `~2`, the third `~3`; nothing reads the sym back apart. The ref
+in the slot is the origin's own and keeps its name there. A read of
+an empty ref is reported under the name the namespace holds it by,
+so an unbound extern raises `Empty reference: pizza.slices`.
 
 Externs are hoisted to the base spec, a function's or a root
 expression's. An inline scope, whose `PUSH_NS` carries a spec of its
@@ -232,24 +261,57 @@ own, captures an extern from the base as it captures a closure name.
 A function defined inside another carries its own extern entries and
 captures none.
 
+### Origins: a name or a namespace
+
+An entry's origin is one of:
+
+- a `str`, the module's name;
+- a namespace, held weakly.
+
+`ns_fill_externs` handles both. For a name it looks the module up
+among the loaded modules with `PyImport_GetModule`, which imports
+nothing, and requires its `__dict__` to be a `ModuleNamespace`. A
+module that is not loaded, or is not a Koskari module, raises
+ImportError naming the module and the extern. The lookup is made each
+time Refs are taken; the entry is not rewritten.
+
+The compiler gives the namespace. A module made by `new_module` is
+often not in `sys.modules`, so a name could not find it. The codex
+gives a name; see Serialization.
+
 ### Top-level expressions
 
 A top-level expression runs on the module namespace, which is not
 built from a spec. Its `Code` carries an `nspec` all the same, so the
 extern list needs no new field on `Code`.
 
-When a root `Code`'s spec lists externs, the evaluator runs it in an
-expression namespace (`KosExpressionNamespaceType`): its parent is
-the module and its only slots are the extern cells. Root code is not
-lowered to fast opcodes, so the namespace is reached by name only.
+A root `Code` whose spec lists externs runs in an expression
+namespace (`KosExpressionNamespaceType`): its parent is the namespace
+the code was given, the module for a module's form, and its only
+slots are the extern cells. Root code is not lowered to fast opcodes,
+so the namespace is reached by name only.
+
+`Code.expression(parent)` asks for it. `Expression(code, ns)` does
+not: it runs the code in `ns` as given, and wraps `ns` only with
+`inject_externs=True`. A caller that gives a namespace without the
+extern cells gets the NameError of the first extern read.
+`NamespaceSpec.get_expression_namespace(parent)` builds the namespace
+by hand, to be given to `Expression`.
 
 - A read of an extern spelling takes the slot. Every other read falls
   through to the module and its builtins.
 - A store, a declaration, a clear, and a bind of any other name are
   the parent's. A top-level `var` binds the module, the
   bound-but-empty state included.
-- The namespace dies with the expression. Nothing is written into the
-  module, so `globals()` shows no extern spellings.
+- Nothing is written into the module, so `globals()` shows no extern
+  spellings.
+- `(vars)` and `context.namespace` answer with the parent, and through
+  the mapping protocol, its name list and its `refs` view the
+  namespace answers as the parent. `ref(sym)` reaches an extern's
+  cell.
+- The namespace lives as long as the expression, and as long as a
+  function or an inline scope the form created, which stores it as its
+  parent.
 - A root `Code` with no externs runs on the module directly.
 
 ### The builtins as an origin
@@ -281,21 +343,31 @@ does not change what the template reads.
 
 ## Serialization
 
-In memory an origin is a namespace object. In a `.kio` it is the
-module's name, as a function holds its globals by identity and
-pickles by qualified name. An extern entry serializes in the
+In code the compiler built, an origin is a namespace object. In a
+`.kio`, and in code loaded from one, it is the module's name, as a
+function holds its globals by identity and pickles by qualified name.
+An extern entry serializes in the
 `NamespaceSpec` pool record with its origin written as a name, None
-for the module the file belongs to. The codex imports the named
-module while it decodes the record and puts the namespace in the
-entry, so the module must be importable when the `.kio` loads, the
-same dependency an emitted import has. The import happens in the
-loader and never while a namespace is built: that runs inside the
-evaluator, and an import there would nest an evaluation.
+for the module the file belongs to. On decode the codex gives:
+
+- `None`: the `home` namespace, the module being loaded.
+- `koskari.builtins`: the bootstrap namespace, from
+  `builtins_namespace()`.
+- any other name: the name, as a `str`.
+
+Both namespaces given on decode exist without an import, and the
+codex imports nothing. A name is looked up when the Refs are taken;
+see Origins. The using module's own imports have run by the time a
+Function or an Expression over the Code is created, so the origin is
+loaded then, bound or not, and a cycle is no error. Nothing is
+imported while a namespace is built: that runs inside the evaluator,
+and an import there would nest an evaluation.
 
 The name `koskari.builtins` maps to the bootstrap namespace. A module
 whose name does not lead back to its namespace through `sys.modules`
-is refused by the codex (`UnnamedOriginError`), and the importer then
-leaves the using module uncached.
+is refused by the codex when the `.kio` is written
+(`UnnamedOriginError`). Nothing handles the error; it leaves the
+build.
 
 A `.kio` holds a module and a name. It cannot hold a reference to a
 binding cell, which is why an origin is never narrower than a module.
@@ -420,8 +492,16 @@ Runtime shapes:
 - Extern opcodes over a table on `Code`. Variable reads are fused
   into many opcodes, and a name is known to be an extern only at
   completion, after emission.
-- Alias cells bound into the use-site module. They last as long as
+- Extern cells bound into the use-site module. They last as long as
   the module, hidden from the dict view or not.
+- A root frame's namespace holding a Ref for every name its code
+  uses. Each module binding gains a second holder: a bind is written
+  twice, a star import and a name the spec does not list still reach
+  the parent, and a name is taken when the expression is created, not
+  when it runs.
+- Importing each origin module while a `.kio` is decoded. An import
+  cycle through a macro's module fails, and side effects run in a
+  different order than from source.
 
 Resolution:
 
@@ -507,9 +587,9 @@ Closure capture by a template:
   the language for itself, and that is how `extend-syntax` on a core
   form reaches the forms that module writes. It does not reach a core
   template, whose heads are marked.
-- A macro defined in `__main__`, or in a module not importable by
-  name, has externs a `.kio` cannot hold. Whether the REPL's module
-  is registered is unchecked.
+- A macro defined in a module that is not loaded under its own name
+  with that very namespace has externs a `.kio` cannot hold. Whether
+  `__main__` and the REPL's module qualify is unchecked.
 - Audited 2026-12-28: every dunder a core template or procedural
   macro writes is raw or quoted, and every template symbol the
   builtins do not bind is a binder, a quoted label or an import the
@@ -524,3 +604,8 @@ Closure capture by a template:
   undecided.
 - Literal matching in `syntax-rules` compares by base. Comparing by
   resolved binding is a separate question.
+- The narrowing under Resolution of a value hands a template's name
+  back to the use site's resolution as a bare name.
+- A top-level `let` that writes a builtin's name it did not declare
+  stores into the module's builtin Ref, and the module never sees the
+  value. Present on master, and not an extern.

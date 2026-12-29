@@ -597,7 +597,9 @@ def binding_atom(compiler, atom):
     """
     The atom a binder declares: in a class body, an attribute of the
     class, a label named by its bare spelling; elsewhere the atom as
-    written, so a template's binder stays its own
+    written, so a template's binder stays its own. The class body
+    records a gensym it declares bare, so a reference the same
+    template wrote finds the member
 
     :param compiler: the compiler, whose innermost open scope decides
     :param atom: the binder's symbol or gensym
@@ -605,7 +607,10 @@ def binding_atom(compiler, atom):
 
     scopes = compiler.lexical_stack
     if scopes and scopes[-1].collector_scope:
-        return atom.base
+        base = atom.base
+        if base is not atom:
+            scopes[-1].member_atoms.add(atom)
+        return base
     return atom
 
 
@@ -647,23 +652,23 @@ class Extern:
     A name of another module a fragment reads: an extern_syms entry of
     its NamespaceSpec, before the spec is built
 
-    :param alias: the symbol the fragment reads it by
+    :param sym: the symbol the fragment reads it by
     :param origin: the module's namespace
     :param name: the spelling the module binds it under
     """
 
-    __slots__ = ("alias", "origin", "name", "written")
+    __slots__ = ("sym", "origin", "name", "written")
 
 
-    def __init__(self, alias, origin, name):
-        self.alias = alias
+    def __init__(self, sym, origin, name):
+        self.sym = sym
         self.origin = origin
         self.name = name
         self.written = False
 
 
     def entry(self):
-        return (str(self.alias), self.origin, self.name, self.written)
+        return (str(self.sym), self.origin, self.name, self.written)
 
 
 class Resolver:
@@ -691,7 +696,7 @@ class Resolver:
 
     __slots__ = (
         "fragment", "declared", "module_ns", "self_refs", "shadows",
-        "externs", "keyword_formals")
+        "externs", "keyword_formals", "member_atoms", "home_names")
 
 
     def __init__(
@@ -706,6 +711,9 @@ class Resolver:
             declared_spellings(f) for f in reversed(ancestors))
         self.module_ns = module_ns
         self.externs = {}
+
+        # the template names resolved to this module's own bindings
+        self.home_names = set()
 
         # the spellings that may name something other than the module's
         # binding somewhere in the fragment. One choice holds for the
@@ -724,9 +732,18 @@ class Resolver:
         for f in (fragment, *ancestors):
             self.keyword_formals |= f.keyword_formals
 
+        # a class body declares a template's binder under its bare
+        # spelling, so the marked reference finds no declaration; the
+        # gensyms so declared are the record that it means the member
+        self.member_atoms = fragment.member_atoms
+
         self.self_refs = tuple(
             f.self_ref for f in (fragment, *ancestors)
             if f.self_ref is not None)
+
+        # a named function's own name hides the module's binding in
+        # its body, though no scope declares it
+        self.shadows.update(str(s) for s in self.self_refs)
 
 
     def choose(self, atom, scopes=()):
@@ -734,11 +751,13 @@ class Resolver:
         The first marked candidate for atom that is the self name of
         the fragment or an ancestor, or whose spelling is declared in
         an inline scope, the fragment, an ancestor, or the module. When
-        none is, the binding of the base in the atom's origin
+        none is, the base for a class member the same template
+        declared, else the binding of the base in the atom's origin
 
         :param atom: a symbol or gensym
         :param scopes: spelling sets of the inline scopes open around
-            the reference, innermost first
+            the reference, innermost first; None for a request that
+            has left the scopes it was made in
         """
 
         cands = candidates(atom)
@@ -746,11 +765,32 @@ class Resolver:
             if any(cand is s for s in self.self_refs):
                 return cand
             spelling = str(cand)
-            if any(spelling in s for s in scopes) \
+            if any(spelling in s for s in scopes or ()) \
                     or any(spelling in s for s in self.declared) \
                     or spelling in self.module_ns:
                 return cand
+        if self.is_member(cands, scopes):
+            return cands[-1]
         return self.choose_free(atom)
+
+
+    def is_member(self, cands, scopes):
+        """
+        Whether a reference means a class member: a class body in the
+        fragment declared one of its marked candidates bare, and an
+        open scope declares the base
+
+        :param cands: the reference's candidates, the base last
+        :param scopes: as for choose
+        """
+
+        members = self.member_atoms
+        if not any(cand in members for cand in cands[:-1]):
+            return False
+        if scopes is None:
+            return True
+        name = str(cands[-1])
+        return any(name in s for s in scopes)
 
 
     def choose_free(self, atom):
@@ -758,7 +798,7 @@ class Resolver:
         The symbol for a name no marked spelling of is declared: the
         base when it has no origin, when a visible keyword formal
         declares it, and when the origin is this module and nothing in
-        the fragment shadows its binding; else the alias of an extern,
+        the fragment shadows its binding; else the sym of an extern,
         whether or not the origin binds the name yet
 
         :param atom: a symbol or gensym
@@ -774,6 +814,7 @@ class Resolver:
             return base
 
         if origin is self.module_ns and name not in self.shadows:
+            self.home_names.add(base)
             return base
 
         return self.extern(origin, name)
@@ -781,7 +822,7 @@ class Resolver:
 
     def extern(self, origin, name):
         """
-        The alias the fragment reads origin's name by, one for each
+        The sym the fragment reads origin's name by, one for each
         name of each module
 
         :param origin: a module namespace
@@ -792,36 +833,36 @@ class Resolver:
         key = (id(origin), name)
         found = self.externs.get(key)
         if found is None:
-            spelling = f"extern {name}@{origin.name}"
-            taken = {str(e.alias) for e in self.externs.values()}
-            alias, count = spelling, 1
-            while alias in taken:
+            spelling = f"{origin.name}.{name}"
+            taken = {str(e.sym) for e in self.externs.values()}
+            sym, count = spelling, 1
+            while sym in taken:
                 count += 1
-                alias = f"{spelling}~{count}"
-            found = Extern(symbol(alias), origin, name)
+                sym = f"{spelling}~{count}"
+            found = Extern(symbol(sym), origin, name)
             self.externs[key] = found
-        return found.alias
+        return found.sym
 
 
     def settle_externs(self, fragment):
         """
         Give the fragment its externs, once its rows are rewritten. A
-        row that writes an alias marks its extern written; the rows
+        row that writes a sym marks its extern written; the rows
         answer for the scopes at module level too, whose writes no
-        function records. The aliases are requests no enclosing scope
+        function records. The syms are requests no enclosing scope
         can meet, so they leave the fragment's buckets
 
         :param fragment: the fragment being completed
         :raises CompilerError: when a core template writes a builtin
         """
 
-        by_alias = {e.alias: e for e in self.externs.values()}
-        if not by_alias:
+        by_sym = {e.sym: e for e in self.externs.values()}
+        if not by_sym:
             return
 
         core = builtins_namespace()
         for name in fragment.written_vars():
-            found = by_alias.get(name)
+            found = by_sym.get(name)
             if found is None:
                 continue
             if found.origin is core and core is not self.module_ns:
@@ -832,9 +873,9 @@ class Resolver:
                     position=fragment.write_positions.get(name))
             found.written = True
 
-        fragment.externs = list(by_alias.values())
+        fragment.externs = list(by_sym.values())
         for bucket in (fragment.requests, fragment.requests_for_write):
-            bucket[:] = [n for n in bucket if n not in by_alias]
+            bucket[:] = [n for n in bucket if n not in by_sym]
 
 
     def resolve(self, fragment):
@@ -856,12 +897,14 @@ class Resolver:
         :param fragment: the fragment being completed
         """
 
-        self.resolve_bucket(fragment.requests,
+        self.resolve_bucket(fragment.requests, None,
                             positions=fragment.request_positions)
-        self.resolve_bucket(fragment.requests_for_write,
+        self.resolve_bucket(fragment.requests_for_write, None,
                             positions=fragment.write_positions)
-        self.resolve_bucket(fragment._request_global,
+        self.resolve_bucket(fragment._request_global, None,
                             positions=fragment.declare_positions)
+
+        self.claim_home_writes(fragment.requests_for_write)
 
         # a name resolved to the fragment's own declaration or global is
         # no request, as the intake of a written name already ensures
@@ -881,9 +924,29 @@ class Resolver:
                            scope.propagated_writes):
                 self.resolve_bucket(bucket, scopes,
                                     positions=scope.write_positions)
+            self.claim_home_writes(scope.requests_for_write)
 
         fragment.rewrite_vars(self.choose)
         self.settle_externs(fragment)
+
+
+    def claim_home_writes(self, bucket):
+        """
+        Make each name of this module that a template writes in a
+        function a global of that function, as global var does: the
+        write is the module's binding, as it is from another module.
+        At module level a bare write is already the module's
+
+        :param bucket: a resolved bucket of written names
+        """
+
+        fragment = self.fragment
+        if not fragment.function_scope:
+            return
+        for name in bucket:
+            if name in self.home_names \
+                    and name not in fragment._request_global:
+                fragment._request_global.append(name)
 
 
     def resolve_bucket(self, bucket, scopes=(), positions=None):
@@ -896,7 +959,8 @@ class Resolver:
 
         :param bucket: a list of atoms
         :param scopes: spelling sets of the inline scopes open around
-            the names, innermost first
+            the names, innermost first; None for the fragment's own
+            buckets
         :param positions: the fragment's position record for this
             bucket, keyed by atom, or None
         """

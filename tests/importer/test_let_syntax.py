@@ -23,6 +23,7 @@ import unittest
 import pytest
 
 from koskari.compile import Compiler
+from koskari.exceptions import CompilerError, UncaughtCompilerError
 from koskari.lib import Module, ModuleNamespace
 from koskari.reader import default_reader, source_str
 
@@ -191,6 +192,36 @@ class TestMacroRulesNoneExpansion(BasicsCompileHelpers):
         """
         expr, mod = self.compile_expr(src_str)
         self.assertEqual(await expr(), [0, 0])
+
+
+class TestMalformedTransformer(BasicsCompileHelpers):
+    """
+    A local syntax whose transformer is not a form is refused by name
+    """
+
+    def refused(self, src_str, name):
+        with self.assertRaises(CompilerError) as caught:
+            self.compile_expr(src_str)
+        self.assertNotIsInstance(caught.exception, UncaughtCompilerError)
+        message = str(caught.exception)
+        self.assertIn("transformer", message)
+        self.assertIn(name, message)
+
+
+    async def test_let_syntax_symbol_transformer(self):
+        self.refused("(let-syntax foo when (foo True 1))", "foo")
+
+
+    async def test_let_syntax_number_transformer(self):
+        self.refused("(let-syntax foo 5 1)", "foo")
+
+
+    async def test_body_syntax_without_transformer(self):
+        self.refused("(lambda [] (syntax foo) 1)", "foo")
+
+
+    async def test_body_syntax_docstring_only(self):
+        self.refused('(lambda [] (syntax foo "doc") 1)', "foo")
 
 
 # The end.

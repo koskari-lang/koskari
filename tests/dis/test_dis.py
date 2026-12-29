@@ -329,8 +329,8 @@ class TestDisOutput(unittest.IsolatedAsyncioTestCase):
         """
         origin = ModuleNamespace("origin", {})
         nspec = NamespaceSpec(None, ("a",), ("outer",), (), (
-            ("extern x@origin", origin, "x", False),
-            ("extern y@origin", origin, "y", True)))
+            ("origin.x", origin, "x", False),
+            ("origin.y", origin, "y", True)))
         code = Code(nspec, ([OpCode.FAST, 2], [OpCode.RETURN, 1]),
                     "fn", "file.ki")
         buf = io.StringIO()
@@ -338,9 +338,9 @@ class TestDisOutput(unittest.IsolatedAsyncioTestCase):
         text = buf.getvalue()
         self.assertIn("Closure refs (3):", text)
         self.assertIn('0: "outer"\n', text)
-        self.assertIn('"extern x@origin" -> origin.x\n', text)
-        self.assertIn('"extern y@origin" -> origin.y (written)\n', text)
-        self.assertIn('2 (closure "extern x@origin")', text)
+        self.assertIn('"origin.x" -> origin.x\n', text)
+        self.assertIn('"origin.y" -> origin.y (written)\n', text)
+        self.assertIn('2 (closure "origin.x")', text)
 
     async def test_dis_header_names_the_self_slot(self):
         nspec = NamespaceSpec(None, ("a", "f"), ())

@@ -26,7 +26,6 @@ import struct
 import sys
 from dataclasses import dataclass
 from enum import Enum, IntEnum
-from importlib import import_module
 
 from ..bootstrap import builtins_namespace
 from ..lib import (
@@ -772,12 +771,16 @@ def origin_name(origin, home=None):
 
 def origin_namespace(name, home=None):
     """
-    The namespace origin_name stored as name, importing its module
+    The origin an extern entry is given for the name origin_name
+    stored. The module being loaded and the builtins are given as
+    their namespaces, which exist already. Any other module stays a
+    name, found among the loaded modules when the code's references
+    are taken, so decoding imports nothing
 
     :param name: a module name, or None for the module being loaded
     :param home: namespace of the module being loaded, or None
-    :rtype: ModuleNamespace
-    :raises ValueError: when name stands for no module namespace
+    :return: a ModuleNamespace, or the name
+    :raises ValueError: when name is None and home is too
     """
 
     if name is None:
@@ -790,12 +793,7 @@ def origin_namespace(name, home=None):
     if name == 'koskari.builtins':
         return builtins_namespace()
 
-    ns = _module_ns(import_module(name))
-    if ns is None:
-        raise ValueError(
-            f".kio code reads names of {name!r}, which is not a Koskari"
-            " module")
-    return ns
+    return name
 
 
 class PoolBuilder(object):
@@ -822,14 +820,14 @@ class PoolBuilder(object):
         see the same object
 
         :param nspec: NamespaceSpec
-        :return: tuple of (alias, origin name or None, name, written)
+        :return: tuple of (sym, origin name or None, name, written)
         """
 
         key = id(nspec)
         if key not in self._externs:
             entries = tuple(
-                (alias, origin_name(origin, self.home), name, written)
-                for alias, origin, name, written in nspec.extern_syms)
+                (sym, origin_name(origin, self.home), name, written)
+                for sym, origin, name, written in nspec.extern_syms)
             self._externs[key] = (nspec, entries)
         return self._externs[key][1]
 
@@ -1374,8 +1372,8 @@ def decode_pool_record_at_kind(
         ni, li, ci, gi, ei = struct.unpack_from('<IIIII', buf, off)
         off += 20
         externs = tuple(
-            (alias, origin_namespace(origin, home), name, written)
-            for alias, origin, name, written in prior[ei])
+            (sym, origin_namespace(origin, home), name, written)
+            for sym, origin, name, written in prior[ei])
         return NamespaceSpec(
             prior[ni], prior[li], prior[ci], prior[gi], externs), off
 

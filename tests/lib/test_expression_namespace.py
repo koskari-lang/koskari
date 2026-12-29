@@ -39,7 +39,7 @@ from tests.lib.opcode import build_code
 pytestmark = pytest.mark.phase_lib
 
 
-ALIAS = "extern x@origin"
+SYM = "origin.x"
 
 
 class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
@@ -58,13 +58,13 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
         """
 
         spec = NamespaceSpec(
-            "root", (), (), (), ((ALIAS, self.origin, "x", written),))
+            "root", (), (), (), ((SYM, self.origin, "x", written),))
         code = Code(spec, build_code(rows).soften(), "root")
-        return Expression(code, self.module)
+        return Expression(code, self.module, inject_externs=True)
 
 
     async def test_reads_the_origin(self):
-        expr = self.root([["VAR", ALIAS], ["RETURN", 1]])
+        expr = self.root([["VAR", SYM], ["RETURN", 1]])
         self.assertEqual(await expr(), 1)
         self.origin["x"] = 2
         self.assertEqual(await expr(), 2)
@@ -74,10 +74,10 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
 
     async def test_writes_the_origin(self):
         expr = self.root([
-            ["VAR_STORE_CONST", (ALIAS, 7, 0, 0)], ["RETURN", 0]], True)
+            ["VAR_STORE_CONST", (SYM, 7, 0, 0)], ["RETURN", 0]], True)
         await expr()
         self.assertEqual(self.origin["x"], 7)
-        self.assertFalse(self.module.bound(ALIAS))
+        self.assertFalse(self.module.bound(SYM))
 
 
     async def test_module_names_go_to_the_module(self):
@@ -101,14 +101,14 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
 
     async def test_same_name_in_both_modules(self):
         """
-        The alias is not the name: the user's x stays the user's
+        The extern's sym is not the name: the user's x stays the user's
         """
 
         self.module["x"] = "user"
         self.assertEqual(
             await self.root([["VAR", "x"], ["RETURN", 1]])(), "user")
         self.assertEqual(
-            await self.root([["VAR", ALIAS], ["RETURN", 1]])(), 1)
+            await self.root([["VAR", SYM], ["RETURN", 1]])(), 1)
 
 
     async def test_builtins_are_the_modules(self):
@@ -123,17 +123,16 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
 
         del self.origin["x"]
         with self.assertRaises(NameError) as caught:
-            await self.root([["VAR", ALIAS], ["RETURN", 1]])()
-        self.assertIn(
-            "'x' is not bound in module 'origin'", str(caught.exception))
+            await self.root([["VAR", SYM], ["RETURN", 1]])()
+        self.assertIn("origin.x", str(caught.exception))
 
 
     async def test_locals_and_globals_are_the_module(self):
         for op in ("LOCALS", "GLOBALS"):
             result = await self.root([[op, 0], ["RETURN", 1]])()
             self.assertIs(result, self.module)
-            self.assertNotIn(ALIAS, result)
-            self.assertNotIn(ALIAS, result.refs)
+            self.assertNotIn(SYM, result)
+            self.assertNotIn(SYM, result.refs)
 
 
     async def test_function_uses_module_globals(self):
@@ -153,8 +152,8 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fn.__module__, "user")
 
 
-    async def test_inline_scope_captures_the_alias(self):
-        let = NamespaceSpec("let", ("z",), (ALIAS,), ())
+    async def test_inline_scope_captures_the_extern(self):
+        let = NamespaceSpec("let", ("z",), (SYM,), ())
         value = await self.root([
             ["PUSH_NS", (let, None, 0, 0)],
             ["FAST", 1],
@@ -182,14 +181,60 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(ns), ["y"])
         self.assertEqual(len(ns), 1)
         self.assertEqual(ns["y"], 5)
-        self.assertNotIn(ALIAS, ns)
-        self.assertIsNone(ns.get(ALIAS))
+        self.assertNotIn(SYM, ns)
+        self.assertIsNone(ns.get(SYM))
         ns["w"] = 1
         self.assertEqual(self.module["w"], 1)
         with self.assertRaises(KeyError):
-            ns[ALIAS]
+            ns[SYM]
         with self.assertRaises(TypeError):
             ns.copy()
+
+
+    def extern_read(self):
+        """
+        Code that reads the origin's x, and its spec
+        """
+
+        spec = NamespaceSpec(
+            "root", (), (), (), ((SYM, self.origin, "x", False),))
+        rows = [["VAR", SYM], ["RETURN", 1]]
+        return Code(spec, build_code(rows).soften(), "root"), spec
+
+
+    async def test_namespace_is_used_as_given(self):
+        """
+        Without inject_externs the Expression runs in the namespace it
+        was given, which holds no extern
+        """
+
+        code, _spec = self.extern_read()
+        expr = Expression(code, self.module)
+        self.assertIs(expr.ns, self.module)
+        with self.assertRaises(NameError):
+            await expr()
+
+
+    async def test_namespace_built_from_the_spec(self):
+        """
+        A namespace from get_expression_namespace holds the externs,
+        and an Expression given it runs in it
+        """
+
+        code, spec = self.extern_read()
+        ns = spec.get_expression_namespace(self.module)
+        self.assertIs(type(ns), ExpressionNamespace)
+        self.assertIs(ns.parent, self.module)
+        expr = Expression(code, ns)
+        self.assertIs(expr.ns, ns)
+        self.assertEqual(await expr(), 1)
+
+
+    def test_refs_view_is_the_parents(self):
+        code, spec = self.extern_read()
+        ns = spec.get_expression_namespace(self.module)
+        self.assertNotIn(SYM, ns.refs)
+        self.assertEqual(list(ns.refs), list(self.module.refs))
 
 
     def test_not_constructible(self):
@@ -201,12 +246,12 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
 
     def test_collected_origin_refuses_the_expression(self):
         spec = NamespaceSpec(
-            "root", (), (), (), ((ALIAS, self.origin, "x", False),))
+            "root", (), (), (), ((SYM, self.origin, "x", False),))
         code = Code(spec, build_code([["RETURN", 0]]).soften(), "root")
         self.origin = None
         gc.collect()
         with self.assertRaises(NameError):
-            Expression(code, self.module)
+            Expression(code, self.module, inject_externs=True)
 
 
     async def test_cycle_through_a_function_collects(self):

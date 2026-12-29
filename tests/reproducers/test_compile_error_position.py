@@ -168,17 +168,14 @@ class TestCompileErrorPosition(unittest.IsolatedAsyncioTestCase):
 
     async def test_macro_expanded_write(self):
         err = await self.error_for(
-            "define-syntax bump!:\n"
-            "    syntax-rules []:\n"
-            "        case (bump! v):\n"
-            "            (set! tmp (+ v 1))\n"
-            "\n"
             "def g []:\n"
             "    define q 1\n"
-            "    (bump! q)\n"
+            "    (let-syntax bump!\n"
+            "        (syntax-rules [] [(bump! v) (set! tmp (+ v 1))])\n"
+            "      (bump! q))\n"
             "    q\n")
         self.assertIn("Cannot write to 'tmp'", str(err))
-        self.assert_located(err, 8)
+        self.assert_located(err, 5)
 
 
     async def test_unsupported_macro_output(self):

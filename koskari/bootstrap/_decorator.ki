@@ -134,6 +134,12 @@ syntax decorate-syntax:
       var bound (symbol (cond ((n.startswith "compile/") n)
                               (else: f"compile/{n}")))
       var form transformer.datum
+      (cond
+        [(not (pair? form))
+         (raise (CompilerError
+           f"the transformer of {name.datum} must be a form such as"-
+           f" (syntax-rules ...), not {form}"
+           None name.position c.filename))])
       var built `(define-global ,bound
                    (decorate ,decorators.datum
                      (,(car form) ,name.datum ,@(cdr form))))

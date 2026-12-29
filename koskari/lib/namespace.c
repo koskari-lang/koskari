@@ -290,9 +290,31 @@ static PyObject *nspec_m_namespace(PyObject *self, PyObject *parent) {
 }
 
 
+static PyObject *nspec_m_expression_namespace(
+    PyObject *self,
+    PyObject *parent) {
+
+  if (! KosNamespace_Check(parent)) {
+    PyErr_Format(PyExc_TypeError, "Namespace parent must be Namespace,"
+                 " not %R", parent);
+    return NULL;
+  }
+
+  PyObject *ns = KosExpressionNamespace_New(parent, self);
+  if (ns)
+    KosNamespace_TrackChain(ns);
+  return ns;
+}
+
+
 static PyMethodDef nspec_methods[] = {
   { "get_namespace", (PyCFunction) nspec_m_namespace, METH_O,
     "NSPEC.get_namespace(parent) -> NS" },
+
+  { "get_expression_namespace", (PyCFunction) nspec_m_expression_namespace,
+    METH_O,
+    "NSPEC.get_expression_namespace(parent) -> ExpressionNamespace holding"
+    " the spec's extern refs over parent" },
 
   { NULL },
 };
@@ -311,8 +333,8 @@ static int nspec_contains(PyObject *self, PyObject *key) {
     hit = PySequence_Contains(glbl, key);
 
   for (Py_ssize_t i = 0; ! hit && i < PyTuple_GET_SIZE(ext); i++) {
-    PyObject *alias = PyTuple_GET_ITEM(PyTuple_GET_ITEM(ext, i), 0);
-    hit = PyObject_RichCompareBool(alias, key, Py_EQ);
+    PyObject *sym = PyTuple_GET_ITEM(PyTuple_GET_ITEM(ext, i), 0);
+    hit = PyObject_RichCompareBool(sym, key, Py_EQ);
   }
   return hit;
 }
@@ -353,7 +375,7 @@ static PyObject *nspec_get_closure_slots(PyObject *self, void *closure) {
 
 
 /* extern_syms: the entries with each origin as its namespace, or None
-   once the module is gone, or the str of an unresolved one. */
+   once the module is gone, or the str of one given by name. */
 static PyObject *nspec_get_extern_syms(PyObject *self, void *closure) {
 
   PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(self);
@@ -394,7 +416,7 @@ static PyObject *nspec_get_extern_syms(PyObject *self, void *closure) {
 
 static PyGetSetDef nspec_getset[] = {
   { "extern_syms", nspec_get_extern_syms, NULL,
-    "(alias, origin, name, written) of each name read from another module",
+    "(sym, origin, name, written) of each name read from another module",
     NULL },
 
   { "closure_slots", nspec_get_closure_slots, NULL,
@@ -481,12 +503,12 @@ static PyObject *nspec_interned(PyObject *sym) {
 }
 
 
-/* The form a spec stores one extern entry in: a tuple with the alias
+/* The form a spec stores one extern entry in: a tuple with the sym
    and name interned and a namespace origin held weakly. New reference,
    or NULL with TypeError set for an entry of another shape. */
 static PyObject *nspec_extern_entry(PyObject *given) {
 
-  PyObject *entry, *alias, *origin, *name, *written, *out;
+  PyObject *entry, *sym, *origin, *name, *written, *out;
 
   entry = PySequence_Tuple(given);
   if (! entry)
@@ -495,12 +517,12 @@ static PyObject *nspec_extern_entry(PyObject *given) {
   if (PyTuple_GET_SIZE(entry) != 4)
     goto refuse;
 
-  alias = PyTuple_GET_ITEM(entry, 0);
+  sym = PyTuple_GET_ITEM(entry, 0);
   origin = PyTuple_GET_ITEM(entry, 1);
   name = PyTuple_GET_ITEM(entry, 2);
   written = PyTuple_GET_ITEM(entry, 3);
 
-  if (! PyUnicode_CheckExact(alias) || ! PyUnicode_CheckExact(name)
+  if (! PyUnicode_CheckExact(sym) || ! PyUnicode_CheckExact(name)
       || ! PyBool_Check(written)
       || ! (PyUnicode_CheckExact(origin)
             || KosModuleNamespace_CheckExact(origin)))
@@ -521,7 +543,7 @@ static PyObject *nspec_extern_entry(PyObject *given) {
     Py_DECREF(entry);
     return NULL;
   }
-  PyTuple_SET_ITEM(out, 0, nspec_interned(alias));
+  PyTuple_SET_ITEM(out, 0, nspec_interned(sym));
   PyTuple_SET_ITEM(out, 1, origin);
   PyTuple_SET_ITEM(out, 2, nspec_interned(name));
   PyTuple_SET_ITEM(out, 3, Py_NewRef(written));
@@ -529,7 +551,7 @@ static PyObject *nspec_extern_entry(PyObject *given) {
   return out;
 
  refuse:
-  PyErr_Format(PyExc_TypeError, "extern entry must be (alias str, origin"
+  PyErr_Format(PyExc_TypeError, "extern entry must be (sym str, origin"
                " ModuleNamespace or str, name str, written bool), not %R",
                given);
   Py_DECREF(entry);
@@ -635,17 +657,17 @@ static PyObject *nspec_repr(PyObject *self) {
 
   if (PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(self))) {
     PyObject *externs = nspec_get_extern_syms(self, NULL);
-    PyObject *aliases = externs
+    PyObject *syms = externs
         ? PyTuple_New(PyTuple_GET_SIZE(externs)) : NULL;
 
-    for (Py_ssize_t i = 0; aliases && i < PyTuple_GET_SIZE(externs); i++)
-      PyTuple_SET_ITEM(aliases, i, Py_NewRef(
+    for (Py_ssize_t i = 0; syms && i < PyTuple_GET_SIZE(externs); i++)
+      PyTuple_SET_ITEM(syms, i, Py_NewRef(
           PyTuple_GET_ITEM(PyTuple_GET_ITEM(externs, i), 0)));
-    result = aliases
+    result = syms
         ? PyUnicode_FromFormat("NamespaceSpec(%R, %R, %R, %R, %R)",
-                               name, closures, locals, globals, aliases)
+                               name, closures, locals, globals, syms)
         : NULL;
-    Py_XDECREF(aliases);
+    Py_XDECREF(syms);
     Py_XDECREF(externs);
 
   } else {
@@ -781,7 +803,7 @@ PyObject *KosNamespaceSpec_NewFull(
   KosNamespaceSpec_CLOSURE_SLOT(self) = NULL;
 
   // Build the cached fast_names tuple: every local, closure, and global
-  // symbol and extern alias in that order. Storage is unbounded; the
+  // symbol and extern sym in that order. Storage is unbounded; the
   // compiler decides which slots its FAST operands can reach.
   Py_ssize_t n_loc = PyTuple_GET_SIZE(local_syms);
   Py_ssize_t n_clo = PyTuple_GET_SIZE(closure_syms);
@@ -1038,13 +1060,56 @@ static PyObject *find_module_in_chain(PyObject *ns) {
 }
 
 
+/* The namespace of an extern entry's origin module. An origin given as
+   a namespace is held weakly, and NameError is set once it is gone. One
+   given as a str is the name of a loaded module: it is looked up, never
+   imported, and ImportError is set when no Koskari module of that name
+   is loaded. The entry is not changed, so a name is looked up again
+   each time. New reference, or NULL with the exception set. */
+static PyObject *ns_extern_origin(PyObject *entry) {
+
+  PyObject *sym = PyTuple_GET_ITEM(entry, 0);
+  PyObject *origin = PyTuple_GET_ITEM(entry, 1);
+
+  if (! PyUnicode_Check(origin)) {
+    PyObject *ns = KosModuleNamespace_FromWeak(origin);
+
+    if (! ns)
+      PyErr_Format(PyExc_NameError,
+                   "the module of %R no longer exists", sym);
+    return ns;
+  }
+
+  PyObject *module = PyImport_GetModule(origin);
+  if (! module) {
+    if (! PyErr_Occurred())
+      PyErr_Format(PyExc_ImportError,
+                   "the module %R of %R is not loaded", origin, sym);
+    return NULL;
+  }
+
+  PyObject *ns = KosModule_CheckExact(module)
+      ? KosModule_NAMESPACE(module) : NULL;
+  if (! KosModuleNamespace_CheckExact(ns)) {
+    PyErr_Format(PyExc_ImportError,
+                 "the module %R of %R is not a Koskari module",
+                 origin, sym);
+    Py_DECREF(module);
+    return NULL;
+  }
+
+  Py_INCREF(ns);
+  Py_DECREF(module);
+  return ns;
+}
+
+
 /* Put the ref of each extern entry into the slots of self from first
    on: the origin module's own ref, which the entry names and no parent
    chain is searched for. A name some code writes is claimed as a
    binding of the origin; one only read is borrowed, so a builtin the
    origin sees stays a builtin there. No Koskari code runs and nothing
-   is imported: an origin still named by a str was never resolved by
-   the loader. Returns 0, or -1 with an exception set. */
+   is imported. Returns 0, or -1 with an exception set. */
 static int ns_fill_externs(PyObject *self, PyObject *nspec, size_t first) {
 
   PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(nspec);
@@ -1052,23 +1117,12 @@ static int ns_fill_externs(PyObject *self, PyObject *nspec, size_t first) {
 
   for (Py_ssize_t i = 0; i < count; i++) {
     PyObject *entry = PyTuple_GET_ITEM(externs, i);
-    PyObject *alias = PyTuple_GET_ITEM(entry, 0);
-    PyObject *origin = PyTuple_GET_ITEM(entry, 1);
     PyObject *name = PyTuple_GET_ITEM(entry, 2);
     PyObject *ref;
 
-    if (PyUnicode_Check(origin)) {
-      PyErr_Format(PyExc_RuntimeError,
-                   "origin of %R was never resolved to a module", alias);
+    PyObject *origin_ns = ns_extern_origin(entry);
+    if (! origin_ns)
       return -1;
-    }
-
-    PyObject *origin_ns = KosModuleNamespace_FromWeak(origin);
-    if (! origin_ns) {
-      PyErr_Format(PyExc_NameError,
-                   "the module of %R no longer exists", alias);
-      return -1;
-    }
 
     ref = PyTuple_GET_ITEM(entry, 3) == Py_True
         ? mdl_ns_claim_binding(origin_ns, name)
@@ -1384,68 +1438,14 @@ static int ns_fast_index(PyObject *self, PyObject *key) {
 }
 
 
-/* The prefix of an extern slot's name. The space keeps the alias out
-   of reach of source and of the expander. */
-#define KOS_EXTERN_PREFIX "extern "
-
-
-static int ns_is_extern_alias(PyObject *name) {
-  const Py_ssize_t size = (Py_ssize_t) sizeof(KOS_EXTERN_PREFIX) - 1;
-
-  if (! name || ! PyUnicode_Check(name)
-      || PyUnicode_GET_LENGTH(name) <= size)
-    return 0;
-  for (Py_ssize_t i = 0; i < size; i++)
-    if (PyUnicode_READ_CHAR(name, i) != (Py_UCS4) KOS_EXTERN_PREFIX[i])
-      return 0;
-  return 1;
-}
-
-
-/* Raise the NameError for an extern nothing has bound in its module.
-   The alias is "extern NAME@MODULE", with "~2" and so on after it when
-   one scope holds two modules of the same name. */
-static void ns_raise_extern_unbound(PyObject *alias) {
-
-  Py_ssize_t start = (Py_ssize_t) sizeof(KOS_EXTERN_PREFIX) - 1;
-  Py_ssize_t end = PyUnicode_GET_LENGTH(alias);
-  Py_ssize_t at = PyUnicode_FindChar(alias, '@', start, end, -1);
-  Py_ssize_t stop = end;
-  PyObject *name = NULL;
-  PyObject *module = NULL;
-
-  if (at < 0) {
-    if (! PyErr_Occurred())
-      PyErr_Format(PyExc_NameError, "Empty reference: %S", alias);
-    return;
-  }
-
-  while (stop > at && Py_UNICODE_ISDIGIT(PyUnicode_READ_CHAR(alias, stop - 1)))
-    stop--;
-  if (stop < end && stop > at + 1
-      && PyUnicode_READ_CHAR(alias, stop - 1) == '~')
-    end = stop - 1;
-
-  name = PyUnicode_Substring(alias, start, at);
-  module = PyUnicode_Substring(alias, at + 1, end);
-  if (name && module)
-    PyErr_Format(PyExc_NameError,
-                 "name '%U' is not bound in module '%U'; a macro template"
-                 " reads it there (write -'%U to mean the use site)",
-                 name, module, name);
-  Py_XDECREF(name);
-  Py_XDECREF(module);
-}
-
-
 /* KosRef_Deref for the ref a slot or binding called name holds. An
-   extern's ref belongs to another module and carries its name there,
-   so an empty one raises here, from the alias. */
+   empty ref is reported under name, the namespace's own name for
+   it: an extern's ref belongs to another module and carries its
+   name there. */
 static PyObject *ns_deref_ref(PyObject *name, PyObject *ref) {
 
-  if (Py_TYPE(ref) == &KosRefType && ! KosSymbolicRef_VALUE(ref)
-      && ns_is_extern_alias(name)) {
-    ns_raise_extern_unbound(name);
+  if (Py_TYPE(ref) == &KosRefType && ! KosSymbolicRef_VALUE(ref)) {
+    PyErr_Format(PyExc_NameError, "Empty reference: %S", name);
     return NULL;
   }
   return KosRef_Deref(ref);
@@ -2422,11 +2422,14 @@ PyTypeObject KosNamespaceRefsType = {
 };
 
 
+/* The view of the namespace code in self sees as its own, so an
+   expression namespace gives its parent's. */
 static PyObject *ns_get_refs(PyObject *self, void *_unused) {
   KosNamespaceRefs *view = PyObject_GC_New(KosNamespaceRefs,
                                            &KosNamespaceRefsType);
   if (! view)
     return NULL;
+  self = KosNamespace_Visible(self);
   Py_INCREF(self);
   view->ns = self;
   PyObject_GC_Track(view);
@@ -3338,9 +3341,9 @@ PyObject *KosExpressionNamespace_New(PyObject *parent, PyObject *nspec) {
   if (! names)
     return NULL;
   for (Py_ssize_t i = 0; i < count; i++) {
-    PyObject *alias = PyTuple_GET_ITEM(PyTuple_GET_ITEM(externs, i), 0);
-    Py_INCREF(alias);
-    PyTuple_SET_ITEM(names, i, alias);
+    PyObject *sym = PyTuple_GET_ITEM(PyTuple_GET_ITEM(externs, i), 0);
+    Py_INCREF(sym);
+    PyTuple_SET_ITEM(names, i, sym);
   }
 
   PyObject *self = ns_alloc(&KosExpressionNamespaceType, (size_t) count);

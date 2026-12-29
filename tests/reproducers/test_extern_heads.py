@@ -117,9 +117,7 @@ class TestExternHeads(ModulesCase):
             (import-from exh_provider compile/outer-missing)
             (var result (outer-missing 1))
             """)
-        self.assertIn(
-            "name 'absent' is not bound in module 'exh_provider'",
-            str(caught.exception))
+        self.assertIn("exh_provider.absent", str(caught.exception))
 
 
     def test_macro_the_same_expansion_defines_comes_first(self):

@@ -204,10 +204,12 @@ def rewrite_rows(instructions, choose, scopes):
 
 
 # the instructions the compiler emits that write the variable they
-# name; the fused rows the processor mints later are not among them
+# name, or hand out its ref for another to write through; the fused
+# rows the processor mints later are not among them
 VAR_WRITE_OPS = frozenset((
-    OpCode.VAR_BIND, OpCode.VAR_CLEAR, OpCode.VAR_INPLACE,
-    OpCode.VAR_STORE, OpCode.VAR_TAKE))
+    OpCode.UNPACK_VAR, OpCode.VAR_BIND, OpCode.VAR_CLEAR,
+    OpCode.VAR_INPLACE, OpCode.VAR_REF, OpCode.VAR_STORE,
+    OpCode.VAR_TAKE))
 
 
 def walk_streams(rows):
@@ -295,6 +297,12 @@ class ByteCodeFragment:
         # set by collector_namespace for a class body: its bindings
         # become the class's attributes, whose names are labels
         self.collector_scope = False
+
+        # the gensyms a class body in this fragment declared under
+        # their bare names, recorded by binding_atom. A reference
+        # written with one of them inside that class body means the
+        # member
+        self.member_atoms = set()
 
         # set by function_constant when this fragment receives a
         # deferred function: that function's requests reach this one
@@ -544,6 +552,7 @@ class ByteCodeFragment:
             self.request_global(
                 name, position=other.declare_positions.get(name))
         self.annotation_bindings.extend(other.annotation_bindings)
+        self.member_atoms |= other.member_atoms
         if other.marked:
             self.marked = True
         if other.holds_deferred:
@@ -716,6 +725,7 @@ class ByteCodeFragment:
         child.resolution.register_scope_fragment(
             child, tuple(f for f in stack if f is not child))
 
+        self.member_atoms |= child.member_atoms
         if child.marked:
             self.marked = True
         if child.holds_deferred or child.resolution.defers(child):

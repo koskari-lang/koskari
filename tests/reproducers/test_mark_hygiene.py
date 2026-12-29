@@ -1409,6 +1409,50 @@ class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((cls.cm, cls.math), (5, math))
 
 
+    READ_SRC = """
+(define-syntax mk-shouter
+  (syntax-rules []
+    [(mk-shouter name)
+     (class name []
+       (var greeting "hi")
+       (var shout (#str greeting "!")))]))
+
+(mk-shouter Shouter)
+"""
+
+    async def test_member_read_in_the_class_body(self):
+        """
+        A template reads a member it defined earlier in the same class
+        body
+        """
+
+        ns = await load("mh_class_member_read", self.READ_SRC)
+        self.assertEqual(ns["Shouter"].shout, "hi!")
+
+
+    FREE_SRC = """
+(var slices 8)
+
+(define-syntax count-slices
+  (syntax-rules []
+    [(count-slices) slices]))
+
+(class Box []
+  (var slices 2)
+  (var counted (count-slices)))
+"""
+
+    async def test_callers_member_does_not_capture_a_free_name(self):
+        """
+        A template's free name is its module's, inside a class body
+        whose own member has the same name
+        """
+
+        ns = await load("mh_class_member_free", self.FREE_SRC)
+        self.assertEqual(ns["Box"].counted, 8)
+        self.assertEqual(ns["Box"].slices, 2)
+
+
 class TestFunctionBodyDeferral(unittest.IsolatedAsyncioTestCase):
     """
     A function body referencing no marked name completes when its lambda

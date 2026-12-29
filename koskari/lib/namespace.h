@@ -38,8 +38,8 @@ typedef struct KosNamespaceSpec {
   PyObject *global_syms;
 
   /* The names read from another module: a tuple of
-     (alias, origin, name, written) entries, empty for most specs. The
-     alias is the slot's name here, name is what the origin binds, and
+     (sym, origin, name, written) entries, empty for most specs. The
+     sym is the slot's name here, name is what the origin binds, and
      written says some code stores through the slot. origin is a weak
      reference to the ModuleNamespace; the origin of a spec no loader
      has resolved is the module's name, a str. */
@@ -47,7 +47,7 @@ typedef struct KosNamespaceSpec {
 
   /* Cached at construction time, shared across all calls via incref. */
   PyObject *fast_names;      // tuple of local+closure+global syms and
-                             // extern aliases, every name
+                             // extern syms, every name
   uint64_t fast_raw[2];      // initial raw-flag bits for slots 0-127: locals set
   uint64_t *fast_raw_more;   // bits for slots 128 and up, PyMem-owned, or NULL
 
@@ -626,8 +626,9 @@ extern PyTypeObject KosExpressionNamespaceType;
    holds no slot for is the parent's at every by-name entry point, so
    a declaration, a store or a lookup lands where it would without
    it, and through the mapping protocol it is the parent. Root code
-   reaches it by name only; it takes no fast-slot row. Not
-   constructible from Python.
+   reaches it by name only; it takes no fast-slot row. From Python it
+   is built by NamespaceSpec.get_expression_namespace, not by calling
+   the type.
 */
 PyObject *KosExpressionNamespace_New(PyObject *parent, PyObject *nspec);
 
