@@ -118,13 +118,17 @@ KosDynPrompt *kos_dyn_push_prompt(KosContext *ctx, PyObject *tag) {
 
 
 /**
-   Pop the prompt through the shared unlink (kos_dyn_unlink_top).
+   Pop the prompt when top, through the shared unlink
+   (kos_dyn_unlink_top).
 */
 int kos_dyn_pop_prompt(KosContext *ctx, KosDynPrompt *prompt) {
   KosOpResult kr;
 
-  if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) prompt)
-    return 0;
+  if (! KosContext_DYN_TOP(ctx) || KosContext_DYN_TOP(ctx) != (KosDynNode *) prompt) {
+    PyErr_SetString(
+        PyExc_RuntimeError, "PROMPT node is not at top of chain");
+    return -1;
+  }
 
   /* a prompt's leave is synchronous: NORMAL or an error */
   kr = kos_dyn_unlink_top(ctx, KOS_XFER_EVENT_NONE);

@@ -220,6 +220,8 @@ static int kos_dynparam_enter(KosContext *ctx, KosDynParam *node) {
   PyObject *sentinel = _param_sentinel_unset;
   if (! sentinel) {
     Py_DECREF(saved);
+    PyErr_SetString(
+        PyExc_RuntimeError, "parameterize sentinel not initialized");
     return -1;
   }
 
