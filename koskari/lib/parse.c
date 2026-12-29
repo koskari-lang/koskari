@@ -34,7 +34,6 @@
 static PyObject *_str_read = NULL;
 static PyObject *_str_seek = NULL;
 static PyObject *_str_tell = NULL;
-static PyObject *_long_one = NULL;
 
 
 /* === helper macros === */
@@ -89,7 +88,8 @@ static void update_position(
 
 static PyObject *stream_read(PyObject *stream, Py_ssize_t count) {
   /**
-     Read count characters from stream
+     Read count characters from stream: a new str, or NULL with
+     PyErr set, TypeError when the stream returns anything else
   */
 
   PyObject *count_obj = PyLong_FromSsize_t(count);
@@ -100,6 +100,12 @@ static PyObject *stream_read(PyObject *stream, Py_ssize_t count) {
           stream, _str_read, count_obj, NULL);
 
   Py_DECREF(count_obj);
+  if (result && ! PyUnicode_Check(result)) {
+    Py_DECREF(result);
+    PyErr_SetString(PyExc_TypeError, "stream.read() must return str");
+    return NULL;
+  }
+
   return result;
 }
 
@@ -308,12 +314,6 @@ PyObject *KosBaseSourceStream_Read(PyObject *self, Py_ssize_t count) {
   if (! data)
     return NULL;
 
-  if (! PyUnicode_Check(data)) {
-    Py_DECREF(data);
-    PyErr_SetString(PyExc_TypeError, "stream.read() must return str");
-    return NULL;
-  }
-
   update_position(s, data);
 
   return data;
@@ -425,14 +425,13 @@ KOS_OP_INLINE PyObject *bss_scan(
     return NULL;
 
   while (1) {
-    PyObject *ch = PyObject_CallMethodObjArgs(s->stream, _str_read, _long_one,
-                                              NULL);
+    PyObject *ch = stream_read(s->stream, 1);
     int verdict;
 
     if (! ch)
       return NULL;
 
-    if (! PyUnicode_Check(ch) || PyUnicode_GET_LENGTH(ch) == 0) {
+    if (PyUnicode_GET_LENGTH(ch) == 0) {
       /* EOF reached */
       Py_DECREF(ch);
       break;
@@ -686,6 +685,11 @@ static PyObject *m_bss_rewind(PyObject *self, PyObject *mark) {
   if (bss_require_stream(s))
     return NULL;
 
+  if (! PyTuple_Check(mark)) {
+    PyErr_SetString(PyExc_TypeError, "checkpoint must be a tuple");
+    return NULL;
+  }
+
   Py_ssize_t pos, line, col;
   if (! PyArg_ParseTuple(mark, "nnn", &pos, &line, &col))
     return NULL;
@@ -824,13 +828,6 @@ int koskari_parse_init(PyObject *mod) {
   STR_CONST(_str_seek, "seek");
   STR_CONST(_str_tell, "tell");
 
-  /* initialize integer constants */
-  if (! _long_one) {
-    _long_one = PyLong_FromLong(1);
-    if (! _long_one)
-      return -1;
-  }
-
   /* initialize types */
   if (PyType_Ready(&KosBaseSourceStreamType))
     return -1;
@@ -850,9 +847,6 @@ int koskari_parse_clear(PyObject *mod) {
   Py_CLEAR(_str_read);
   Py_CLEAR(_str_seek);
   Py_CLEAR(_str_tell);
-
-  /* clear integer constants */
-  Py_CLEAR(_long_one);
 
   return 0;
 }

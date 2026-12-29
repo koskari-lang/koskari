@@ -323,7 +323,7 @@ static PyObject *build_default_namespace(PyObject *namespace) {
   Py_ssize_t n = PyList_GET_SIZE(keys);
   for (Py_ssize_t i = 0; i < n; i++) {
     PyObject *key = PyList_GET_ITEM(keys, i);
-    if (PyUnicode_Equal(key, str_class_name))
+    if (PyUnicode_Check(key) && PyUnicode_Equal(key, str_class_name))
       continue;
 
     PyObject *val = PyObject_GetItem(namespace, key);

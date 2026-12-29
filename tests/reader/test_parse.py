@@ -22,7 +22,7 @@ Unit tests for koskari.parse
 
 import gc
 import weakref
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest import IsolatedAsyncioTestCase, TestCase
 
 import pytest
@@ -996,6 +996,30 @@ class TestBaseSourceStreamReadline(IsolatedAsyncioTestCase):
         s = BaseSourceStream(StringIO("a \ud800 b\nnext"), "test.txt")
         self.assertEqual(s.readline(), "a \ud800 b\n")
         self.assertEqual(s.readline(), "next")
+
+
+class TestBaseSourceStreamRewind(IsolatedAsyncioTestCase):
+
+    async def test_rewind_requires_a_tuple(self):
+        s = BaseSourceStream(StringIO("pizza beer"), "menu.txt")
+        with self.assertRaises(TypeError):
+            s.rewind(5)
+
+
+class TestBaseSourceStreamBytes(IsolatedAsyncioTestCase):
+
+    async def test_bytes_stream_raises_type_error(self):
+        s = BaseSourceStream(BytesIO(b"pizza beer"), "menu.txt")
+        with self.assertRaises(TypeError):
+            s.peek(2)
+        with self.assertRaises(TypeError):
+            s.skip_whitespace()
+        with self.assertRaises(TypeError):
+            s.read_until_chars(" ")
+        with self.assertRaises(TypeError):
+            s.read_until(str.isspace)
+        with self.assertRaises(TypeError):
+            s.readline()
 
 
 class TestBaseSourceStreamProperties(IsolatedAsyncioTestCase):

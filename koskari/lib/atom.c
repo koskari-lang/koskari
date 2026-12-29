@@ -227,17 +227,17 @@ PyObject *KosSymbol_FromString(PyObject *name) {
    interned (its constructor cleared the name when the table refused
    it) and has no entry to drop. An atom that outlived its table, one
    a module clear released, finds the current table mapping its name
-   to nothing or to a newer atom, and leaves that table alone.
+   to nothing or to a newer atom, and leaves that table alone. The
+   lookup raises nothing, the name being a true str the table has
+   hashed, so an exception pending around the dealloc is untouched.
 */
 static void atom_forget(PyObject *self, PyObject *intern) {
   PyObject *name = KosInternedAtom_NAME(self);
 
   if (! intern || ! name)
     return;
-  if (PyDict_GetItemWithError(intern, name) != self) {
-    PyErr_Clear();
+  if (PyDict_GetItemWithError(intern, name) != self)
     return;
-  }
   Py_SET_REFCNT(self, 1);
   Py_INCREF(self);
   PyDict_DelItem(intern, name);

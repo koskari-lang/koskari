@@ -44,6 +44,18 @@ class TestBuildClassHelper(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, cls.x)
 
 
+    async def test_non_str_namespace_key(self):
+        """
+        A namespace key that is not a str reaches the class dict, as
+        it does through type
+        """
+
+        cls = build_class("Pizza", (), {1: "beer", "tacos": 3})
+        self.assertIs(type(cls), type)
+        self.assertEqual("beer", cls.__dict__[1])
+        self.assertEqual(3, cls.tacos)
+
+
     async def test_foreign_metaclass_and_prepare(self):
         """
         A base with a foreign metaclass wins directly and __prepare__
