@@ -779,11 +779,15 @@ static KosOpResult handle_continuation_apply(KosContext *ctx) {
 
   if (is_own) {
     PyObject *cont_obj = PyObject_GetAttr(val, str_continuation);
-    PyObject *args_obj = PyObject_GetAttr(val, str_args);
+    PyObject *args_obj = NULL;
     KosContinuation *k = NULL;
     PyObject *resume_val = NULL;
 
-    if (! cont_obj || ! args_obj)
+    if (! cont_obj)
+      goto own_fail;
+
+    args_obj = PyObject_GetAttr(val, str_args);
+    if (! args_obj)
       goto own_fail;
 
     if (KosPyDelimitedContinuation_Check(cont_obj))
@@ -3343,7 +3347,7 @@ KOS_OP_INLINE KosOpResult eval_yield_present(
   /* Only a yield that stops the evaluator leaves the context not
      running; a delivered yield keeps threading, and the context stays
      RUNNING so the context's GC traverse keeps visiting the live state. */
-  KosContext_MarkDeadAfterYield(ctx);
+  KosContext_MarkSuspendedNotRunning(ctx);
   KosContext_SetSuspensionEvent(ctx, KOS_SUSP_YIELD);
   ctx->terminal = 1;
   return EVAL_YIELD(val);

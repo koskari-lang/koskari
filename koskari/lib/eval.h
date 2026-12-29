@@ -1566,13 +1566,6 @@ static inline void kos_dyn_region_continue(
     KosContext_FLAGS(kos_ctx_mark_sr_) &= ~KOS_CTX_RUNNING; \
   } while (0)
 
-#define KosContext_MarkDeadAfterYield(ctx) \
-  do { \
-    KosContext *kos_ctx_mark_dy_ = (ctx); \
-    KosContext_FLAGS(kos_ctx_mark_dy_) &= ~KOS_CTX_RUNNING; \
-    KosContext_FLAGS(kos_ctx_mark_dy_) |= KOS_CTX_DEAD; \
-  } while (0)
-
 #define KosContext_MarkDeadAfterReturn(ctx) \
   do { \
     KosContext *kos_ctx_mark_dr_ = (ctx); \

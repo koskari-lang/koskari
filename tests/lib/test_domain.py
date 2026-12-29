@@ -238,6 +238,42 @@ class TestDomainContextManager(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(len(entry["dynnodes"]), 1)
         self.assertEqual(Domain.get_stack(), [])
 
+    async def test_context_suspended_at_a_yield_is_not_dead(self):
+        """
+        A generator's Context is neither running nor dead while the
+        generator sits suspended at a yield
+        """
+
+        seen = []
+
+        def order():
+            seen.append(Domain.current_domain().get_contexts()[0])
+            return "pizza"
+
+        code, ns = build_expr([
+            ["VAR", "order"],
+            ["CALL", 0],
+            ["YIELD", 1],
+            ["POP", 1],
+            ["CONST", "beer"],
+            ["YIELD", 1],
+            ["RETURN", 0],
+        ], values={"order": order})
+        menu = make_callable(code, ns)()
+
+        self.assertEqual(await menu.__anext__(), "pizza")
+        ctx = seen[0]
+        self.assertIsInstance(ctx, Context)
+        self.assertFalse(ctx.running)
+        self.assertFalse(ctx.dead)
+
+        # still so after a resume that yields again
+        self.assertEqual(await menu.__anext__(), "beer")
+        self.assertFalse(ctx.running)
+        self.assertFalse(ctx.dead)
+        await menu.aclose()
+
+
     def test_context_is_not_constructible(self):
         with self.assertRaises(TypeError):
             Context()
