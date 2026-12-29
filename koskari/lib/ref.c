@@ -123,26 +123,13 @@ static PyGetSetDef sym_ref_getset[] = {
 };
 
 
-static PyObject *sym_ref_m_deref(PyObject *self) {
-  PyObject *value = KosSymbolicRef_VALUE(self);
-  if (! value) {
-    PyErr_Format(PyExc_NameError, "Empty reference: %S", KosRef_NAME(self));
-    return NULL;
-
-  } else {
-    Py_INCREF(value);
-    return value;
-  }
-}
-
-
 /**
-   Ref's own store, clear and __init__ are method descriptors every ref
-   kind inherits, so Ref.clear(attr_ref) reaches them unbound on a kind
-   that keeps its object, not a value, in the shared field, and would
-   null what that kind reads. Each accepts self only when its first
-   static type is Ref, or one of the kinds whose body is shared on
-   purpose. Returns 1 when the method applies, else 0 with TypeError
+   Ref's own deref, store, clear and __init__ are method descriptors
+   every ref kind inherits, so Ref.clear(attr_ref) reaches them unbound
+   on a kind that keeps its object, not a value, in the shared field,
+   and would null what that kind reads. Each accepts self only when its
+   first static type is Ref, or one of the kinds whose body is shared
+   on purpose. Returns 1 when the method applies, else 0 with TypeError
    set.
 */
 static int sym_ref_method_applies(PyObject *self, const char *method,
@@ -159,6 +146,25 @@ static int sym_ref_method_applies(PyObject *self, const char *method,
   PyErr_Format(PyExc_TypeError, "Ref.%s does not apply to %s",
                method, Py_TYPE(self)->tp_name);
   return 0;
+}
+
+
+static PyObject *sym_ref_m_deref(PyObject *self) {
+  /* ConstantRef has no deref of its own and reads the shared field as
+     Ref does */
+  if (Py_TYPE(self) != &KosConstantRefType
+      && ! sym_ref_method_applies(self, "deref", 0))
+    return NULL;
+
+  PyObject *value = KosSymbolicRef_VALUE(self);
+  if (! value) {
+    PyErr_Format(PyExc_NameError, "Empty reference: %S", KosRef_NAME(self));
+    return NULL;
+
+  } else {
+    Py_INCREF(value);
+    return value;
+  }
 }
 
 
@@ -330,10 +336,20 @@ PyTypeObject KosRefType = {
 };
 
 
+/**
+   value is borrowed and referenced before the allocation: on 3.9-3.11
+   PyObject_GC_New can run a collection whose finalizers release a
+   value the caller peeked from a dict.
+*/
 PyObject *KosSymbolicRef_New(PyObject *name, PyObject *value) {
-  PyObject *self = PyObject_GC_New(PyObject, &KosRefType);
-  if (! self)
+  PyObject *self;
+
+  Py_XINCREF(value);
+  self = PyObject_GC_New(PyObject, &KosRefType);
+  if (! self) {
+    Py_XDECREF(value);
     return NULL;
+  }
 
   /* GC_New does not zero, and init can fail before assigning either
      field; the failure path clears both */
@@ -342,6 +358,7 @@ PyObject *KosSymbolicRef_New(PyObject *name, PyObject *value) {
 
   if (sym_ref_init(self, name, value))
     Py_CLEAR(self);
+  Py_XDECREF(value);
 
   if (self)
     PyObject_GC_Track(self);

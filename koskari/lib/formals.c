@@ -1195,8 +1195,7 @@ static inline int apply_formals_kwargs_phase(
           return -1;
         if (br) {
           /* a by-ref positional supplied by keyword: required, no floor */
-          if (KosNamespace_Bind(namespace, key, val))
-            return -1;
+          BIND_SUPPLIED_BY_REF(namespace, key, val);
           continue;
         }
       }

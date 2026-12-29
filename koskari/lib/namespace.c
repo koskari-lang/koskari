@@ -41,7 +41,9 @@ static PyObject *_module_str = NULL;     // "<module>"
    dict API (__name__ for a function's __module__, __package__ and
    __spec__ for a relative import, __file__ and __loader__ for
    tracebacks and linecache). A module namespace mirrors their values
-   into its dict storage so those raw reads see them. */
+   into its dict storage so those raw reads see them. A store through
+   the namespace or the module attribute mirrors; a store through the
+   name's Ref does not. */
 static PyObject *mdl_mirrored_names = NULL;   // tuple of str
 
 
@@ -300,15 +302,13 @@ static int nspec_contains(PyObject *self, PyObject *key) {
   PyObject *loc = KosNamespaceSpec_LOCAL_SYMS(self);
   PyObject *clsr = KosNamespaceSpec_CLOSURE_SYMS(self);
   PyObject *glbl = KosNamespaceSpec_GLOBAL_SYMS(self);
-  if (loc && PySequence_Contains(loc, key))
-    return 1;
+  int hit = loc? PySequence_Contains(loc, key): 0;
 
-  if (clsr && PySequence_Contains(clsr, key))
-    return 1;
-
-  if (glbl && PySequence_Contains(glbl, key))
-    return 1;
-  return 0;
+  if (! hit && clsr)
+    hit = PySequence_Contains(clsr, key);
+  if (! hit && glbl)
+    hit = PySequence_Contains(glbl, key);
+  return hit;
 }
 
 
@@ -1255,8 +1255,10 @@ static int ns_store_classified(
    Keep the dict storage of a module namespace in step with a binding
    CPython reads raw: a store mirrors the value, a clear removes the
    mirror. Only the names in mdl_mirrored_names are mirrored; every
-   other name is answered by the relaying slots. Returns 0, or -1 with
-   an exception set.
+   other name is answered by the relaying slots. The callers are the
+   stores made through the namespace and the module attribute; a store
+   through the name's Ref does not come here. Returns 0, or -1 with an
+   exception set.
 */
 static int mdl_ns_mirror(PyObject *self, PyObject *key, PyObject *val) {
 
@@ -3704,10 +3706,13 @@ static int mdl_setattro(PyObject *self, PyObject *name, PyObject *value) {
   PyObject *descr = PyType_Lookup(&KosModuleType, name);
   if (descr) {
     descrsetfunc fun = Py_TYPE(descr)->tp_descr_set;
-    if (fun) {
+    if (fun)
       return fun(descr, self, value);
 
-    } else {
+    /* a type attribute mdl_getattro answers with is read-only; one
+       that is no descriptor, such as the type's own __doc__, is read
+       from the namespace and is written there */
+    if (Py_TYPE(descr)->tp_descr_get) {
       PyErr_Format(PyExc_AttributeError, "module %R attribute %R is read-only",
                    KosNamespace_NAME(KosModule_NAMESPACE(self)), name);
       return -1;
@@ -3715,6 +3720,19 @@ static int mdl_setattro(PyObject *self, PyObject *name, PyObject *value) {
   }
 
   PyObject *ns = KosModule_NAMESPACE(self);
+  if (! value) {
+    /* a delete of a name holding no value is an attribute miss and
+       claims nothing */
+    int held = ns_has_value(ns, name);
+    if (held < 0)
+      return -1;
+    if (! held) {
+      PyErr_Format(PyExc_AttributeError, "module %R has no attribute %R",
+                   KosNamespace_NAME(ns), name);
+      return -1;
+    }
+  }
+
   /* an attribute store binds the name in the module */
   PyObject *ref = KosModuleNamespace_CheckExact(ns)
       ? mdl_ns_claim_binding(ns, name)

@@ -815,6 +815,14 @@ class TestRefBaseMethodsOnSubclasses(unittest.IsolatedAsyncioTestCase):
             Ref.clear(r)
         self.assertEqual(1, r.deref())
 
+    async def test_base_deref_rejects_an_attribute_ref(self):
+        obj = Obj()
+        obj.pizza = 1
+        r = AttributeRef("n", obj, "pizza")
+        with self.assertRaises(TypeError):
+            Ref.deref(r)
+        self.assertEqual(1, r.deref())
+
     async def test_base_store_rejects_a_constant_ref(self):
         r = ConstantRef("c", 1)
         with self.assertRaises(TypeError):

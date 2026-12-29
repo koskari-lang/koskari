@@ -83,6 +83,20 @@ class TestNamespaceSpec(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("missing", spec)
 
 
+    async def test_contains_propagates_comparison_error(self):
+        """
+        A key whose comparison against a spec's name raises propagates
+        that error from containment, instead of reporting a hit with
+        the error pending
+        """
+
+        spec = NamespaceSpec("pizza", ("beer",), ("tacos",))
+        hit = None
+        with self.assertRaises(ValueError):
+            hit = Incomparable() in spec
+        self.assertIsNone(hit)
+
+
     async def test_repr(self):
         """repr shows name, closure_syms, local_syms, and global_syms"""
         spec = NamespaceSpec(None, ("k",), (), ())
@@ -1299,6 +1313,20 @@ class TestModule(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns['a'], 456)
 
 
+    async def test_doc_attribute_store(self):
+        """
+        A module's __doc__ is stored through the attribute as any other
+        name the module holds
+        """
+
+        ns = ModuleNamespace("pizza", {})
+        m = Module(ns)
+
+        m.__doc__ = "beer and tacos"
+        self.assertEqual(m.__doc__, "beer and tacos")
+        self.assertEqual(ns['__doc__'], "beer and tacos")
+
+
     async def test_missing_attribute_raises(self):
         """Accessing missing attribute raises AttributeError"""
         ns = Namespace("ns", None, ('a',))
@@ -1328,6 +1356,25 @@ class TestModule(unittest.IsolatedAsyncioTestCase):
         m.zzz = 2
         self.assertEqual(ns.deref('zzz'), 2)
         self.assertEqual(len(ns), 1)
+
+
+    async def test_delete_of_valueless_attribute_raises(self):
+        """
+        Deleting a module attribute that holds no value raises
+        AttributeError and binds nothing
+        """
+
+        ns = ModuleNamespace("pizza", {})
+        m = Module(ns)
+
+        with self.assertRaises(AttributeError):
+            del m.beer
+        self.assertNotIn('beer', ns.refs)
+
+        m.tacos = 1
+        del m.tacos
+        with self.assertRaises(AttributeError):
+            del m.tacos
 
 
     async def test_assign_missing_raises(self):

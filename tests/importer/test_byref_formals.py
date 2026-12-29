@@ -204,6 +204,23 @@ class TestByRefFormals(unittest.IsolatedAsyncioTestCase):
             await expr()
 
 
+    async def test_positional_by_keyword_bare_value_raises(self):
+        """
+        a bare value supplied by keyword to a by-ref positional is a
+        TypeError naming the function and the formal
+        """
+
+        src = """
+        (begin
+          (def add-a [a &result] (set! result (+ a 1)))
+          (add-a 1 result: 2))
+        """
+        expr, mod = self.compile_expr(src)
+        with self.assertRaisesRegex(
+                TypeError, r"add-a\(\) by-ref formal result requires a Ref"):
+            await expr()
+
+
     async def test_kwarg_bare_value_raises(self):
         """
         a bare value supplied to a by-ref keyword is a TypeError naming the
