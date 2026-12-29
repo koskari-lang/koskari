@@ -152,19 +152,30 @@ static PyObject *step_seq_slice(
     Py_ssize_t start,
     Py_ssize_t end) {
 
+  PyObject *t;
+
   if (PyTuple_CheckExact(seq))
     return PyTuple_GetSlice(seq, start, end);
-  if (PyList_Check(seq)) {
-    Py_ssize_t have = PyList_GET_SIZE(seq);
-    if (end > have)
-      end = have;
-    if (start > end)
-      start = end;
-  }
 
-  PyObject *t = PyTuple_New(end - start);
-  if (! t)
-    return NULL;
+  /* The live size is taken again after the tuple's allocation: before
+     3.12 it can run a collection, and a finalizer there can shrink
+     the list. */
+  for (;;) {
+    if (PyList_Check(seq)) {
+      Py_ssize_t have = PyList_GET_SIZE(seq);
+      if (end > have)
+        end = have;
+      if (start > end)
+        start = end;
+    }
+
+    t = PyTuple_New(end - start);
+    if (! t)
+      return NULL;
+    if (! PyList_Check(seq) || end <= PyList_GET_SIZE(seq))
+      break;
+    Py_DECREF(t);
+  }
   for (Py_ssize_t i = start; i < end; i++) {
     PyObject *item;
     if (PyList_CheckExact(seq)) {

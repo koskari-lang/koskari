@@ -33,22 +33,34 @@ KOS_OP_HANDLER(UNPACK_STAR) {
     KOS_UNPACK_REFUSED(ctx, insn, -1);
   Py_ssize_t slen = PySequence_Fast_GET_SIZE(seq);
 
-  Py_ssize_t k;
-  /* suffix: deepest first (len-1 .. len-right) */
-  for (k = slen - 1; k >= slen - (Py_ssize_t) right; k--) {
-    PyObject *item = PySequence_Fast_GET_ITEM(seq, k);
-    if (unlikely(KosContext_StackPushRef(ctx, item) < 0)) {
-      Py_DECREF(seq);
-      RESULT_RAISE();
-    }
-  }
-
+  /* The middle is allocated before any item is read. Before 3.12 the
+     allocation can run a collection, and a finalizer there can resize
+     a list: the list goes back on the stack and the instruction runs
+     again, over the list as it now is. */
   Py_ssize_t count = slen - (Py_ssize_t) left - (Py_ssize_t) right;
   PyObject *middle = PyList_New(count);
   if (unlikely(! middle)) {
     Py_DECREF(seq);
     RESULT_RAISE();
   }
+  if (unlikely(PySequence_Fast_GET_SIZE(seq) != slen)) {
+    Py_DECREF(middle);
+    if (unlikely(KosContext_StackPUSH(ctx, seq) < 0))
+      RESULT_RAISE();
+    RESULT_JUMP_AT(ctx, (KosOp *) insn);
+  }
+
+  Py_ssize_t k;
+  /* suffix: deepest first (len-1 .. len-right) */
+  for (k = slen - 1; k >= slen - (Py_ssize_t) right; k--) {
+    PyObject *item = PySequence_Fast_GET_ITEM(seq, k);
+    if (unlikely(KosContext_StackPushRef(ctx, item) < 0)) {
+      Py_DECREF(middle);
+      Py_DECREF(seq);
+      RESULT_RAISE();
+    }
+  }
+
   for (k = 0; k < count; k++) {
     PyObject *item = PySequence_Fast_GET_ITEM(seq, (Py_ssize_t) left + k);
     PyList_SET_ITEM(middle, k, Py_NewRef(item));

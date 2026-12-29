@@ -1,0 +1,8 @@
+;; Script for tests.reproducers.test_list_cleared_under_read: the test
+;; binds pizza beforehand to a value whose finalizer clears the
+;; __all__ this import walks.
+
+(import-all-from tacostand)
+
+
+;; The end.

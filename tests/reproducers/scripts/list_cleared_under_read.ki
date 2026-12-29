@@ -1,0 +1,30 @@
+;; Calls for tests.reproducers.test_list_cleared_under_read: reads of a
+;; list that a finalizer clears while the read is in progress.
+
+(import gc)
+
+
+def split [order]:
+    ;; every free list object is taken first, so the list the unpack
+    ;; builds for its middle is a fresh allocation, which is where the
+    ;; collection runs
+    var hoard #[]
+    var n 0
+    while (< n 500):
+        (hoard.append #[n])
+        set! n (+ n 1)
+    (gc.enable)
+    var [first *: rest last] order
+    #[first rest last]
+
+
+def rest-of [order]:
+    (gc.enable)
+    match order:
+        case #[first *: rest]:
+            rest
+        else:
+            None
+
+
+;; The end.

@@ -97,25 +97,31 @@ KOS_OP_HANDLER(IMPORT_STAR) {
     RESULT_RAISE();
   }
 
-  Py_ssize_t n = PySequence_Fast_GET_SIZE(fast);
-  for (Py_ssize_t i = 0; i < n; i++) {
+  /* the size is read each round and the name held across its lookup
+     and store, as import_all_from does: the module's __getattr__, or
+     the finalizer of a value the store replaces, can change __all__ */
+  for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(fast); i++) {
     PyObject *bind = PySequence_Fast_GET_ITEM(fast, i);
 
+    Py_INCREF(bind);
     if (! PyUnicode_Check(bind)) {
       PyErr_Format(PyExc_TypeError, "wildcard import name must be str,"
                    " not %R", bind);
+      Py_DECREF(bind);
       goto fail;
     }
 
     PyObject *val = PyObject_GetAttr(mod, bind);
-    if (! val)
-      goto fail;
-
-    if (frame_ns_store(ctx, bind, val) < 0) {
-      Py_DECREF(val);
+    if (! val) {
+      Py_DECREF(bind);
       goto fail;
     }
+
+    int rc = frame_ns_store(ctx, bind, val);
     Py_DECREF(val);
+    Py_DECREF(bind);
+    if (rc < 0)
+      goto fail;
   }
 
   Py_DECREF(fast);
