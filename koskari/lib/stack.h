@@ -456,7 +456,7 @@ KOS_OP_INLINE int kos_stack_drop_fast(KosSegment **block, size_t count) {
 static inline int kos_stack_dup1_fast(KosSegment **block) {
 
   KosSegment *s = *block;
-  if (likely(s && s->len && s->len + 1 < s->max)) {
+  if (likely(s && s->len && s->len < s->max)) {
     size_t len = s->len;
     PyObject *top = s->objs[len - 1];
     Py_INCREF(top);

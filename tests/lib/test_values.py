@@ -172,6 +172,24 @@ class TestValuesMapping(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(KeyError):
             _ = v['missing']
 
+    async def test_getitem_missing_key_as_dict(self):
+        """a missing key raises as it does from a dict"""
+
+        v = values(1, 2, pizza=3)
+        with self.assertRaises(KeyError) as caught:
+            _ = v['beer']
+        self.assertEqual(caught.exception.args, ('beer',))
+
+        with self.assertRaises(KeyError) as caught:
+            _ = v[('tacos', 4)]
+        self.assertEqual(caught.exception.args, (('tacos', 4),))
+
+        with self.assertRaises(TypeError):
+            _ = v[['beer']]
+
+        with self.assertRaises(TypeError):
+            _ = values(1, 2)[['beer']]
+
     async def test_getitem_int_key(self):
         """indexing by int key accesses positionals"""
 

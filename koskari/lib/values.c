@@ -27,19 +27,6 @@
 #include "lib.h"
 
 
-/* === helper function === */
-
-
-static PyObject *kos_quoted(PyObject *u) {
-  /*
-    Return a quoted string representation for error messages.
-    Returns new reference.
-  */
-  PyObject *repr = PyObject_Repr(u);
-  return repr;
-}
-
-
 /* === values type methods === */
 
 
@@ -118,22 +105,30 @@ static PyObject *values_kwds_getitem(
 
   } else {
     PyObject *kwds = KosValues_KWDS(self);
-    PyObject *result = kwds ? PyDict_GetItem(kwds, key) : NULL;
+    PyObject *args;
 
-    if (result) {
-      Py_INCREF(result);
-      return result;
+    /* a key that cannot be hashed raises its own error, as it does
+      from a dict, with keywords or with none */
+    if (kwds) {
+      PyObject *result = PyDict_GetItemWithError(kwds, key);
 
-    } else {
-      /* we do our own error handling because result could be NULL
-        either because there was a NULL keyword dict, or because of
-        an actual NULL result from GetItem. in either of those cases,
-        we want to emit the same KeyError */
-      PyObject *quoted = kos_quoted(key);
-      PyErr_SetObject(PyExc_KeyError, quoted);
-      Py_XDECREF(quoted);
+      if (result)
+        return Py_NewRef(result);
+      if (PyErr_Occurred())
+        return NULL;
+
+    } else if (PyObject_Hash(key) == -1) {
       return NULL;
     }
+
+    /* the KeyError a dict raises for a missing key: the key as the
+      one argument, wrapped so a tuple key reports as one key */
+    args = PyTuple_Pack(1, key);
+    if (args) {
+      PyErr_SetObject(PyExc_KeyError, args);
+      Py_DECREF(args);
+    }
+    return NULL;
   }
 }
 
@@ -721,10 +716,11 @@ int koskari_values_init(PyObject *mod) {
     return -1;
 
   PyObject *dict = PyModule_GetDict(mod);
-  PyDict_SetItemString(
-      dict, "values", (PyObject *) KOS_EVALUATED_PYTYPE(KosValuesType));
+  if (! dict)
+    return -1;
 
-  return 0;
+  return PyDict_SetItemString(
+      dict, "values", (PyObject *) KOS_EVALUATED_PYTYPE(KosValuesType));
 }
 
 

@@ -1973,6 +1973,7 @@ int koskari_func_clear(PyObject *mod) {
   Py_CLEAR(kos_inspect_Signature);
   Py_CLEAR(kos_inspect_Parameter_empty);
   Py_CLEAR(kos_str_return);
+  Py_CLEAR(kos_str_placeholder);
   Py_CLEAR(kos_str_doc);
 
   return 0;

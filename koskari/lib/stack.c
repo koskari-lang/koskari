@@ -556,7 +556,7 @@ int KosStack_Duplicate(KosSegment **self, size_t count) {
 
   /* grow if needed; write the slot back each step so a later failure
      cannot strand values in a spilled segment */
-  while (s->len + count >= s->max) {
+  while (s->len + count > s->max) {
     s = KosStack_Grow(s);
     if (! s)
       return -1;
