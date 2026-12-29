@@ -790,10 +790,11 @@ with tuple indexing or with `compile/define-values` / `compile/let-values`.
 where `N` is the argument count: `RETURN 0` returns `None`, `RETURN 1` returns
 the single value, and `RETURN N` (for `N > 1`) leaves the values on the stack
 for the opcode to package as a tuple. A keyword argument anywhere in the
-argument list re-heads the form as `(values ...)` and returns its result, so
-`(compile/return a: 1 b: 2)` compiles as `(compile/return (values a: 1 b: 2))`
-and yields a `values` object; positional and keyword arguments must not be
-mixed (the same rule `values` enforces).
+argument list or a `**:` expands the form to `(compile/return (#values ...))`, so
+`(compile/return a: 1 b: 2)` compiles as `(compile/return (#values a: 1 b: 2))`
+and returns a `values` object built natively, with no read of the name
+`values`; positionals may sit beside the keywords. A `*:` with no keyword
+or `**:` expands to `(compile/return (#tuple ...))` and returns a tuple.
 
 At runtime, when the frame has a parent (e.g. normal CALL), RETURN walks the
 dynamic chain with handle(RETURN), runs FINALLY if present, detaches the frame,
@@ -1132,10 +1133,11 @@ object. Consume the result with tuple indexing or with
 where `N` is the argument count: `YIELD 0` yields `None`, `YIELD 1` yields the
 single value, and `YIELD N` (for `N > 1`) leaves the values on the stack for
 the opcode to package as a tuple. A keyword argument anywhere in the argument
-list re-heads the form as `(values ...)` and yields its result, so
-`(compile/yield a: 1 b: 2)` compiles as `(compile/yield (values a: 1 b: 2))`
-and yields a `values` object; positional and keyword arguments must not be
-mixed (the same rule `values` enforces).
+list or a `**:` expands the form to `(compile/yield (#values ...))`, so
+`(compile/yield a: 1 b: 2)` compiles as `(compile/yield (#values a: 1 b: 2))`
+and yields a `values` object built natively, with no read of the name
+`values`; positionals may sit beside the keywords. A `*:` with no keyword
+or `**:` expands to `(compile/yield (#tuple ...))` and yields a tuple.
 
 At runtime, when the frame has a parent that is **not** the generator node
 (e.g. a nested CALL inside a generator), YIELD detaches the frame, pushes the
@@ -2659,6 +2661,40 @@ alias it. Empty body emits **BUILD_ARGS 0**. See
 
 **Tests:** reader `#(` lowering in `tests/reader/test_parse.py`; compile special
 coverage in `tests/compile/specials/test_collections.py`.
+
+## compile/#values
+
+**Symbol:** `compile/#values`
+
+**Syntax:** `(#values ARG ...)`
+
+**Use-case:** Build a `values` object from the arguments of a call without
+reading the name `values`, so the form means the same in a scope that
+declares that name. `compile/return` and `compile/yield` expand to it for a
+keyword or `**:` argument.
+
+**Behaviour:** The arguments are those of a call: positionals, `NAME: VALUE`
+keywords, `*:` and `**:`, evaluated left to right through the call
+emitter's rows with no callee. With no splat the values are pushed and
+**BUILD_VALUES** builds the object from the positional count and the pooled
+names tuple. With a `*:` or `**:` the positionals are built into a tuple
+(**BUILD_ARGS**, **COMBINE_ARGS**) and the keywords into a dict
+(**BUILD_KWDS_NAMES**, **COMBINE_KWDS**), and **BUILD_VALUES_STAR** takes
+both. The `values` class is neither read from the namespace nor pooled as a
+constant.
+
+**Examples:**
+
+```scheme
+(#values)                        ; → (values)
+(#values "pizza" drink: "beer")  ; → (values "pizza" drink: "beer")
+(#values "pizza" *: more)        ; BUILD_VALUES_STAR over a tuple
+(#values a: 1 **: extra)         ; BUILD_VALUES_STAR over a dict
+```
+
+**Implementation:** `koskari/compile/specials/collections.py`
+
+**Tests:** `tests/compile/specials/test_values_special.py`
 
 ## compile/cons
 

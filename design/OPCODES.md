@@ -590,6 +590,8 @@ When adding or changing an opcode:
 | BUILD_KWDS_NAMES | CONST | Pop N values, pair them with the pooled names tuple, push a dict | [§16](#kos_op_build_kwds_names) |
 | COMBINE_ARGS | COUNT | Concatenate the M sequences into a single tuple | [§16](#kos_op_combine_args) |
 | COMBINE_KWDS | COUNT | Merge the M dicts, later entries winning on a key clash | [§16](#kos_op_combine_kwds) |
+| BUILD_VALUES | EXTRA | Pop N positionals and the keyword values the pooled names tuple names, push a `values` object | [§16](#kos_op_build_values) |
+| BUILD_VALUES_STAR | STAR | Push a `values` object over a built tuple and/or dict | [§16](#kos_op_build_values_star) |
 | CALL | COUNT | Call with N positional args | [§17](#kos_op_call) |
 | CALL_NAMES | COUNT | Call with keyword names on stack | [§17](#kos_op_call_names) |
 | CALL_STAR | STAR | Call with *args and/or **kwargs | [§17](#kos_op_call_star) |
@@ -4082,6 +4084,20 @@ popped.
 
 - **Style**: COUNT. Arg = count of dicts to merge.
 - **Stack**: `[..., d_0, ..., d_{m-1}] → [..., dict]`. Merge the m dicts (later overwrites earlier on key clash) and push result.
+
+### KOS_OP_BUILD_VALUES
+
+- **Style**: EXTRA (`COUNT`, `CONST`, `NOARG`, `NOARG`). The row holds `a0` = number of positional values and `a1` = constant pool index of the keyword names tuple, empty when there are no keywords.
+- **Stack**: `[..., p_0, ..., p_{n-1}, k_0, ..., k_{m-1}] → [..., values]`. Pop the m keyword values and pair them with the names, pop the n positionals, and push a `values` object over both.
+- **Invariants**: The names are strings. A name that is not raises `TypeError: keywords must be strings`, as the `values` class does.
+- **Compiler form:** `compile/#values`, and through it `compile/return` / `compile/yield` given a keyword, when no argument is a `*:` or `**:`. The `values` class is not read from the namespace and is not a constant. Covered by `tests/lib/opcode/test_build_values.py`.
+
+### KOS_OP_BUILD_VALUES_STAR
+
+- **Style**: STAR. Arg = bitflags: 1 = a positionals tuple is on the stack, 2 = a keywords dict is on the stack.
+- **Stack**: `[..., pos, kwd] → [..., values]`, with `pos` and `kwd` each present per its flag and `kwd` at TOS. Pop them and push a `values` object over both. An absent `pos` is no positionals; an absent or empty `kwd` is no keywords.
+- **Invariants**: `pos` is a tuple and `kwd` a dict that no other holder shares; the instruction keeps both rather than copying them. A key of `kwd` that is not a string raises `TypeError: keywords must be strings`, and a key of a str subclass is kept as a plain str.
+- **Compiler form:** `compile/#values`, and through it `compile/return` / `compile/yield` given a keyword or a `**:`, when any argument is a `*:` or `**:`. The compiler builds `pos` with BUILD_ARGS and COMBINE_ARGS and `kwd` with BUILD_KWDS_NAMES and COMBINE_KWDS, so a `*:` operand is iterated by COMBINE_ARGS and a `**:` operand copied by COMBINE_KWDS, never by this instruction. Covered by `tests/lib/opcode/test_build_values_star.py`.
 
 
 ## 17. Calls

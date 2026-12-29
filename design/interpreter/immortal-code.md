@@ -41,9 +41,11 @@ after finalize:
    This is the version floor, and it is the one with no workaround: on
    3.9 through 3.11 every reference writes the header.
 2. **GC header.** The object is a non-GC leaf. It is tracked today for
-   the cache slots alone (`INVARIANTS-AND-CLARIFICATIONS.md`, Bytecode);
-   with the slots moved out, nothing it reaches can form a cycle through
-   it, and it is never threaded onto a generation list.
+   the cache slots, the `extras` dict and the constant pool
+   (`INVARIANTS-AND-CLARIFICATIONS.md`, Bytecode). With the slots moved
+   out, a value stored in `extras` can still form a cycle through it,
+   so the leaf also needs `extras` moved out or made immutable; then it
+   is never threaded onto a generation list.
 3. **Cache slots.** The one mutable field moves to a writable home. Two
    candidates: the owning `Function`, which is per-closure and mortal,
    or a side array the allocator maps writable beside each chunk, with

@@ -759,7 +759,7 @@ flowchart TD
 | `EVAL_RETURN(v)` | `KOS_RES_RETURN` | Frame return with value `v`; `kos_return_deliver` threads its plain arms and otherwise runs **`eval_event_return`** (unwind / pop / deliver: parent frame, the consumer's resume above a GEN, or the caller). A root return is terminal. |
 | `EVAL_DISPATCH()` | `KOS_RES_DISPATCH` | Live regs already retargeted, nothing pending; the caller threads from `ctx->pc`. Loop-internal. |
 | `EVAL_RESUME(v)` | `KOS_RES_RESUME` | The live frame's resume takes `v` (NULL with `PyErr` set for a failure); the relay and the event thread functions tail into `kos_eval_resume_live`, which clears the resume and enters it. Loop-internal. |
-| `EVAL_CONTROL_RETURNED()` | `KOS_RES_CONTROL_RETURNED` | A plain-Python tail call completed (`deliver_call_value`, `eval/eval_call.c`, its only producer); `kos_eval_control_returned` runs **`kos_eval_post_opcode_control_returned_after_hook`**. |
+| `EVAL_CONTROL_RETURNED()` | `KOS_RES_CONTROL_RETURNED` | A plain-Python tail call completed (`kos_py_tail_deliver`, `eval/eval_call.c`, its only producer); `kos_eval_control_returned` runs **`kos_eval_post_opcode_control_returned_after_hook`**. |
 | `EVAL_FATAL()` | `KOS_RES_FATAL` | Non-`PyErr` internal fault; `koskari_eval` returns `KOS_RES_FATAL` immediately. |
 
 The threaded transfer macros sit beside these: **`TAILCALL(fn, ctx, arg,
@@ -1398,15 +1398,19 @@ TAIL_CALL retires it.
 
 A plain-Python tail call completes with `EVAL_CONTROL_RETURNED()`; the handler's relay tails into `kos_eval_control_returned`, which runs `kos_eval_post_opcode_control_returned_after_hook`, which invokes `kos_dyn_return_into_top` when a WIND or WITH is current and ends in `kos_eval_delivery_done`.
 
-**Tail calls of Python callables** pop the caller frame before the
-Python call when the frame is `dyn_top` and its parent is a plain frame
-(`kos_return_parent_is_plain`). A root frame is left in place and the
-call still completes with `EVAL_CONTROL_RETURNED`. With extent nodes
-open above the frame (a `let` NS, etc.), or a parent that is a region, a
-generator or a frame waiting on a resume, the pop is skipped and the
-result is delivered through a normal `EVAL_RETURN`, so the return event
-routes it (`tail_prep_py_call` and `deliver_call_value` under
-`kos_call_push` in `eval/eval_call.c`).
+**Tail calls of Python callables** are made from the caller's frame,
+which keeps what the call reads: the window, and the keyword names and
+the row, which belong to the frame's code. The frame is given up once
+the callee has returned and before the result settles, so an awaited
+result does not keep it. It is popped when it is `dyn_top` and its
+parent is a plain frame (`kos_return_parent_is_plain`). A root frame is
+left in place and the call still completes with
+`EVAL_CONTROL_RETURNED`. With extent nodes open above the frame (a
+`let` NS, etc.), or a parent that is a region, a generator or a frame
+waiting on a resume, the pop is skipped and the result is delivered
+through a normal `EVAL_RETURN`, so the return event routes it
+(`tail_pop_py_caller` and `kos_py_tail_deliver` in
+`eval/eval_call.c`).
 
 ### 7.4 Transfer Goal Integration
 
@@ -2031,7 +2035,7 @@ Tests: `TestDelimitedTransferNested` in `tests/compile/specials/test_continuatio
 
 1. A TAIL_CALL handler calls the call core with `KOS_CALL_TAIL`. For an exact non-yielding KosFunction the core binds the arguments from the still-intact window, resets the frame in place (code, ns, stack, pc = 0), and returns NORMAL; a self-tail at simple arity with a private namespace rebinds the live namespace without even a reset.
 2. The handler's `RESULT_RELAY` tail-calls the new function's first instruction in the same frame.
-3. A plain-Python tail call instead pops the caller frame, calls, and completes with `EVAL_CONTROL_RETURNED()`; the relay tails into `kos_eval_control_returned` → `kos_eval_post_opcode_control_returned_after_hook` → `kos_dyn_return_into_top` runs when a WIND or WITH is current, then `kos_eval_delivery_done` (`EVAL_DISPATCH()` for a plain frame, else `EVAL_REPROLOGUE()`).
+3. A plain-Python tail call instead calls from the caller's frame, pops that frame once the callee has returned, and completes with `EVAL_CONTROL_RETURNED()`; the relay tails into `kos_eval_control_returned` → `kos_eval_post_opcode_control_returned_after_hook` → `kos_dyn_return_into_top` runs when a WIND or WITH is current, then `kos_eval_delivery_done` (`EVAL_DISPATCH()` for a plain frame, else `EVAL_REPROLOGUE()`).
 
 ### 9.8 Scenario: Transfer Goal Step Fails
 

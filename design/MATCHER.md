@@ -89,7 +89,9 @@ Lowering emits:
 - A `TEST` node is `ANY`, `LITERAL` (a const index), `TYPE` or
   `PREDICATE` (an extern index), or `CORE` (a `CoreType` ordinal: one of
   `pair`, `symbol`, `keyword`, `int`, `str`, `tuple`, `list`, which
-  `TYPE(name)` lowers to without interning an extern).
+  `TYPE(name)` lowers to without interning an extern). `CLASS(name, ...)`
+  on one of those names is a `CLASS_CORE` node carrying the same ordinal
+  where `CLASS` carries an extern index.
 - `analyse(tables, arm=False)` gives the emitter the widths, the length
   prechecks, the capture scopes and slot indices, and the slots of each
   alternative, and refuses at build: a non-pool constant, a REPEAT body
@@ -253,7 +255,7 @@ These lower to nodes of the node tables.
 | `REST(slot=None, min_tail=0)` | Consume tail | `CAPTURE(slot, REST(...))` when named |
 | `NOT(sub)` | Fails if `sub` matches current cell | No |
 | `LIST(p1, …, key=slot)` | One list element matching `FORM(MATCH(...))` | Optional `CAPTURE(slot, …)` |
-| `CLASS(name, FIELD…)` | Extern-typed object with fields | Via `FIELD` captures |
+| `CLASS(name, FIELD…)` | Object of the named type with fields; a core type name is tested by ordinal, any other name is an extern | Via `FIELD` captures |
 | `FIELD(pat)` / `FIELD(pat, name=n)` | One positional field (by `__match_args__`) or the named attribute | Inner slot |
 | `APP(fn, sub=None)` | Call extern `fn` on the element, match `sub` against the result in a projected single-element subject; a raising extractor propagates | Via `sub` |
 | `MAP(MAP_ENTRY…)` | One mapping element (dict or `collections.abc.Mapping`); each entry's key must be present with value matching the entry's sub-pattern; extra keys ignored (PEP 634) | Via entry sub-patterns |
@@ -574,7 +576,7 @@ mint the distinguishing heads:
 | `#[a b *: r]` | `(#list a b *: r)` | `FORM(MATCH(...))`, `*:` → `REST` |
 | `#(a b)` | `(#tuple a b)` | `FORM(MATCH(...))` |
 | `#{K: PAT ...}` | `(#dict (#tuple K PAT) ...)` | `MAP`; symbol keys are externs, atom keys consts |
-| `Point[x y]` | `(item Point x y)` | `CLASS`; Python field rules (`__match_args__` positional, `k: pat` keyword, self-binding bare symbol after keywords). On 3.9 (pre-PEP 634) the class test synthesizes `__match_args__` for dataclasses / namedtuples, gated `PY_MINOR_VERSION < 10` so a 3.10+ `match_args=False` opt-out is never overridden |
+| `Point[x y]` | `(item Point x y)` | `CLASS`; on a core type name the positional shapes that could only raise are refused at build (a second positional on `int`, `str`, `list` or `tuple`, any on `pair`, `symbol` or `keyword`). Python field rules (`__match_args__` positional, `k: pat` keyword, self-binding bare symbol after keywords). On 3.9 (pre-PEP 634) the class test synthesizes `__match_args__` for dataclasses / namedtuples, gated `PY_MINOR_VERSION < 10` so a 3.10+ `match_args=False` opt-out is never overridden |
 | `(app f PAT)` | head `app` | `APP` |
 | `(? pred)` | head `?` | `PREDICATE` |
 | `(or ...)` / `(not ...)` | heads | `ONEOF` / `NOT` |
@@ -593,7 +595,7 @@ The delimiter is a pure container: the special reads it with `pair`/`nil` only.
 | Captures | A root capture is stored into its variable of the enclosing function as soon as its value is tested, so a missed arm may leave variables it stored; a capture inside a GROUP or REPEAT is reached through that node's value. Binding names are declared in the enclosing scope. Only a slot that fired is written; an unbound optional slot raises `NameError` when read. The subject is a single runtime value, never a source spine, so captures are raw. |
 | Guards | `[[PATTERN] when:/unless: COND BODY...]`. The guard compiles after the arm's instructions with the subject still on the stack; `JUMP_FALSE`/`JUMP_TRUE` to the next arm (subject intact) or `POP` and commit. Captures persist on guard failure. |
 | Externs | Every name the pattern resolves is requested through `request_var` and read from the enclosing scope, so closure capture works and a store into a user type is seen. A predicate or extractor is a `CALL` from the same frame and flattens; one that awaits does so in place. |
-| Core types | `int`, `str`, `list`, `tuple`, `pair`, `symbol` and `keyword` are not externs: a test against one is a `MATCH_CORE` instruction carrying the type's ordinal, with no reference read, so a binding of the name in any scope never reaches a pattern. `CALLEDBY`, `SYMBOL`, `KEYWORD`, `PAIR`, `BINDINGS` and `FORMALS` rest on these, which is what lets a module bind `symbol` without breaking the macros it defines. |
+| Core types | `int`, `str`, `list`, `tuple`, `pair`, `symbol` and `keyword` are not externs: a type test or a class pattern against one is a `MATCH_CORE` instruction carrying the type's ordinal, with no reference read (the class pattern's one positional field is the value itself, a `DUP`, and its keyword fields are `MATCH_FIELD_KW`), so a binding of the name in any scope never reaches a pattern. `CALLEDBY`, `SYMBOL`, `KEYWORD`, `PAIR`, `BINDINGS` and `FORMALS` rest on these, which is what lets a module bind `symbol` without breaking the macros it defines. |
 
 Behavioural contracts: bindings go into the **enclosing scope** and persist
 after the form (Python-consistent; arms are not isolated scopes); first arm

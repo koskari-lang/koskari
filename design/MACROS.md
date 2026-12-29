@@ -61,10 +61,13 @@ implemented in `Compiler` (`compile_symbol`, `compile_pair`, `lower_head`):
   at all. An expansion yielding *source* succeeds — each enclosing level is
   reconstructed around it (positions filled) and the whole form re-enters
   compilation from the top, so an expansion arriving at a symbol becomes a
-  fresh syntax use with the tail as its arguments. A non-syntax head, or an
-  expansion that compiles to bytecode, fails the attempt and the raw head
-  flows to `compile/call` untouched — preserving the `(attr …)` head
-  patterns and their `CALL_ATTR` fusion. A head that compiled to bytecode
+  fresh syntax use with the tail as its arguments. A non-syntax head, an
+  `(attr …)` form at any level, or an expansion that compiles to
+  bytecode, fails the attempt and the raw head flows to `compile/call`
+  untouched. `compile/call` claims an attr head by pattern and compiles
+  the receiver from source, so lowering one would compile the receiver
+  twice at every link of a method chain; declining it keeps the
+  `CALL_ATTR` fusion, for `((o.n a) b)` as for `(o.n a)`. A head that compiled to bytecode
   is remembered with its fragment (`Compiler._compiled_head`, keyed by the
   head object): when `compile/call`'s generic arm compiles that same head,
   `Compiler.compile` answers with the fragment, so the head is compiled
