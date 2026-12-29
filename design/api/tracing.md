@@ -171,7 +171,7 @@ When all optional sections are disabled, only `flags` appears.
 
 ### Freelist entry
 
-Used under `freelists` for each of the five fixed pool names. See
+Used under `freelists` for each fixed pool name. See
 [Freelist counter meanings](#freelist-counter-meanings) for interpretation.
 
 | Field | Type | Meaning |
@@ -216,15 +216,22 @@ Top-N limit is `KOS_TRACE_OPCODE_TOP_N` / `KOS_TRACE_POST_HANDLER_TOP_N` (10) in
 
 ### `freelists`
 
-Present when `flags.freelist` is true. Fixed keys (always all five):
+Present when `flags.freelist` is true. Fixed keys:
 
 | Key | Object type | Used for |
 |-----|-------------|----------|
-| **dyn_node** | `KosDynNode` | Dynamic chain nodes. Max 128 cached. |
+| **dyn_node** | `KosDynNode` | Major dynamic chain nodes. Max 128 cached. |
+| **dyn_node_minor** | `KosDynNode` | Minor dynamic chain nodes. Max 64 cached. |
 | **continuation** | `KosContinuation` | Continuation structures. Max 64 cached. |
-| **context** | `KosContext` | Evaluator context (one per coroutine). Max 16 cached. |
+| **context** | `KosContext` | Evaluator contexts. Max 256 cached. |
 | **stack_block** | `KosSegment` | Operand stack blocks. Max 256 cached. |
 | **pair** | `KosPair` | Cons cells. Max 256 cached. |
+| **namespace** | `KosNamespace` | Namespaces. Max 256 cached. |
+| **cursor** | `KosMatchCursor` | Matcher cursors. Max 8 cached. |
+| **mark** | `KosMatchMark` | Matcher marks. Max 8 cached. |
+| **datum** | `KosDatum` | Matcher datums. Max 64 cached. |
+| **coroutine** | `KosCoroutine` | Finished coroutine records. One stored per function. |
+| **asyncgen** | `KosPyAsyncGen` | Finished generator records. One stored per function. |
 
 Each value is a [freelist entry](#freelist-entry).
 
@@ -240,10 +247,17 @@ Example with only freelist tracing enabled:
     },
     "freelists": {
         "dyn_node": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "dyn_node_minor": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
         "continuation": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
         "context": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
         "stack_block": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
         "pair": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "namespace": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "cursor": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "mark": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "datum": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "coroutine": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
+        "asyncgen": {"alloc_hits": N, "alloc_misses": N, "return_hits": N, "overruns": N},
     },
 }
 ```
@@ -424,10 +438,16 @@ Each freelist entry has four counters:
 
 **Freelist** — `KOS_TRACE_FL_ALLOC` / `KOS_TRACE_FL_RETURN` in:
 
-- **dynchain.c** — `kos_dynnode_alloc`, `kos_dynnode_return_to_freelist`; continuation alloc/free paths
-- **eval.c** — `KosContext_New`, `KosContext_Free`, context release on allocation failure
-- **stack.c** — `KosStack_NewEmpty`, release paths
-- **pair.c** — `KosPair_New`, `pair_dealloc`
+- **dynchain.c** -- `kos_dynnode_alloc_fresh`, `kos_dynnode_alloc_major`, `kos_dynnode_alloc_minor`, `kos_dynnode_return_to_freelist`, `kos_dynnode_return_minor`; `kos_continuation_create`, `kos_continuation_release_struct`
+- **eval/eval_context.c** -- `KosContext_NewFromSnapshot`, `context_dealloc`
+- **stack.c** -- `KosStack_NewEmpty`, `KosStack_Release`
+- **pair.c** -- `pair_alloc`, `pair_dealloc`
+- **namespace.c** -- `ns_alloc`, `ns_dealloc`
+- **matcher/step.c** -- `match_cursor_new`, `match_cursor_dealloc`
+- **matcher/mark.c**, **matcher.h** -- `KosMatchMark_Allocate`, `KosMatchMark_New`, `match_mark_dealloc`
+- **matcher/datum.c** -- `kos_datum_new`, `datum_dealloc`
+- **coro.c** -- `coroutine_new_bound`, `coroutine_dealloc`
+- **iter.c** -- `KosPyAsyncGen_New`, `asyncgen_dealloc`
 
 **Events** — `KOS_TRACE_EVENTS_INC` at the sites the `events` table names.
 

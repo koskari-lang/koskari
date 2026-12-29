@@ -353,6 +353,7 @@ typedef struct {
 } kos_fl_counters_t;
 
 #define KOS_FL_NAME_DYN_NODE     "dyn_node"
+#define KOS_FL_NAME_DYN_NODE_MINOR "dyn_node_minor"
 #define KOS_FL_NAME_CONTINUATION "continuation"
 #define KOS_FL_NAME_CONTEXT      "context"
 #define KOS_FL_NAME_STACK_BLOCK  "stack_block"
@@ -365,6 +366,7 @@ typedef struct {
 #define KOS_FL_NAME_ASYNCGEN     "asyncgen"
 
 static kos_fl_counters_t fl_dyn_node     = {0, 0, 0, 0};
+static kos_fl_counters_t fl_dyn_node_minor = {0, 0, 0, 0};
 static kos_fl_counters_t fl_continuation = {0, 0, 0, 0};
 static kos_fl_counters_t fl_context      = {0, 0, 0, 0};
 static kos_fl_counters_t fl_stack_block  = {0, 0, 0, 0};
@@ -380,6 +382,8 @@ static kos_fl_counters_t fl_asyncgen     = {0, 0, 0, 0};
 static kos_fl_counters_t *kos_trace_fl_lookup(const char *name) {
   if (strcmp(name, KOS_FL_NAME_DYN_NODE) == 0)
     return &fl_dyn_node;
+  if (strcmp(name, KOS_FL_NAME_DYN_NODE_MINOR) == 0)
+    return &fl_dyn_node_minor;
   if (strcmp(name, KOS_FL_NAME_CONTINUATION) == 0)
     return &fl_continuation;
   if (strcmp(name, KOS_FL_NAME_CONTEXT) == 0)
@@ -433,6 +437,7 @@ void kos_trace_fl_return(const char *name, int overrun) {
 void kos_trace_init(void) {
 #if KOS_TRACE_FREELIST
   memset(&fl_dyn_node, 0, sizeof(fl_dyn_node));
+  memset(&fl_dyn_node_minor, 0, sizeof(fl_dyn_node_minor));
   memset(&fl_continuation, 0, sizeof(fl_continuation));
   memset(&fl_context, 0, sizeof(fl_context));
   memset(&fl_stack_block, 0, sizeof(fl_stack_block));
@@ -522,6 +527,7 @@ static int add_fl_section(PyObject *report) {
   } while (0)
 
   ADD_FL_ENTRY(KOS_FL_NAME_DYN_NODE, fl_dyn_node);
+  ADD_FL_ENTRY(KOS_FL_NAME_DYN_NODE_MINOR, fl_dyn_node_minor);
   ADD_FL_ENTRY(KOS_FL_NAME_CONTINUATION, fl_continuation);
   ADD_FL_ENTRY(KOS_FL_NAME_CONTEXT, fl_context);
   ADD_FL_ENTRY(KOS_FL_NAME_STACK_BLOCK, fl_stack_block);

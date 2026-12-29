@@ -888,15 +888,7 @@ static PyObject *code_m_position(PyObject *self, PyObject *index) {
     return NULL;
   }
 
-  PyObject *p = PyTuple_New(2);
-  if (! p) {
-    return NULL;
-  }
-
-  PyTuple_SET_ITEM(p, 0, PyLong_FromLong((long) line));
-  PyTuple_SET_ITEM(p, 1, PyLong_FromLong((long) col));
-
-  return p;
+  return Py_BuildValue("(HH)", line, col);
 }
 
 
@@ -3550,10 +3542,14 @@ static void code_dealloc(PyObject *self) {
       KosArena_Release(KosCode_ARENA(self), base, KosCode_ALLOCATION(self));
     Py_CLEAR(KosCode_ARENA(self));
   } else if (base) {
-    if (KosCode_PROTECTED(self)) {
-      mprotect(base, KosCode_ALLOCATION(self), PROT_WRITE);
+    /* free writes its list links into the block and the allocator
+       reads them back later, so the pages return to read and write.
+       When that fails the block stays: a leak is the safe outcome. */
+    if (! KosCode_PROTECTED(self) ||
+        ! mprotect(base, KosCode_ALLOCATION(self),
+            PROT_READ | PROT_WRITE)) {
+      free(base);
     }
-    free(base);
   }
 
   KosCode_FLAGS(self) &= ~KOS_CODE_PROTECTED;
