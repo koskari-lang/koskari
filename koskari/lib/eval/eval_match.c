@@ -57,7 +57,9 @@ KOS_OP_INLINE PyObject *kos_match_operand(
    cls.__match_args__ for an instruction whose subject has passed cls's
    type test, from its cache slot when the slot holds cls at its current
    version; otherwise the slot is filled from KosMatch_PlainMatchArgs
-   when that decides the tuple. Borrowed, or NULL for the step to read
+   when that decides the tuple. The slot's class is borrowed and only
+   ever a plain type, so an operand at its address is shown to be one
+   before its version is read. Borrowed, or NULL for the step to read
    it from cls; never an exception.
 */
 KOS_OP_INLINE PyObject *kos_match_args_cached(void *insn, PyObject *cls) {
@@ -67,6 +69,7 @@ KOS_OP_INLINE PyObject *kos_match_args_cached(void *insn, PyObject *cls) {
     return NULL;
   if (likely(slot->kind == KOS_CACHE_MATCH_ARGS
              && slot->u.match_args.cls == cls
+             && Py_TYPE(cls) == &PyType_Type
              && slot->u.match_args.type_version
                 == kos_type_version((PyTypeObject *) cls)))
     return slot->u.match_args.match_args;
