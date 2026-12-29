@@ -1194,6 +1194,62 @@ static int resolve_context_enter_exit(
 }
 
 
+/**
+   Whether the exception being handled matches match, the operand
+   EXCEPTION_MATCH and CHECK_EXCEPTION pop: the tuple BUILD_ARGS made
+   of an except clause's type expressions, or one such value. Each
+   value follows Python's rule for except: a class deriving from
+   BaseException, or a tuple of such classes, one level deep. The rule
+   is applied before the match, and only while an exception is being
+   handled. Consumes match.
+
+   :return: 1 on a match, 0 on none or with no exception being handled,
+     -1 with TypeError set when a value breaks the rule
+*/
+static int kos_handled_exception_matches(PyObject *match) {
+
+  PyObject *typ = NULL, *val = NULL, *tb = NULL;
+  int packed = PyTuple_Check(match);
+  Py_ssize_t count = packed ? PyTuple_GET_SIZE(match) : 1;
+  int valid = 1;
+  int ret = 0;
+
+  PyErr_GetExcInfo(&typ, &val, &tb);
+
+  /* 3.11 and later answer None for the type when nothing is handled */
+  if (typ && typ != Py_None) {
+    for (Py_ssize_t i = 0; valid && i < count; i++) {
+      PyObject *operand = packed ? PyTuple_GET_ITEM(match, i) : match;
+
+      if (! PyTuple_Check(operand)) {
+        valid = PyExceptionClass_Check(operand);
+        continue;
+      }
+
+      for (Py_ssize_t j = 0; valid && j < PyTuple_GET_SIZE(operand); j++)
+        valid = PyExceptionClass_Check(PyTuple_GET_ITEM(operand, j));
+    }
+
+    if (valid)
+      ret = PyErr_GivenExceptionMatches(typ, match);
+  }
+
+  Py_XDECREF(typ);
+  Py_XDECREF(val);
+  Py_XDECREF(tb);
+  Py_DECREF(match);
+
+  if (! valid) {
+    PyErr_SetString(PyExc_TypeError,
+                    "catching classes that do not inherit from"
+                    " BaseException is not allowed");
+    return -1;
+  }
+
+  return ret;
+}
+
+
 /* === Exception types === */
 
 PyObject *KoskariContinuationDead = NULL;

@@ -1704,7 +1704,7 @@ Check jumps: jump to the target label when the predicate does not hold. Jump loc
 ### KOS_OP_CHECK_EXCEPTION
 
 - **Style**: LABEL. Arg = target pc (post-compile).
-- **Stack**: Pop TOS (exception type or tuple of types). If current exception matches that value, leave PC unchanged; else set PC to arg (branch to next handler).
+- **Stack**: Pop TOS (exception type or tuple of types). If current exception matches that value, leave PC unchanged; else set PC to arg (branch to next handler). An operand that is neither a class deriving from BaseException nor a tuple of such classes raises TypeError while an exception is being handled.
 - **Invariants**: Jump locality for target. Used inside exception handling path.
 - **Compiler form:** Pre-compile arg = string label (next handler or re-raise); post-compile arg = pc.
 
@@ -2110,7 +2110,7 @@ row: `("os.path", 0, 0, 0)`.
 ### KOS_OP_EXCEPTION_MATCH
 
 - **Style**: NOARG.
-- **Stack**: Pop TOS (exception type or tuple of types). Push True if current exception matches that value, else False.
+- **Stack**: Pop TOS (exception type or tuple of types). Push True if current exception matches that value, else False. An operand that is neither a class deriving from BaseException nor a tuple of such classes raises TypeError while an exception is being handled.
 - **Invariants**: Used in handler. Compiler typically emits BUILD_ARGS before this to pack multiple types into one tuple.
 - **Compiler form:** `ByteCodeProcessor` fuses EXCEPTION_MATCH followed by JUMP_FALSE into one CHECK_EXCEPTION.
 

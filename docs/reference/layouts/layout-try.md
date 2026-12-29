@@ -26,6 +26,10 @@ spellings was written is the one that reaches the `try` form. All typed and
 binding forms use bracketed USE specifiers; `except TYPEEXPR:` (no brackets)
 is invalid.
 
+`TYPEEXPR` must evaluate to a class deriving from `BaseException` or a
+tuple of such classes; anything else raises `TypeError` when an exception
+reaches that `except`.
+
 **Syntax:**
 
 ```

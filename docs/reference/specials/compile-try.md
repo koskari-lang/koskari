@@ -9,6 +9,11 @@ where each `CLAUSE` is `(EXCEPTMATCH BODY...)` and `EXCEPTMATCH` is one of:
 or binding.
 - `except:` -- bare catch-all; catches any exception without a type check or binding
 
+As in Python, `TYPEEXPR` must evaluate to a class deriving from
+`BaseException` or a tuple of such classes; when an exception reaches a
+clause whose `TYPEEXPR` is anything else, `TypeError` is raised with that
+exception as its `__context__`.
+
 In addition, two keyword-head clauses are accepted:
 
 - `(else: BODY...)` -- run when the try body completed without exception

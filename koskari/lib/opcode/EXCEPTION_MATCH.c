@@ -14,8 +14,10 @@
 */
 
 /**
-   EXCEPTION_MATCH: noarg. Pop TOS (exception type). If current exception
-   matches that type, push True, else False.
+   EXCEPTION_MATCH: noarg. Pop TOS (the tuple of an except clause's type
+   operands). If the exception being handled matches one, push True,
+   else False. An operand that is neither an exception class nor a tuple
+   of them raises TypeError, as Python's except does.
 */
 
 KOS_OP_HANDLER(EXCEPTION_MATCH) {
@@ -25,23 +27,11 @@ KOS_OP_HANDLER(EXCEPTION_MATCH) {
   if (! match)
     RESULT_RAISE();
 
-  int ret = 0;
-  PyObject *res = Py_False;
-  PyObject *typ = NULL, *val = NULL, *tb = NULL;
-  PyErr_GetExcInfo(&typ, &val, &tb);
+  int ret = kos_handled_exception_matches(match);
+  if (ret < 0)
+    RESULT_RAISE();
 
-  if (typ)
-    ret = PyErr_GivenExceptionMatches(typ, match);
-
-  Py_XDECREF(typ);
-  Py_XDECREF(val);
-  Py_XDECREF(tb);
-  Py_DECREF(match);
-
-  if (ret)
-    res = Py_True;
-
-  RESULT_PUSH(ctx, res);
+  RESULT_PUSH(ctx, ret ? Py_True : Py_False);
 }
 
 

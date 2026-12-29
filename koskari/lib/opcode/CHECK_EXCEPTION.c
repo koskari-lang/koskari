@@ -14,9 +14,11 @@
 */
 
 /**
-   CHECK_EXCEPTION: arg = target PC (label index). Pop TOS (exception type).
-   If current exception matches that type, leave PC unchanged; else set PC to
-   arg and continue (branch to handler).
+   CHECK_EXCEPTION: arg = target PC (label index). Pop TOS (the tuple of
+   an except clause's type operands). If the exception being handled
+   matches one, leave PC unchanged; else set PC to arg and continue
+   (branch to handler). An operand that is neither an exception class
+   nor a tuple of them raises TypeError, as Python's except does.
 */
 
 KOS_OP_HANDLER(CHECK_EXCEPTION) {
@@ -26,17 +28,9 @@ KOS_OP_HANDLER(CHECK_EXCEPTION) {
   if (! match)
     RESULT_RAISE();
 
-  int ret = 0;
-  PyObject *typ = NULL, *val = NULL, *tb = NULL;
-  PyErr_GetExcInfo(&typ, &val, &tb);
-
-  if (typ)
-    ret = PyErr_GivenExceptionMatches(typ, match);
-
-  Py_XDECREF(typ);
-  Py_XDECREF(val);
-  Py_XDECREF(tb);
-  Py_DECREF(match);
+  int ret = kos_handled_exception_matches(match);
+  if (ret < 0)
+    RESULT_RAISE();
 
   if (! ret) {
     RESULT_JUMP_AT(ctx, KosOp_TARGET(insn));

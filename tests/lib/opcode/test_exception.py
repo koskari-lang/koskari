@@ -233,6 +233,61 @@ class TestExceptionOpcodes(CevalTest):
         self.assertEqual(result, 42)
 
 
+    async def test_exception_match_refuses_non_exception_operand(self):
+        """
+        EXCEPTION_MATCH raises TypeError for an operand that is not an
+        exception class while an exception is being handled
+        """
+
+        code, ns = build_expr([
+            ["PUSH_TRY", "h"],
+            ["CONST", ValueError("pizza")],
+            ["RAISE", 1],
+            ["LABEL", "h"],
+            ["CONST", ("beer",)],
+            ["EXCEPTION_MATCH", 1],
+            ["POP_TRY", 0],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(TypeError) as cm:
+            await make_callable(code, ns)()
+        self.assertEqual(
+            str(cm.exception),
+            "catching classes that do not inherit from BaseException"
+            " is not allowed")
+        self.assertIsInstance(cm.exception.__context__, ValueError)
+
+
+    async def test_check_exception_refuses_non_exception_operand(self):
+        """
+        CHECK_EXCEPTION raises TypeError for an operand that is not an
+        exception class while an exception is being handled
+        """
+
+        code, ns = build_expr([
+            ["PUSH_TRY", "h"],
+            ["CONST", ValueError("pizza")],
+            ["RAISE", 1],
+            ["LABEL", "h"],
+            ["CONST", (ValueError, "beer")],
+            ["CHECK_EXCEPTION", "miss"],
+            ["CONST", "matched"],
+            ["JUMP", "done"],
+            ["LABEL", "miss"],
+            ["CONST", "missed"],
+            ["LABEL", "done"],
+            ["POP_TRY", 0],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(TypeError) as cm:
+            await make_callable(code, ns)()
+        self.assertEqual(
+            str(cm.exception),
+            "catching classes that do not inherit from BaseException"
+            " is not allowed")
+        self.assertIsInstance(cm.exception.__context__, ValueError)
+
+
     async def test_try_stack_block_isolated_on_exception(self):
         """
         Body pushes values, raises; handler sees clean stack (block cleared)

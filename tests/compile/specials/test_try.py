@@ -524,6 +524,100 @@ class TestTryCompoundExceptionType(SpecialsTestCase):
         self.assertEqual(accu2, [-111])
 
 
+CANNOT_CATCH = (
+    "catching classes that do not inherit from BaseException"
+    " is not allowed")
+
+
+class TestTryExceptOperand(SpecialsTestCase):
+    """
+    An except clause's type operand follows Python's rule: a class
+    deriving from BaseException, or a tuple of such classes
+    """
+
+    async def check_refused(self, src, **names):
+        accu, bad_guy = make_raise_accumulator(ValueError)
+
+        expr, mod = self.compile_expr(
+            src, bad_guy=bad_guy, ValueError=ValueError, **names)
+        with self.assertRaises(TypeError) as cm:
+            await expr()
+
+        self.assertEqual(str(cm.exception), CANNOT_CATCH)
+        self.assertIsInstance(cm.exception.__context__, ValueError)
+        self.assertEqual(cm.exception.__context__.args, ("pizza",))
+        self.assertIsNone(cm.exception.__cause__)
+
+
+    async def test_string_operand(self):
+        src = """
+        (try
+          (bad_guy "pizza")
+          (["beer"] "matched"))
+        """
+        await self.check_refused(src)
+
+
+    async def test_tuple_with_a_bad_member(self):
+        """
+        The whole tuple is checked before the match, so a bad member
+        after one that would have matched still raises
+        """
+
+        src = """
+        (try
+          (bad_guy "pizza")
+          ([#(ValueError "beer")] "matched"))
+        """
+        await self.check_refused(src)
+
+
+    async def test_nested_tuple_operand(self):
+        src = """
+        (try
+          (bad_guy "pizza")
+          ([#(#(ValueError TypeError) KeyError)] "matched"))
+        """
+        await self.check_refused(src, TypeError=TypeError, KeyError=KeyError)
+
+
+    async def test_layout_except(self):
+        src = """
+        try:
+          (bad_guy "pizza")
+        except ["beer" as: e]:
+          "matched"
+        """
+        await self.check_refused(src)
+
+
+    async def test_check_exception_as_a_value(self):
+        """
+        In value position the check compiles to EXCEPTION_MATCH and not
+        to the CHECK_EXCEPTION a clause's test becomes
+        """
+
+        src = """
+        (try
+          (bad_guy "pizza")
+          (except:
+            (var matched (check-exception "beer"))
+            matched))
+        """
+        await self.check_refused(src)
+
+
+    async def test_no_exception_leaves_the_operand_unchecked(self):
+        src = """
+        (try
+          "tacos"
+          (["beer"] "matched"))
+        """
+        expr, mod = self.compile_expr(src)
+        res = await expr()
+        self.assertEqual(res, "tacos")
+
+
 class TestClearException(SpecialsTestCase):
     """
     The clear-exception form leaves None, as a statement and as a value
