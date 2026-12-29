@@ -18,6 +18,8 @@ A Koskari coroutine waiting on a Python awaitable forwards each send,
 throw, and close into it. Code inside that awaitable which calls close,
 send, or throw on the waiting coroutine is refused with ValueError,
 and the awaitable it runs in stays alive for the rest of the step.
+An error the awaitable's close raises is raised at the await in the
+coroutine's body, in place of the GeneratorExit.
 
 :author: Christopher O'Brien <obriencj@gmail.com>
 :license: GNU General Public License v3
@@ -64,8 +66,28 @@ class Reenter:
         return "woken"
 
 
+class CloseRaises:
+    """
+    Await iterator whose close raises
+    """
+
+    def __await__(self):
+        return self
+
+    def __next__(self):
+        return "suspended"
+
+    def close(self):
+        raise KeyError("pizza")
+
+
 SRC = """
 (define [waiter aw] (await aw))
+
+(define [catcher aw log]
+  (try
+    (await aw)
+    ([BaseException as: e] (log.append e) "caught")))
 """
 
 
@@ -188,6 +210,24 @@ class TestCoroutineCloseFromAwait(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(log, ["inner finally"])
         self.assertEqual(
             inspect.getcoroutinestate(held), inspect.CORO_CLOSED)
+
+    async def test_close_raises_the_awaited_close_error_in_the_body(self):
+        mod = await self.load()
+        log = []
+
+        coro = mod["catcher"](CloseRaises(), log)
+        self.assertEqual(coro.send(None), "suspended")
+        self.assertIsNone(coro.close())
+        self.assertEqual([type(exc) for exc in log], [KeyError])
+        self.assertEqual(log[0].args, ("pizza",))
+
+    async def test_close_raises_the_uncaught_awaited_close_error(self):
+        mod = await self.load()
+
+        coro = mod["waiter"](CloseRaises())
+        self.assertEqual(coro.send(None), "suspended")
+        with self.assertRaisesRegex(KeyError, "pizza"):
+            coro.close()
 
 
 # The end.

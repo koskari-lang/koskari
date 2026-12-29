@@ -766,8 +766,8 @@ static PyObject *coroutine_close(PyObject *self) {
 
   KosCoroutine *const coro = (KosCoroutine *) self;
 
-  /* Refused here rather than at the throw below, which this reaches
-     only after closing and clearing the stored await iterator. */
+  /* Refused here, ahead of the done and unstarted answers below; the
+     throw that follows checks again. */
   if (coro->in_send) {
     PyErr_SetString(PyExc_ValueError, "coroutine already executing");
     return NULL;
@@ -784,25 +784,10 @@ static PyObject *coroutine_close(PyObject *self) {
     Py_RETURN_NONE;
   }
 
-  /* Close any pending Python awaitable. The iterator is held and
-     in_send set across the call and through its release, as in
-     coroutine_step: its close and its release can run user code that
-     calls back into this coroutine. */
-  {
-    PyObject *await_iter = KosContext_PythonAwaitIter(coro->ctx);
-    if (await_iter) {
-      Py_INCREF(await_iter);
-      coro->in_send = 1;
-      kos_domain_push_scope(coro->ctx);
-      kos_iter_close(await_iter);
-      kos_domain_pop_scope(coro->ctx);
-      Py_DECREF(await_iter);
-      KosContext_PythonAwaitClearIter(coro->ctx);
-      coro->in_send = 0;
-    }
-  }
-
-  /* Throw GeneratorExit */
+  /* Throw GeneratorExit. A pending Python awaitable is closed by the
+     throw's forward (kos_iter_throw), and an error its close raises
+     is raised at the await in place of the GeneratorExit, as CPython's
+     close raises it. */
   PyObject *close_args = Py_BuildValue("(O)", PyExc_GeneratorExit);
   if (! close_args)
     return NULL;
