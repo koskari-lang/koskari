@@ -10,6 +10,12 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this library; if not, see <http://www.gnu.org/licenses/>.
+#
+# Portions of this file are derived from CPython and are marked
+# "(PSF License)" where they appear. Those portions are
+# Copyright (c) 2001 Python Software Foundation; All Rights Reserved,
+# and are used under the Python Software Foundation License Version 2.
+# See LICENSE-PSF.
 
 """
 koskari.compile.specials.object

@@ -79,8 +79,8 @@ a statement of practice, not a limitation of liability.
 
 ## Code derived from other projects
 
-Koskari is licensed under the GNU General Public License v3. Some of its
-source is derived from CPython, under that project's own license.
+Koskari is licensed under the GNU General Public License v3 or later. Some
+of its source is derived from CPython, under that project's own license.
 
 ### CPython
 

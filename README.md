@@ -313,7 +313,7 @@ make test-pyversions
 
 ## License
 
-GPL v3 - See [LICENSE](LICENSE) for details.
+GPL v3 or later - See [LICENSE](LICENSE) for details.
 
 
 ## Author
