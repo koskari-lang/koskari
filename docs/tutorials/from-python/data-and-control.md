@@ -9,14 +9,18 @@ Values and control flow are where Python habits carry the furthest.
 42
 -3
 "hello"
-True, False, None
+True
+False
+None
 ```
 +++
 ```koskari
 42
 -3
 "hello"
-True False None
+True
+False
+None
 ```
 :::
 

@@ -17,7 +17,7 @@ left-associative for chains. See [Grammar](../grammar.md#suffix-syntax); the
 **Examples:**
 
 ```koskari
-(attr obj "value")
+(attr obj value)
 (attr thing count)
 
 ;; the same thing, as the reader spells it

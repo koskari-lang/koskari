@@ -2090,7 +2090,7 @@ pushed on the stack.
 **Examples:**
 
 ```scheme
-(attr obj "value")
+(attr obj value)
 (attr thing count)
 ```
 
@@ -2143,7 +2143,7 @@ name, then pushes CONST None.
 **Examples:**
 
 ```scheme
-(set-attr obj "value" 42)
+(set-attr obj value 42)
 ```
 
 ## compile/ref-attr

@@ -12,5 +12,5 @@ name, then pushes CONST None.
 **Examples:**
 
 ```koskari
-(set-attr obj "value" 42)
+(set-attr obj value 42)
 ```
