@@ -133,26 +133,29 @@ KOS_OP_INLINE int kos_long_as_ll_digits(PyObject *v, long long *out) {
 #if KOS_LONG_INLINE_DIGITS
   PyLongObject *lo = (PyLongObject *) v;
   const digit *digits = KOS_LONG_DIGITS(lo);
+  size_t ndigits = KOS_LONG_NDIGITS(lo);
   long long mag;
 
-  switch (KOS_LONG_NDIGITS(lo)) {
-    case 0:
-      mag = 0;
-      break;
-    case 1:
-      mag = digits[0];
-      break;
-    case 2:
-      mag = digits[0] | ((long long) digits[1] << PyLong_SHIFT);
-      break;
-    case 3:
-      if (digits[2] >= (digit) (1u << (63 - 2 * PyLong_SHIFT)))
-        return 0;
-      mag = digits[0] | ((long long) digits[1] << PyLong_SHIFT)
-          | ((long long) digits[2] << (2 * PyLong_SHIFT));
-      break;
-    default:
+  /* The digit count is tested by an if-chain, one digit first, and
+     not by a switch. Nearly every int an operator reads has one
+     digit, so the first test is a compare and a predicted branch.
+     clang compiles a switch over these four counts to a jump table:
+     a bounds test, a table load and an indirect branch for every
+     operand, at each of the several hundred sites this is inlined
+     into. The arms are the same as the cases of that switch. */
+  if (likely(ndigits == 1)) {
+    mag = digits[0];
+  } else if (ndigits == 2) {
+    mag = digits[0] | ((long long) digits[1] << PyLong_SHIFT);
+  } else if (ndigits == 0) {
+    mag = 0;
+  } else if (ndigits == 3) {
+    if (digits[2] >= (digit) (1u << (63 - 2 * PyLong_SHIFT)))
       return 0;
+    mag = digits[0] | ((long long) digits[1] << PyLong_SHIFT)
+        | ((long long) digits[2] << (2 * PyLong_SHIFT));
+  } else {
+    return 0;
   }
 
   *out = KOS_LONG_NEGATIVE(lo) ? -mag : mag;
