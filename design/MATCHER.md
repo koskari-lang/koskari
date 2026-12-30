@@ -145,11 +145,16 @@ is interned in the symbol table under its derived spelling, so
 as for every atom. `gensym(name, predicate)` mints a fresh mark from the
 process counter; `gensym(base, marks=...)` spells a base under given marks
 and raises `ValueError` when another atom holds the spelling.
-`gensym.next_mark()` hands out the next mark. Keywords are never scoped.
+`gensym.next_mark()` hands out the next mark.
+
+A keyword a template wrote is scoped through its symbol: `keyword(g)`
+over a gensym is a keyword that holds it, `.symbol`. It is not
+interned, its `str` is the plain spelling, and its `.base` is the
+interned plain keyword. `strip_mark` returns that base.
 
 | Field / property | Role |
 |------------------|------|
-| `.base` | The symbol the template wrote; `.base` on a plain symbol or keyword is itself |
+| `.base` | The symbol the template wrote; `.base` on a plain symbol or keyword is itself, and on a keyword over a gensym the plain keyword |
 | `.marks` | Tuple of expansion marks, outermost first |
 | `str()` | The derived spelling, `name#hex[#hex...]`, that the compiler declares and resolves |
 | `kos_repr` | The base, so printed expansions read as source |
@@ -308,8 +313,8 @@ spelling serialized into a `.kio` by one process is not minted again for a
 different name by the process that loads it.
 
 - A template arm scopes every template-literal symbol while it transcribes
-  (`expand_template_with_hygiene(template, bindings, mark)`). Keywords pass
-  through unchanged. Substituted captures are spliced in as their `Datum`,
+  (`expand_template_with_hygiene(template, bindings, mark)`), and every
+  template-literal keyword with it. Substituted captures are spliced in as their `Datum`,
   unmarked. A template `elem ...` repeats once per element of the repeat
   sequences the element names; an element naming none raises
   `CompilerError` (it would transcribe to nothing). The escape
@@ -318,7 +323,7 @@ different name by the process that loads it.
   `syntax-rules` whole; the escape itself is consumed, and a nested
   escape inside it is literal too.
 - A procedural arm's output is scoped after the handler returns
-  (`mark_expansion`): every symbol outside a `Datum`. A `Datum` the
+  (`mark_expansion`): every symbol and keyword outside a `Datum`. A `Datum` the
   handler built, or spliced from a capture, is left alone.
 - Scoping a gensym extends its tuple. That is the only way marks
   accumulate: a template symbol inside a `define-syntax` the outer template
@@ -326,9 +331,10 @@ different name by the process that loads it.
 - Finalize peels the `Datum` boxes (`peel_datums`) and hands the form, marks
   intact, back into the compile loop.
 
-A keyword formal a template writes therefore binds under the name the
-caller writes, and the template's scoped reference to it falls back to that
-name. A keyword-named parameter is the one binder hygiene does not scope.
+A formal a template writes, by symbol or by keyword, is declared under
+its scoped spelling and passed by its plain name: the function's
+`Formals` holds both. See [namespace-externs.md](namespace-externs.md),
+Formal names.
 
 ### Raw forms in templates
 

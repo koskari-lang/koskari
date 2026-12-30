@@ -204,6 +204,36 @@ class TestOtherModule(ExternsCase):
         self.assertFalse(hasattr(mod, "value"))
 
 
+    def test_nearer_binding_than_a_keyword_formal(self):
+        """
+        A keyword formal further out does not hand a template's name
+        to a binding between it and the reference
+        """
+
+        mod = self.user("""
+        (def in_let [value: "keyword"]
+          (let [[value "local"]]
+            (let [[z 1]] #((get-value) value))))
+        (def in_lambda [value: "keyword"]
+          (lambda [value] #((get-value) value)))
+        (def in_var [value: "keyword"]
+          (lambda [] (var value "local") #((get-value) value)))
+        """)
+        self.assertEqual(demand_call(mod.in_let), ("provider", "local"))
+        self.assertEqual(
+            demand_call(demand_call(mod.in_lambda), "arg"),
+            ("provider", "arg"))
+        self.assertEqual(
+            demand_call(demand_call(mod.in_var)), ("provider", "local"))
+
+
+    def test_callers_keyword_formal_does_not_capture(self):
+        mod = self.user("""
+        (def order [value: "keyword"] #((get-value) value))
+        """)
+        self.assertEqual(demand_call(mod.order), ("provider", "keyword"))
+
+
     def test_let_at_module_level(self):
         mod = self.user("""
         (var got

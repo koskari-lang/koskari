@@ -392,6 +392,13 @@ class TestEqualByBase(unittest.TestCase):
         self.assertTrue(equal_by_base(keyword("k"), keyword("k")))
 
 
+    def test_marked_keyword_equals_bare_keyword(self):
+        marked = keyword(gensym(symbol("k"), marks=(1,)))
+        self.assertTrue(equal_by_base(marked, keyword("k")))
+        self.assertTrue(equal_by_base(keyword("k"), marked))
+        self.assertFalse(equal_by_base(marked, keyword("j")))
+
+
 class TestExternAtoms(unittest.TestCase):
     """
     extern_atoms recovers the atom a pattern wrote for each base
@@ -433,7 +440,10 @@ class TestAtomOrigin(unittest.TestCase):
         g = mark_atom(symbol("t"), 1, ns)
         self.assertIs(g.origin, ns)
         self.assertIsNone(mark_atom(symbol("u"), 1).origin)
-        self.assertIs(mark_atom(keyword("k"), 1, ns), keyword("k"))
+        k = mark_atom(keyword("k"), 1, ns)
+        self.assertIsNot(k, keyword("k"))
+        self.assertIs(k.base, keyword("k"))
+        self.assertIs(k.symbol, mark_atom(symbol("k"), 1, ns))
 
 
     def test_later_mark_keeps_the_origin(self):

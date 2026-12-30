@@ -75,6 +75,9 @@ static PyMemberDef formals_spec_members[] = {
   { "by_refs",  T_OBJECT, offsetof(KosFormalsSpec, by_refs), READONLY,
     "tuple of names of by-ref formals" },
 
+  { "inner",  T_OBJECT, offsetof(KosFormalsSpec, inner), READONLY,
+    "tuple of the formals' names in the frame, in slot order, or None" },
+
   { NULL, },
 };
 
@@ -131,14 +134,15 @@ static PyObject *formals_spec_new(PyTypeObject *type,
   PyObject *star = NULL;
   PyObject *starstar = NULL;
   PyObject *by_refs = NULL;
+  PyObject *inner = NULL;
 
-  if (! PyArg_ParseTuple(args, "|OOOOOOO:FormalsSpec",
+  if (! PyArg_ParseTuple(args, "|OOOOOOOO:FormalsSpec",
                          &pos, &pos_only, &kwd, &kwd_only,
-                         &star, &starstar, &by_refs))
+                         &star, &starstar, &by_refs, &inner))
     return NULL;
 
-  return KosFormalsSpec_New(pos, pos_only, kwd, kwd_only,
-                            star, starstar, by_refs);
+  return KosFormalsSpec_NewWithInner(pos, pos_only, kwd, kwd_only,
+                                     star, starstar, by_refs, inner);
 }
 
 
@@ -151,6 +155,7 @@ static void formals_spec_dealloc(PyObject *self) {
   Py_CLEAR(KosFormalsSpec_STAR(self));
   Py_CLEAR(KosFormalsSpec_STARSTAR(self));
   Py_CLEAR(KosFormalsSpec_BY_REFS(self));
+  Py_CLEAR(KosFormalsSpec_INNER(self));
   Py_CLEAR(KosFormalsSpec_FORMALS(self));
   Py_TYPE(self)->tp_free(self);
 }
@@ -164,6 +169,7 @@ static int formals_spec_traverse(PyObject *self, visitproc visit, void *arg) {
   Py_VISIT(KosFormalsSpec_STAR(self));
   Py_VISIT(KosFormalsSpec_STARSTAR(self));
   Py_VISIT(KosFormalsSpec_BY_REFS(self));
+  Py_VISIT(KosFormalsSpec_INNER(self));
   Py_VISIT(KosFormalsSpec_FORMALS(self));
   return 0;
 }
@@ -177,6 +183,7 @@ static int formals_spec_clear(PyObject *self) {
   Py_CLEAR(KosFormalsSpec_STAR(self));
   Py_CLEAR(KosFormalsSpec_STARSTAR(self));
   Py_CLEAR(KosFormalsSpec_BY_REFS(self));
+  Py_CLEAR(KosFormalsSpec_INNER(self));
   Py_CLEAR(KosFormalsSpec_FORMALS(self));
   return 0;
 }
@@ -200,6 +207,46 @@ PyTypeObject KosFormalsSpecType = {
 };
 
 
+/* Whether inner, a tuple or NULL, names each formal of the groups
+   once: every item a str, and as many as there are formals. 0, or -1
+   with an error set. */
+static int formals_check_inner(
+    PyObject *inner,
+    PyObject *pos,
+    PyObject *pos_only,
+    PyObject *kwd,
+    PyObject *kwd_only,
+    PyObject *star,
+    PyObject *starstar) {
+
+  if (! inner)
+    return 0;
+
+  Py_ssize_t c = (pos ? PyTuple_GET_SIZE(pos) : 0)
+               + (pos_only ? PyTuple_GET_SIZE(pos_only) : 0)
+               + (kwd ? PyTuple_GET_SIZE(kwd) : 0)
+               + (kwd_only ? PyTuple_GET_SIZE(kwd_only) : 0)
+               + (star ? 1 : 0) + (starstar ? 1 : 0);
+  Py_ssize_t n = PyTuple_GET_SIZE(inner);
+
+  if (n != c) {
+    PyErr_Format(PyExc_ValueError, "inner names %zd formals, of %zd",
+                 n, c);
+    return -1;
+  }
+
+  for (Py_ssize_t i = 0; i < n; i++) {
+    PyObject *name = PyTuple_GET_ITEM(inner, i);
+    if (! PyUnicode_Check(name)) {
+      PyErr_Format(PyExc_TypeError, "inner names must be str, not %R",
+                   name);
+      return -1;
+    }
+  }
+  return 0;
+}
+
+
 PyObject *KosFormalsSpec_New(
     PyObject *pos,
     PyObject *pos_only,
@@ -209,6 +256,26 @@ PyObject *KosFormalsSpec_New(
     PyObject *starstar,
     PyObject *by_refs) {
 
+  return KosFormalsSpec_NewWithInner(pos, pos_only, kwd, kwd_only,
+                                     star, starstar, by_refs, NULL);
+}
+
+
+PyObject *KosFormalsSpec_NewWithInner(
+    PyObject *pos,
+    PyObject *pos_only,
+    PyObject *kwd,
+    PyObject *kwd_only,
+    PyObject *star,
+    PyObject *starstar,
+    PyObject *by_refs,
+    PyObject *inner) {
+
+  if (inner && (inner != Py_None) && (! PySequence_Check(inner))) {
+    PyErr_Format(PyExc_TypeError, "inner must be a sequence,"
+                 " not %R", inner);
+    return NULL;
+  }
   if (pos && (pos != Py_None) && (! PySequence_Check(pos))) {
     PyErr_Format(PyExc_TypeError, "pos must be a sequence,"
                  " not %R", pos);
@@ -268,6 +335,7 @@ PyObject *KosFormalsSpec_New(
   KosFormalsSpec_STAR(self) = NULL;
   KosFormalsSpec_STARSTAR(self) = NULL;
   KosFormalsSpec_BY_REFS(self) = NULL;
+  KosFormalsSpec_INNER(self) = NULL;
   KosFormalsSpec_FORMALS(self) = NULL;
 
   TUPLE_OR_NULL(pos);
@@ -291,8 +359,12 @@ PyObject *KosFormalsSpec_New(
   TUPLE_OR_NULL(by_refs);
   KosFormalsSpec_BY_REFS(self) = by_refs;
 
-  /* the Formals every defaults-free function of this spec shares */
-  KosFormalsSpec_FORMALS(self) = KosFormals_NewFull(
+  TUPLE_OR_NULL(inner);
+  KosFormalsSpec_INNER(self) = inner;
+
+  /* the Formals every defaults-free function of this spec shares; it
+     checks the inner names against the groups */
+  KosFormalsSpec_FORMALS(self) = KosFormals_NewWithInner(
       KosFormalsSpec_POS(self),
       KosFormalsSpec_POS_ONLY(self),
       KosFormalsSpec_KWD(self),
@@ -300,7 +372,8 @@ PyObject *KosFormalsSpec_New(
       KosFormalsSpec_STAR(self),
       KosFormalsSpec_STARSTAR(self),
       NULL,
-      KosFormalsSpec_BY_REFS(self));
+      KosFormalsSpec_BY_REFS(self),
+      KosFormalsSpec_INNER(self));
   if (! KosFormalsSpec_FORMALS(self))
     goto tuple_error;
 
@@ -347,10 +420,11 @@ PyObject *KosFormalsSpec_New(
 
 /* Whether the c formal names, in their slot order, are the leading
    locals of nspec: 1 or 0, or -1 with an error set when a comparison
-   raised. */
+   raised. The names are the inner names when the formals carry any. */
 static int formals_lead_nspec(PyObject *pos, PyObject *pos_only,
                               PyObject *kwd, PyObject *kwd_only,
                               PyObject *star, PyObject *starstar,
+                              PyObject *inner,
                               size_t c, PyObject *nspec) {
 
   PyObject *names = KosNamespaceSpec_LOCAL_SYMS(nspec);
@@ -359,6 +433,11 @@ static int formals_lead_nspec(PyObject *pos, PyObject *pos_only,
 
   if ((size_t) PyTuple_GET_SIZE(names) < c)
     return 0;
+
+  if (inner) {
+    MATCH_OVER(names, inner, offset, same);
+    return same;
+  }
 
   MATCH_OVER(names, pos, offset, same);
   MATCH_OVER(names, pos_only, offset, same);
@@ -405,6 +484,7 @@ static int list_unique_extend(PyObject *dst, PyObject *seq) {
 static PyObject *formals_nspec_impl(PyObject *pos, PyObject *pos_only,
                                    PyObject *kwd, PyObject *kwd_only,
                                    PyObject *star, PyObject *starstar,
+                                   PyObject *inner,
                                    PyObject *base_nspec) {
 
   size_t c = SAFE_SIZE(pos) + SAFE_SIZE(pos_only)
@@ -427,7 +507,7 @@ static PyObject *formals_nspec_impl(PyObject *pos, PyObject *pos_only,
      the function's layout as it stands */
   if (base_nspec) {
     int leads = formals_lead_nspec(pos, pos_only, kwd, kwd_only,
-                                   star, starstar, c, base_nspec);
+                                   star, starstar, inner, c, base_nspec);
     if (leads < 0)
       return NULL;
     if (leads) {
@@ -444,20 +524,26 @@ static PyObject *formals_nspec_impl(PyObject *pos, PyObject *pos_only,
   KosFormals_VectorApplyFast functions will use positional storage for pos,
   pos_only, kwd, and star -- kwd_only and starstar are stored at the end */
   size_t offset = 0;
-  COPY_OVER(lcls, pos, offset);
-  COPY_OVER(lcls, pos_only, offset);
-  COPY_OVER(lcls, kwd, offset);
+  if (inner) {
+    /* the inner names are already in that order */
+    COPY_OVER(lcls, inner, offset);
 
-  if (star) {
-    Py_INCREF(star);
-    PyList_SET_ITEM(lcls, offset++, star);
-  }
+  } else {
+    COPY_OVER(lcls, pos, offset);
+    COPY_OVER(lcls, pos_only, offset);
+    COPY_OVER(lcls, kwd, offset);
 
-  COPY_OVER(lcls, kwd_only, offset);
+    if (star) {
+      Py_INCREF(star);
+      PyList_SET_ITEM(lcls, offset++, star);
+    }
 
-  if (starstar) {
-    Py_INCREF(starstar);
-    PyList_SET_ITEM(lcls, offset++, starstar);
+    COPY_OVER(lcls, kwd_only, offset);
+
+    if (starstar) {
+      Py_INCREF(starstar);
+      PyList_SET_ITEM(lcls, offset++, starstar);
+    }
   }
 
   if (c != offset) {
@@ -517,6 +603,7 @@ PyObject *KosFormalsSpec_NamespaceSpec(PyObject *fspec,
     KosFormalsSpec_KWD_ONLY(fspec),
     KosFormalsSpec_STAR(fspec),
     KosFormalsSpec_STARSTAR(fspec),
+    KosFormalsSpec_INNER(fspec),
     nspec);
 }
 
@@ -545,6 +632,7 @@ PyObject *KosFormals_NamespaceSpec(PyObject *formals,
     KosFormals_KWD_ONLY(formals),
     KosFormals_STAR(formals),
     KosFormals_STARSTAR(formals),
+    KosFormals_INNER(formals),
     base_nspec);
 }
 
@@ -580,6 +668,9 @@ static PyMemberDef formals_members[] = {
 
   { "by_refs",  T_OBJECT, offsetof(KosFormals, by_refs), READONLY,
     "tuple of names of by-ref formals copied from FormalsSpec" },
+
+  { "inner",  T_OBJECT, offsetof(KosFormals, inner), READONLY,
+    "tuple of the formals' names in the frame, in slot order, or None" },
 
   { NULL, },
 };
@@ -632,14 +723,15 @@ static PyObject *formals_new(PyTypeObject *type,
   PyObject *starstar = NULL;
   PyObject *defaults = NULL;
   PyObject *by_refs = NULL;
+  PyObject *inner = NULL;
 
-  if (! PyArg_ParseTuple(args, "OOOOOO|OO:Formals",
+  if (! PyArg_ParseTuple(args, "OOOOOO|OOO:Formals",
                          &pos, &pos_only, &kwd, &kwd_only,
-                         &star, &starstar, &defaults, &by_refs))
+                         &star, &starstar, &defaults, &by_refs, &inner))
     return NULL;
 
-  return KosFormals_NewFull(pos, pos_only, kwd, kwd_only,
-                            star, starstar, defaults, by_refs);
+  return KosFormals_NewWithInner(pos, pos_only, kwd, kwd_only,
+                                 star, starstar, defaults, by_refs, inner);
 }
 
 
@@ -653,6 +745,7 @@ static void formals_dealloc(PyObject *self) {
   Py_CLEAR(KosFormals_STARSTAR(self));
   Py_CLEAR(KosFormals_DEFAULTS(self));
   Py_CLEAR(KosFormals_BY_REFS(self));
+  Py_CLEAR(KosFormals_INNER(self));
   Py_TYPE(self)->tp_free(self);
 }
 
@@ -666,6 +759,7 @@ static int formals_traverse(PyObject *self, visitproc visit, void *arg) {
   Py_VISIT(KosFormals_STARSTAR(self));
   Py_VISIT(KosFormals_DEFAULTS(self));
   Py_VISIT(KosFormals_BY_REFS(self));
+  Py_VISIT(KosFormals_INNER(self));
   return 0;
 }
 
@@ -679,6 +773,7 @@ static int formals_clear(PyObject *self) {
   Py_CLEAR(KosFormals_STARSTAR(self));
   Py_CLEAR(KosFormals_DEFAULTS(self));
   Py_CLEAR(KosFormals_BY_REFS(self));
+  Py_CLEAR(KosFormals_INNER(self));
   return 0;
 }
 
@@ -712,7 +807,7 @@ PyObject *KosFormals_New(PyObject *spec, PyObject *defaults) {
   if (! defaults)
     return Py_NewRef(KosFormalsSpec_FORMALS(spec));
 
-  return KosFormals_NewFull(
+  return KosFormals_NewWithInner(
     KosFormalsSpec_POS(spec),
     KosFormalsSpec_POS_ONLY(spec),
     KosFormalsSpec_KWD(spec),
@@ -720,7 +815,8 @@ PyObject *KosFormals_New(PyObject *spec, PyObject *defaults) {
     KosFormalsSpec_STAR(spec),
     KosFormalsSpec_STARSTAR(spec),
     defaults,
-    KosFormalsSpec_BY_REFS(spec));
+    KosFormalsSpec_BY_REFS(spec),
+    KosFormalsSpec_INNER(spec));
 }
 
 
@@ -734,7 +830,29 @@ PyObject *KosFormals_NewFull(
     PyObject *defaults,
     PyObject *by_refs) {
 
+  return KosFormals_NewWithInner(pos, pos_only, kwd, kwd_only,
+                                 star, starstar, defaults, by_refs, NULL);
+}
+
+
+PyObject *KosFormals_NewWithInner(
+    PyObject *pos,
+    PyObject *pos_only,
+    PyObject *kwd,
+    PyObject *kwd_only,
+    PyObject *star,
+    PyObject *starstar,
+    PyObject *defaults,
+    PyObject *by_refs,
+    PyObject *inner) {
+
   PyObject *self = NULL;
+
+  if (inner && (inner != Py_None) && (! PySequence_Check(inner))) {
+    PyErr_Format(PyExc_TypeError, "inner must be a sequence,"
+                 " not %R", inner);
+    return NULL;
+  }
 
   SAYF("KosFormals_NewFull(%R, %R,\n"
        "                   %R, %R,\n"
@@ -811,6 +929,7 @@ PyObject *KosFormals_NewFull(
   KosFormals_STARSTAR(self) = NULL;
   KosFormals_DEFAULTS(self) = NULL;
   KosFormals_BY_REFS(self) = NULL;
+  KosFormals_INNER(self) = NULL;
 
   TUPLE_OR_NULL(pos);
   KosFormals_POS(self) = pos;
@@ -839,6 +958,14 @@ PyObject *KosFormals_NewFull(
 
   TUPLE_OR_NULL(by_refs);
   KosFormals_BY_REFS(self) = by_refs;
+
+  TUPLE_OR_NULL(inner);
+  KosFormals_INNER(self) = inner;
+  if (formals_check_inner(inner, KosFormals_POS(self),
+                          KosFormals_POS_ONLY(self), KosFormals_KWD(self),
+                          KosFormals_KWD_ONLY(self), KosFormals_STAR(self),
+                          KosFormals_STARSTAR(self)) < 0)
+    goto tuple_error;
 
   /* fully built: reveal to the collector */
   PyObject_GC_Track(self);
@@ -883,6 +1010,42 @@ static int formals_type_error(PyObject *namespace, const char *fmt, ...) {
 /* === By-ref binding === */
 
 
+/**
+   The name the formal at slot has in the frame: its inner name when
+   the formals carry any, else name, the one it is passed by. Borrowed.
+*/
+static inline PyObject *formals_inner_name(
+    PyObject *formals,
+    Py_ssize_t slot,
+    PyObject *name) {
+
+  PyObject *inner = KosFormals_INNER(formals);
+  return inner ? PyTuple_GET_ITEM(inner, slot) : name;
+}
+
+
+/**
+   Install ref as the storage of the formal at slot. With fast set the
+   namespace has the formals' own layout and the slot is written
+   directly; without it the bind goes by the formal's name in the frame.
+
+   :return: 0, or -1 with an exception set
+*/
+static inline int formals_bind_ref(
+    PyObject *formals,
+    PyObject *namespace,
+    Py_ssize_t slot,
+    PyObject *name,
+    PyObject *ref,
+    const int fast) {
+
+  if (fast)
+    return KosNamespace_FastBind(namespace, (size_t) slot, ref);
+  return KosNamespace_Bind(
+      namespace, formals_inner_name(formals, slot, name), ref);
+}
+
+
 /*
   Check that a caller-supplied by-ref argument is a Ref and install it as the
   slot's storage, so the local shares the caller's cell. A non-Ref is a bare
@@ -890,13 +1053,13 @@ static int formals_type_error(PyObject *namespace, const char *fmt, ...) {
   failure, so it is used both inline in the positional apply loops (no floor)
   and inside bind_supplied_by_ref (keyword by-ref, which adds the floor).
 */
-#define BIND_SUPPLIED_BY_REF(ns, name, val)                          \
-  do {                                                               \
-    if (! KosRef_Check(val))                                         \
-      return formals_type_error((ns),                               \
-          "by-ref formal %S requires a Ref, not %R", (name), (val)); \
-    if (KosNamespace_Bind((ns), (name), (val)))                      \
-      return -1;                                                     \
+#define BIND_SUPPLIED_BY_REF(fmls, ns, slot, name, val, fast)              \
+  do {                                                                     \
+    if (! KosRef_Check(val))                                               \
+      return formals_type_error((ns),                                      \
+          "by-ref formal %S requires a Ref, not %R", (name), (val));       \
+    if (formals_bind_ref((fmls), (ns), (slot), (name), (val), (fast)))     \
+      return -1;                                                           \
   } while (0)
 
 
@@ -906,9 +1069,16 @@ static int formals_type_error(PyObject *namespace, const char *fmt, ...) {
   pre-fill the floor through it. Positional by-ref uses BIND_SUPPLIED_BY_REF
   directly; only keyword space carries a floor.
 */
-static int bind_supplied_by_ref(PyObject *namespace, PyObject *name,
-                                PyObject *val, PyObject *defaults) {
-  BIND_SUPPLIED_BY_REF(namespace, name, val);
+static inline int bind_supplied_by_ref(
+    PyObject *formals,
+    PyObject *namespace,
+    Py_ssize_t slot,
+    PyObject *name,
+    PyObject *val,
+    PyObject *defaults,
+    const int fast) {
+
+  BIND_SUPPLIED_BY_REF(formals, namespace, slot, name, val, fast);
 
   if (defaults) {
     int empty = KosRef_IsEmpty(val);
@@ -926,14 +1096,22 @@ static int bind_supplied_by_ref(PyObject *namespace, PyObject *name,
 
 /*
   Bind an omitted by-ref keyword slot to a fresh private Ref seeded with the
-  floor (its default). The caller is not involved.
+  floor (its default). The caller is not involved. The Ref is the frame's
+  own, so it is labelled with the formal's name in the frame.
 */
-static int bind_default_by_ref(PyObject *namespace, PyObject *name,
-                               PyObject *floor) {
-  PyObject *ref = KosSymbolicRef_New(name, floor);
+static inline int bind_default_by_ref(
+    PyObject *formals,
+    PyObject *namespace,
+    Py_ssize_t slot,
+    PyObject *name,
+    PyObject *floor,
+    const int fast) {
+
+  PyObject *ref = KosSymbolicRef_New(
+      formals_inner_name(formals, slot, name), floor);
   if (! ref)
     return -1;
-  int res = KosNamespace_Bind(namespace, name, ref);
+  int res = formals_bind_ref(formals, namespace, slot, name, ref, fast);
   Py_DECREF(ref);
   return res;
 }
@@ -1157,7 +1335,8 @@ static PyObject *kwsource_leftovers(KwSource *ks) {
    every slot here is below the formal count, which the namespace's
    layout covers.
 */
-static inline int apply_formals_kwargs_phase(
+KOS_OP_INLINE int apply_formals_kwargs_phase(
+    PyObject *formals,
     PyObject *namespace,
     PyObject *pos,
     PyObject *kwd,
@@ -1182,7 +1361,8 @@ static inline int apply_formals_kwargs_phase(
 
 #define FORMALS_KW_STORE(slot, name, val)                           \
   (fast ? kos_ns_fast_store(namespace, (size_t) (slot), (val))      \
-        : KosNamespace_Store(namespace, (name), (val)))
+        : KosNamespace_Store(                                       \
+              namespace, formals_inner_name(formals, (slot), (name)), (val)))
 
   if (pos) {
     l = PyTuple_GET_SIZE(pos);
@@ -1201,7 +1381,7 @@ static inline int apply_formals_kwargs_phase(
           return -1;
         if (br) {
           /* a by-ref positional supplied by keyword: required, no floor */
-          BIND_SUPPLIED_BY_REF(namespace, key, val);
+          BIND_SUPPLIED_BY_REF(formals, namespace, ipos, key, val, fast);
           continue;
         }
       }
@@ -1244,9 +1424,11 @@ static inline int apply_formals_kwargs_phase(
           return -1;
         if (br) {
           if (found) {
-            if (bind_supplied_by_ref(namespace, key, val, defaults))
+            if (bind_supplied_by_ref(formals, namespace, base + ir, key,
+                                     val, defaults, fast))
               return -1;
-          } else if (bind_default_by_ref(namespace, key, val)) {
+          } else if (bind_default_by_ref(formals, namespace, base + ir,
+                                         key, val, fast)) {
             return -1;
           }
           continue;
@@ -1290,8 +1472,10 @@ static inline int apply_formals_kwargs_phase(
    args[0..nargs) are the positionals, borrowed. ks is the call's
    keyword source, consumed by the keyword phase.
 
-   fast is a compile-time constant at every call site, so each wrapper
-   gets its own specialised body. With fast set the namespace was built
+   fast is a compile-time constant at every call site and the bind is
+   folded into each entry, so each has its own specialised body: the
+   slot entries hold no by-name store and the by-name entry no slot
+   store. With fast set the namespace was built
    from the formals' own NamespaceSpec, whose layout is pos, pos_only,
    kwd, star, kwd_only, starstar, so positional i is fast slot i and the
    star slot is fixed by the layout. Without it every store goes by
@@ -1307,7 +1491,7 @@ static inline int apply_formals_kwargs_phase(
    slurps into star or is an error. The keyword phase then fills what
    the positionals did not reach from the keywords and defaults.
 */
-static inline int formals_bind(
+KOS_OP_INLINE int formals_bind(
     PyObject *formals,
     PyObject *namespace,
     PyObject *const *args,
@@ -1352,7 +1536,8 @@ static inline int formals_bind(
 
 #define FORMALS_STORE(name, val)                                    \
   (fast ? kos_ns_fast_store(namespace, (size_t) i, (val))           \
-        : KosNamespace_Store(namespace, (name), (val)))
+        : KosNamespace_Store(                                       \
+              namespace, formals_inner_name(formals, i, (name)), (val)))
 
   /* Positional phase. The by-ref test is hoisted out of each inner loop
      so the common path stays a tight store; only pos and kwd may carry
@@ -1367,7 +1552,7 @@ static inline int formals_bind(
           return -1;
         if (br) {
           /* positional by-ref: required, no floor */
-          BIND_SUPPLIED_BY_REF(namespace, nm, av);
+          BIND_SUPPLIED_BY_REF(formals, namespace, i, nm, av, fast);
         } else if (FORMALS_STORE(nm, av)) {
           return -1;
         }
@@ -1398,7 +1583,8 @@ static inline int formals_bind(
         if (br < 0)
           return -1;
         if (br) {
-          if (bind_supplied_by_ref(namespace, nm, av, defaults))
+          if (bind_supplied_by_ref(formals, namespace, i, nm, av,
+                                   defaults, fast))
             return -1;
         } else if (FORMALS_STORE(nm, av)) {
           return -1;
@@ -1430,7 +1616,8 @@ static inline int formals_bind(
     }
     int stored = fast
         ? kos_ns_fast_store(namespace, (size_t) star_slot, sl)
-        : KosNamespace_Store(namespace, star, sl);
+        : KosNamespace_Store(
+              namespace, formals_inner_name(formals, star_slot, star), sl);
     Py_DECREF(sl);
     if (stored)
       return -1;
@@ -1487,7 +1674,7 @@ static inline int formals_bind(
     }
   }
 
-  return apply_formals_kwargs_phase(namespace, pos, kwd, kwd_only,
+  return apply_formals_kwargs_phase(formals, namespace, pos, kwd, kwd_only,
                                     starstar, defaults, by_refs, ks,
                                     ipos, ikwd, ikwd_only,
                                     kwd_base, kwd_only_base, starstar_slot,
@@ -1509,7 +1696,7 @@ static inline PyObject *const *tuple_items(PyObject *args, Py_ssize_t *n) {
 }
 
 
-static int formals_apply_tuple(
+KOS_OP_INLINE int formals_apply_tuple(
     PyObject *formals,
     PyObject *namespace,
     PyObject *args,

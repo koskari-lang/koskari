@@ -302,7 +302,9 @@ def special_compile_macro_rules(compiler, called_by, name, literals, rules):
             literals_expr, raw_rules):
         rows.append((
             pattern, pattern_src, lower_rule(pattern, pattern_src),
-            cons(symbol("lambda"), build_proper(*formals), body_forms)))
+            cons(symbol("lambda"),
+                 build_proper(*slot_formals(str(v) for v in formals)),
+                 body_forms)))
 
     return emit_build(compiler, called_by, "build-macro", str(namesym), rows)
 
@@ -420,7 +422,9 @@ def special_compile_special_rules(compiler, called_by, name, literals, rules):
         rows.append((
             pattern, inner, lower_rule(pattern, inner),
             cons(symbol("lambda"),
-                 build_proper(compiler_formal, *variables.values()),
+                 build_proper(
+                     compiler_formal,
+                     *slot_formals(str(v) for v in variables.values())),
                  body_forms)))
 
     return emit_build(
@@ -471,11 +475,13 @@ def special_compile_special_match(compiler, called_by, name, rules):
 
 def slot_formals(slot_names):
     """
-    The formals an explicit-pattern arm takes for its captures: each
-    slot once, in slot-table order, as a keyword formal defaulting to
-    None. The captures are sparse, so a slot behind TAIL or an
-    unmatched ONEOF branch arrives as None, and a slot the table lists
-    once per branch (BINDINGS) is one formal
+    The formals a procedural arm takes for its captures: each slot
+    once, in slot-table order, as a keyword formal defaulting to None.
+    The formal is named by the slot's whole spelling, marks included,
+    which is the name the matcher captures under and the symbol the
+    arm's body reads. An explicit pattern's captures are sparse, so a
+    slot behind TAIL or an unmatched ONEOF branch arrives as None, and
+    a slot the table lists once per branch (BINDINGS) is one formal
 
     :param slot_names: the pattern's top-level slot names, from
         lower_rule

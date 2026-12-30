@@ -240,22 +240,26 @@ def fill_position(value, position, follow=True):
 
 def strip_mark(value):
     """
-    The base symbol of a gensym, or value unchanged. Use where an atom
-    is read as a tag, a label, or a literal: hygiene renames only the
-    names a form binds and resolves
+    The base symbol of a gensym, the plain keyword of a keyword built
+    on one, or value unchanged. Use where an atom is read as a tag, a
+    label, or a literal: hygiene renames only the names a form binds
+    and resolves
     """
 
-    return value.base if type(value) is gensym else value
+    kind = type(value)
+    return value.base if kind is gensym or kind is keyword else value
 
 
 def strip_marks(form):
     """
-    A copy of a form with every gensym replaced by its base symbol.
-    Pair cells are rebuilt with their positions and delimiter style;
-    atoms other than gensyms are returned as they are
+    A copy of a form with every gensym replaced by its base symbol and
+    every keyword built on one by its plain keyword. Pair cells are
+    rebuilt with their positions and delimiter style; other atoms are
+    returned as they are
     """
 
-    if type(form) is gensym:
+    kind = type(form)
+    if kind is gensym or kind is keyword:
         return form.base
 
     if not isinstance(form, pair) or nilp(form):

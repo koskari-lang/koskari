@@ -40,6 +40,11 @@ typedef struct KosFormalsSpec {
   PyObject *starstar;
   PyObject *by_refs;
 
+  PyObject *inner;    /* the names the formals have in the frame, a
+                         tuple of str in slot order (pos, pos_only,
+                         kwd, star, kwd_only, starstar), or NULL when
+                         each is the name it is passed by */
+
   PyObject *formals;  /* the KosFormals over this spec with no defaults,
                          built at construction. A Formals is never
                          written after it is built, so every function
@@ -57,6 +62,25 @@ PyObject *KosFormalsSpec_New(
     PyObject *star,
     PyObject *starstar,
     PyObject *by_refs);
+
+
+/**
+   KosFormalsSpec_New with inner names: a sequence of str, one for each
+   formal in slot order, or NULL for none. The groups then hold the
+   names a caller passes the formals by, and inner the names they have
+   in the frame.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *KosFormalsSpec_NewWithInner(
+    PyObject *pos,
+    PyObject *pos_only,
+    PyObject *kwd,
+    PyObject *kwd_only,
+    PyObject *star,
+    PyObject *starstar,
+    PyObject *by_refs,
+    PyObject *inner);
 
 
 PyObject *KosFormalsSpec_NamespaceSpec(
@@ -85,6 +109,9 @@ PyObject *KosFormalsSpec_NamespaceSpec(
 #define KosFormalsSpec_BY_REFS(fmls)            \
   (((KosFormalsSpec *) fmls)->by_refs)
 
+#define KosFormalsSpec_INNER(fmls)              \
+  (((KosFormalsSpec *) fmls)->inner)
+
 #define KosFormalsSpec_FORMALS(fmls)            \
   (((KosFormalsSpec *) fmls)->formals)
 
@@ -109,6 +136,7 @@ typedef struct KosFormals {
   PyObject *starstar;
   PyObject *defaults;
   PyObject *by_refs;
+  PyObject *inner;    /* the spec's inner names, or NULL */
 
 } KosFormals;
 
@@ -132,6 +160,24 @@ PyObject *KosFormals_NewFull(
     PyObject *starstar,
     PyObject *defaults,
     PyObject *by_refs);
+
+
+/**
+   KosFormals_NewFull with inner names, as KosFormalsSpec_NewWithInner
+   takes them.
+
+   :return: a new reference, or NULL with PyErr set
+*/
+PyObject *KosFormals_NewWithInner(
+    PyObject *pos,
+    PyObject *pos_only,
+    PyObject *kwd,
+    PyObject *kwd_only,
+    PyObject *star,
+    PyObject *starstar,
+    PyObject *defaults,
+    PyObject *by_refs,
+    PyObject *inner);
 
 
 int KosFormals_Apply(
@@ -191,6 +237,9 @@ PyObject *KosFormals_NamespaceSpec(
 
 #define KosFormals_DEFAULTS(fmls)           \
   (((KosFormals *) fmls)->defaults)
+
+#define KosFormals_INNER(fmls)              \
+  (((KosFormals *) fmls)->inner)
 
 #define KosFormals_BY_REFS(fmls)            \
   (((KosFormals *) fmls)->by_refs)

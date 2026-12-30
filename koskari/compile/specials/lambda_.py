@@ -23,10 +23,11 @@ Special form handler for compile/lambda.
 
 from ...bootstrap import builtin
 from ...hygiene import function_constant
-from ...lib import FormalsSpec, OpCode, symbol
+from ...lib import FormalsSpec, OpCode
 from ...matcher import (
     BODY, CALLEDBY, FORMALS, LITERAL_KW, MATCH, SYMBOL, VALUE)
 from ...syntax import special
+from ...types import strip_mark
 from ..compiler import ByteCodeFragment
 from ..helpers import (
     NO_DEFAULT, discover_docstring, gather_formals, helper_begin)
@@ -62,17 +63,19 @@ def helper_function(compiler, caps, selfref):
     proper_name = str(named.base) if named else None
     fragment_name = proper_name or "<lambda>"
 
-    # the formals declare as symbols and the FormalsSpec spells them; a
-    # keyword formal names its variable by the keyword's spelling
+    # each formal has two names. The symbol as written, mark and all,
+    # is declared in the body and names the formal's slot. The plain
+    # name is what the FormalsSpec presents and a caller passes it by.
+    # A keyword formal's symbol is the one its keyword names
     pre_kwd = []
-    pre_kwd_syms = [symbol(str(k)) for k, _ in defaults]
-    kwonly_syms = [symbol(str(k)) for k, _ in kwonly]
+    pre_kwd_syms = [k.symbol for k, _ in defaults]
+    kwonly_syms = [k.symbol for k, _ in kwonly]
     pos_syms = list(pos)
-    pos = [str(k) for k in pos]
+    pos = [str(strip_mark(k)) for k in pos]
     star_sym = star or None
-    star = str(star) if star else None
+    star = str(strip_mark(star)) if star else None
     starstar_sym = starstar or None
-    starstar = str(starstar) if starstar else None
+    starstar = str(strip_mark(starstar)) if starstar else None
 
     # annotation expressions evaluate in the defining scope, before the
     # keyword defaults. A str literal is the forward-reference form and
@@ -108,10 +111,25 @@ def helper_function(compiler, caps, selfref):
     if star_sym:
         lamb.declare_var(star_sym)
     lamb.declare_vars(kwonly_syms)
-    lamb.keyword_formals.update(str(s) for s in pre_kwd_syms)
-    lamb.keyword_formals.update(str(s) for s in kwonly_syms)
     if starstar_sym:
         lamb.declare_var(starstar_sym)
+
+    # the names in the frame, in slot order, when any differs from the
+    # name its formal is passed by
+    kwonly_names = tuple(str(k) for k, _ in kwonly)
+    outer = [*pos, *pre_kwd]
+    inner = [*pos_syms, *pre_kwd_syms]
+    if star_sym:
+        outer.append(star)
+        inner.append(star_sym)
+    outer.extend(kwonly_names)
+    inner.extend(kwonly_syms)
+    if starstar_sym:
+        outer.append(starstar)
+        inner.append(starstar_sym)
+    inner = tuple(str(s) for s in inner)
+    if inner == tuple(outer):
+        inner = None
 
     # a named lambda binds itself, a function never does, so a function
     # can refer to a wrapped definition of itself, such as through a
@@ -130,7 +148,7 @@ def helper_function(compiler, caps, selfref):
     frag.instruction(OpCode.CONST, function_constant(
         compiler, frag, lamb, proper_name, FormalsSpec(
             tuple(pos), (), tuple(pre_kwd),
-            tuple(str(k) for k, _ in kwonly), star, starstar, by_refs)))
+            kwonly_names, star, starstar, by_refs, inner)))
     frag.instruction(
         OpCode.BUILD_FUNCTION,
         (tuple(defnames), tuple(ann_names), 0, 0))

@@ -1127,6 +1127,18 @@ class TestExpansionCycleGuard(DefineSyntaxCompileHelpers):
         self.assertIn("macro expansion cycle", str(caught.exception))
         self.assertIn("(spin 1)", str(caught.exception))
 
+    async def test_self_expansion_cycle_with_a_keyword(self):
+        spin = await self.define_macro("""
+        (define spin
+          (syntax-rules spin []
+            [(spin k: x) (spin k: x)]))
+        """, 'spin')
+
+        with self.assertRaises(CompilerError) as caught:
+            self.compile_expr("(spin k: 1)", **{'compile/spin': spin})
+
+        self.assertIn("macro expansion cycle", str(caught.exception))
+
     async def test_two_step_cycle(self):
         spin = await self.define_macro("""
         (define spin

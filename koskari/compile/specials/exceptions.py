@@ -28,7 +28,8 @@ from ...matcher import (
     CALLEDBY, CAPTURE, FORM, LIST, LITERAL_KW, MATCH, ONEOF, OPTIONAL,
     REST, USING_FORMS, VALUE, repeat_capture)
 from ...syntax import special
-from ...types import fill_position, get_position, is_nil, is_pair, unpack
+from ...types import (
+    fill_position, get_position, is_nil, is_pair, strip_mark, unpack)
 from ..helpers import helper_begin, pycons
 
 
@@ -289,7 +290,7 @@ def _except(compiler, catches):
 
         pos = get_position(ca)
 
-        if key is _keyword_except and is_nil(match):
+        if strip_mark(key) is _keyword_except and is_nil(match):
             has_bare = True
             act_list = list(unpack(act))
             mod.append(
@@ -298,7 +299,7 @@ def _except(compiler, catches):
                 else (keyword("else"), nil))
             clause_positions.append(pos)
 
-        elif key is _keyword_except:
+        elif strip_mark(key) is _keyword_except:
             checksrc = cons(symbol("check-exception"), cons(match, nil))
             if pos:
                 fill_position(checksrc, pos)

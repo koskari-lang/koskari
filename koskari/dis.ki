@@ -107,6 +107,9 @@ def _write_function_instance_section [file fn]:
     for-each [attr_name #("pos" "pos_only" "kwd" "kwd_only" "star" "starstar" "defaults")]:
       var val (getattr formals attr_name None)
       file.write f"    {attr_name}: {(repr val)}\n"
+    var frame_names formals.inner
+    if frame_names:
+      file.write f"    inner: {(repr frame_names)}\n"
   else:
     file.write "    (none)\n"
 

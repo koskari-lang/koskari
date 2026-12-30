@@ -195,16 +195,6 @@ captures them.
 
 Ref: [namespace-externs.md](namespace-externs.md), Open.
 
-### Called-by and seen-as names for formals
-
-A keyword formal has one name, the keyword's spelling, which is both
-what a caller writes and the variable the body binds. A template's
-keyword formal therefore cannot be a gensym, and is the one binder
-hygiene does not scope. Formals need a called-by name and a seen-as
-name, so the variable can be marked while the label stays plain.
-
-Ref: [namespace-externs.md](namespace-externs.md), Keyword formals.
-
 ### Resolver candidate spellings (investigate)
 
 `Resolver.choose` rebuilds a marked atom's prefix gensyms and their

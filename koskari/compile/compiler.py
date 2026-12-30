@@ -31,7 +31,7 @@ from ..hygiene import Deferred, Resolver, candidates, equal_by_base
 from ..lib import (
     Code, CodeAllocator, Datum, FormalsSpec, FunctionSpec, Module,
     ModuleNamespace, Namespace, NamespaceSpec, OpCode, OpStyle, bracket_pair,
-    cons, kos_repr, nil, symbol)
+    cons, keyword, kos_repr, nil, symbol)
 from ..types import (
     fill_position, get_position, is_const, is_keyword, is_nil, is_pair,
     is_proper, is_symbol, parameterize)
@@ -259,10 +259,6 @@ class ByteCodeFragment:
         self._request_global = []
         self.declares = []
 
-        # the spellings of the formals this function declares by
-        # keyword. A keyword is never marked, so a template's own
-        # reference to one reaches it only by its plain name
-        self.keyword_formals = set()
         self.annotation_bindings = []
         self.doc = None
 
@@ -1380,6 +1376,9 @@ class Compiler:
 
     def compile_const(self, fragment, value, position=None):
         self.position_atom(fragment, position)
+        # a keyword a template wrote is the plain keyword as a value
+        if type(value) is keyword:
+            value = value.base
         fragment.instruction(OpCode.CONST, value)
         return fragment
 

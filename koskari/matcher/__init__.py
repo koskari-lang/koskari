@@ -29,7 +29,8 @@ from .build import first_match
 from .case import parse_case_pattern
 from .forms import (
     BINDING, BINDINGS, BINDING_MATCHERS, BODY, CALLEDBY, DECL, DEFINE, FORMALS,
-    USING, USING_FORMS, USING_MATCHERS, USING_UNPACK, VALUE, frame_formal_name)
+    USING, USING_FORMS, USING_MATCHERS, USING_UNPACK, VALUE, frame_formal_name,
+    strip_byref)
 from .heads import parse_explicit_rule_pattern
 from .patterns import (
     APP, BIND, CAPTURE, CLASS, FIELD, FORM, GROUP, KEYWORD, LIST, LITERAL,
@@ -82,6 +83,7 @@ __all__ = (
     'check_pattern_arg',
     'first_match',
     'frame_formal_name',
+    'strip_byref',
     'make_matcher',
     'parse_case_pattern',
     'parse_explicit_rule_pattern',

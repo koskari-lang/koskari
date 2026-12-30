@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented as of 2026-12-29, apart from what Open lists. First
+Implemented as of 2026-12-30, apart from what Open lists. First
 recorded 2026-09-24 during the hygiene rework.
 
 ## The model
@@ -123,21 +123,59 @@ it. A symbol returned bare is marked with the rest of the output and
 takes the transformer's origin. A symbol returned inside a `datum` is
 not marked and stays use-site.
 
+### Formal names
+
+A formal has two names. Its outer name is the plain spelling: the
+signature, the repr, the listing, the errors, keyword matching, the
+defaults, the annotations and `by_refs` use it. Its inner name is the
+symbol as written, marks included: it is declared in the body and
+names the formal's slot. A template's `(lambda [a b] (+ a b))` is
+called with `a: 1 b: 2` and its frame holds `a#1a` and `b#1a`. The
+marked spelling is not a keyword a caller can pass.
+
+`FormalsSpec` holds the outer names in its groups and, only when some
+formal's two names differ, `inner`: the inner names as one tuple in
+slot order. A `Formals` shares that tuple. The layout of the frame is
+derived from the inner names and compared against the Code's leading
+locals by them. The binder stores by slot; a by-ref formal's Ref is
+bound by slot, and the private Ref of an omitted one is labelled with
+the inner name. `Formals.apply` from Python, which stores by name,
+uses the inner names.
+
+A defaulted formal written `(y 7)` reaches the spec as the keyword of
+its symbol, which keeps a marked symbol (see `KosKeyword`), so its
+inner name is the marked one.
+
+Two formals with one outer name are duplicate formals, a compile
+error, whichever expansion wrote each.
+
+A procedural arm is a lambda over its pattern's slots, called with
+the captures as keyword arguments. Its formals are written as
+keywords built from each slot's whole spelling, marks included
+(`slot_formals`), so the name it is passed by is the name the matcher
+captures under, and two pattern variables that share a plain name are
+two formals.
+
 ### Keyword formals
 
-A keyword formal binds under the keyword's spelling, and a keyword is
-never marked, so a template's `(lambda [y: 7] y)` declares bare `y`
-and reads `y#1a`. No marked candidate is declared, and step 2 would
-send the reference to the origin module.
+The expander marks a keyword a template writes: `mark_atom` gives the
+keyword of the marked symbol, which is not interned and whose `str`
+is the plain spelling. A template's `(lambda [y: 7] y)` therefore
+declares `y#1a` as the formal's inner name, with outer name `y`, and
+the body's `y#1a` finds it by the ordinary rule. A caller's keyword
+formal is plain and captures nothing a template wrote.
 
-Until formals carry a called-by name and a seen-as name, a marked
-reference whose base a visible keyword formal declares resolves to
-that formal, ahead of the origin. The cost is a gap that predates
-this design: a caller's keyword formal of the same name captures a
-template's free name. The exception goes when formals gain the
-split; see `TODO.md`.
+Where a keyword is read as a label or a tag, the reader takes its
+base: `strip_mark` at the compares against a known keyword, the
+matcher's literal test, `compile_const`, `quote` and `quasiquote`, and
+the rewrite cycle check (`equal_by_base`). A
+call's argument names are the `str` of the keyword. `quote-syntax`
+keeps a marked keyword as it keeps a gensym.
 
-A parameter a template writes raw, `-'x`, gets no such exception. The
+A by-ref `&acc:` is the keyword of the symbol `acc` under the same
+marks (`strip_byref`), which is the symbol the body reads.
+
+A parameter a template writes raw, `-'x`, is unmarked, and the
 template reads it raw as well.
 
 ## Resolution of a head

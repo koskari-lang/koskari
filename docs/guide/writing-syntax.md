@@ -205,8 +205,9 @@ for state the macro uses while it expands. Both are shown under
   changes the code you write in that module. A macro from another
   module, a core one included, still expands to the form its own module
   has.
-- A compiled module records the modules whose macros it used, and
-  imports them when it loads.
+- A compiled module holds its macro uses already expanded. It is
+  rebuilt when its own source changes, not when a module whose macros
+  it used changes, so rebuild a module's users after changing a macro.
 
 ## When a template names something its module lacks
 
@@ -224,10 +225,6 @@ caller's and wants `-'`.
 
 ## Limits
 
-- A keyword parameter is known to callers by its name, so the compiler
-  does not rename it. A caller's function with a keyword parameter
-  spelled like a name a template reads captures that read inside the
-  function. Positional parameters and every other binding do not.
 - A macro local to a scope, made with
   [`let-syntax`](../reference/macros/compile-let-syntax.md) or a
   `syntax` form inside a body, is not yet lexically scoped. Its

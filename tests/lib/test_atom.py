@@ -23,7 +23,8 @@ import unittest
 
 import pytest
 
-from koskari.lib import gensym, keyword, symbol
+from koskari.lib import cons, gensym, keyword, nil, symbol
+from koskari.types import strip_mark, strip_marks
 
 
 pytestmark = pytest.mark.phase_lib
@@ -257,6 +258,56 @@ class TestKeyword(unittest.IsolatedAsyncioTestCase):
         """keyword() requires a name argument"""
         with self.assertRaises(TypeError):
             keyword()
+
+
+class TestKeywordOverSymbol(unittest.TestCase):
+    """Tests for a keyword and the symbol it names"""
+
+    def test_over_a_gensym(self):
+        g = gensym(symbol("slices"), marks=1)
+        k = keyword(g)
+        self.assertIs(type(k), keyword)
+        self.assertEqual(str(k), "slices")
+        self.assertIs(k.symbol, g)
+        self.assertIs(k.base, keyword("slices"))
+
+    def test_over_a_gensym_is_not_interned(self):
+        g = gensym(symbol("slices"), marks=1)
+        self.assertIsNot(keyword(g), keyword(g))
+        self.assertIsNot(keyword(g), keyword("slices"))
+
+    def test_over_a_plain_symbol(self):
+        self.assertIs(keyword(symbol("slices")), keyword("slices"))
+
+    def test_over_a_keyword(self):
+        k = keyword("slices")
+        self.assertIs(keyword(k), k)
+        marked = keyword(gensym(symbol("slices"), marks=1))
+        self.assertIs(keyword(marked), marked)
+
+    def test_plain_keyword_symbol_and_base(self):
+        k = keyword("slices")
+        self.assertIs(k.symbol, symbol("slices"))
+        self.assertIs(k.base, k)
+
+    def test_plain_keyword_survives_a_marked_one(self):
+        plain = keyword("slices")
+        marked = keyword(gensym(symbol("slices"), marks=1))
+        del marked
+        self.assertIs(keyword("slices"), plain)
+
+    def test_strip_mark(self):
+        plain = keyword("slices")
+        marked = keyword(gensym(symbol("slices"), marks=1))
+        self.assertIs(strip_mark(plain), plain)
+        self.assertIs(strip_mark(marked), plain)
+
+    def test_strip_marks(self):
+        plain = keyword("slices")
+        marked = keyword(gensym(symbol("slices"), marks=1))
+        form = cons(symbol("order"), marked, 2, nil)
+        self.assertEqual(
+            list(strip_marks(form).unpack()), [symbol("order"), plain, 2])
 
 
 class TestGensym(unittest.IsolatedAsyncioTestCase):

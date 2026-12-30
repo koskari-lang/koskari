@@ -61,6 +61,25 @@ typedef struct KosGensym {
 #define KosGensym_ORIGIN(o) (((KosGensym *)(o))->origin)
 
 
+/* === keyword structure === */
+
+
+/**
+   A keyword. The inherited name is its plain spelling, always. One
+   built on a gensym holds that gensym, shares its name with the plain
+   keyword of the base, and is not interned; every other keyword holds
+   nothing and is the one interned keyword of its name.
+*/
+typedef struct KosKeyword {
+  KosInternedAtom atom;
+
+  PyObject *symbol;  /* the gensym it was built on, or NULL */
+} KosKeyword;
+
+
+#define KosKeyword_SYMBOL(o) (((KosKeyword *)(o))->symbol)
+
+
 /* === type objects === */
 
 
@@ -99,6 +118,13 @@ extern PyTypeObject KosGensymType;
 
 PyObject *KosSymbol_FromString(PyObject *name);
 
+/**
+   The keyword of name. A keyword is returned as it is. A gensym gives
+   a new keyword holding it, spelled as the gensym's base and not
+   interned. Anything else gives the interned keyword of its str, with
+   leading and trailing colons dropped. New reference, or NULL with an
+   exception set.
+*/
 PyObject *KosKeyword_FromString(PyObject *name);
 
 

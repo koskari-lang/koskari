@@ -293,7 +293,7 @@ def lower_named_capture(name_sym, args):
     while i < n:
         elem = strip_mark(items[i])
         if is_keyword(elem):
-            if elem is KW_DCOLON or elem is KW_TYPE:
+            if strip_mark(elem) in (KW_DCOLON, KW_TYPE):
                 if i + 1 >= n:
                     raise ValueError(
                         f"({name} ...) constraint marker missing payload")
@@ -304,7 +304,7 @@ def lower_named_capture(name_sym, args):
                     constraints.append(parse_matcher(payload))
                 i += 2
                 continue
-            if elem is KW_VAL:
+            if strip_mark(elem) is KW_VAL:
                 if i + 1 >= n:
                     raise ValueError(
                         f"({name} ...) val: marker missing payload")
@@ -515,7 +515,7 @@ def _lower_spine_children(raw_args, child_parser=None):
     n = len(items)
     while i < n:
         elem = items[i]
-        if elem == KW_STAR:
+        if strip_mark(elem) is KW_STAR:
             if i + 1 >= n:
                 raise ValueError("`*:` must be followed by a rest slot name")
             out.append(REST(coerce_slot("*:", items[i + 1])))

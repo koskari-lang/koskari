@@ -25,7 +25,7 @@ with their matchers
 """
 
 
-from koskari.lib import Datum, nil, symbol
+from koskari.lib import Datum, gensym, nil, symbol
 from koskari.types import is_keyword, is_symbol
 
 from .patterns import (
@@ -49,6 +49,7 @@ __all__ = (
     'USING_UNPACK',
     'VALUE',
     'frame_formal_name',
+    'strip_byref',
 )
 
 
@@ -365,10 +366,25 @@ def frame_formal_name(fr):
     kw = v.datum if isinstance(v, Datum) else v
     if not is_keyword(kw):
         return None, False
-    s = str(kw)
-    if s[:1] == "&":
-        return symbol(s[1:]), True
-    return symbol(s), False
+    return strip_byref(kw.symbol)
+
+
+def strip_byref(sym):
+    """
+    A symbol without the leading & of a by-ref name, as (symbol,
+    by_ref). A gensym keeps its marks and origin, so the result is the
+    symbol a template's body reads the name by
+
+    :param sym: a symbol or gensym
+    """
+
+    name = str(sym.base)
+    if name[:1] != "&":
+        return sym, False
+    plain = symbol(name[1:])
+    if type(sym) is gensym:
+        return gensym(plain, marks=sym.marks, origin=sym.origin), True
+    return plain, True
 
 
 def kwonly_param_pattern():

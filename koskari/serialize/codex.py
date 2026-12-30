@@ -529,8 +529,8 @@ class KioFile(object):
         """
         Decode a .kio image. Function code recorded as placed in an arena
         is placed into ``allocator`` when one is given; bodies and all
-        other code are built on the heap. The modules the code reads
-        names from are imported
+        other code are built on the heap. A module the code reads
+        names from is recorded by name and is not imported here
 
         :param data: the .kio bytes
         :param allocator: CodeAllocator, or None
@@ -903,6 +903,7 @@ def intern_for_pool(pb, obj):
         intern_for_pool(pb, obj.star)
         intern_for_pool(pb, obj.starstar)
         intern_for_pool(pb, obj.by_refs)
+        intern_for_pool(pb, obj.inner)
         return pb.add(obj)
 
     if isinstance(obj, FunctionSpec):
@@ -1159,8 +1160,9 @@ def encode_pool_record_value(val, index_of, pb=None):
             index_of(val.star),
             index_of(val.starstar),
             index_of(val.by_refs),
+            index_of(val.inner),
         )
-        return struct.pack('<BIIIIIII', PoolKind.FORMALS_SPEC, *idxs)
+        return struct.pack('<BIIIIIIII', PoolKind.FORMALS_SPEC, *idxs)
 
     if isinstance(val, FunctionSpec):
         if pb is None:
@@ -1378,8 +1380,8 @@ def decode_pool_record_at_kind(
             prior[ni], prior[li], prior[ci], prior[gi], externs), off
 
     if kind == PoolKind.FORMALS_SPEC:
-        idxs = struct.unpack_from('<IIIIIII', buf, off)
-        off += 28
+        idxs = struct.unpack_from('<IIIIIIII', buf, off)
+        off += 32
         return FormalsSpec(*[prior[j] for j in idxs]), off
 
     if kind == PoolKind.FUNCTION_SPEC:
@@ -1435,8 +1437,8 @@ def decode_pool_records(buf, off, allocator=None, home=None):
     (see ``intern_for_pool`` / ``decode_pool_record_at_kind``). Function
     code recorded as placed in an arena is placed into ``allocator``
     when one is given. A record that reads names of another module
-    imports it here; one that reads names of its own module takes
-    ``home``, the namespace being loaded.
+    keeps that module's name; one that reads names of its own module
+    takes ``home``, the namespace being loaded.
     """
 
     count = struct.unpack_from('<I', buf, off)[0]

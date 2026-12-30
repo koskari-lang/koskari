@@ -89,6 +89,8 @@ static PyObject *atom_new(
     }
 
     KosInternedAtom_NAME(atom) = name;
+    if (type == &KosKeywordType)
+      KosKeyword_SYMBOL(atom) = NULL;
 
     if (PyDict_SetItem(intern, name, (PyObject *) atom)) {
       /* the key was never set: an atom with no name was never interned,
@@ -966,6 +968,29 @@ PyTypeObject KosGensymType = {
 /* === keyword === */
 
 
+/**
+   A new keyword holding gensym, named as the gensym's base. It is not
+   entered in the intern table, where its name belongs to the plain
+   keyword.
+
+   :return: new reference, or NULL with an exception set
+*/
+static PyObject *keyword_over_gensym(PyObject *gensym) {
+  KosKeyword *kwd = PyObject_New(KosKeyword, &KosKeywordType);
+  if (! kwd)
+    return NULL;
+
+  PyObject *name = KosInternedAtom_NAME(KosGensym_BASE(gensym));
+  Py_INCREF(name);
+  KosInternedAtom_NAME(kwd) = name;
+
+  Py_INCREF(gensym);
+  kwd->symbol = gensym;
+
+  return (PyObject *) kwd;
+}
+
+
 PyObject *KosKeyword_FromString(PyObject *name) {
   PyObject *clean;
   PyObject *result;
@@ -973,6 +998,13 @@ PyObject *KosKeyword_FromString(PyObject *name) {
   if (! name) {
     PyErr_SetString(PyExc_TypeError, "keyword requires a name");
     return NULL;
+
+  } else if (KosKeyword_Check(name)) {
+    Py_INCREF(name);
+    return name;
+
+  } else if (KosGensym_Check(name)) {
+    return keyword_over_gensym(name);
 
   } else if (! PyUnicode_CheckExact(name)) {
     name = PyObject_Str(name);
@@ -1017,8 +1049,53 @@ static PyObject *keyword_new(
 }
 
 
+/**
+   The symbol the keyword names: the gensym it was built on, or the
+   plain symbol of its name
+*/
+static PyObject *keyword_get_symbol(PyObject *self, void *closure) {
+  (void) closure;
+
+  PyObject *held = KosKeyword_SYMBOL(self);
+  if (held) {
+    Py_INCREF(held);
+    return held;
+  }
+  return KosSymbol_FromString(KosInternedAtom_NAME(self));
+}
+
+
+/**
+   The keyword's bare spelling: itself, or the plain keyword of its
+   name when it was built on a gensym
+*/
+static PyObject *keyword_get_base(PyObject *self, void *closure) {
+  (void) closure;
+
+  if (! KosKeyword_SYMBOL(self)) {
+    Py_INCREF(self);
+    return self;
+  }
+  return atom_new(KosInternedAtom_NAME(self), intern_kwds, &KosKeywordType);
+}
+
+
+static PyGetSetDef keyword_getset[] = {
+  { "symbol", keyword_get_symbol, NULL,
+    "The symbol the keyword names", NULL },
+  { "base", keyword_get_base, NULL,
+    "The plain keyword of this spelling", NULL },
+  { "origin", atom_get_origin, NULL,
+    "None: only a gensym records the module that wrote it", NULL },
+  { NULL }
+};
+
+
+/* a keyword built on a gensym was never interned: atom_forget finds
+   the plain keyword under its name and leaves the table alone */
 static void keyword_dealloc(PyObject *self) {
   atom_forget(self, intern_kwds);
+  Py_CLEAR(KosKeyword_SYMBOL(self));
   Py_CLEAR(KosInternedAtom_NAME(self));
   Py_TYPE(self)->tp_free(self);
 }
@@ -1112,12 +1189,12 @@ PyTypeObject KosKeywordType = {
   PyVarObject_HEAD_INIT(NULL, 0)
 
   "keyword",
-  sizeof(KosInternedAtom),
+  sizeof(KosKeyword),
   0,
 
   .tp_flags = Py_TPFLAGS_DEFAULT,
   .tp_methods = keyword_methods,
-  .tp_getset = atom_getset,
+  .tp_getset = keyword_getset,
   .tp_new = keyword_new,
   .tp_dealloc = keyword_dealloc,
 

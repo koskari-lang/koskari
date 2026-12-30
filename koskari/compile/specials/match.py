@@ -33,7 +33,7 @@ from ...matcher.analysis import analyse, arm_gate
 from ...matcher.emitter import lower_arm
 from ...matcher.tables import TableBuilder
 from ...syntax import special
-from ...types import is_pair
+from ...types import is_pair, strip_mark
 from ..helpers import helper_begin
 
 
@@ -97,7 +97,7 @@ def special_match(compiler, caps):
         body = clause["body"].datum
         clause_pos = patcap.position
 
-        if pattern is _keyword_else:
+        if strip_mark(pattern) is _keyword_else:
             if remaining:
                 raise SpecialError(
                     "else: must be last clause", pattern,
@@ -108,8 +108,8 @@ def special_match(compiler, caps):
 
         guard_kw = None
         guard_expr = None
-        if is_pair(body) and (body.car is _keyword_when
-                              or body.car is _keyword_unless):
+        if is_pair(body) and (strip_mark(body.car) is _keyword_when
+                              or strip_mark(body.car) is _keyword_unless):
             guard_kw, tail = body
             if not tail:
                 raise SpecialError(
@@ -228,7 +228,7 @@ def special_match(compiler, caps):
             # miss; the pass pops it
             fragment.merge(compiler.full_compile(guard_expr))
             fragment.instruction(
-                OpCode.JUMP_FALSE if guard_kw is _keyword_when
+                OpCode.JUMP_FALSE if strip_mark(guard_kw) is _keyword_when
                 else OpCode.JUMP_TRUE,
                 miss)
             fragment.instruction(OpCode.POP, 1)

@@ -368,6 +368,15 @@ class TestKioRoundTrip(unittest.TestCase):
         self.assertIsNone(meta.source_mtime_ns)
         self.assertIsNone(meta.source_size)
 
+    def test_formals_spec_inner_names_roundtrip(self):
+        fspec = FormalsSpec(
+            ("n",), (), ("slices",), (), None, None, None,
+            ("n#1", "slices#1"))
+        loaded = self._const_roundtrip(fspec)
+        self.assertEqual(loaded.kwd, ("slices",))
+        self.assertEqual(loaded.inner, ("n#1", "slices#1"))
+        self.assertIsNone(self._const_roundtrip(FormalsSpec(("n",))).inner)
+
     def test_function_spec_const_roundtrip(self):
         inner_code, ns_inner = build_expr([
             ['CONST', 7],

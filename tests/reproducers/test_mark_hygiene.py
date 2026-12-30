@@ -24,13 +24,14 @@ procedural arms, recursion, and macro-generating macros
 :license: GNU General Public License v3
 """
 
+import inspect
 import unittest
 from unittest import mock
 
 import pytest
 
 from koskari.compile.specials import lambda_
-from koskari.exceptions import SyntaxMatchError
+from koskari.exceptions import CompilerError, SyntaxMatchError
 from koskari.hygiene import HygieneFunctionSpec
 from koskari.lib import FunctionSpec, keyword, symbol
 from koskari.module import load_module_source_async, new_module
@@ -141,6 +142,69 @@ class TestByRefKeywordFormalInTemplate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["filled"], 99)
         self.assertEqual(ns["fill"].formals.kwd, ("out",))
         self.assertEqual(ns["fill"].formals.by_refs, ("out",))
+
+
+class TestTemplateFormalNames(unittest.IsolatedAsyncioTestCase):
+    """
+    A function a template writes is called and described by the plain
+    names of its formals
+    """
+
+    SRC = """
+(define-syntax mk-add
+  (syntax-rules []
+    [(mk-add) (lambda [a b] (+ a b))]))
+
+(define-syntax mk-order
+  (syntax-rules []
+    [(mk-order) (lambda [n (slices 7)] (+ n slices))]))
+
+(define-syntax mk-bump
+  (syntax-rules []
+    [(mk-bump) (lambda [&acc] (set! acc (+ acc 1)))]))
+
+(var add (mk-add))
+(var by-name (add a: 1 b: 2))
+
+(var order (mk-order))
+(var defaulted (order 1))
+(var given (order 1 slices: 2))
+
+(var bump (mk-bump))
+(var total 1)
+(bump &total)
+"""
+
+    async def test_positional_formals(self):
+        ns = await load("mh_formal_names", self.SRC)
+        self.assertEqual(ns["by-name"], 3)
+        self.assertEqual(ns["add"].formals.pos, ("a", "b"))
+        self.assertEqual(
+            list(inspect.signature(ns["add"]).parameters), ["a", "b"])
+
+
+    async def test_defaulted_formal(self):
+        ns = await load("mh_formal_default", self.SRC)
+        self.assertEqual((ns["defaulted"], ns["given"]), (8, 3))
+        self.assertEqual(ns["order"].formals.kwd, ("slices",))
+
+
+    async def test_by_ref_formal(self):
+        ns = await load("mh_formal_by_ref", self.SRC)
+        self.assertEqual(ns["total"], 2)
+        self.assertEqual(ns["bump"].formals.by_refs, ("acc",))
+
+
+    async def test_one_plain_name_twice(self):
+        src = """
+(define-syntax mk-pair
+  (syntax-rules []
+    [(mk-pair name) (lambda [a name] a)]))
+
+(mk-pair a)
+"""
+        with self.assertRaisesRegex(CompilerError, "duplicate formal 'a'"):
+            await load("mh_formal_duplicate", src)
 
 
 class TestSiblingDefinitions(unittest.IsolatedAsyncioTestCase):
@@ -1354,6 +1418,101 @@ class TestImportInTemplate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["imported-sep"], ns["renamed-sep"])
         self.assertEqual(ns["os"], "mine too")
         self.assertEqual(ns["p"], "and me")
+
+
+class TestTemplateKeywordFormals(unittest.IsolatedAsyncioTestCase):
+    """
+    A formal a template writes with a keyword is the template's own:
+    callers pass it by its plain name, and a caller's name does not
+    reach it
+    """
+
+    SRC = """
+(define-syntax mk-order
+  (syntax-rules []
+    [(mk-order) (lambda [slices: 7] slices)]))
+
+(define-syntax mk-extra
+  (syntax-rules []
+    [(mk-extra) (lambda [*: rest toppings: 3] toppings)]))
+
+(define-syntax with-count
+  (syntax-rules []
+    [(with-count body) ((lambda [count: 1] body))]))
+
+(var order (mk-order))
+(var defaulted (order))
+(var given (order slices: 2))
+
+(var extra (mk-extra))
+(var extra-default (extra))
+(var extra-given (extra toppings: 5))
+
+(var count 10)
+(var spliced (with-count count))
+"""
+
+    async def test_keyword_formal(self):
+        ns = await load("mh_kw_formal", self.SRC)
+        self.assertEqual((ns["defaulted"], ns["given"]), (7, 2))
+        self.assertEqual(ns["order"].formals.kwd, ("slices",))
+
+
+    async def test_keyword_only_formal(self):
+        ns = await load("mh_kw_only_formal", self.SRC)
+        self.assertEqual((ns["extra-default"], ns["extra-given"]), (3, 5))
+        self.assertEqual(ns["extra"].formals.kwd_only, ("toppings",))
+
+
+    async def test_callers_name_does_not_reach_it(self):
+        ns = await load("mh_kw_formal_splice", self.SRC)
+        self.assertEqual(ns["spliced"], 10)
+
+
+class TestTemplateKeywordData(unittest.IsolatedAsyncioTestCase):
+    """
+    A keyword a template writes is the plain keyword wherever it
+    becomes a value or names an argument
+    """
+
+    SRC = """
+(define-syntax quoted
+  (syntax-rules [] [(quoted) (quote tacos:)]))
+
+(define-syntax quoted-list
+  (syntax-rules [] [(quoted-list) (quote (beer: 1))]))
+
+(define-syntax call-with
+  (syntax-rules [] [(call-with f) (f slices: 2)]))
+
+(define-syntax pick
+  (syntax-rules [] [(pick a then: b) b]))
+
+(define-syntax pick-second
+  (syntax-rules [] [(pick-second) (pick 1 then: 2)]))
+
+(def order [slices: 6] slices)
+
+(var one (quoted))
+(var several (quoted-list))
+(var called (call-with order))
+(var picked (pick-second))
+"""
+
+    async def test_quoted_keyword(self):
+        ns = await load("mh_kw_quoted", self.SRC)
+        self.assertIs(ns["one"], keyword("tacos"))
+        self.assertIs(ns["several"].car, keyword("beer"))
+
+
+    async def test_keyword_argument(self):
+        ns = await load("mh_kw_argument", self.SRC)
+        self.assertEqual(ns["called"], 2)
+
+
+    async def test_keyword_literal_of_another_macro(self):
+        ns = await load("mh_kw_literal_use", self.SRC)
+        self.assertEqual(ns["picked"], 2)
 
 
 class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):

@@ -112,9 +112,11 @@ has a `base` as well, which is itself, so code that wants the written
 spelling of an atom reads `.base` with no test for what kind of atom it
 has.
 
-Keywords carry no marks. A keyword is a label, the name a caller writes
-at a call site, in a formals list, or as a `cond` clause tag, and a
-template's keyword reaches the compiler as the plain keyword.
+A keyword a template writes is scoped with its symbols, and prints as
+the plain keyword. Where a keyword is a label, at a call site, as a
+`cond` clause tag, or as a value, the compiler reads the plain keyword.
+In a formals list it names a parameter: callers pass it by the plain
+name, and the body's mention of it is the template's own variable.
 
 ## What the expander does
 
@@ -264,10 +266,11 @@ shared-slot
 it is marked, and a pattern variable inside it is not substituted.
 Errors in the form point at where the template wrote it.
 
-A parameter a template introduces is private to the expansion too: its
-name is the function's local binding, so a caller cannot pass it by
-keyword. A template whose parameters callers name writes them raw, where
-it declares them and where it reads them. A name the template reads
+A parameter a template introduces is private to the expansion too: a
+caller's form spliced into the body does not see it. Callers still pass
+it by its plain name. A template whose parameters the spliced code is
+meant to read writes them raw, where it declares them and where it
+reads them. A name the template reads
 without the directive is the template's own, and does not find a
 parameter declared raw:
 
@@ -400,7 +403,10 @@ there the compiler reads the base:
   the template's marks;
 - a member a `class` body defines, so a template can add a method under
   the name a caller will call;
-- a keyword, which is never scoped in the first place;
+- a keyword at a call site, as a clause tag, or as a value;
+- a function parameter's name as callers pass it and as the function's
+  signature shows it, though the variable it binds keeps the template's
+  marks;
 - a parameter name, in `parameterize`, `parameter`, and the forms that
   lower to them, since a parameter is addressed by its spelling;
 - the operator in an inplace assignment;
@@ -426,8 +432,8 @@ hits
 ;; => "mine"
 ```
 
-And a formal named by a keyword binds under the name the caller writes,
-because that name is the call-site interface:
+A formal named by a keyword is scoped like any other parameter, and
+callers pass it by the name the template wrote:
 
 ```koskari
 syntax kw-formal:
@@ -443,12 +449,9 @@ var kf (kw-formal)
 ;; => 5
 ```
 
-The template's `count` in the body is a gensym; it finds no
-`count#mark` declared, and a keyword formal of that name in scope
-takes it. A caller-supplied form spliced into that body that
-mentions `count` reaches the same parameter, so a template that binds a
-keyword formal is the one place a template binder can shadow a caller's
-name.
+The template's `count:` and the `count` in its body carry the same
+mark, so they are one variable. A caller-supplied form spliced into
+that body that mentions `count` means the caller's own `count`.
 
 ## Seeing the marks
 

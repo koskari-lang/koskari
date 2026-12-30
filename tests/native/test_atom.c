@@ -282,6 +282,52 @@ static int test_keyword_intern_refcount(void) {
 }
 
 
+static int test_keyword_over_gensym(void) {
+    /*
+      Test that a keyword built on a gensym holds it, stays out of the
+      intern table, and releases the gensym when freed.
+    */
+    PyObject *text = PyUnicode_FromString("test_keyword_over_gensym");
+    TEST_ASSERT_NOT_NULL(text, "create name");
+    PyObject *base = KosSymbol_FromString(text);
+    TEST_ASSERT_NOT_NULL(base, "create base");
+    PyObject *marks = Py_BuildValue("(K)", 1ULL);
+    TEST_ASSERT_NOT_NULL(marks, "create marks");
+    PyObject *gen = KosGensym_New(base, marks);
+    TEST_ASSERT_NOT_NULL(gen, "create gensym");
+    PyObject *plain = KosKeyword_FromString(text);
+    TEST_ASSERT_NOT_NULL(plain, "create plain keyword");
+
+    Py_ssize_t held = Py_REFCNT(gen);
+
+    PyObject *kwd = KosKeyword_FromString(gen);
+    TEST_ASSERT_NOT_NULL(kwd, "create keyword over gensym");
+    TEST_ASSERT(KosKeyword_CheckExact(kwd), "keyword type check");
+    TEST_ASSERT(kwd != plain, "not the interned keyword");
+    TEST_ASSERT_SAME(KosKeyword_SYMBOL(kwd), gen, "gensym is held");
+    TEST_ASSERT_EQ(Py_REFCNT(gen), held + 1, "one reference to it");
+    TEST_ASSERT(! KosKeyword_SYMBOL(plain), "plain keyword holds none");
+
+    PyObject *again = KosKeyword_FromString(kwd);
+    TEST_ASSERT_SAME(again, kwd, "a keyword is returned as it is");
+    Py_DECREF(again);
+
+    Py_DECREF(kwd);
+    TEST_ASSERT_EQ(Py_REFCNT(gen), held, "gensym released");
+
+    PyObject *found = KosKeyword_FromString(text);
+    TEST_ASSERT_SAME(found, plain, "plain keyword is still interned");
+    Py_DECREF(found);
+
+    Py_DECREF(plain);
+    Py_DECREF(gen);
+    Py_DECREF(marks);
+    Py_DECREF(base);
+    Py_DECREF(text);
+    return 0;
+}
+
+
 /* === gensym tests === */
 
 
@@ -671,6 +717,7 @@ int run_atom_tests(void) {
     RUN_TEST(test_keyword_interned);
     RUN_TEST(test_keyword_colon_stripping);
     RUN_TEST(test_keyword_intern_refcount);
+    RUN_TEST(test_keyword_over_gensym);
 
     /* Gensym tests */
     RUN_TEST(test_gensym_unique);

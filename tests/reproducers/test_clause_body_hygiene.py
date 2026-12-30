@@ -125,7 +125,8 @@ class TestClauseBodyHygiene(unittest.IsolatedAsyncioTestCase):
 
     def assert_keyword_formal_scoped(self, expansion):
         formals, body = find_def(expansion)
-        self.assertIs(formals[0], keyword("argv"))
+        self.assertIs(strip_mark(formals[0]), keyword("argv"))
+        self.assertIs(formals[0].symbol, body)
         self.assertIsInstance(body, gensym)
         self.assertIs(strip_mark(body), symbol("argv"))
         self.assertNotEqual(str(body), "argv")

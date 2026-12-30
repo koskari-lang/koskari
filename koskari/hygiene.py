@@ -34,7 +34,7 @@ from koskari.bootstrap import builtins_namespace
 from koskari.exceptions import CompilerError
 from koskari.lib import (
     Datum, FunctionSpec, bracket_cons, bracket_nil, bracket_pair, cons,
-    gensym, nilp, pair, symbol)
+    gensym, keyword, nilp, pair, symbol)
 from koskari.types import (
     build_proper, get_position, is_nil, is_pair, is_symbol, unpack)
 
@@ -62,8 +62,8 @@ __all__ = (
 def mark_atom(atom, mark, origin=None):
     """
     The atom scoped by ``mark``: a symbol becomes a gensym over it, a
-    gensym gains ``mark`` as its newest, and anything else, keywords
-    included, is returned unchanged
+    gensym gains ``mark`` as its newest, a keyword becomes the keyword
+    of its marked symbol, and anything else is returned unchanged
 
     A symbol takes ``origin`` with its first mark. A gensym keeps the
     origin it has, None included, so the origin is that of the oldest
@@ -80,6 +80,8 @@ def mark_atom(atom, mark, origin=None):
             atom.base, marks=atom.marks + (mark,), origin=atom.origin)
     if is_symbol(atom):
         return gensym(atom, marks=mark, origin=origin)
+    if type(atom) is keyword:
+        return keyword(mark_atom(atom.symbol, mark, origin))
     return atom
 
 
@@ -263,6 +265,8 @@ def expand_template_with_hygiene(
         return mark_atom(template, mark, origin)
 
     if not is_pair(template):
+        if mark is not None and type(template) is keyword:
+            return mark_atom(template, mark, origin)
         return template
 
     # (datumq X) emits X raw; a transcription consumes the directive,
@@ -535,8 +539,8 @@ def equal_by_base(left, right):
     """
     Whether two forms are equal once every gensym is read as its base
     symbol, without copying either. Pair spines are walked together,
-    two symbols compare by base identity, and any other pair of values
-    compares by equality
+    two symbols compare by base identity and two keywords likewise, and
+    any other pair of values compares by equality
 
     :param left: a form
     :param right: a form
@@ -553,6 +557,9 @@ def equal_by_base(left, right):
             continue
 
         if isinstance(left, symbol) and isinstance(right, symbol):
+            return left.base is right.base
+
+        if isinstance(left, keyword) and isinstance(right, keyword):
             return left.base is right.base
 
         return left == right
@@ -678,8 +685,7 @@ class Resolver:
 
     A marked name none of them declares is read from the module whose
     template wrote it, its origin, through an Extern of the fragment.
-    One with no origin, and one the origin does not bind, is the bare
-    name at the use site
+    One with no origin is the bare name at the use site
 
     A marked spelling bound in the module was defined by an earlier
     turn, as a macro-generating macro's expansion leaves behind
@@ -696,7 +702,7 @@ class Resolver:
 
     __slots__ = (
         "fragment", "declared", "module_ns", "self_refs", "shadows",
-        "externs", "keyword_formals", "member_atoms", "home_names")
+        "externs", "member_atoms", "home_names")
 
 
     def __init__(
@@ -720,17 +726,10 @@ class Resolver:
         # whole fragment, so a scope captures a name under the spelling
         # the scopes inside it read it by. What the module's own body
         # declares is the module's binding
-        self.shadows = fragment.scope_spellings()
+        self.shadows = set(fragment.scope_spellings())
         at_module = not ancestors and not fragment.function_scope
         for spellings in self.declared[1 if at_module else 0:]:
             self.shadows |= spellings
-
-        # a keyword formal binds under its plain spelling whoever
-        # wrote it, so a template's reference to its own cannot be told
-        # from one to a caller's, and both resolve to the formal
-        self.keyword_formals = set()
-        for f in (fragment, *ancestors):
-            self.keyword_formals |= f.keyword_formals
 
         # a class body declares a template's binder under its bare
         # spelling, so the marked reference finds no declaration; the
@@ -796,10 +795,9 @@ class Resolver:
     def choose_free(self, atom):
         """
         The symbol for a name no marked spelling of is declared: the
-        base when it has no origin, when a visible keyword formal
-        declares it, and when the origin is this module and nothing in
-        the fragment shadows its binding; else the sym of an extern,
-        whether or not the origin binds the name yet
+        base when it has no origin, and when the origin is this module and
+        nothing in the fragment shadows its binding; else the sym of
+        an extern, whether or not the origin binds the name yet
 
         :param atom: a symbol or gensym
         """
@@ -810,9 +808,6 @@ class Resolver:
             return base
 
         name = str(base)
-        if name in self.keyword_formals:
-            return base
-
         if origin is self.module_ns and name not in self.shadows:
             self.home_names.add(base)
             return base

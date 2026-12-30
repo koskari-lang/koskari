@@ -105,7 +105,7 @@ These are **commitments**: they must hold for correct behavior. They are elabora
 
 ## 3. Data and Type Invariants
 
-- **Atoms**: `symbol` and `keyword` are interned; same name ⇒ same object. `gensym()` produces unique symbols (optional prefix). Implemented in `koskari/lib/atom.c`.
+- **Atoms**: `symbol` and `keyword` are interned; same name ⇒ same object. A keyword built over a gensym is the exception: it holds the gensym, is not interned, and its `.base` is the interned keyword. `gensym()` produces unique symbols (optional prefix). Implemented in `koskari/lib/atom.c`.
 
 - **Pairs**: Cons cells; `nil` is the singleton empty list and is a subtype of pair. Pairs can be proper (terminated by `nil`) or improper. Recursion detection is supported. Implemented in `koskari/lib/pair.c`.
 

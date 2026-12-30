@@ -268,6 +268,12 @@ int KosMatch_LiteralTest(PyObject *elem, PyObject *lit) {
      the symbol it spells */
   if (KosGensym_Check(got) && KosGensym_BASE(got) == lit)
     return 1;
+  /* and a keyword built on a marked symbol matches the keyword it
+     spells. Both names are exact strs */
+  if (KosKeyword_Check(got) && KosKeyword_SYMBOL(got)
+      && KosKeyword_Check(lit))
+    return PyUnicode_Compare(
+        KosInternedAtom_NAME(got), KosInternedAtom_NAME(lit)) == 0;
 
   /* an exact int or str against one of its own exact type: the type's
      own comparison answers, with no reflected operand or subclass to

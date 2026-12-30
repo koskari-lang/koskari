@@ -139,6 +139,28 @@ class TestDatumIsOrdinary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["got"], 5)
 
 
+class TestArmVariablesOfOnePlainName(unittest.IsolatedAsyncioTestCase):
+    """
+    A procedural arm a template writes keeps its own pattern variable
+    apart from one the caller names the same
+    """
+
+    SRC = """
+(syntax make-minus
+  (syntax-rules []
+    [(make-minus mname arg)
+     (global syntax mname
+       (macro-rules [] [(mname arg x) (datum (- arg.datum x.datum))]))]))
+
+(make-minus minus x)
+(var got (minus 5 2))
+"""
+
+    async def test_both_variables_bind(self):
+        ns = await load("tdq_arm_names", self.SRC)
+        self.assertEqual(ns["got"], 3)
+
+
 class TestArity(unittest.IsolatedAsyncioTestCase):
     """
     The directive takes exactly one form

@@ -590,6 +590,59 @@ static int test_formals_spec_namespace_spec(void) {
 }
 
 
+/* === inner names === */
+
+
+static int test_formals_inner_names(void) {
+    /*
+      Test that a spec's inner names are shared with its Formals, lay
+      out the namespace, and are refused when they miss a formal.
+    */
+    PyObject *pos = Py_BuildValue("(s)", "n");
+    PyObject *kwd = Py_BuildValue("(s)", "slices");
+    PyObject *inner = Py_BuildValue("(ss)", "n#1", "slices#1");
+    PyObject *few = Py_BuildValue("(s)", "n#1");
+    TEST_ASSERT_NOT_NULL(pos, "create pos");
+    TEST_ASSERT_NOT_NULL(kwd, "create kwd");
+    TEST_ASSERT_NOT_NULL(inner, "create inner");
+    TEST_ASSERT_NOT_NULL(few, "create short inner");
+
+    PyObject *fspec = KosFormalsSpec_NewWithInner(
+        pos, NULL, kwd, NULL, NULL, NULL, NULL, inner);
+    TEST_ASSERT_NOT_NULL(fspec, "create FormalsSpec");
+    TEST_ASSERT_SAME(KosFormalsSpec_INNER(fspec), inner, "inner is kept");
+
+    PyObject *formals = KosFormals_New(fspec, NULL);
+    TEST_ASSERT_NOT_NULL(formals, "create Formals");
+    TEST_ASSERT_SAME(KosFormals_INNER(formals), inner,
+                     "Formals shares the inner names");
+
+    PyObject *nspec = KosFormals_NamespaceSpec(formals, NULL);
+    TEST_ASSERT_NOT_NULL(nspec, "derive the layout");
+    PyObject *locals = KosNamespaceSpec_LOCAL_SYMS(nspec);
+    TEST_ASSERT_EQ(PyTuple_GET_SIZE(locals), 2, "two locals");
+    TEST_ASSERT_SAME(PyTuple_GET_ITEM(locals, 0),
+                     PyTuple_GET_ITEM(inner, 0), "first local is inner");
+    TEST_ASSERT_SAME(PyTuple_GET_ITEM(locals, 1),
+                     PyTuple_GET_ITEM(inner, 1), "second local is inner");
+
+    PyObject *bad = KosFormalsSpec_NewWithInner(
+        pos, NULL, kwd, NULL, NULL, NULL, NULL, few);
+    TEST_ASSERT_NULL(bad, "short inner is refused");
+    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_ValueError), "ValueError");
+    PyErr_Clear();
+
+    Py_DECREF(nspec);
+    Py_DECREF(formals);
+    Py_DECREF(fspec);
+    Py_DECREF(few);
+    Py_DECREF(inner);
+    Py_DECREF(kwd);
+    Py_DECREF(pos);
+    return 0;
+}
+
+
 /* === stress tests === */
 
 
@@ -644,6 +697,7 @@ int run_formals_tests(void) {
     RUN_TEST(test_formals_apply_too_many_args_error);
 
     /* Stress tests */
+    RUN_TEST(test_formals_inner_names);
     RUN_TEST(test_formals_stress_alloc);
 
     return 0;

@@ -2233,7 +2233,8 @@ Design:
 - **Stack**: `[..., e]` -> `[..., e]`; jump to `a0` on a miss, `e` left either
   way.
 - **Semantics**: `e` read through `Datum` must be the constant `a1`, a gensym
-  whose base is `a1`, or equal to `a1`. A `True`, `False` or `None` constant
+  whose base is `a1`, a keyword over a gensym that spells the keyword
+  `a1`, or equal to `a1`. A `True`, `False` or `None` constant
   matches itself alone: 1 is not `True`.
 - **Implementation**: `koskari/lib/opcode/MATCH_LITERAL.c`
 

@@ -223,6 +223,59 @@ class TestFormalsConstructionErrors(unittest.IsolatedAsyncioTestCase):
             Formals(("a",), (), (), (), None, None, BadDict(a=1))
 
 
+class TestFormalsInnerNames(unittest.TestCase):
+    """
+    A formal whose name in the frame differs from the name a caller
+    passes it by
+    """
+
+    def spec(self):
+        return FormalsSpec(
+            ("n",), (), ("slices",), (), None, None, None,
+            ("n#1", "slices#1"))
+
+    def test_absent_by_default(self):
+        self.assertIsNone(FormalsSpec(("n",)).inner)
+
+    def test_spec_keeps_both_names(self):
+        fspec = self.spec()
+        self.assertEqual(fspec.pos, ("n",))
+        self.assertEqual(fspec.kwd, ("slices",))
+        self.assertEqual(fspec.inner, ("n#1", "slices#1"))
+        self.assertEqual(fspec({"slices": 7}).inner, ("n#1", "slices#1"))
+
+    def test_layout_is_in_inner_names(self):
+        nspec = self.spec().namespace_spec(None)
+        self.assertEqual(nspec.local_syms, ("n#1", "slices#1"))
+
+    def test_apply_binds_inner_names(self):
+        formals = self.spec()({"slices": 7})
+        ns = Namespace("ns", None, ("n#1", "slices#1"))
+        formals.apply(ns, (1,), {"slices": 2})
+        self.assertEqual((ns["n#1"], ns["slices#1"]), (1, 2))
+
+    def test_apply_default(self):
+        formals = self.spec()({"slices": 7})
+        ns = Namespace("ns", None, ("n#1", "slices#1"))
+        formals.apply(ns, (1,))
+        self.assertEqual((ns["n#1"], ns["slices#1"]), (1, 7))
+
+    def test_apply_by_ref(self):
+        fspec = FormalsSpec(
+            ("acc",), (), (), (), None, None, ("acc",), ("acc#1",))
+        source = Namespace("source", None, ("pizza",))
+        source["pizza"] = 3
+        ref = source.ref("pizza")
+        ns = Namespace("ns", None, ("acc#1",))
+        fspec().apply(ns, (ref,))
+        self.assertIs(ns.ref("acc#1"), ref)
+
+    def test_inner_must_cover_every_formal(self):
+        with self.assertRaises(ValueError):
+            FormalsSpec(("n", "slices"), (), (), (), None, None, None,
+                        ("n#1",))
+
+
 class TestFormalsApply(unittest.IsolatedAsyncioTestCase):
     """
     Tests for Formals.apply() method

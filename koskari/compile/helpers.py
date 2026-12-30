@@ -33,9 +33,10 @@ from ..lib import (
     keyword, nil, pair, symbol)
 from ..matcher import (
     BINDING, BINDING_MATCHERS, BINDINGS, FORMALS, USING, USING_MATCHERS,
-    USING_UNPACK, first_match, frame_formal_name)
+    USING_UNPACK, first_match, frame_formal_name, strip_byref)
 from ..types import (
-    is_const, is_keyword, is_nil, is_pair, is_proper, is_symbol, unpack)
+    is_const, is_keyword, is_nil, is_pair, is_proper, is_symbol, strip_mark,
+    unpack)
 from .compiler import ByteCodeFragment
 
 
@@ -229,7 +230,7 @@ def gather_parameters(args, source=None):
     while arg is not undefined:
         label = arg
         if is_keyword(label):
-            if label is _keyword_star:
+            if strip_mark(label) is _keyword_star:
                 if in_kwds_phase:
                     raise ParametersError(
                         "* args must come before keyword arguments",
@@ -241,7 +242,7 @@ def gather_parameters(args, source=None):
                         source)
                 args_seq.append(("*", star_sym))
 
-            elif label is _keyword_starstar:
+            elif strip_mark(label) is _keyword_starstar:
                 in_kwds_phase = True
                 starstar_sym = next(iargs, undefined)
                 if starstar_sym is undefined:
@@ -636,7 +637,7 @@ def helper_elsebody(source):
         head, tail = current
         if is_nil(tail) and is_pair(head):
             e, ebody = head
-            if e is _keyword_else:
+            if strip_mark(e) is _keyword_else:
                 body_list = cons(*collected, nil) if collected else nil
                 if is_nil(ebody):
                     return body_list, None
@@ -672,7 +673,7 @@ def unpack_lhs_bind_symbols(lhs, source=None, flatten=False):
 
     star_idx = [
         i for i, elt in enumerate(items)
-        if elt is _keyword_star]
+        if strip_mark(elt) is _keyword_star]
 
     if len(star_idx) > 1:
         fail("at most one * is allowed in an unpack pattern")
@@ -758,7 +759,7 @@ def using_unpack_helper(compiler, lhs, source=None, declare=True):
 
     star_idx = [
         i for i, elt in enumerate(items)
-        if elt is _keyword_star]
+        if strip_mark(elt) is _keyword_star]
 
     if len(star_idx) > 1:
         fail("at most one * is allowed in an unpack pattern")
@@ -868,12 +869,13 @@ def helper_begin(
 
 def _merge_formal_annotations(annotations, name_sym, ann_bundle):
     """
-    Merge ann_bundle into annotations dict keyed by str(name_sym)
+    Merge ann_bundle into annotations dict keyed by the plain name of
+    name_sym
     """
 
     if not ann_bundle:
         return
-    key = str(name_sym)
+    key = str(strip_mark(name_sym))
     if key in annotations:
         annotations[key].update(ann_bundle)
     else:
@@ -905,6 +907,7 @@ def _attrs_frames_to_ann(attr_frames: List[dict], source):
                 f"missing value for formal attribute {kw!r}",
                 source)
         val = val_cell.datum
+        kw = strip_mark(kw)
 
         if kw == keyword('value'):
             default = val
@@ -927,9 +930,9 @@ def _strip_byref_kw(kw):
     as the keyword named ``&acc``
     """
 
-    s = str(kw)
-    if s[:1] == '&':
-        return keyword(s[1:]), True
+    sym, by_ref = strip_byref(kw.symbol)
+    if by_ref:
+        return keyword(sym), True
     return kw, False
 
 
@@ -1057,10 +1060,12 @@ def gather_formals(formals_group, source=None):
         Record a formal's name; a name already recorded is an error at
         the repeating formal's cell, since the binder would give one of
         the two a caller's argument and lose the other. A hand-built
-        frame carries no position.
+        frame carries no position. The name is the plain one, which
+        is what a caller passes the formal by, so two formals spelled
+        alike under different marks repeat it.
         """
 
-        key = str(name)
+        key = str(strip_mark(name))
         if key in seen:
             raise SpecialError(
                 f"duplicate formal {key!r}", source,
@@ -1077,9 +1082,11 @@ def gather_formals(formals_group, source=None):
         note(name, fr)
         _merge_formal_annotations(annotations, name, ann_bundle)
         if by_ref:
-            by_refs.append(str(name))
+            by_refs.append(str(strip_mark(name)))
         if default is not NO_DEFAULT:
-            defaults.append((keyword(str(name)), default))
+            # the keyword of a marked symbol keeps it, so the formal's
+            # name in the frame stays the one the body refers to
+            defaults.append((keyword(name), default))
         elif defaults:
             # the defaults bind after every positional, so a required
             # name here would take a caller's argument meant for the
@@ -1133,8 +1140,8 @@ def gather_formals(formals_group, source=None):
             name, by_ref = _strip_byref_sym(name)
             note(name, fr)
             if by_ref:
-                by_refs.append(str(name))
-            kwonly.append((keyword(str(name)), NO_DEFAULT))
+                by_refs.append(str(strip_mark(name)))
+            kwonly.append((keyword(name), NO_DEFAULT))
             prev_name = name
             continue
         kw = None if (v := fr.get('kw')) is None else v.datum

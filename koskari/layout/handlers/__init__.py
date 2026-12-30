@@ -63,7 +63,7 @@ def is_block(form):
     True when form is a ``:#block:`` cons
     """
 
-    return form and is_pair(form) and form.car is _keyword_block
+    return form and is_pair(form) and strip_mark(form.car) is _keyword_block
 
 
 def is_line(form):
@@ -71,7 +71,7 @@ def is_line(form):
     True when form is a ``:#line:`` cons
     """
 
-    return form and is_pair(form) and form.car is _keyword_line
+    return form and is_pair(form) and strip_mark(form.car) is _keyword_line
 
 
 # each matcher built once and run over a one-cell spine of the form
@@ -343,7 +343,7 @@ def apply_lines(entries, target):
                     line.set_position(get_position(entry))
                 out.append(line)
 
-        elif is_pair(entry) and entry.car is _keyword_splice:
+        elif is_pair(entry) and strip_mark(entry.car) is _keyword_splice:
             for form in entry.cdr.unpack():
                 spread = cons(_keyword_line, form, nil)
                 if get_position(entry):
@@ -392,7 +392,7 @@ def apply_layouts(blocks, target):
         if not form or not is_pair(form):
             pass
 
-        elif form.car is _keyword_block:
+        elif strip_mark(form.car) is _keyword_block:
             lowered, tail = _lower_block(form, tail, reader)
             blocks.cdr = tail
             blocks.car = lowered
@@ -417,7 +417,7 @@ def apply_layout(block, target):
     """
 
     if block and is_pair(block):
-        if block.car is _keyword_block:
+        if strip_mark(block.car) is _keyword_block:
             res = apply_layouts(cons(block, nil), target)
             return res.car
         else:
