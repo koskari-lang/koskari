@@ -40,26 +40,6 @@
 #define PyObject_GetOptionalAttr _PyObject_LookupAttr
 
 
-// In 3.11+ the PyFrameObject structure becomes opaque. However we
-// need to be able get and set f_back and f_lineno, so I've copied the
-// structure into this header. Derived from CPython 3.11.0
-// Include/internal/pycore_frame.h struct _frame (PSF License); Koskari
-// keeps the fields through f_lineno.
-struct _frame {
-  PyObject_HEAD
-
-  PyFrameObject *f_back;
-  struct _PyInterpreterFrame *f_frame;
-  PyObject *f_trace;
-  int f_lineno;
-
-  // we don't actually need anything below this point, and I don't
-  // want to chase their structure changes for fields I am not using,
-  // so it's void pointers the rest of the way down.
-  void *opaque [1];
-};
-
-
 /* === Inline-values instance attributes (3.11) === */
 
 

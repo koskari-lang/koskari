@@ -87,13 +87,12 @@ PyObject *kos_param_lookup_ambient(PyObject *key);
    empty cell on miss. This is where a store with no enclosing
    parameterize extent goes.
 
-   The ambient variant discovers the domain the same way as
+   It discovers the domain the same way as
    kos_param_lookup_ambient, minting the thread default domain when it
    is the one answering and does not exist yet.
 
    Returns new reference, or NULL on error.
 */
-PyObject *kos_param_root_resolve(KosContext *ctx, PyObject *key);
 PyObject *kos_param_root_resolve_ambient(PyObject *key);
 
 

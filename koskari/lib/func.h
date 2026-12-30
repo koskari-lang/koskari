@@ -68,17 +68,6 @@ PyObject *KosExpression_New(PyObject *code, PyObject *ns);
 PyObject *KosExpression_Eval(PyObject *expr);
 
 
-/**
-   Return the expression's code (new reference). Caller must Py_DECREF when done.
-*/
-PyObject *KosExpression_GetCode(PyObject *expr);
-
-/**
-   Return the expression's namespace (new reference). Caller must Py_DECREF when done.
-*/
-PyObject *KosExpression_GetNs(PyObject *expr);
-
-
 /* === FunctionSpec === */
 
 
@@ -295,9 +284,6 @@ int KosFunction_CacheFrame(PyObject *self, KosDynFrame *frame);
 
 #define KosFunction_DICT(func) (((KosFunction *) (func))->dict)
 
-#define KosFunction_CREATION_ANNOTATIONS(func)          \
-  (((KosFunction *) (func))->creation_annotations)
-
 #define KosFunction_VECTORCALL_OFFSET offsetof(KosFunction, vectorcall)
 
 #define KosFunction_CheckExact(obj)                   \
@@ -367,12 +353,6 @@ int KosFunction_CheckFormalsLayout(PyObject *formals, PyObject *code);
 
 
 /**
-   Call the function with no arguments.
-*/
-PyObject *KosFunction_CallNoArgs(PyObject *func);
-
-
-/**
    Call the function with the given args and kwds.
 */
 PyObject *KosFunction_Call(
@@ -424,12 +404,6 @@ KosOpResult KosFunction_Install(
     Py_ssize_t nargs,
     PyObject *kwnames,
     int tail_call);
-
-
-/**
-   Return the function's code (new reference). Caller must Py_DECREF when done.
-*/
-PyObject *KosFunction_GetCode(PyObject *func);
 
 
 /**

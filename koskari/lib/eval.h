@@ -129,27 +129,10 @@ void KosEvaluatorToken_DecrementLiveDepth(KosEvaluatorToken *token);
 
 typedef enum KosContextFlags {
   KOS_CTX_RUNNING         = 0x01,
-  KOS_CTX_FROZEN          = 0x02,
   KOS_CTX_DEAD            = 0x04,
   KOS_CTX_CLEARED         = 0x08,  /* context_clear began: no eval, no recycle */
   KOS_CTX_DEMAND          = 0x10,  /* entered from a context in demand */
 } KosContextFlags;
-
-
-/* === KosFrame: alias for KosDynFrame === */
-
-
-/**
-  KosFrame is an alias for KosDynFrame for backward compatibility.
-  See dynchain.h for the actual structure definition.
-
-  The frame represents a function activation in the dynamic chain.
-  It holds the bytecode, the instruction records (pc = the next
-  instruction, acting_pc = the instruction executing), operand stack,
-  and namespace.
-*/
-
-typedef KosDynFrame KosFrame;
 
 
 /**

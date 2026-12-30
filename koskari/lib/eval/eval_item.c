@@ -272,22 +272,6 @@ static KOS_NOINLINE PyObject *kos_item_load_protocol(
 }
 
 
-/* The protocol over references a body held and handed over. */
-static KOS_NOINLINE PyObject *kos_item_load_protocol_held(
-    KosCacheSlot *slot,
-    PyObject *obj,
-    PyObject *key) {
-
-  PyObject *out;
-
-  kos_item_tick(slot);
-  out = PyObject_GetItem(obj, key);
-  Py_DECREF(key);
-  Py_DECREF(obj);
-  return out;
-}
-
-
 static inline PyObject *kos_item_load_run(
     KosCacheSlot *slot,
     KosItemLoadBody body,
@@ -297,7 +281,7 @@ static inline PyObject *kos_item_load_run(
   PyObject *out;
   int code = body(obj, key, &out);
 
-  switch (code & ~KOS_ITEM_HELD) {
+  switch (code) {
   case KOS_ITEM_HIT:
     KOS_TRACE_OPCACHE_INC(KOS_OC_ELECTOR_HIT);
     return out;
@@ -309,8 +293,6 @@ static inline PyObject *kos_item_load_run(
   case KOS_ITEM_DECLINE:
     break;
   }
-  if (code & KOS_ITEM_HELD)
-    return kos_item_load_protocol_held(slot, obj, key);
   return kos_item_load_protocol(slot, obj, key);
 }
 
@@ -371,23 +353,6 @@ static KOS_NOINLINE int kos_item_store_protocol(
 }
 
 
-static KOS_NOINLINE int kos_item_store_protocol_held(
-    KosCacheSlot *slot,
-    PyObject *obj,
-    PyObject *key,
-    PyObject *val) {
-
-  int rc;
-
-  kos_item_tick(slot);
-  rc = PyObject_SetItem(obj, key, val);
-  Py_DECREF(key);
-  Py_DECREF(obj);
-  Py_DECREF(val);
-  return rc;
-}
-
-
 static inline int kos_item_store_run(
     KosCacheSlot *slot,
     KosItemStoreBody body,
@@ -397,7 +362,7 @@ static inline int kos_item_store_run(
 
   int code = body(obj, key, val);
 
-  switch (code & ~KOS_ITEM_HELD) {
+  switch (code) {
   case KOS_ITEM_HIT:
     KOS_TRACE_OPCACHE_INC(KOS_OC_ELECTOR_HIT);
     return 0;
@@ -409,8 +374,6 @@ static inline int kos_item_store_run(
   case KOS_ITEM_DECLINE:
     break;
   }
-  if (code & KOS_ITEM_HELD)
-    return kos_item_store_protocol_held(slot, obj, key, val);
   return kos_item_store_protocol(slot, obj, key, val);
 }
 

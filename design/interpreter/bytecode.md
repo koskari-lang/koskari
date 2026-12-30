@@ -114,7 +114,6 @@ struct KosCode {
     KosExtentDesc *extents;     /* extent table, flat descriptors (read-only; NULL if none) */
     uint16_t *top_extent_id;    /* [code_len] innermost extent per pc (NULL if none) */
 
-    PyCodeObject *faux;   /* faux code object for tracebacks */
     PyObject *extras;     /* extra metadata dict */
 
     PyObject *arena;      /* the KosArena chunk holding the block; NULL for a heap block */
@@ -372,7 +371,6 @@ PyObject *KosCode_GetConstant(PyObject *self, uint32_t index);
 PyObject *KosCode_GetInstruction(PyObject *self, uint32_t index);
 int KosCode_GetPosition(PyObject *self, uint32_t index,
                         uint16_t *out_line, uint16_t *out_col);
-PyCodeObject *KosCode_Faux(PyObject *self);
 KosOpStyle kos_opcode_style(KosOpCode op);
 
 /* Location and extent lookup (metadata tables) */

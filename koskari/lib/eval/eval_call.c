@@ -579,7 +579,6 @@ KosOpResult KosContext_SettleInto(
    a spill (kos_call_invoke_instance).  Tail calls ride the same entry
    under KOS_CALL_TAIL (see the flag notes below). */
 
-#define KOS_CALL_PLAIN            0x0u
 #define KOS_CALL_ARGV_WINDOW      0x1u
 #define KOS_CALL_WINDOW_CALLABLE  0x2u
 /* One extra window slot beneath argv (an on-stack receiver): dropped
@@ -716,7 +715,7 @@ KOS_OP_INLINE KosOpResult kos_call_invoke(
    window slot under the arguments (WINDOW_CALLABLE becomes
    WINDOW_UNDER, same width) that drops with the window, or a
    reference the handler owns, released once the invoke returns.
-   window is unused: kos_call_invoke recomputes it from the rewritten
+   kos_call_invoke recomputes the window from the rewritten
    flags and nargs. The vector here is therefore never a prepended one
    (KOS_CALL_ARGV_PREPENDED), whose nargs counts a receiver the block
    does not hold: a receiver is prepended only for a method
@@ -726,7 +725,6 @@ KOS_OP_INLINE KosOpResult kos_call_invoke(
 */
 static KOS_NOINLINE KosOpResult kos_call_invoke_instance(
         KosContext *ctx,
-        size_t window,
         PyObject *instance,
         PyObject *target,
         int binds,
@@ -738,7 +736,6 @@ static KOS_NOINLINE KosOpResult kos_call_invoke_instance(
   unsigned reentry = flags | KOS_CALL_CALLABLE_OWNED;
   KosOpResult r;
 
-  (void) window;
   if (reentry & KOS_CALL_WINDOW_CALLABLE)
     reentry = (reentry & ~KOS_CALL_WINDOW_CALLABLE) | KOS_CALL_WINDOW_UNDER;
 
@@ -971,7 +968,7 @@ KOS_OP_INLINE KosOpResult kos_call_invoke_impl(
         kos_call_instance_is_self(callable);
         goto fail;
       }
-      return kos_call_invoke_instance(ctx, window, callable, target, binds,
+      return kos_call_invoke_instance(ctx, callable, target, binds,
                                       argv, nargs, kwnames, flags);
     }
   }

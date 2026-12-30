@@ -1388,25 +1388,6 @@ static PyObject *root_resolve_in(PyObject *root, PyObject *key) {
 }
 
 
-PyObject *kos_param_root_resolve(KosContext *ctx, PyObject *key) {
-  PyObject *domain_obj;
-  PyObject *root;
-
-  domain_obj = ctx ? KosContext_DOMAIN(ctx) : NULL;
-  if (! domain_obj || ! KosDomain_CheckExact(domain_obj)) {
-    PyErr_SetString(PyExc_RuntimeError,
-                    "parameter store outside an active domain");
-    return NULL;
-  }
-
-  root = ensure_root_refs((KosDomain *) domain_obj);
-  if (! root)
-    return NULL;
-
-  return root_resolve_in(root, key);
-}
-
-
 PyObject *kos_param_root_resolve_ambient(PyObject *key) {
   PyObject *domain_obj;
   PyObject *root;

@@ -3419,7 +3419,7 @@ static PyObject *code_new(
    The constant pool: a FunctionSpec or an aside leads to another Code
    and so to that Code's extras, which can hold this one.
 
-   name, filename, nspec, faux and arena are not reported. None is a
+   name, filename, nspec and arena are not reported. None is a
    collector object and none leads to one that Python can change.
 
    tp_clear releases the cache slots alone. extras stays a dict and the
@@ -3527,7 +3527,6 @@ static void code_dealloc(PyObject *self) {
   Py_CLEAR(KosCode_NAME(self));
   Py_CLEAR(KosCode_FILENAME(self));
   Py_CLEAR(KosCode_NSPEC(self));
-  Py_CLEAR(KosCode_FAUX(self));
   Py_CLEAR(KosCode_EXTRAS(self));
 
   for (uint32_t i = KosCode_CPOOL_LEN(self); i--; ) {
@@ -3822,7 +3821,6 @@ PyObject *KosCode_NewWithAllocator(
   KosCode_EXTRA_LEN(self) = 0;
   KosCode_EXTRA(self) = NULL;
 
-  KosCode_FAUX(self) = NULL;
   KosCode_EXTRAS(self) = PyDict_New();
   if (! KosCode_EXTRAS(self)) {
     Py_CLEAR(self);
@@ -3973,50 +3971,6 @@ KosExtentDesc *kos_extent_desc(PyObject *code, uint32_t extent_id) {
   }
 
   return &KosCode_EXTENTS(code)[extent_id];
-}
-
-
-PyCodeObject *KosCode_Faux(PyObject *self) {
-
-  if (! self) {
-    return PyCode_NewEmpty("", "", 0);
-  }
-
-  PyCodeObject *faux = KosCode_FAUX(self);
-  if (faux) {
-    return faux;
-  }
-
-  uint16_t line = 0, col = 0;
-  if (KosCode_CODE_LEN(self)) {
-    KosCode_GetPosition(self, 0, &line, &col);
-  }
-
-  faux = PyCode_NewEmpty("", "", line);
-  if (! faux) {
-    return NULL;
-  }
-
-  PyObject *tmp;
-
-  tmp = KosCode_FILENAME(self);
-  Py_CLEAR(faux->co_filename);
-  if (tmp)
-    Py_INCREF(tmp);
-  else
-    tmp = PyUnicode_FromString("<unknown>");
-  faux->co_filename = tmp;
-
-  tmp = KosCode_NAME(self);
-  Py_CLEAR(faux->co_name);
-  if (tmp)
-    Py_INCREF(tmp);
-  else
-    tmp = PyUnicode_FromString("<lambda>");
-  faux->co_name = tmp;
-
-  KosCode_FAUX(self) = faux;
-  return faux;
 }
 
 

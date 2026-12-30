@@ -136,18 +136,6 @@ PyObject *KosExpression_Eval(PyObject *self) {
 }
 
 
-PyObject *KosExpression_GetCode(PyObject *self) {
-  Py_INCREF(KosExpression_CODE(self));
-  return KosExpression_CODE(self);
-}
-
-
-PyObject *KosExpression_GetNs(PyObject *self) {
-  Py_INCREF(KosExpression_NS(self));
-  return KosExpression_NS(self);
-}
-
-
 static PyMemberDef expression_members[] = {
   { "code", T_OBJECT, offsetof(KosExpression, code), READONLY, NULL },
   { "ns", T_OBJECT, offsetof(KosExpression, ns), READONLY, NULL },
@@ -1576,12 +1564,6 @@ PyObject *KosFunction_VectorCall(
 }
 
 
-PyObject *KosFunction_GetCode(PyObject *self) {
-  Py_INCREF(KosFunction_CODE(self));
-  return KosFunction_CODE(self);
-}
-
-
 PyObject *KosFunction_GetName(PyObject *self) {
   return function_get_name_dunder(self, NULL);
 }
@@ -1589,11 +1571,6 @@ PyObject *KosFunction_GetName(PyObject *self) {
 
 PyObject *KosFunction_GetQualname(PyObject *self) {
   return function_get_qualname_dunder(self, NULL);
-}
-
-
-PyObject *KosFunction_CallNoArgs(PyObject *self) {
-  return KosFunction_Call(self, NULL, NULL);
 }
 
 

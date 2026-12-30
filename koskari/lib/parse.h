@@ -65,12 +65,6 @@ typedef int (*KosCharPredicate)(Py_UCS4 ch, void *context);
 /* === public API === */
 
 
-PyObject *KosBaseSourceStream_New(
-    PyObject *stream,
-    PyObject *filename,
-    Py_ssize_t line,
-    Py_ssize_t col);
-
 PyObject *KosBaseSourceStream_Read(PyObject *self, Py_ssize_t count);
 
 PyObject *KosBaseSourceStream_Peek(PyObject *self, Py_ssize_t count);

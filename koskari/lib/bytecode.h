@@ -146,21 +146,14 @@ typedef enum KosOpStyle {
 #define KosOpCount_COUNT(v)  ((uint16_t)((v) & 0xff))
 
 
-/** Compose/decode a KOSTYLE_CMPCOUNT value: comparison selector + count. */
-#define KosCmpCount_MAKE(sel, count)  \
-  ((uint16_t)(((uint16_t)(sel) << 8) | ((uint16_t)(count) & 0xff)))
+/** Decode a KOSTYLE_CMPCOUNT value: comparison selector + count. */
 #define KosCmpCount_SEL(v)    ((uint16_t)((v) >> 8))
 #define KosCmpCount_COUNT(v)  ((uint16_t)((v) & 0xff))
 
 
-/** Compose/decode a KOSTYLE_CMPSRC value: comparison selector (bits 0-3)
+/** Decode a KOSTYLE_CMPSRC value: comparison selector (bits 0-3)
     plus per-operand constant-source bits (bit 4: x, bit 5: y) and the
     negate bit (bit 6): set, the check tests the negated comparison. */
-#define KosCmpSrc_MAKE(sel, x_const, y_const, negate)      \
-  ((uint16_t)(((uint16_t)(sel) & 0x0f)                     \
-              | ((x_const) ? 0x10 : 0)                     \
-              | ((y_const) ? 0x20 : 0)                     \
-              | ((negate) ? 0x40 : 0)))
 #define KosCmpSrc_SEL(v)        ((uint16_t)((v) & 0x0f))
 #define KosCmpSrc_X_CONST(v)    (((v) >> 4) & 1)
 #define KosCmpSrc_Y_CONST(v)    (((v) >> 5) & 1)
@@ -390,7 +383,6 @@ struct KosOp {
 #define KosCode_SOFTEN_LABEL_PREFIX "LABEL_"
 
 
-#define KosOp_FN(insn)     (((KosOp *) (insn))->fn)
 #define KosOp_OP(insn)     (((KosOp *) (insn))->op)
 
 /* The rows that make a code object a generator */
@@ -504,8 +496,7 @@ typedef enum KosCacheKind {
    fast-path behavior. See the resolver design.
 */
 typedef enum KosMethodMode {
-  KOS_METHOD_DATA_DESCRIPTOR = 0,     /* call resolved->__get__ on each hit */
-  KOS_METHOD_DIRECT_OBJECT_GUARDED,   /* class-side object, instance-shadow checked */
+  KOS_METHOD_DIRECT_OBJECT_GUARDED = 1,  /* class-side object, instance-shadow checked */
   KOS_METHOD_DIRECT_METHOD_GUARDED,   /* class-side method descriptor, instance-shadow
                                          checked, returned unbound with the receiver
                                          sent */
@@ -728,7 +719,6 @@ struct KosCode {
   KosExtentDesc *extents;
   uint16_t *top_extent_id;
 
-  PyCodeObject *faux;   /* faux code object for tracebacks */
   PyObject *extras;     /* extra metadata (PyDict) */
 
   /* strong reference to the owning KosArena when the unified block
@@ -851,17 +841,6 @@ int kos_loc_lookup(PyObject *code, uint32_t pc, uint16_t *line, uint16_t *col);
 uint32_t kos_extent_top(PyObject *code, uint32_t pc);
 uint32_t kos_extent_find(PyObject *code, uint32_t pc, KosExtentKind kind);
 KosExtentDesc *kos_extent_desc(PyObject *code, uint32_t extent_id);
-
-
-/**
-   Get or create the faux CPython code object for tracebacks.
-
-   :param self: KosCode object, or NULL for a fresh empty code object
-
-   :return: borrowed reference to the KosCode's cached PyCodeObject; with
-     self NULL, a new reference to a fresh empty one
-*/
-PyCodeObject *KosCode_Faux(PyObject *self);
 
 
 /**
@@ -994,9 +973,6 @@ static inline KosOp *kos_code_entry(KosCode *code) {
 #define KosCode_TOP_EXTENT_ID(c)                 \
   (((KosCode *) c)->top_extent_id)
 
-#define KosCode_FAUX(c)                         \
-  (((KosCode *) c)->faux)
-
 #define KosCode_ARENA(c)                        \
   (((KosCode *) c)->arena)
 
@@ -1011,9 +987,6 @@ static inline KosOp *kos_code_entry(KosCode *code) {
 
 #define KosCode_CACHE(c)                        \
   ((KosCacheSlot *) (((KosCode *) (c)) + 1))
-
-#define KosCode_GET_SLOT(c, i)                  \
-  (KosCode_CACHE(c)[i])
 
 #define KosCode_CheckExact(obj)                         \
   ((obj) && ((obj)->ob_type == &KosCodeType))

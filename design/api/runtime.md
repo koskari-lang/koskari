@@ -90,7 +90,7 @@ Runtime support for `dynamic-wind` semantics:
 
 ### Completed
 
-- Evaluator core structure (KosContext, KosFrame, KosHandler)
+- Evaluator core structure (KosContext, KosDynFrame, KosHandler)
 - Python wrapper types (Coroutine, AsyncGenerator, Continuation)
 - Wind/unwind hook infrastructure
 - Continuation capture and application

@@ -42,7 +42,6 @@
 /* === string constants === */
 
 
-static PyObject *_str_send = NULL;
 static PyObject *_str_throw = NULL;
 static PyObject *_str_close = NULL;
 static PyObject *_str_await = NULL;
@@ -59,43 +58,6 @@ static void *_coro_cr_await_closure = NULL;
 
 
 /**
-   Return the value associated with a StopAsyncIteration instance (new ref).
-   Tries args[0] first (works for all versions when value was passed), then
-   .value as fallback on 3.13+ if args is empty.  Returns Py_None (new ref)
-   when no value is present.  Caller must Py_DECREF the result.
-*/
-PyObject *koskari_StopAsyncIteration_value(PyObject *exc) {
-  if (! exc) {
-    Py_INCREF(Py_None);
-    return Py_None;
-  }
-  PyObject *args = NULL;
-#if PY_MINOR_VERSION >= 12
-  args = PyException_GetArgs(exc);
-#else
-  args = PyObject_GetAttrString(exc, "args");
-#endif
-  if (args && PyTuple_Check(args) && PyTuple_GET_SIZE(args) > 0) {
-    PyObject *v = PyTuple_GET_ITEM(args, 0);
-    Py_INCREF(v);
-    Py_DECREF(args);
-    return v;
-  }
-  Py_XDECREF(args);
-#if PY_MINOR_VERSION >= 13
-  {
-    PyObject *v = PyObject_GetAttrString(exc, "value");
-    if (v)
-      return v;
-    PyErr_Clear();
-  }
-#endif
-  Py_INCREF(Py_None);
-  return Py_None;
-}
-
-
-/**
    Create a StopAsyncIteration instance with the given payload (new ref).
    payload may be NULL; treated as Py_None.  The payload is the
    instance's one argument: StopAsyncIteration has no value attribute.
@@ -104,23 +66,6 @@ PyObject *koskari_StopAsyncIteration_value(PyObject *exc) {
 PyObject *koskari_StopAsyncIteration_FromValue(PyObject *payload) {
   return PyObject_CallFunctionObjArgs(
       PyExc_StopAsyncIteration, payload ? payload : Py_None, NULL);
-}
-
-
-/**
-   Extend list with items from iterable.  Returns 0 on success, -1 on error.
-   Uses PyList_Extend on 3.13+, _PyList_Extend on earlier versions.
-*/
-int koskari_List_Extend(PyObject *list, PyObject *iterable) {
-#if PY_MINOR_VERSION >= 13
-  return PyList_Extend(list, iterable);
-#else
-  PyObject *tmp = _PyList_Extend((PyListObject *) list, iterable);
-  if (! tmp)
-    return -1;
-  Py_DECREF(tmp);
-  return 0;
-#endif
 }
 
 
@@ -504,12 +449,11 @@ PyObject *koskari_Err_FormatFromCause(PyObject *exception,
 
 int koskari_compat_init(const PyObject *mod) {
 
-  STR_CONST(_str_send, "send");
   STR_CONST(_str_throw, "throw");
   STR_CONST(_str_close, "close");
   STR_CONST(_str_await, "__await__");
   STR_CONST(_str_cr_await, "cr_await");
-  if (! _str_send || ! _str_throw || ! _str_close || ! _str_await
+  if (! _str_throw || ! _str_close || ! _str_await
       || ! _str_cr_await)
     return -1;
 
@@ -531,7 +475,6 @@ int koskari_compat_init(const PyObject *mod) {
 
 int koskari_compat_clear(PyObject *mod) {
 
-  Py_CLEAR(_str_send);
   Py_CLEAR(_str_throw);
   Py_CLEAR(_str_close);
   Py_CLEAR(_str_await);

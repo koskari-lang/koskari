@@ -382,15 +382,7 @@ static inline int kos_type_value_index(
 }
 #endif
 
-/**
-   Return the value associated with a StopAsyncIteration instance (new ref).
-   On 3.13+ uses .value; on earlier versions uses exc.args[0].  Returns
-   Py_None (new ref) when no value is present.  Caller must Py_DECREF the result.
-*/
-PyObject *koskari_StopAsyncIteration_value(PyObject *exc);
 PyObject *koskari_StopAsyncIteration_FromValue(PyObject *payload);
-
-#define StopAsyncIteration_VALUE(exc)  koskari_StopAsyncIteration_value(exc)
 
 /* _PyType_Lookup remains private on all supported versions */
 #define PyType_Lookup _PyType_Lookup
@@ -433,13 +425,6 @@ PySendResult kos_iter_throw(PyObject *iter, PyObject *exc, PyObject **result);
    teardown form that also covers providers is kos_iter_close in
    eval.h. */
 int kos_iter_close_or_raise(PyObject *iter);
-
-
-/**
-   Extend list with items from iterable.  Returns 0 on success, -1 on error.
-   Replaces _PyList_Extend (removed in 3.13+).
-*/
-int koskari_List_Extend(PyObject *list, PyObject *iterable);
 
 
 /**

@@ -221,43 +221,6 @@ static int bss_init(
 }
 
 
-PyObject *KosBaseSourceStream_New(
-    PyObject *stream,
-    PyObject *filename,
-    Py_ssize_t line,
-    Py_ssize_t col) {
-  /**
-     Create a new BaseSourceStream. For direct C-level instantiation.
-  */
-
-  if (! stream) {
-    PyErr_SetString(PyExc_TypeError,
-                    "BaseSourceStream requires a stream");
-    return NULL;
-  }
-
-  if (! filename) {
-    filename = Py_None;
-  }
-
-  KosBaseSourceStream *self = (KosBaseSourceStream *)
-      KosBaseSourceStreamType.tp_alloc(&KosBaseSourceStreamType, 0);
-  if (! self)
-    return NULL;
-
-  Py_INCREF(stream);
-  self->stream = stream;
-
-  Py_INCREF(filename);
-  self->filename = filename;
-
-  self->line = line;
-  self->col = col;
-
-  return (PyObject *) self;
-}
-
-
 /* 0 when the stream is present, else -1 with ValueError set: an
    instance from a bare __new__ has no stream to read, nor has one
    the collector cleared */

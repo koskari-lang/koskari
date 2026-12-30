@@ -509,7 +509,6 @@ static int method_slot_hit(
       return -1;
     return KOS_CACHE_HIT_FALL;   /* value gone -> slow */
   }
-  case KOS_METHOD_DATA_DESCRIPTOR:
   case KOS_METHOD_GENERIC_LOOKUP:
   case KOS_METHOD_MEGAMORPHIC:
     break;

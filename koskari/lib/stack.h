@@ -605,19 +605,6 @@ static inline int kos_stack_push_ref_n_fast(
 }
 
 
-/**
-   Pop tail slots into an aggregate of PyObject * fields only. Count is
-   sizeof(agg) / sizeof(PyObject *). Field order must be deepest stack slot
-   first, TOS last (matches PopTailPtr dest layout). Returns 0 on success,
-   -1 on underrun.
- */
-#define KOS_STACK_BLOCK_POP_ARGS(block_pp, agg) \
-  kos_stack_pop_tail_ptr_fast( \
-      (block_pp), \
-      sizeof(agg) / sizeof(PyObject *), \
-      (PyObject **)(void *)&(agg))
-
-
 /* === KosStackSteal: fast-path tail extraction for call sites === */
 
 

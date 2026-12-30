@@ -168,12 +168,6 @@ typedef struct KosWeakRef {
 } KosWeakRef;
 
 
-#define KosWeakRef_VALUE(r)                      \
-  (KosSymbolicRef_VALUE(r))
-
-
-
-
 /* === ParamRef === */
 
 
@@ -204,9 +198,6 @@ PyObject *KosParamRef_New(PyObject *key, PyObject *default_value);
 
 #define KosRef_NAME(r)                          \
   (((KosRef *) r)->name)
-
-
-PyObject *KosRef_Name(PyObject *ref);
 
 
 /**
