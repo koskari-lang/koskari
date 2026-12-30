@@ -24,7 +24,6 @@ same context.
 :license: GNU General Public License v3
 """
 
-import types
 import unittest
 
 import pytest
@@ -48,7 +47,6 @@ SRC = """
 """
 
 
-@types.coroutine
 def one_step():
     yield "suspended"
     return "woken"

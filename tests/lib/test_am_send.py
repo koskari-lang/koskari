@@ -26,7 +26,6 @@ non-None-send error.
 
 import asyncio
 import sys
-import types
 import unittest
 
 import pytest
@@ -142,7 +141,6 @@ class TestAmSend(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await lib.defer(inner), "inner")
 
     async def test_delegating_defer_forwards_to_a_generator_awaitable(self):
-        @types.coroutine
         def two_steps():
             yield "first"
             yield "second"
@@ -252,6 +250,43 @@ class TestAmSend(unittest.IsolatedAsyncioTestCase):
 
         value, yielded = drive_await(lib.defer(Aw))
         self.assertEqual((value, yielded), (None, ["a"]))
+
+    async def test_koskari_await_of_a_non_iterator_is_a_type_error(self):
+        """
+        A Koskari await of an object whose __await__ returns no
+        iterator raises the TypeError Python's await raises for it
+        """
+
+        class Aw:
+            def __await__(self):
+                return 5
+
+        v = await self.load()
+        with self.assertRaisesRegex(
+                TypeError, "returned non-iterator of type 'int'"):
+            await v["waiter"](Aw())
+
+    async def test_koskari_await_of_a_returned_coroutine_is_a_type_error(self):
+        """
+        A Koskari await of an object whose __await__ returns a
+        coroutine raises the TypeError Python's await raises for it
+        """
+
+        async def order():
+            return "pizza"
+
+        coro = order()
+
+        class Aw:
+            def __await__(self):
+                return coro
+
+        v = await self.load()
+        try:
+            with self.assertRaisesRegex(TypeError, "returned a coroutine"):
+                await v["waiter"](Aw())
+        finally:
+            coro.close()
 
 
 # The end.

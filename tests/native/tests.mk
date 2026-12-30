@@ -197,7 +197,7 @@ test: $(TARGET)  ## Run tests normally
 # ASan build - compile all sources with sanitizer flags
 $(TARGET)-asan: CFLAGS += $(ASAN_CFLAGS)
 $(TARGET)-asan: LDFLAGS += $(ASAN_LDFLAGS)
-$(TARGET)-asan: $(TEST_SRCS) $(LIB_SRCS) test_harness.h | $(OBJDIR)
+$(TARGET)-asan: $(TEST_SRCS) $(LIB_SRCS) test_harness.h $(LIB_DEPS) | $(OBJDIR)
 	$(CC) $(CFLAGS) -o $@ $(TEST_SRCS) $(LIB_SRCS) $(LDFLAGS)
 
 test-asan: $(TARGET)-asan  ## Run tests with AddressSanitizer

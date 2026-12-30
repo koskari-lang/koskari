@@ -446,10 +446,11 @@ PyObject *koskari_DictView_Keys(PyObject *dict);
 
 
 /**
-   Fetch value from current StopIteration/StopAsyncIteration exception.
-   Returns 0 on success, -1 on error.  Clears the exception.  On success
-   sets *ptr to the value (new ref) or Py_None.  Replaces
-   PyGen_FetchStopIterationValue when the symbol is not exported (e.g. 3.14).
+   Fetch the value of the pending StopIteration, clearing it: 0 with
+   *ptr the value (new ref), or None when no exception is pending.  Any
+   other pending exception stays pending and the return is -1.  Stands in
+   for _PyGen_FetchStopIterationValue on 3.13+, where its declaration is
+   internal.
 */
 int koskari_FetchStopIterationValue(PyObject **ptr);
 

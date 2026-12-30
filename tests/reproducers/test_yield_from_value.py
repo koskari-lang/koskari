@@ -26,6 +26,7 @@ same value of the delegation and the same return value
 
 
 import asyncio
+import sys
 import unittest
 
 import pytest
@@ -144,6 +145,29 @@ class Counted:
         return self.count
 
 
+class Reassigned:
+    """
+    A plain iterator that ends by raising a StopIteration whose value
+    was reassigned after it was made
+    """
+
+    def __init__(self):
+        self.count = 0
+
+
+    def __iter__(self):
+        return self
+
+
+    def __next__(self):
+        self.count += 1
+        if self.count > 2:
+            stop = StopIteration("pizza")
+            stop.value = "beer"
+            raise stop
+        return self.count
+
+
 class Echoer:
     """
     An iterator with a send method and no generator behind it, which
@@ -241,6 +265,15 @@ class TestYieldFromValueSync(unittest.TestCase):
                 for it, box in self.both(make(), make_twin()):
                     self.assertEqual(drain(it), ([1, 2], "outer"))
                     self.assertEqual(box, [value])
+
+
+    @unittest.skipIf(
+        sys.version_info < (3, 13),
+        "before 3.13 CPython's own fetch reads the value")
+    def test_value_is_the_stop_iterations_value_attribute(self):
+        for it, box in self.both(Reassigned(), Reassigned()):
+            self.assertEqual(drain(it), ([1, 2], "outer"))
+            self.assertEqual(box, ["beer"])
 
 
     def test_value_after_a_caught_throw(self):

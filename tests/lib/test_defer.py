@@ -405,6 +405,10 @@ class ThrowlessIter:
         self.closed = False
 
 
+    def __next__(self):
+        return "yielded"
+
+
     def send(self, value):
         return "yielded"
 

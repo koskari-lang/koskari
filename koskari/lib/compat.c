@@ -89,23 +89,13 @@ PyObject *koskari_StopAsyncIteration_value(PyObject *exc) {
 
 /**
    Create a StopAsyncIteration instance with the given payload (new ref).
-   payload may be NULL; treated as Py_None.  On Python < 3.13, sets .value
-   on the instance so runtimes that expect exception.value work.  Caller
-   must Py_DECREF the result.
+   payload may be NULL; treated as Py_None.  The payload is the
+   instance's one argument: StopAsyncIteration has no value attribute.
+   Caller must Py_DECREF the result.
 */
 PyObject *koskari_StopAsyncIteration_FromValue(PyObject *payload) {
-  PyObject *exc = PyObject_CallFunctionObjArgs(PyExc_StopAsyncIteration,
-                                               payload ? payload : Py_None,
-                                               NULL);
-  if (! exc)
-    return NULL;
-#if PY_MINOR_VERSION < 13
-  if (payload && PyObject_SetAttrString(exc, "value", payload) < 0) {
-    Py_DECREF(exc);
-    return NULL;
-  }
-#endif
-  return exc;
+  return PyObject_CallFunctionObjArgs(
+      PyExc_StopAsyncIteration, payload ? payload : Py_None, NULL);
 }
 
 
@@ -205,48 +195,29 @@ PyObject *koskari_List_ExtendRet(PyObject *list, PyObject *iterable) {
 #endif
 
 
+/**
+   _PyGen_FetchStopIterationValue, which 3.13 moved to an internal
+   header, with its three branches: a pending StopIteration is cleared
+   and its value slot goes to *ptr; with no exception pending *ptr is
+   None; any other pending exception stays pending, untouched. Returns
+   0 with *ptr a new reference, or -1 with *ptr not written.
+*/
 int koskari_FetchStopIterationValue(PyObject **ptr) {
 #if PY_MINOR_VERSION >= 13
-  PyObject *type = NULL;
   PyObject *value = NULL;
-  PyObject *tb = NULL;
-  PyObject *exc = NULL;
-  PyObject *val = NULL;
-  PyObject *args = NULL;
 
-  PyErr_Fetch(&type, &value, &tb);
-  Py_XDECREF(tb);
-  if (! type) {
-    *ptr = NULL;
-    return -1;
-  }
-  if (! (PyErr_GivenExceptionMatches(type, PyExc_StopIteration) ||
-         PyErr_GivenExceptionMatches(type, PyExc_StopAsyncIteration))) {
-    PyErr_Restore(type, value, NULL);
-    *ptr = NULL;
+  if (PyErr_ExceptionMatches(PyExc_StopIteration)) {
+    PyObject *exc = PyErr_GetRaisedException();
+
+    value = Py_XNewRef(((PyStopIterationObject *) exc)->value);
+    Py_DECREF(exc);
+  } else if (PyErr_Occurred()) {
     return -1;
   }
 
-  exc = value ? value : type;
-  args = PyException_GetArgs(exc);
-  if (args && PyTuple_Check(args) && PyTuple_GET_SIZE(args) > 0) {
-    val = PyTuple_GET_ITEM(args, 0);
-    Py_INCREF(val);
-    Py_DECREF(args);
-  } else {
-    Py_XDECREF(args);
-    val = PyObject_GetAttrString(exc, "value");
-    if (! val)
-      PyErr_Clear();
-    if (! val) {
-      Py_INCREF(Py_None);
-      val = Py_None;
-    }
-  }
-
-  *ptr = val;
-  Py_DECREF(type);
-  Py_XDECREF(value);
+  if (! value)
+    value = Py_NewRef(Py_None);
+  *ptr = value;
   return 0;
 #else
   return _PyGen_FetchStopIterationValue(ptr);
@@ -405,10 +376,15 @@ int kos_coro_awaited(PyObject *coro) {
    else the type's am_await slot when it has one (every class defining
    __await__ does); else a types.coroutine marked generator is its own
    iterator; else __await__ looked up on the instance and called.
+   What an __await__ returned is checked as CPython's await checks it:
+   a TypeError for a coroutine, native or types.coroutine marked, and
+   for an object that is no iterator.
    Caller must Py_DECREF the result.
 */
 PyObject *kos_get_awaitable(PyObject *o) {
   PyTypeObject *tp = Py_TYPE(o);
+  PyObject *res;
+
   if (PyCoro_CheckExact(o)) {
     int awaited = kos_coro_awaited(o);
     if (awaited < 0)
@@ -420,16 +396,37 @@ PyObject *kos_get_awaitable(PyObject *o) {
     }
     return Py_NewRef(o);
   }
-  if (tp->tp_as_async && tp->tp_as_async->am_await)
-    return tp->tp_as_async->am_await(o);
-  if (PyGen_CheckExact(o) && kos_gen_is_iterable_coroutine(o))
-    return Py_NewRef(o);
 
-  PyObject *meth = PyObject_GetAttr(o, _str_await);
-  if (! meth)
+  if (tp->tp_as_async && tp->tp_as_async->am_await) {
+    res = tp->tp_as_async->am_await(o);
+  } else {
+    PyObject *meth;
+
+    if (PyGen_CheckExact(o) && kos_gen_is_iterable_coroutine(o))
+      return Py_NewRef(o);
+
+    meth = PyObject_GetAttr(o, _str_await);
+    if (! meth)
+      return NULL;
+    res = PyObject_CallNoArgs(meth);
+    Py_DECREF(meth);
+  }
+  if (! res)
     return NULL;
-  PyObject *res = PyObject_CallNoArgs(meth);
-  Py_DECREF(meth);
+
+  if (PyCoro_CheckExact(res)
+      || (PyGen_CheckExact(res) && kos_gen_is_iterable_coroutine(res))) {
+    PyErr_SetString(PyExc_TypeError, "__await__() returned a coroutine");
+    Py_DECREF(res);
+    return NULL;
+  }
+  if (! PyIter_Check(res)) {
+    PyErr_Format(PyExc_TypeError,
+        "__await__() returned non-iterator of type '%.100s'",
+        Py_TYPE(res)->tp_name);
+    Py_DECREF(res);
+    return NULL;
+  }
   return res;
 }
 
@@ -504,6 +501,9 @@ int koskari_compat_init(const PyObject *mod) {
   STR_CONST(_str_close, "close");
   STR_CONST(_str_await, "__await__");
   STR_CONST(_str_cr_await, "cr_await");
+  if (! _str_send || ! _str_throw || ! _str_close || ! _str_await
+      || ! _str_cr_await)
+    return -1;
 
   if (! _coro_cr_await_get) {
     PyObject *descr = PyType_Lookup(&PyCoro_Type, _str_cr_await);   /* borrowed */

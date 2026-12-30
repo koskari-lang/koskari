@@ -31,7 +31,6 @@ own call's value.
 import asyncio
 import gc
 import sys
-import types
 import unittest
 import weakref
 
@@ -44,7 +43,6 @@ from koskari.module import load_module_source_async, new_module
 pytestmark = pytest.mark.phase_lib
 
 
-@types.coroutine
 def one_step():
     yield "suspended"
     return "woken"

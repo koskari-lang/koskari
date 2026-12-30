@@ -23,7 +23,6 @@ is deleted
 """
 
 import gc
-import types
 import unittest
 import weakref
 
@@ -50,7 +49,6 @@ SRC = """
 """
 
 
-@types.coroutine
 def one_step():
     yield "suspended"
     return "woken"

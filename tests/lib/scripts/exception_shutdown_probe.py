@@ -30,7 +30,6 @@ import asyncio
 import contextvars
 import os
 import sys
-import types
 
 import koskari.lib as kl
 from koskari.module import load_module_source_async, new_module
@@ -50,7 +49,6 @@ SRC = """
 """
 
 
-@types.coroutine
 def one_step():
     yield "suspended"
     return "woken"
