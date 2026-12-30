@@ -23,11 +23,10 @@ compile/#list, and compile/#list-append.
 
 
 from ...bootstrap import builtin
-from ...exceptions import SpecialError
 from ...lib import OpCode
 from ...matcher import CALLEDBY, MATCH, REST, SYMBOL, VALUE
 from ...syntax import special
-from ...types import get_position, is_nil, is_pair, is_symbol
+from ...types import get_position, is_nil, is_pair
 from ..helpers import (
     call_form_reroute, const_only_expr, effects_follow, gather_parameters,
     partition_collection_runs)
@@ -265,9 +264,6 @@ def special_list_append(compiler, caps):
 
     if "sym" in caps:
         sym = caps["sym"].datum
-        if not is_symbol(sym):
-            raise SpecialError("#list-append name must be a symbol", caps.source)
-
         pos = caps["sym"].position or caps["called-by"].position
         frag.request_for_write(sym, position=pos)
         if not is_pair(expr):

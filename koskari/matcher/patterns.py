@@ -453,9 +453,7 @@ class CAPTURE(Pattern):
             return f"({' '.join(parts)})"
         parts = [slot]
         if sub is None:
-            if len(parts) == 1:
-                return slot
-            return f"({' '.join(parts)})"
+            return slot
         if isinstance(sub, TYPE):
             parts.extend(['::', sub._extern])
         elif isinstance(sub, LITERAL):

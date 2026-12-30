@@ -240,9 +240,6 @@ def _compile_element(compiler, frag, expr, level, keep=False):
     if is_const(expr):
         return (expr, True)
 
-    if is_nil(expr):
-        return (nil, True)
-
     sub = compiler.fragment("qq_elem")
     _qq_expr(compiler, sub, expr, level, keep)
     return (sub, False)
@@ -416,12 +413,11 @@ def _qq_list(compiler, frag, lst, level, bracket=False, keep=False):
         # flattens segments into cons cells). splice_count counts every segment:
         # literal PROPER/tuple chunks plus each splice result. BRACKET_SPLICE
         # is the [ ] twin (only its leading cell is a bracket-pair).
-        if splice_count >= 1:
-            row = (splice_count, 0, 0, 0)
-            if bracket:
-                frag.instruction(OpCode.BRACKET_SPLICE, row)
-            else:
-                frag.instruction(OpCode.PAIR_SPLICE, row)
+        row = (splice_count, 0, 0, 0)
+        if bracket:
+            frag.instruction(OpCode.BRACKET_SPLICE, row)
+        else:
+            frag.instruction(OpCode.PAIR_SPLICE, row)
     elif splice_count == 0:
         # Empty list: `() → nil, `[] → bracket-nil
         frag.instruction(OpCode.CONST, bracket_nil if bracket else nil)
