@@ -447,13 +447,13 @@ def _format_arg [code op_style arg cpool local_names closure_names
   return (str arg)
 
 
-def _local_and_closure_syms [code]:
+def _local_and_closure_syms [nspec]:
   """
-  Return (local_syms tuple, closure_syms tuple) from code.namespace_spec.
-  Closure syms include both closure_syms and global_syms (all captured refs).
+  Return (local_syms tuple, closure_syms tuple) from a NamespaceSpec, in
+  fast slot order: the locals, then the captured refs. Closure syms
+  include both closure_syms and global_syms (all captured refs).
   """
 
-  var nspec code.namespace_spec
   if (None? nspec):
     return #() #()
 
@@ -485,9 +485,11 @@ def dis [x file: None]:
   expanded to show their locals and closures), vars (local_syms from
   namespace_spec), closure refs (closure_syms from namespace_spec),
   and indexed instructions with decoded arguments. FAST_* instructions
-  show whether the slot is a local or closure. PUSH_NS and PUSH_COLLECT
-  instructions are annotated with the namespace ID (ns#K) and name of
-  the NamespaceSpec they push.
+  show whether the slot is a local or closure, named from the namespace
+  in scope at that instruction: the code's own, or the innermost one
+  pushed and not yet popped. PUSH_NS and PUSH_COLLECT instructions are
+  annotated with the namespace ID (ns#K) and name of the NamespaceSpec
+  they push.
 
   :param x: Code, Expression (unwraps to Code), Function, or BoundMethod
   :param file: file-like object to print to (default: stdout)
@@ -517,10 +519,9 @@ def dis [x file: None]:
 
   set! out (_resolve_file out)
   var cpool code.constants_pool
-  var lcs (_local_and_closure_syms code)
+  var lcs (_local_and_closure_syms code.namespace_spec)
   var local_syms lcs[0]
   var closure_syms lcs[1]
-  var ns_const_map (_build_ns_const_map code)
 
   var name code.name
   var filename code.filename
@@ -568,24 +569,7 @@ def dis [x file: None]:
 
   var n (code.length)
   out.write f"Instructions ({n}):\n"
-  var i 0
-  while (< i n):
-    var [op_int arg] (code.oparg i)
-    var op (OpCode op_int)
-    var op_style op.style
-    var extra_schema op.extra
-    var ns_label None
-
-    when (in? i ns_const_map):
-      var ns_idx ns_const_map[i]
-      set! ns_label (_format_nspec_inline ns_idx cpool[ns_idx])
-
-    var arg_str (_format_arg
-      code op_style arg cpool local_syms closure_syms
-      ns_label: ns_label
-      extra_schema: extra_schema
-      op_name: op.name)
-
+  for-each [[i op_name arg_str] (_get_instruction_lines code)]:
     var pos_str ""
     try:
       var [line col] (code.position i)
@@ -593,20 +577,23 @@ def dis [x file: None]:
     except [#(IndexError TypeError)]:
       pass
 
-    out.write f"  {i:3d}  {op.name:24s} {arg_str}{pos_str}\n"
-    incr! i
+    out.write f"  {i:3d}  {op_name:24s} {arg_str}{pos_str}\n"
 
   out.write "\n"
 
 
 def _get_instruction_lines [code]:
   """
-  Yield (index, op_name, arg_str) for each instruction (for tests/API)
+  Yield (index, op_name, arg_str) for each instruction, for dis and
+  for tests. A fast slot is named from the NamespaceSpec in scope at
+  its row: the code's own, or the innermost one a PUSH_NS or
+  PUSH_COLLECT row above it pushed that no POP_NS or POP_COLLECT row
+  has popped
   """
 
   var cpool code.constants_pool
-  var [local_syms closure_syms] (_local_and_closure_syms code)
   var ns_const_map (_build_ns_const_map code)
+  var scopes #[code.namespace_spec]
   var n (code.length)
 
   var i 0
@@ -615,11 +602,16 @@ def _get_instruction_lines [code]:
     var op (OpCode op_int)
     var op_style op.style
     var extra_schema op.extra
+    var [local_syms closure_syms] (_local_and_closure_syms scopes[-1])
     var ns_label None
 
-    when (in? i ns_const_map):
+    if (in? i ns_const_map):
       var ns_idx ns_const_map[i]
       set! ns_label (_format_nspec_inline ns_idx cpool[ns_idx])
+      scopes.append cpool[ns_idx]
+
+    elif (in? op #(OpCode.POP_NS OpCode.POP_COLLECT)):
+      (scopes.pop)
 
     var arg_str (_format_arg
       code op_style arg cpool local_syms closure_syms

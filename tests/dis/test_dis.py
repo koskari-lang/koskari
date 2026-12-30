@@ -106,6 +106,26 @@ def _make_fast_code():
     return Code(nspec, instr, "fast_fn", "file.ki")
 
 
+def _make_scoped_fast_code():
+    """
+    Code that reads fast slot 0 and calls fast slot 1 inside a PUSH_NS
+    scope, where they are the scope's local and its closure, then reads
+    fast slot 1 after POP_NS, where it is the function's own local.
+    """
+    child_nspec = NamespaceSpec("let", ("tacos",), ("beer",))
+    instr = (
+        [OpCode.PUSH_NS, (child_nspec, None, 0, 0)],
+        [OpCode.FAST, 0],
+        [OpCode.CALL_FAST, (1, 1, 0, 0)],
+        [OpCode.POP_NS, 0],
+        [OpCode.POP, 1],
+        [OpCode.FAST, 1],
+        [OpCode.RETURN, 1],
+    )
+    outer_nspec = NamespaceSpec("fn", ("beer", "pizza"), ())
+    return Code(outer_nspec, instr, "scoped_fast_fn", "file.ki")
+
+
 def _make_operand_code():
     """
     Code with a packed OPCOUNT arg on OBJECT_OPERAND (BIT_AND over two
@@ -503,6 +523,22 @@ class TestGetInstructionLines(unittest.IsolatedAsyncioTestCase):
         lines = [line async for line in _dis()._get_instruction_lines(code)]
         fast_lines = [(n, a) for _, n, a in lines if n == "FAST"]
         self.assertTrue(any('closure "outer"' in a for _, a in fast_lines))
+
+
+    async def test_fast_names_follow_the_pushed_scope(self):
+        """
+        _get_instruction_lines names a fast slot inside a PUSH_NS scope
+        from the pushed NamespaceSpec, and after POP_NS from the code's
+        own again
+        """
+        code = _make_scoped_fast_code()
+        lines = [line async for line in _dis()._get_instruction_lines(code)]
+        self.assertEqual(lines[1][1], "FAST")
+        self.assertIn('local "tacos"', lines[1][2])
+        self.assertEqual(lines[2][1], "CALL_FAST")
+        self.assertIn('fast 1 (closure "beer")', lines[2][2])
+        self.assertEqual(lines[5][1], "FAST")
+        self.assertIn('local "pizza"', lines[5][2])
 
 
 class TestFormatConstant(unittest.IsolatedAsyncioTestCase):

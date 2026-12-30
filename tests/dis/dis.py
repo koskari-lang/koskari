@@ -302,13 +302,13 @@ def _format_arg(
     return str(arg)
 
 
-def _local_and_closure_syms(code):
+def _local_and_closure_syms(nspec):
     """
-    Return (local_syms tuple, closure_syms tuple) from code.namespace_spec.
-    Closure syms include both closure_syms and global_syms (all captured refs).
+    Return (local_syms tuple, closure_syms tuple) from a NamespaceSpec, in
+    fast slot order: the locals, then the captured refs. Closure syms
+    include both closure_syms and global_syms (all captured refs).
     """
 
-    nspec = code.namespace_spec
     if nspec is None:
         return (), ()
 
@@ -366,8 +366,7 @@ def dis(x, file=None):
         file = sys.stdout
 
     cpool = code.constants_pool
-    local_syms, closure_syms = _local_and_closure_syms(code)
-    ns_const_map = _build_ns_const_map(code)
+    local_syms, closure_syms = _local_and_closure_syms(code.namespace_spec)
 
     # Header (Code has .name, .filename, .yields from the C extension)
     name = code.name
@@ -408,46 +407,42 @@ def dis(x, file=None):
     # Instructions
     n = code.length()
     file.write('Instructions (%d):\n' % n)
-    for i in range(n):
-        op_int, arg = code.oparg(i)
-        op = OpCode(op_int)
-        op_style = op.style
-        extra_schema = op.extra
-        ns_label = None
-        if i in ns_const_map:
-            ns_label = _format_nspec_inline(ns_const_map[i], cpool[ns_const_map[i]])
-        arg_str = _format_arg(
-            code, op_style, arg, cpool, local_syms, closure_syms,
-            ns_label=ns_label,
-            extra_schema=extra_schema,
-        )
+    for i, op_name, arg_str in _get_instruction_lines(code):
         pos_str = ''
         try:
             line, col = code.position(i)
             pos_str = '  # line %d, col %d' % (line, col)
         except (IndexError, TypeError):
             pass
-        file.write('  %3d  %-24s %s%s\n' % (i, op.name, arg_str, pos_str))
+        file.write('  %3d  %-24s %s%s\n' % (i, op_name, arg_str, pos_str))
     file.write('\n')
 
 
 def _get_instruction_lines(code):
     """
-    Yield (index, op_name, arg_str) for each instruction (for tests/API)
+    Yield (index, op_name, arg_str) for each instruction, for dis and
+    for tests. A fast slot is named from the NamespaceSpec in scope at
+    its row: the code's own, or the innermost one a PUSH_NS or
+    PUSH_COLLECT row above it pushed that no POP_NS or POP_COLLECT row
+    has popped
     """
 
     cpool = code.constants_pool
-    local_syms, closure_syms = _local_and_closure_syms(code)
     ns_const_map = _build_ns_const_map(code)
+    scopes = [code.namespace_spec]
     n = code.length()
     for i in range(n):
         op_int, arg = code.oparg(i)
         op = OpCode(op_int)
         op_style = op.style
         extra_schema = op.extra
+        local_syms, closure_syms = _local_and_closure_syms(scopes[-1])
         ns_label = None
         if i in ns_const_map:
             ns_label = _format_nspec_inline(ns_const_map[i], cpool[ns_const_map[i]])
+            scopes.append(cpool[ns_const_map[i]])
+        elif op in (OpCode.POP_NS, OpCode.POP_COLLECT):
+            scopes.pop()
         arg_str = _format_arg(
             code, op_style, arg, cpool, local_syms, closure_syms,
             ns_label=ns_label,
