@@ -24,6 +24,7 @@ from unittest import IsolatedAsyncioTestCase
 
 import pytest
 
+from koskari.exceptions import FormatStringSyntaxError
 from koskari.lib import keyword, symbol
 from koskari.pragma import ModulePragma
 from koskari.reader import DEFER, Reader, source_str
@@ -255,6 +256,24 @@ class TestFormatStringReader(IsolatedAsyncioTestCase):
         # a body that opens with a quote is not an opener character
         leading = fstring_parts(read_fstring('f""""a {x}"""'))[1]
         self.assertEqual(leading.get_position(), (1, 8))
+
+
+class TestFormatStringErrorLocation(IsolatedAsyncioTestCase):
+
+    async def test_field_error_carries_its_source_line(self):
+        line = '(print f"beer {pizza tacos ) q} more")'
+        with self.assertRaises(FormatStringSyntaxError) as caught:
+            read_fstring(f"\n{line}\n")
+        self.assertEqual(caught.exception.location, (2, line.index(")")))
+        self.assertEqual(caught.exception.text, line + "\n")
+
+
+    async def test_mismatched_brace_is_located_at_the_brace(self):
+        line = '(print f"pizza} beer")'
+        with self.assertRaises(FormatStringSyntaxError) as caught:
+            read_fstring(f"\n{line}\n")
+        self.assertEqual(caught.exception.location, (2, line.index("}")))
+        self.assertEqual(caught.exception.text, line + "\n")
 
 
 class TestFormatStringEval(IsolatedAsyncioTestCase):

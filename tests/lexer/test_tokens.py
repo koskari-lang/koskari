@@ -272,6 +272,33 @@ class TestTokenize(IsolatedAsyncioTestCase):
             [(t.type, t.text) for t in toks], [('keyword', 'try:')])
 
 
+    async def test_tokenize_fence_is_one_string(self):
+        """
+        A fence reads as one form over raw text, so a quote in its body
+        opens no string and the source after the fence tokenizes
+        """
+
+        fence = '```bash\necho "pizza\n```'
+        toks = list(tokenize(fence + '\n(beer)\n'))
+        self.assertEqual(
+            [(t.type, t.text) for t in toks],
+            [('string', fence), ('paren_open', '('), ('symbol', 'beer'),
+             ('paren_close', ')')])
+
+
+    async def test_tokenize_fences_off_backticks_stay_quasiquotes(self):
+        """
+        With fences off three backticks read as three quasiquote
+        prefixes, so they tokenize as three
+        """
+
+        toks = list(tokenize('```pizza', fences_enabled=False))
+        self.assertEqual(
+            [(t.type, t.text) for t in toks],
+            [('quasiquote', '`'), ('quasiquote', '`'), ('quasiquote', '`'),
+             ('symbol', 'pizza')])
+
+
     async def test_tokenize_quote(self):
         toks = list(tokenize("'x"))
         self.assertEqual(toks[0].type, 'quote')

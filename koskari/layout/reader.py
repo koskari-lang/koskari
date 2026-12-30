@@ -1357,12 +1357,16 @@ class LayoutReader(Reader):
             if event is not EOF and self.layout_enabled:
                 self._check_indent(reader_stream, pos, 0)
 
-            if event is LINE:
-                return self.fold_line(value), pos
-            elif event is BLOCK:
-                return apply_layout(value, self), pos
-            elif event is BLOCKS:
-                return apply_layouts(value, self).car, pos
+            # the expansion recurses once for each level of nesting in
+            # what was read. The stream stands at the end of the form by
+            # now, so the error is placed where the form started
+            with self.nesting_guard(reader_stream, pos):
+                if event is LINE:
+                    return self.fold_line(value), pos
+                elif event is BLOCK:
+                    return apply_layout(value, self), pos
+                elif event is BLOCKS:
+                    return apply_layouts(value, self).car, pos
         except LayoutError as err:
             # a layout handler knows its position at best; the stream
             # knows the file and the text, and the block's start stands

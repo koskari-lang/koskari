@@ -27,6 +27,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 
 import pytest
 
+from koskari.bootstrap import _BUILTIN_REGISTRY
 from koskari.exceptions import ReaderSyntaxError
 from koskari.lib import (
     BaseSourceStream, car, cdr, cons, keyword, kos_repr, nil, symbol)
@@ -1296,6 +1297,19 @@ class TestDeepNesting(TestCase):
             reader.read(stream)
         self.assertIn("nested too deeply", str(caught.exception))
         self.assertIsNotNone(caught.exception.location)
+
+
+    def test_deep_form_in_block_body_is_a_positioned_error(self):
+        deep = "(" * self.DEPTH + "pizza" + ")" * self.DEPTH
+        src = f"(beer)\ndef tacos []:\n  (quote {deep})\n"
+        reader = LayoutReader(dict(_BUILTIN_REGISTRY))
+        stream = IndentAwareStream.from_source(
+            source_str(src, "<unittest>"))
+        reader.read(stream)
+        with self.assertRaises(ReaderSyntaxError) as caught:
+            reader.read(stream)
+        self.assertIn("nested too deeply", str(caught.exception))
+        self.assertEqual(caught.exception.location, (2, 0))
 
 
 # The end.

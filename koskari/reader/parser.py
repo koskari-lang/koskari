@@ -551,16 +551,20 @@ class Reader:
 
 
     @contextmanager
-    def nesting_guard(self, stream):
+    def nesting_guard(self, stream, position=None):
         """
         Report recursion that runs out as a positioned reader error, at
         the point the read had reached
+
+        :param stream: the source stream being read
+        :param position: (line, col) to report instead, for work on a
+            form the stream has already moved past
         """
 
         try:
             yield
         except RecursionError:
-            raise stream.error("form nested too deeply") from None
+            raise stream.error("form nested too deeply", position) from None
 
 
     def read_atom(self, reader_stream):
@@ -2185,7 +2189,15 @@ class Reader:
                                line_no=lin, col_no=col)
 
         fsr = FormatStringReader(self)
-        result = fsr.split(substream)
+        try:
+            result = fsr.split(substream)
+        except FormatStringSyntaxError as err:
+            # the body and each field are read from streams over their
+            # own text, which count lines and columns as this stream
+            # does but do not hold the line the error is on
+            err.locate(stream.filename,
+                       text=stream._source_line(err.location[0]))
+            raise
         result.append(nil)
 
         return VALUE, cons(_symbol__str, *result)
@@ -2853,6 +2865,7 @@ class FormatStringReader(object):
                     continue
 
                 # c == '}'
+                close_pos = stream.position()
                 stream.read(1)
                 if stream.peek(1) == '}':
                     stream.read(1)
@@ -2861,20 +2874,21 @@ class FormatStringReader(object):
                     continue
                 raise FormatStringSyntaxError(
                     "mis-matched closing } in f-string",
-                    stream.position(),
+                    close_pos,
                     filename=stream.filename)
 
+        # the text an error took from the body's stream or a field's is
+        # not its source line, so none is carried on: the reader that
+        # owns the f-string's stream supplies it
         except ReaderEOF as eof:
             # the f-string's closing quote was already found, so the body
             # is complete: running out of it inside a field is a
             # malformed literal, never a request for more input
             raise FormatStringSyntaxError(eof.message, eof.location,
-                                          filename=eof.filename,
-                                          text=eof.text) from None
+                                          filename=eof.filename) from None
         except ReaderSyntaxError as rex:
             raise FormatStringSyntaxError(rex.message, rex.location,
-                                          filename=rex.filename,
-                                          text=rex.text)
+                                          filename=rex.filename)
 
         flush()
         return result

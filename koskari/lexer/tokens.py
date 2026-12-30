@@ -270,12 +270,17 @@ def tokenize(
         source,
         filename='<string>',
         special_names=None,
-        layout_enabled=True):
+        layout_enabled=True,
+        fences_enabled=True):
     """
     Yield Token instances for the given source.
 
     Position fields are 1-based. On malformed input (e.g. unclosed string),
     yields tokens up to the error and stops.
+
+    A triple-backtick fence is one ``string`` token, from its opening
+    backticks through the line that closes it: the reader takes the body
+    as raw text, so nothing in it is a token of its own.
 
     :param source: source string
     :param filename: filename for error context (unused for now)
@@ -284,6 +289,8 @@ def tokenize(
         registry
     :param layout_enabled: the reader's reader/layout switch; when False
         a ``name:`` atom never splits into a layout head and a colon
+    :param fences_enabled: the reader's reader/fences switch; when False
+        three backticks are three quasiquote prefixes
     :yield: Token instances
     """
 
@@ -373,6 +380,25 @@ def tokenize(
             continue
 
         if ch == '`':
+            if fences_enabled and sl.startswith('``', i):
+                # the reader ends a fence at the first later line that
+                # holds only three backticks, and an unclosed one at the
+                # end of the source
+                end = sl.find('\n', i)
+                while end >= 0:
+                    after = sl.find('\n', end + 1)
+                    stop = n if after < 0 else after
+                    if sl[end + 1:stop].strip(' \t\r') == '```':
+                        end = stop
+                        break
+                    end = after
+                if end < 0:
+                    end = n
+                text = sl[i - 1:end]
+                i = end
+                line, col = _advance_pos(line, col, text[1:])
+                yield Token('string', text, start_line, start_col, line, col)
+                continue
             yield Token('quasiquote', ch, start_line, start_col, line, col)
             continue
 

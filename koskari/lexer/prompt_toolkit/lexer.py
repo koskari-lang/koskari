@@ -74,8 +74,8 @@ class KoskariLexer(Lexer):
         :param special_names: optional set of compiler special names for
             atom classification; defaults to ``SPECIAL_NAMES``
         :param get_reader: optional callable returning the session's
-            LayoutReader, whose layout_enabled switch the tokenizer
-            follows; layout is on when None
+            LayoutReader, whose layout_enabled and fences_enabled
+            switches the tokenizer follows; both are on when None
         """
 
         self._special_names = (
@@ -91,14 +91,18 @@ class KoskariLexer(Lexer):
         """
 
         layout_enabled = True
+        fences_enabled = True
         if self._get_reader is not None:
-            layout_enabled = self._get_reader().layout_enabled
+            reader = self._get_reader()
+            layout_enabled = reader.layout_enabled
+            fences_enabled = reader.fences_enabled
 
         try:
             tokens = list(tokenize(
                 document.text, '<stdin>',
                 special_names=self._special_names,
-                layout_enabled=layout_enabled))
+                layout_enabled=layout_enabled,
+                fences_enabled=fences_enabled))
         except Exception:
             tokens = []
 
