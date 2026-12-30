@@ -823,9 +823,19 @@ def parse_match_pattern(form, source_ctx=None):
     return parse_explicit_rule_pattern(form, source_ctx)
 
 
-def parse_rule_pattern(pattern_expr, literals, source_ctx=None):
+def parse_rule_pattern(
+        pattern_expr,
+        literals,
+        source_ctx=None,
+        variables=None):
     """
     Parse a syntax-rules style pattern and literals list to a Pattern.
+
+    :param pattern_expr: koskari pattern datum
+    :param literals: the literals as a rule form writes them: a list
+        of symbols, or one symbol
+    :param source_ctx: value recorded in error messages
+    :param variables: see parse_syntax_rules_pattern
     """
 
     if not literals:
@@ -837,7 +847,8 @@ def parse_rule_pattern(pattern_expr, literals, source_ctx=None):
     else:
         lit = frozenset((literals,))
 
-    return parse_syntax_rules_pattern(pattern_expr, lit, source_ctx)
+    return parse_syntax_rules_pattern(
+        pattern_expr, lit, source_ctx, variables)
 
 
 class RepeatOwner(object):

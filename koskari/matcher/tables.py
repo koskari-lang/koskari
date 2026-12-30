@@ -224,7 +224,9 @@ class TableBuilder:
         top = self.capture_scope_stack[-1]
         if name in top:
             prev = top[name]
-            if (isinstance(prev, tuple) and isinstance(signature, tuple)
+            if (prev != signature
+                    and isinstance(prev, tuple)
+                    and isinstance(signature, tuple)
                     and len(prev) >= 1 and len(signature) >= 1
                     and prev[0] == "capture" and signature[0] == "capture"):
                 raise ValueError(

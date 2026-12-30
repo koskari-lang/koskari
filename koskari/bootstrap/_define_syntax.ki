@@ -212,8 +212,9 @@ define-syntax syntax:
   """
 
   special-rules []:
-    case [c (syntax name rest ...)]:
-      var parts (list ({(for-each [r rest] (yield r.datum))}))
+    case [c (syntax name part rest ...)]:
+      var parts (list ({(yield part.datum)
+                        (for-each [r rest] (yield r.datum))}))
       if (== c.scope_depth 0):
         (c.full_compile `(define-syntax ,name.datum ,@parts))
 

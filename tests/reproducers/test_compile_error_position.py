@@ -209,6 +209,18 @@ class TestCompileErrorPosition(unittest.IsolatedAsyncioTestCase):
         self.assert_located(err, 8)
 
 
+    async def test_match_layout_case_pattern(self):
+        err = await self.error_for(
+            "def g [v]:\n"
+            "    match v:\n"
+            "        case 1:\n"
+            "            \"pizza\"\n"
+            "        case #[beer beer]:\n"
+            "            \"tacos\"\n")
+        self.assertIn("invalid match pattern", str(err))
+        self.assert_located(err, 5)
+
+
     async def test_innermost_enclosing_form(self):
         err = await self.error_for(
             "def g []:\n"

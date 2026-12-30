@@ -33,9 +33,7 @@ from ...matcher import (
 from ...matcher.analysis import analyse
 from ...matcher.build import matcher_body
 from ...matcher.tables import TableBuilder
-from ...syntax import (
-    _repeat_variables, parse_rule_pattern, parse_syntax_rules_pattern,
-    special)
+from ...syntax import _repeat_variables, parse_rule_pattern, special
 from ...types import (
     build_proper, is_nil, is_pair, is_proper, is_symbol, strip_mark, unpack)
 
@@ -217,7 +215,7 @@ def special_compile_syntax_rules(compiler, called_by, name, literals, rules):
         raw_rule = res["rule"].datum
         pattern_src, template_expr = _syntax_rules_row_pattern_and_template(
             raw_rule)
-        pattern = parse_rule_pattern(pattern_src, literals_expr, raw_rule)
+        pattern = rules_rule_pattern(pattern_src, literals_expr, raw_rule)
         lowered = lower_rule(pattern, pattern_src)
         check_template_ellipses(template_expr, lowered[3])
         rows.append((
@@ -379,7 +377,7 @@ def special_compile_special_rules(compiler, called_by, name, literals, rules):
     Each rule pattern column is ``(compiler-formal pattern)``: the first
     subform names the compiler parameter (any symbol), the second is
     the nested RULE pattern, lowered here with
-    :func:`parse_syntax_rules_pattern` to a matcher function of this
+    :func:`rules_rule_pattern` to a matcher function of this
     module. Lowers to a call of ``build-special`` with, per rule, the
     function, its repeat variables, the quoted pattern and
     ``(lambda ...)``. The macro name is not a literal: the inner
@@ -389,7 +387,7 @@ def special_compile_special_rules(compiler, called_by, name, literals, rules):
     """
 
     namesym = name.datum
-    literal_set = set(unpack(literals.datum))
+    literals_expr = literals.datum
 
     rows = []
     for res in rules:
@@ -397,8 +395,7 @@ def special_compile_special_rules(compiler, called_by, name, literals, rules):
         inner = res["pattern"].datum
         body_forms = res["body"].datum
         variables = {}
-        pattern = parse_syntax_rules_pattern(
-            inner, literal_set, inner, variables)
+        pattern = rules_rule_pattern(inner, literals_expr, inner, variables)
         rows.append((
             pattern, inner, lower_rule(pattern, inner),
             cons(symbol("lambda"),
@@ -471,6 +468,33 @@ def slot_formals(slot_names):
     return out
 
 
+def rules_rule_pattern(
+        pattern_src,
+        literals_expr,
+        source_ctx,
+        variables=None):
+    """
+    The RULE-dialect pattern of one rule, lowered through
+    parse_rule_pattern
+
+    :param pattern_src: the rule's pattern datum
+    :param literals_expr: the literals as the form wrote them: a list
+        of symbols, or one symbol
+    :param source_ctx: value recorded in the refusal's message
+    :param variables: a dict that, when given, receives each pattern
+        variable's name mapped to its source symbol, in the order the
+        variables are bound
+    :return: Pattern instance
+    :raises SpecialError: when the pattern does not lower
+    """
+
+    try:
+        return parse_rule_pattern(
+            pattern_src, literals_expr, source_ctx, variables)
+    except (TypeError, ValueError) as exc:
+        raise SpecialError(f"invalid rule pattern: {exc}", pattern_src)
+
+
 def match_rule_pattern(pattern_src, namesym):
     """
     The MATCH-dialect pattern of one rule. A head spelling the macro's
@@ -521,8 +545,6 @@ def parse_macro_rules_rows(literals_expr, raw_rules):
     :raises SpecialError: when the rules are not valid macro-rules rows
     """
 
-    literals = set(unpack(literals_expr))
-
     rows = []
     for raw_rule in raw_rules:
         if not is_pair(raw_rule):
@@ -536,8 +558,8 @@ def parse_macro_rules_rows(literals_expr, raw_rules):
             raise SpecialError("macro-rules rule requires a body", raw_rule)
 
         variables = {}
-        pattern = parse_syntax_rules_pattern(
-            pattern_src, literals, raw_rule, variables)
+        pattern = rules_rule_pattern(
+            pattern_src, literals_expr, raw_rule, variables)
         rows.append(
             (pattern, pattern_src, tuple(variables.values()), body_forms))
 

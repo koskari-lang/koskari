@@ -192,7 +192,9 @@ def layout_switch(reader, source, peers):
                 raise LayoutError(
                     'case requires a body',
                     get_position(child))
-            clauses.append(cons(cond_parts[0], *unpack(cbody), nil))
+            clause = cons(cond_parts[0], *unpack(cbody), nil)
+            fill_position(clause, get_position(child))
+            clauses.append(clause)
 
         elif chead is _symbol_else:
             if saw_else:
@@ -207,7 +209,9 @@ def layout_switch(reader, source, peers):
                 raise LayoutError(
                     'else block requires a body',
                     get_position(child))
-            clauses.append(cons(_keyword_else, *unpack(cbody), nil))
+            clause = cons(_keyword_else, *unpack(cbody), nil)
+            fill_position(clause, get_position(child))
+            clauses.append(clause)
             saw_else = True
 
         else:
@@ -339,10 +343,11 @@ def layout_match(reader, source, peers):
                     get_position(child))
             pattern, gkw, guard = _split_case_guard(cargs, child)
             if gkw is not None:
-                clauses.append(
-                    cons(pattern, gkw, guard, *unpack(cbody), nil))
+                clause = cons(pattern, gkw, guard, *unpack(cbody), nil)
             else:
-                clauses.append(cons(pattern, *unpack(cbody), nil))
+                clause = cons(pattern, *unpack(cbody), nil)
+            fill_position(clause, get_position(child))
+            clauses.append(clause)
 
         elif chead is _symbol_else:
             if saw_else:
@@ -357,7 +362,9 @@ def layout_match(reader, source, peers):
                 raise LayoutError(
                     'else block requires a body',
                     get_position(child))
-            clauses.append(cons(_keyword_else, *unpack(cbody), nil))
+            clause = cons(_keyword_else, *unpack(cbody), nil)
+            fill_position(clause, get_position(child))
+            clauses.append(clause)
             saw_else = True
 
         else:

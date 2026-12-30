@@ -304,6 +304,31 @@ class TestRulePatternValidation(DefineSyntaxCompileHelpers):
                     self.compile_expr(src_str)
 
 
+    def test_rule_dialect_refusals_at_definition(self):
+        # a pattern the rule dialect refuses is refused where the rule
+        # is written, as a SpecialError at the pattern
+        for src_str in (
+                "(define m (syntax-rules m [] [(m a (a ...)) 1]))",
+                "(define m (macro-rules m [] [(m a (a ...)) 1]))",
+                "(define m (special-rules m [] [(c (m a (a ...))) 1]))"):
+            with self.assertRaises(SpecialError, msg=src_str):
+                self.compile_expr(src_str)
+
+
+    async def test_symbol_literals_argument_is_one_literal(self):
+        for head, rule in (
+                ("syntax-rules", "[(m beer x) x]"),
+                ("macro-rules", "[(m beer x) x]"),
+                ("special-rules", "[(c (m beer x)) x.datum]")):
+            expr, mod = self.compile_expr(f"(define m ({head} m beer {rule}))")
+            await expr()
+            defn = {'compile/m': vars(mod)['m']}
+            expr, mod = self.compile_expr("(m beer 42)", **defn)
+            self.assertEqual(42, await expr(), msg=head)
+            with self.assertRaises(CompilerError, msg=head):
+                self.compile_expr("(m tacos 42)", **defn)
+
+
     def test_name_bound_twice_is_refused_at_definition(self):
         for pattern in ("(m (VALUE x) (VALUE x))",
                         "(m (ONEOF (VALUE x) 1) (VALUE x))"):

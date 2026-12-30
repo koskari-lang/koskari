@@ -108,6 +108,11 @@ class TestPatternKosReprRoundTrip(unittest.TestCase):
         self.assert_kos_roundtrip('(REPEAT xs e min: 2)')
 
 
+    def test_repeat_slotted_minimums(self):
+        self.assert_kos_roundtrip('(REPEAT xs e)')
+        self.assert_kos_roundtrip('(REPEAT xs e min: 0)')
+
+
     def test_rest_slotted(self):
         self.assert_kos_roundtrip('(REST tail)')
 
@@ -138,7 +143,7 @@ class TestPatternReprSpotCheck(unittest.TestCase):
 
     def test_repeat_capture_kos(self):
         pat = CAPTURE('xs', REPEAT(TEST_ANY()))
-        self.assertEqual(kos_repr(pat), '(REPEAT xs (TEST_ANY))')
+        self.assertEqual(kos_repr(pat), '(REPEAT xs (TEST_ANY) min: 0)')
 
 
     def test_type_kos(self):

@@ -440,8 +440,10 @@ class CAPTURE(Pattern):
                     and inner._slot is None
                     and len(inner._children) == 1):
                 inner = inner._children[0]
+            # (REPEAT slot pat) reads back as min: 1, so that count
+            # alone goes unwritten
             parts = ['REPEAT', slot, kos_repr(inner)]
-            if sub._min_count != 0:
+            if sub._min_count != 1:
                 parts.extend(['min:', str(sub._min_count)])
             return f"({' '.join(parts)})"
         if isinstance(sub, REST):

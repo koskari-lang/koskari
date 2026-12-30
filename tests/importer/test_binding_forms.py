@@ -267,6 +267,14 @@ class TestSyntax(BindingFormsCase):
         self.assertEqual(10, ns['result'])
 
 
+    async def test_body_syntax_requires_a_transformer(self):
+        with self.assertRaises(SyntaxMatchError):
+            await self.load("""
+            def f []:
+              (syntax tacos)
+            """)
+
+
     async def test_body_syntax(self):
         ns = await self.load("""
         def f []:
