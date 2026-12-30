@@ -92,6 +92,16 @@ class TestStrayHashLint(unittest.TestCase):
         with self.assertRaises(CompilerError):
             self.compile_src("(# foo)", StrayHash.ERROR)
 
+    def test_hash_as_named_object_flagged(self):
+        """a # named as the object of an attribute form is diagnosed"""
+
+        for src in ("(.upper #)", "(attr # real)", "(set-attr # real 1)",
+                    "(take-attr # real)", "(del-attr # real)",
+                    "(inplace-attr + # real 1)"):
+            with self.subTest(src=src):
+                with self.assertRaises(CompilerError):
+                    self.compile_src(src, StrayHash.ERROR)
+
     def test_collection_never_flagged(self):
         """#[ #( #{ are collection openers, not a stray hash"""
 

@@ -194,6 +194,19 @@ class TestClassDocstring(SpecialsTestCase):
         result = await expr()
         self.assertEqual(result, "only doc")
 
+    async def test_class_empty_docstring(self):
+        src_str = """
+        (begin
+          (var C
+            (build-class C ()
+              ""
+              (var x 1)))
+          (attr C __doc__))
+        """
+        expr, mod = self.compile_expr(src_str)
+        result = await expr()
+        self.assertEqual(result, "")
+
 
 class TestClassAnnotations(SpecialsTestCase):
 

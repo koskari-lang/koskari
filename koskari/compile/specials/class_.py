@@ -138,7 +138,7 @@ def special_build_class(compiler, called_by, name, supers, body):
         body_frag.declare_var(_sym_class)
         helper_begin(body_frag, body)
 
-        if doc and _sym_doc not in body_frag.declares:
+        if doc is not None and _sym_doc not in body_frag.declares:
             # don't override an existing __doc__, just in case
             # some code has pre-built it.
 

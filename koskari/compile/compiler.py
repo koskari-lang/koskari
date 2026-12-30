@@ -1045,19 +1045,30 @@ class Compiler:
         return self._find_compiled("compile/" + name)
 
 
-    def symbol_is_variable(self, sym):
+    def request_variable(self, fragment, obj, position=None):
         """
-        Whether a lone symbol compiles to a variable read, so a special
-        may name it in a fused VAR operand: it is not a compiler literal
-        and no bare arm expands it. Anything else must go through
-        full_compile, which expands the bare arm or emits the constant
+        Request obj on fragment when it is a symbol that compiles to a
+        variable read: it is not a compiler literal and no bare arm
+        expands it. compile_symbol reads every name through here, and a
+        special calls it to name the variable in a fused VAR operand,
+        so a name is checked the same on either path. Anything refused
+        must go through full_compile, which expands the bare arm or
+        emits the constant
 
-        :param sym: the symbol as written, marks included
+        :param fragment: the fragment that reads the variable
+        :param obj: the source object as written, marks included
+        :param position: optional (line, col) of the symbol
+        :return: whether the request was made
         """
 
-        if sym.base in _COMPILER_LITERALS:
+        if not is_symbol(obj) or obj.base in _COMPILER_LITERALS:
             return False
-        return self.find_bare_compiled(sym) is None
+        if self.find_bare_compiled(obj) is not None:
+            return False
+
+        self.check_stray_symbol(obj.base)
+        fragment.request_var(obj, position=position)
+        return True
 
 
     def find_bare_compiled(self, name):
@@ -1265,12 +1276,13 @@ class Compiler:
 
         self.position_atom(fragment, position)
 
+        if self.request_variable(fragment, sym, position):
+            fragment.instruction(OpCode.VAR, sym)
+            return fragment
+
         bare = sym.base
         if bare is not sym:
             fragment.note_mark(sym)
-
-        if bare is _symbol_colon or bare is _symbol_hash:
-            self.check_stray_symbol(bare)
 
         # TODO: we may want to add an alias/FOO form for
         # compile-time symbolic aliases. These would be distinct
@@ -1281,20 +1293,10 @@ class Compiler:
         if bare in _COMPILER_LITERALS:
             return self.compile_const(fragment, _COMPILER_LITERALS[bare])
 
-        comp = self.find_bare_compiled(sym)
-        if comp is not None:
-            # the atom is interned and positionless; hand the bare arm
-            # the caller-threaded position via the Datum carrier
-            return self.compile_special(
-                fragment, comp, Datum(sym, position))
-
-        return self.compile_raw_symbol(fragment, sym, position)
-
-
-    def compile_raw_symbol(self, fragment, sym, position=None):
-        fragment.request_var(sym, position=position)
-        fragment.instruction(OpCode.VAR, sym)
-        return fragment
+        # the atom is interned and positionless; hand the bare arm
+        # the caller-threaded position via the Datum carrier
+        return self.compile_special(
+            fragment, self.find_bare_compiled(sym), Datum(sym, position))
 
 
     def _check_bracket_call(self, source_obj):

@@ -354,6 +354,7 @@ def special_raise(compiler, called_by, expr=None):
         return fragment
 
     fragment.merge(compiler.full_compile(expr.datum))
+    fragment.position(called_by.position)
     fragment.instruction(OpCode.RAISE, 1)
 
     return fragment

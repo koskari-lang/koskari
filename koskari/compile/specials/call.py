@@ -244,10 +244,7 @@ def special_call(
         return rewritten
 
     callable = caps["callable"].datum
-
-    is_sym = is_symbol(callable)
-    name = str(callable) if is_sym else None
-    use_var_path = is_sym and compiler.symbol_is_variable(callable)
+    name = str(callable) if is_symbol(callable) else None
 
     # rewriting (.foo obj args...) to
     # (compile/call-attr obj foo args...); the attribute is a label,
@@ -261,12 +258,8 @@ def special_call(
         return rewritten
 
     fragment = compiler.fragment(called_by)
-    if use_var_path:
-        # the var path names the callable directly rather than routing it
-        # through compile_symbol, so the stray-symbol check has to run here.
-        # The other path calls full_compile, which checks for us.
-        compiler.check_stray_symbol(callable.base, pos)
-        fragment.request_var(callable, position=caps["callable"].position)
+    use_var_path = compiler.request_variable(
+        fragment, callable, caps["callable"].position)
 
     fragment.position(pos)
     if not use_var_path:
@@ -311,12 +304,11 @@ def special_call_attr(
     # The attr call takes the var path when obj is a symbol that reads a
     # variable; the processor's promotion pass relabels tail-position
     # attr calls onto their TAIL_CALL_*ATTR* twins after emission.
-    use_var_path = is_symbol(obj) and compiler.symbol_is_variable(obj)
+    use_var_path = compiler.request_variable(
+        fragment, obj, caps["obj"].position)
 
     fragment.position(pos)
-    if use_var_path:
-        fragment.request_var(obj, position=caps["obj"].position)
-    else:
+    if not use_var_path:
         fragment.merge(compiler.full_compile(obj))
 
     rows = CallRows(

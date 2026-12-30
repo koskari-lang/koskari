@@ -28,7 +28,7 @@ from ...lib import OpCode, keyword
 from ...matcher import (
     BODY, CALLEDBY, FORM, MATCH, REST, VALUE, repeat_capture)
 from ...syntax import special
-from ...types import is_pair
+from ...types import is_proper
 from ..helpers import helper_begin
 
 
@@ -146,7 +146,7 @@ def special_switch(compiler, called_by, value, clauses):
             bodies.instruction(OpCode.JUMP, done)
             break
 
-        elif not (test and is_pair(test)):
+        elif not (test and is_proper(test)):
             raise SpecialError(
                 "switch compare must be a list of values",
                 test, position=clause_pos)

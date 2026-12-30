@@ -256,7 +256,7 @@ validation.
 | bindq | `frag.declare_var(name)` | Unchanged |
 | (new) define-global | — | `frag.request_global(name)`; mirrors define: optional value or `(lambda ...)`; error if name in declares |
 
-### compile_raw_symbol (compiler.py, lines 603-631)
+### request_variable (compiler.py)
 
 | Current | Proposed |
 |---------|----------|

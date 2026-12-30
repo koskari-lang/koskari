@@ -106,6 +106,24 @@ class TestStrayColonLint(unittest.TestCase):
         with self.assertRaises(CompilerError):
             self.compile_src("(: foo)", StrayColon.ERROR)
 
+    def test_colon_as_named_object_flagged(self):
+        """a : named as the object of an attribute form is diagnosed"""
+
+        for src in ("(.upper :)", "(attr : real)", "(set-attr : real 1)",
+                    "(take-attr : real)", "(del-attr : real)",
+                    "(inplace-attr + : real 1)"):
+            with self.subTest(src=src):
+                with self.assertRaises(CompilerError):
+                    self.compile_src(src, StrayColon.ERROR)
+
+    def test_warn_names_the_attribute_form_line(self):
+        """WARN: a : named as an object borrows its form's line"""
+
+        src = "(begin\n  (.upper :))"
+        with self.assertWarns(SyntaxWarning) as cm:
+            self.compile_src(src, StrayColon.WARN)
+        self.assertEqual(2, cm.lineno)
+
     def test_quoted_colon_is_immune(self):
         """a quoted : is data, never compiled as a name"""
 

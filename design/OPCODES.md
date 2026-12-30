@@ -4161,7 +4161,7 @@ popped.
 
 - **Style**: EXTRA. Schema: VAR (name cpool idx), COUNT (npos), NOARG, NOARG.
 - **Stack**: `[..., pos_0, ..., pos_{N-1}] → [..., result]`. Callable is loaded from the frame namespace by name (`frame_ns_deref`, owned); not on stack. The argv window is borrowed and handed with the callable to `kos_call_invoke` under `KOS_CALL_CALLABLE_OWNED`, which owns both the window drop and the callable release.
-- **Compiler form:** Emitted by `compile/call` when the callee is a symbol that reads a variable (`symbol_is_variable`), and by `compile/quasiquote` for its runtime bracket helpers. `convert_fast` lowers it to **CALL_FAST** when the name has a fast slot; `promote_tail_calls` relabels a tail-position row to **TAIL_CALL_VAR**.
+- **Compiler form:** Emitted by `compile/call` when the callee is a symbol that reads a variable (`request_variable`), and by `compile/quasiquote` for its runtime bracket helpers. `convert_fast` lowers it to **CALL_FAST** when the name has a fast slot; `promote_tail_calls` relabels a tail-position row to **TAIL_CALL_VAR**.
 
 ---
 

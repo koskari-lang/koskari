@@ -21,6 +21,8 @@ Tests for koskari.compile switch special form
 
 import pytest
 
+from koskari.exceptions import SpecialError
+
 from . import SpecialsTestCase
 
 
@@ -154,6 +156,16 @@ class TestSwitchSpecial(SpecialsTestCase):
             collect=lambda *vals: list(vals))
         result = await expr()
         self.assertEqual(result, ["nan", "nan", "never"])
+
+    async def test_switch_improper_compare_list_is_refused(self):
+        for src_str in ("(switch 1 ((1 . 2) 3))",
+                        "(switch 1 ((1 2 . 3) 3))"):
+            with self.subTest(src_str=src_str):
+                with self.assertRaises(SpecialError) as caught:
+                    self.compile_expr(src_str)
+                self.assertIn(
+                    "switch compare must be a list of values",
+                    str(caught.exception))
 
 
 class TestSwitchLayoutIntegration(SpecialsTestCase):

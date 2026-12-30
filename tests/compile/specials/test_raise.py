@@ -91,4 +91,29 @@ class TestRaiseSpecial(SpecialsTestCase):
             await expr()
 
 
+    async def test_raise_spanning_lines_names_the_raise_line(self):
+        """
+        The frame line of a raise is the raise form's line, not its
+        operand's
+        """
+
+        src = """
+        (raise
+          (KeyError
+            "pizza"))
+        """
+
+        expr, _mod = self.compile_expr(src.strip("\n"), KeyError=KeyError)
+        tb = None
+        try:
+            await expr()
+        except KeyError as exc:
+            tb = exc.__traceback__
+
+        self.assertIsNotNone(tb)
+        while tb.tb_next:
+            tb = tb.tb_next
+        self.assertEqual(tb.tb_lineno, 1)
+
+
 # The end.
