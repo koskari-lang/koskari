@@ -12,8 +12,9 @@ Python-style spelling restarts the iteration. Governed by the
 module being compiled (`convert` by default, or `warn` / `error`); because the
 bare symbol always expands, `continue` can never name a variable.
 
-**Behaviour:** Compiles optional VAL (or pushes None), emits CONTINUE with
-count 0 or 1. Runtime jumps to the loop's continue target (loop head for while,
+**Behaviour:** Compiles VAL when given and emits CONTINUE with count 1; a
+bare `(continue)` emits CONTINUE with count 0, and the iteration's value is
+None. Runtime jumps to the loop's continue target (loop head for while,
 ITER_NEXT for for-each). The target is the innermost loop of the same
 function. The body of a [`reset`](compile-reset.md) and the handler of a
 [`shift`](compile-shift.md) or an [`abort`](compile-abort.md) each run in

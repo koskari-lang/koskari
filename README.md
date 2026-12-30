@@ -220,12 +220,14 @@ koskari/
 ├── bootstrap/               # Bootstrap koskari sources and loader
 │   ├── *.ki                 # Core forms compiled into builtins
 │   └── __init__.py          # Bootstrap loader
-├── reader/                  # S-expression parser and layout block syntax
-│   ├── parser.py            # Reader, SourceStream, LayoutReader
+├── reader/                  # S-expression parser
+│   ├── parser.py            # Reader
 │   ├── stream.py            # Source streams over files and strings
-│   ├── layout.py            # Layout block reading
-│   ├── pragma.py            # Reader-side pragma settings
-│   └── layouts/             # Layout handlers (conditionals, try, class, ...)
+│   └── pragma.py            # Reader-side pragma settings
+├── layout/                  # Layout block syntax, built over the reader
+│   ├── reader.py            # LayoutReader; layout block reading
+│   ├── pragma.py            # Layout-side pragma settings
+│   └── handlers/            # Layout handlers (conditionals, try, class, ...)
 ├── matcher/                 # Pattern compiler for match forms (Python layer)
 ├── fences/                  # Fence handlers for fenced foreign literals
 ├── lexer/                   # Token lexer and prompt_toolkit REPL
@@ -263,8 +265,9 @@ tests/
 ├── compile/                 # Compiler and special-form tests
 │   ├── helpers/
 │   └── specials/
-├── reader/                  # Parser and layout tests
-│   └── layouts/
+├── reader/                  # Parser tests
+├── layout/                  # Layout tests
+│   └── handlers/
 ├── dis/                     # Disassembler tests
 ├── types/                   # Type predicate tests
 ├── importer/                # Import hook tests

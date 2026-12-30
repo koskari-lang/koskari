@@ -96,7 +96,9 @@ def special_for_each(compiler, caps):
     Iterates EXPR, binding each element to BINDING or unpacking via PATTERN.
     On natural exhaustion, runs ELSEBODY if provided.
     Break exits the loop early without running the else clause.
-    The loop expression value is None unless break or else provides a value.
+    The loop expression value is the else clause's when it ran, or the
+    value given to break, None for a bare break. Otherwise it is the last
+    iteration's value, None when there was no iteration
     """
 
     called_by = caps["_foreach"].datum

@@ -1151,8 +1151,8 @@ def special_vars(compiler, caps):
     return emit_unary_op(compiler, caps, OpCode.OBJECT_VARS)
 
 
-# operator symbol -> Operand op-type. Both the plain and compile/ symbol forms
-# of each operator map to the same op-type.
+# operator symbol -> Operand op-type. Only the plain symbol of each operator
+# is mapped; a compile/ spelling is refused as an unknown operator.
 _OPERAND_BY_SYM = {
     '+': Operand.ADD,
     '-': Operand.SUBTRACT,

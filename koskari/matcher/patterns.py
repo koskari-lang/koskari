@@ -502,11 +502,10 @@ class FORM(Pattern):
 class APP(Pattern):
     """
     Apply the named extern callable to a single source element and match
-    the inner pattern against the call's result. The extern is invoked
-    through the demand path at match time, so a plain koskari callable
-    works directly; a genuine async suspension raises
-    KoskariSyncViolation, and a raising extractor propagates as an
-    error, not a no-match
+    the inner pattern against the call's result. The extern is called
+    from the matching function as any call is, so a plain koskari
+    callable works directly and one that awaits does so in place; a
+    raising extractor propagates as an error, not a no-match
     """
 
 

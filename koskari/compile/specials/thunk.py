@@ -148,7 +148,7 @@ def special_gensym_thunk(
 
     This is the form which handles thunk-expressions.
 
-    Placeholders: %%1, %%2, ... share gensyms per index; ... becomes * rest
+    Placeholders: %1, %2, ... share gensyms per index; ... becomes * rest
     """
 
     rest = body.datum

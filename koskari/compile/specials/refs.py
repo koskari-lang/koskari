@@ -93,7 +93,7 @@ def special_ref_item(compiler, called_by, obj, key):
 @special("refq", patterns=_REFQ_PATTERNS, unpack="kwargs")
 def special_refq(compiler, called_by, sym):
     """
-    Compile (compile/refq SYM). Load the value of the binding named SYM
+    Compile (compile/refq SYM). Push a Ref to the binding named SYM
     """
 
     frag = compiler.fragment(called_by.datum)

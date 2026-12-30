@@ -163,7 +163,7 @@ _FUNCTION_PATTERNS = (
 @special("function", patterns=_FUNCTION_PATTERNS, unpack="match")
 def special_function(compiler, caps) -> ByteCodeFragment:
     """
-    Compile (function [args] body) or (function name [args] body).
+    Compile (function name [args] body). The name is required.
 
     Unlike lambda, function does not implicitly bind the function
     object into its own scope. This allows a function to refer to an

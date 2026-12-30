@@ -1163,7 +1163,7 @@ bottom to top matches push order).
 
 - **Style**: COUNT. Arg = number of values to package as the return value: `0` returns `None`, `1` returns the single popped value, and `N > 1` pops `N` values and returns them as a tuple.
 - **Stack**: Pops the return value(s) per `arg`. The returning frame's dynamic extent unwinds, finally blocks and wind thunks included, and the frame is popped. The value goes where the frame's parent expects it: pushed onto a calling Koskari frame, delivered to the iterator or native handler driving the frame, or handed back to the host when the frame is the outermost one or a generator's. A return across a delimited continuation boundary delivers to that boundary.
-- **Invariants**: See execution-invariants: in-loop flattening for RETURN.
+- **Invariants**: A return to a calling Koskari frame continues in that frame, in the same evaluator.
 - **See also**: [compile/return](../specials/compile-return.md).
 
 **Example:** Return TOS (arg = 1). Pool: 0 = 42.
@@ -3584,7 +3584,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 - **Style**: COUNT. Arg = number of positional arguments.
 - **Stack**: `[..., callable, arg_1, ..., arg_n] -> [..., result]`. KosExpression/KosFunction: new frame pushed, in-loop execution. Python callable: may suspend on awaitable.
 - **Execution model**: The **call result** is auto-awaited: when a Python call returns a coroutine/awaitable, the VM awaits it (flattened) and pushes the final value. The step, send, throw and close of an async iterator are awaited too (section 7), and so is what a `with`'s enter or exit returns. Loads and computed values (CONST, getattr, subscript, binary ops, yield-from results, etc.) are pushed with no automatic await; use the AWAIT opcode to await explicitly.
-- **Invariants**: Stack has at least 1 + arg elements. See execution-invariants for in-loop flattening.
+- **Invariants**: Stack has at least 1 + arg elements. A call of a Koskari function runs its frame in the same evaluator.
 
 **Example:** Call with 1 argument. Pool: 0 = fn, 1 = 42.
 
@@ -3599,7 +3599,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 ### KOS_OP_CALL_NAMES
 - **Style**: COUNT. Arg = N (number of positional arguments).
-- **Stack**: `[..., callable, pos_0, ..., pos_{N-1}, val_0, ..., val_{M-1}, names_tuple] -> [..., result]`. TOS = names_tuple (tuple of M keyword names); below it the M keyword values in the same order as names; below that the N positional args; then callable. TailPtr for callable + args + kwnames; validate names tuple; kos_callable_vcall; DropNoErr. No tuple or dict allocation.
+- **Stack**: `[..., callable, pos_0, ..., pos_{N-1}, val_0, ..., val_{M-1}, names_tuple] -> [..., result]`. TOS = names_tuple (tuple of M keyword names); below it the M keyword values in the same order as names; below that the N positional args; then callable. The names tuple is checked and popped, and the callable is called over the positional and keyword values where they sit on the stack. No tuple or dict allocation.
 - **Invariants**: names_tuple must be a tuple; stack must have 1 + N + M + 1 elements (callable + N positionals + M keyword values + names).
 
 **Example:** Call with 1 positional and 1 keyword (x=42). Pool: 0 = fn, 1 = 10, 2 = 42, 3 = ("x",).
@@ -3617,7 +3617,7 @@ Un-annotated, no-defaults form: extra row `((), (), 0, 0)`; only fspec is popped
 
 ### KOS_OP_CALL_STAR
 - **Style**: STAR. Arg = bitflags (1 = has *args, 2 = has **kwargs).
-- **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. Ensure pos is tuple (PySequence_Tuple if needed). Call via kos_callable_call(ctx, out_ev, callable, pos, kwd).
+- **Stack**: `[..., callable, pos, kwd]` with kwd at TOS. pos = *args (tuple or iterable); kwd = **kwargs (dict). Pop per opa: both (opa & 3 == 3): pop 3; **kwargs only (opa & 2): pop 2, pos = (); *args only (opa & 1): pop 2, kwd = NULL; neither: pop 1, pos = (), kwd = NULL. Ensure pos is tuple (PySequence_Tuple if needed). The callable is then called with pos as its positional arguments and kwd as its keywords.
 - **Iterators**: an operand whose steps run Koskari code -- a generator, a transform, an async iterator, an instance of a class written in Koskari -- is taken one element at a time in the evaluator that runs the instruction, so a step may suspend the caller. The instruction then runs over the tuple of those elements. Any other iterable is read at once.
 - **Invariants**: Stack height per opa; pos converted to tuple when *args present.
 
@@ -4402,7 +4402,7 @@ Each has its own subsection below. OBJECT_NEXT is in section 7 and OBJECT_APPEND
 
 ### KOS_OP_VAR_ITER
 - **Style**: VAR. Arg = constant index of a name.
-- **Stack**: `[...] -> [..., iterator]`. Fused VAR + OBJECT_ITER: resolve the name in the current frame's namespace and push its iterator, acquired uniformly over both protocols (`kos_iter_acquire`).
+- **Stack**: `[...] -> [..., iterator]`. Fused VAR + OBJECT_ITER: resolve the name in the current frame's namespace and push its iterator, acquired uniformly over both protocols.
 - **Compiler form:** Produced by `ByteCodeProcessor.fuse_feeders` when OBJECT_ITER is fed by a bare VAR load. Lowers to FAST_ITER through the simple `convert_fast` path.
 - **Implementation**: `koskari/lib/opcode/VAR_ITER.c`
 - **Covered by**: `tests/compile/test_fuse_feeders.py`,

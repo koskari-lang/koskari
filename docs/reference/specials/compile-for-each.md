@@ -20,27 +20,30 @@ through its async methods, and through its sync methods on the demand
 path; see
 [Iteration verbs](object-operators/index.md#iteration-verbs).
 
-**Behaviour:** Emits CONST None (default loop result), compiles EXPR (the
-iterable), then PUSH_FOREACH whose break target is set to a label after
-POP_FOREACH. The continue target (first instruction after PUSH_FOREACH) is
+**Behaviour:** Compiles EXPR (the iterable), then emits PUSH_FOREACH, whose
+break target is the instruction after the matching POP_FOREACH. The continue
+target (first instruction after PUSH_FOREACH) is
 ITER_NEXT. On each iteration, ITER_NEXT pushes the next value or jumps to the
 else label on exhaustion. The value is stored with VAR_STORE into the binding
-name. The body is compiled with `helper_begin`; CONTINUE 0 resets the stack
-block and jumps back to ITER_NEXT.
+name, or unpacked into the names of a pattern. The body is compiled with
+`helper_begin`; CONTINUE 1 gives the body's value to the region as the
+iteration's value and jumps back to ITER_NEXT.
 
-On exhaustion, CLEAR_FOREACH marks natural exit and disables the region.
-When an else body is present, it is compiled next and POP_FOREACH delivers
+When an else body is present, the else label is at CLEAR_FOREACH, which
+disables the region; the else body is compiled next and POP_FOREACH delivers
 its value from the region's stack; a `compile/break` or `compile/continue`
 written in the else body belongs to the enclosing loop, since this one has
-finished. When there is no else body, POP_FOREACH pushes the region's result
+finished. When there is no else body, the else label is at POP_FOREACH, which
+pushes the region's result
 (the value of the last iteration, or None when there was none). User
 `compile/break` from the
-body jumps to after_pop with its value already on the parent stack.
+body leaves the loop at the instruction after POP_FOREACH, and its value,
+None for a bare `(break)`, is the loop's value.
 
 **Examples:**
 
 ```koskari
-;; Basic iteration; loop value is None
+;; Basic iteration
 (for-each [i items]
   (append result i))
 

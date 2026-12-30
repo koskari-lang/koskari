@@ -590,8 +590,6 @@ class ByteCodeFragment:
         pushes the collected namespace onto the stack.
 
         :param ns_name: name for the child namespace
-        :param names: sequence of bound names (strings or symbols)
-        :param values: sequence of expressions (one per name)
         """
 
         compiler = self.compiler
