@@ -622,7 +622,7 @@ from koskari.matcher.build import build_matcher
 from koskari.matcher.tables import TableBuilder
 from koskari.hygiene import (
     expand_template_with_hygiene, mark_expansion, peel_datums,
-    finalize_expansion, candidates, Resolver, Deferred,
+    finalize_expansion, candidates, Resolver, Pending,
     HygieneFunctionSpec, function_constant, equal_by_base,
 )
 from koskari.types import strip_mark, strip_marks

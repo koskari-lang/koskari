@@ -10,10 +10,25 @@ At expand time it builds the transformer form **`syntax`** would compile,
 the name placed after the transformer's head, runs **`full_compile`** on
 that spec and
 evaluates the resulting expression to obtain a **`Syntax`** transformer. The body
-is compiled inside **`Compiler.macro_overlay`**, which pushes the transformer
-onto a stack consulted by **`find_compiled`** before the module namespace.
-Nested **`let-syntax`** shadows outer bindings. The overlay is discarded when
-the body compile finishes; nothing is stored in the module namespace.
+is compiled with the transformer visible, ahead of the module's
+transformers. Nested **`let-syntax`** shadows outer bindings. The
+transformer is discarded when the body compile finishes; nothing is stored
+in the module namespace.
+
+The transformer is a rewriting rule for the body, not a macro of the
+module. A name its template uses but does not bind is read where the rule
+is used, so a binding of that name inside the body is the one the template
+reads:
+
+```koskari
+(var slices 8)
+(let-syntax count-slices
+  (syntax-rules []
+    [(count-slices) slices])
+  (let [[slices 2]]
+    (count-slices)))
+;; => 2
+```
 
 A `macro-rules` or `macro-match` body runs while the enclosing form is
 being compiled, so it sees the module's bindings and not the locals of a

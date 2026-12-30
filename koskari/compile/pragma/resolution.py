@@ -133,7 +133,7 @@ class ResolutionPragma(Protocol):
         ...
 
 
-    def defers(self, fragment) -> bool:
+    def pends(self, fragment) -> bool:
         """
         Whether a scope that has closed completes only when the scopes
         around it are whole
@@ -285,7 +285,7 @@ class KoskariPragma:
         pass
 
 
-    def defers(self, fragment):
+    def pends(self, fragment):
         """
         Never for Koskari: no declaration is made after a scope closes
         """
@@ -565,7 +565,7 @@ class CoffeePragma(KoskariPragma):
     Writes are recorded as KoskariPragma records them. A declaration
     anywhere in an enclosing scope answers for a write, so a write is
     placed only when the outermost scope around it closes, and a
-    scope holding an unplaced write is deferred until then.
+    scope holding an unplaced write is pending until then.
     """
 
     def __init__(self):
@@ -630,7 +630,7 @@ class CoffeePragma(KoskariPragma):
             self.unplaced.append((scope, tuple(ancestors)))
 
 
-    def defers(self, fragment):
+    def pends(self, fragment):
         """
         Whether fragment, or a scope that closed inside it, holds an
         unplaced write: what it declares is not known yet

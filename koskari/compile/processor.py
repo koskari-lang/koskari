@@ -518,8 +518,8 @@ class Aside:
     :param nspec: the NamespaceSpec of a namespace of the aside's own,
         for an ASIDE_NS field, or None for an aside over the namespace
         it is run in, for an ASIDE field. While the aside holds a
-        deferred function, the aside's ByteCodeFragment stands in for
-        that NamespaceSpec, until Compiler.complete_deferred finalizes
+        pending function, the aside's ByteCodeFragment stands in for
+        that NamespaceSpec, until Compiler.complete_pending finalizes
         it; the processor never sees the fragment
     """
 
@@ -1947,9 +1947,12 @@ class ByteCodeProcessor:
 
         fragment = self.fragment
         sym = fragment.self_ref
-        if sym is None or not any(r is sym for r in fragment.requests):
+        if sym is None:
             return None
-        if any(g is sym for g in fragment._request_global):
+        spelling = str(sym)
+        if not any(str(r) == spelling for r in fragment.requests):
+            return None
+        if any(str(g) == spelling for g in fragment._request_global):
             return None
         fragment.declare_var(sym)
         return sym

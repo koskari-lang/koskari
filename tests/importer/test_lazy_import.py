@@ -23,15 +23,20 @@ Runs at phase_basics because lazy is a macro from bootstrap.
 """
 
 
+import importlib
+import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
+from textwrap import dedent
 
 import pytest
 
 from koskari.compile import Compiler
 from koskari.exceptions import SyntaxMatchError
-from koskari.lib import Module, ModuleNamespace
+from koskari.lib import Module, ModuleNamespace, demand_call
 from koskari.reader import default_reader, source_str
 
 
@@ -206,6 +211,73 @@ class TestLazyImport(unittest.IsolatedAsyncioTestCase):
     async def test_other_forms_are_refused(self):
         with self.assertRaises(SyntaxMatchError):
             await self.evaluate("(lazy import-all-from lazy_one)")
+
+
+
+class TestRelativeLazyImportFromATemplate(unittest.TestCase):
+    """
+    A template that writes a relative lazy import binds the leaf its
+    own references read
+    """
+
+    MACROS = """
+    (define-syntax one-lazy
+      (syntax-rules []
+        [(one-lazy name)
+         (begin (lazy import .lazy_util) (def name [] lazy_util.value))]))
+
+    (define-syntax two-lazy
+      (syntax-rules []
+        [(two-lazy name)
+         (begin
+           (lazy import .lazy_util)
+           (lazy import .lazy_util)
+           (def name [] lazy_util.value))]))
+    """
+
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="koskari_lazy_")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.pkg = os.path.join(self.tmpdir, "lazy_rel")
+        os.mkdir(self.pkg)
+        self.write("__init__", "")
+        self.write("lazy_util", "(var value 7)")
+        self.write("macros", self.MACROS)
+        sys.path.insert(0, self.tmpdir)
+        self.addCleanup(self.forget)
+
+
+    def forget(self):
+        sys.path.remove(self.tmpdir)
+        for name in tuple(sys.modules):
+            if name == "lazy_rel" or name.startswith("lazy_rel."):
+                del sys.modules[name]
+
+
+    def write(self, name, src):
+        path = os.path.join(self.pkg, name + ".ki")
+        with open(path, "w", encoding="utf-8") as out:
+            out.write(dedent(src))
+        importlib.invalidate_caches()
+
+
+    def test_template_reads_the_leaf_it_imported(self):
+        self.write("one", """
+        (import-from .macros compile/one-lazy)
+        (one-lazy read)
+        """)
+        mod = importlib.import_module("lazy_rel.one")
+        self.assertEqual(demand_call(mod.read), 7)
+
+
+    def test_two_imports_of_one_leaf_bind_it_once(self):
+        self.write("two", """
+        (import-from .macros compile/two-lazy)
+        (two-lazy read)
+        """)
+        mod = importlib.import_module("lazy_rel.two")
+        self.assertEqual(demand_call(mod.read), 7)
 
 
 # The end.

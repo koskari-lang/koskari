@@ -24,7 +24,6 @@ compile/define, compile/var, compile/define-global, and compile/globals.
 
 
 from ...bootstrap import builtin
-from ...hygiene import binding_atom
 from ...lib import OpCode, cons, keyword, nil, symbol
 from ...matcher import (
     CALLEDBY, DEFINE, LIST, LITERAL_KW, MATCH, PAIR, REST, SYMBOL,
@@ -357,7 +356,6 @@ def compile_var(compiler, caps):
     pos = caps["called-by"].position
 
     namesym, type_expr = name_and_type(caps)
-    namesym = binding_atom(compiler, namesym)
 
     frag = compiler.fragment(called_by)
     if type_expr is None:
@@ -413,7 +411,7 @@ def special_define(compiler, caps):
     if "fname" not in caps:
         return compile_var(compiler, caps)
 
-    namesym = binding_atom(compiler, caps["fname"].datum)
+    namesym = caps["fname"].datum
     frag = compiler.fragment(caps["called-by"].datum)
     frag.declare_var(namesym, position=caps["called-by"].position)
     return emit_function(compiler, frag, caps, namesym)

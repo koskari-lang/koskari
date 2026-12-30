@@ -31,8 +31,7 @@ import pytest
 
 from koskari.importer import install
 from koskari.lib import (
-    BoundMethod, Code, CoreType, FormalsSpec, ModuleNamespace, NamespaceSpec,
-    OpCode)
+    BoundMethod, Code, CoreType, FormalsSpec, NamespaceSpec, OpCode)
 from tests import make_callable
 
 
@@ -327,10 +326,9 @@ class TestDisOutput(unittest.IsolatedAsyncioTestCase):
         an extern is a closure ref whose line names the module binding
         it reads, and says when the code writes it
         """
-        origin = ModuleNamespace("origin", {})
         nspec = NamespaceSpec(None, ("a",), ("outer",), (), (
-            ("origin.x", origin, "x", False),
-            ("origin.y", origin, "y", True)))
+            ("origin.x", "origin", "x", False),
+            ("origin.y", "origin", "y", True)))
         code = Code(nspec, ([OpCode.FAST, 2], [OpCode.RETURN, 1]),
                     "fn", "file.ki")
         buf = io.StringIO()

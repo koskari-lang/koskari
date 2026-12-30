@@ -111,8 +111,7 @@ syntax decorate-syntax:
   bound as `syntax` binds it at module top level, and the decorators
   wrap the transformer expression, so a `let` in decorator position
   spans the building of the transformer. A docstring, when given, is
-  appended to the bound transformer. Refused inside a body, where a
-  syntax is not a binding.
+  appended to the bound transformer. Refused inside a body.
   """
 
   special-rules []:

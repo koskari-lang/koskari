@@ -21,17 +21,19 @@ The koskari compiler. Converts source forms into bytecode fragments.
 """
 
 
+import sys
 import warnings
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from enum import IntEnum, auto
 
+from ..bootstrap import builtins_namespace
 from ..exceptions import CompilerError, UncaughtCompilerError
-from ..hygiene import Deferred, Resolver, candidates, equal_by_base
+from ..hygiene import Pending, Resolver, candidates, equal_by_base
 from ..lib import (
     Code, CodeAllocator, Datum, FormalsSpec, FunctionSpec, Module,
     ModuleNamespace, Namespace, NamespaceSpec, OpCode, OpStyle, bracket_pair,
-    cons, keyword, kos_repr, nil, symbol)
+    cons, gensym, keyword, kos_repr, nil, symbol)
 from ..types import (
     fill_position, get_position, is_const, is_keyword, is_nil, is_pair,
     is_proper, is_symbol, parameterize)
@@ -57,8 +59,8 @@ class Compiled(ABC):
 
     def without_origin(self):
         """
-        The object as a compile-time overlay installs it. A Syntax
-        answers with a copy whose templates record no origin
+        The object as let-syntax installs it. A Syntax answers with a
+        copy whose templates record no origin
 
         :return: self
         """
@@ -153,7 +155,7 @@ def rewrite_rows(instructions, choose, scopes):
         and PUSH_COLLECT carry their NamespaceSpec as the operand and
         the fused rows the processor mints later are not present yet.
         A scope's fragment standing in for its NamespaceSpec has been
-        replaced by then: Compiler.complete_deferred runs first
+        replaced by then: Compiler.complete_pending runs first
     :param choose: callable taking an atom and the open scopes,
         returning the atom to emit
     :param scopes: the spelling sets of the inline scopes open around
@@ -236,7 +238,7 @@ class ByteCodeFragment:
     """
 
     # raised when the fragment references a marked name, directly or
-    # through a fragment it absorbs or a function body it defers
+    # through a fragment it absorbs or a function body it holds pending
     marked = False
 
 
@@ -294,16 +296,10 @@ class ByteCodeFragment:
         # become the class's attributes, whose names are labels
         self.collector_scope = False
 
-        # the gensyms a class body in this fragment declared under
-        # their bare names, recorded by binding_atom. A reference
-        # written with one of them inside that class body means the
-        # member
-        self.member_atoms = set()
-
         # set by function_constant when this fragment receives a
-        # deferred function: that function's requests reach this one
+        # pending function: that function's requests reach this one
         # only when it completes, so this one cannot complete early
-        self.holds_deferred = False
+        self.holds_pending = False
 
 
     def as_namespace_spec(self):
@@ -473,27 +469,6 @@ class ByteCodeFragment:
         self.instructions = rewrite_rows(self.instructions, choose, [])
 
 
-    def scope_spellings(self):
-        """
-        The spellings the inline scopes and asides compiled into this
-        fragment declare, wherever in it they are. Read once
-        Compiler.complete_deferred has given each its NamespaceSpec
-
-        :rtype: set of str
-        """
-
-        names = set()
-        for rows, nspec in walk_streams(self.instructions):
-            if nspec is not None:
-                names.update(map(str, nspec.local_syms))
-            for op, arg in rows:
-                if op == OpCode.PUSH_NS:
-                    names.update(map(str, arg[0].local_syms))
-                elif op == OpCode.PUSH_COLLECT:
-                    names.update(map(str, arg.local_syms))
-        return names
-
-
     def written_vars(self):
         """
         The variables the instruction stream and its asides write
@@ -548,11 +523,10 @@ class ByteCodeFragment:
             self.request_global(
                 name, position=other.declare_positions.get(name))
         self.annotation_bindings.extend(other.annotation_bindings)
-        self.member_atoms |= other.member_atoms
         if other.marked:
             self.marked = True
-        if other.holds_deferred:
-            self.holds_deferred = True
+        if other.holds_pending:
+            self.holds_pending = True
 
 
     @contextmanager
@@ -563,7 +537,7 @@ class ByteCodeFragment:
         the body. On exit, emits value expressions (if any), then PUSH_NS with
         nspec and names in the EXTRA row, body instructions, POP_NS. The
         child fragment stands in for nspec while the scope holds a
-        deferred function, until Compiler.complete_deferred finalizes it.
+        pending function, until Compiler.complete_pending finalizes it.
 
         :param ns_name: name for the child namespace (e.g. source form)
         :param names: sequence of bound names, symbols
@@ -594,8 +568,8 @@ class ByteCodeFragment:
 
             yield child
             # nspec is the child fragment itself, standing in for the
-            # scope's NamespaceSpec, when the scope holds a deferred
-            # function; Compiler.complete_deferred replaces it
+            # scope's NamespaceSpec, when the scope holds a pending
+            # function; Compiler.complete_pending replaces it
             nspec = self.close_scope(child)
 
             if names:
@@ -667,8 +641,8 @@ class ByteCodeFragment:
             self.annotation_bindings.extend(child.annotation_bindings)
 
             # the child fragment itself, standing in for the aside's
-            # NamespaceSpec, when the aside holds a deferred function;
-            # Compiler.complete_deferred replaces it
+            # NamespaceSpec, when the aside holds a pending function;
+            # Compiler.complete_pending replaces it
             aside.nspec = self.close_scope(child)
             aside.instructions = [*child.instructions, (OpCode.RETURN, 1)]
 
@@ -690,8 +664,8 @@ class ByteCodeFragment:
         with compiler.resolution_scope(child):
             yield child
             # nspec is the child fragment itself, standing in for the
-            # scope's NamespaceSpec, when the scope holds a deferred
-            # function; Compiler.complete_deferred replaces it
+            # scope's NamespaceSpec, when the scope holds a pending
+            # function; Compiler.complete_pending replaces it
             nspec = self.close_scope(child)
 
             self.instruction(OpCode.PUSH_COLLECT, nspec)
@@ -706,11 +680,11 @@ class ByteCodeFragment:
         flags to this fragment, and answer what its row carries for
         its namespace
 
-        A scope that holds a deferred function cannot say what it
+        A scope that holds a pending function cannot say what it
         closes over until that function completes, and one the
-        resolution defers cannot say what it declares until the
+        resolution holds pending cannot say what it declares until the
         scopes around it are whole. Its fragment stands in for its
-        NamespaceSpec until then, when Compiler.complete_deferred
+        NamespaceSpec until then, when Compiler.complete_pending
         has finalize_scope build it
 
         :param child: the scope's fragment, open on the lexical stack
@@ -721,15 +695,14 @@ class ByteCodeFragment:
         child.resolution.register_scope_fragment(
             child, tuple(f for f in stack if f is not child))
 
-        self.member_atoms |= child.member_atoms
         if child.marked:
             self.marked = True
-        if child.holds_deferred or child.resolution.defers(child):
-            self.holds_deferred = True
+        if child.holds_pending or child.resolution.pends(child):
+            self.holds_pending = True
             # the fragment stands in for the scope's NamespaceSpec:
             # the caller puts it in the PUSH_NS or PUSH_COLLECT
             # operand, or in Aside.nspec, where the spec goes, and
-            # Compiler.complete_deferred replaces it with the spec
+            # Compiler.complete_pending replaces it with the spec
             # finalize_scope builds
             return child
 
@@ -893,7 +866,15 @@ class Compiler:
             filename = r.deref()
         self.filename = filename
 
+        # the transformers of the open let-syntax forms, by
+        # compile/NAME: one dict for each, holding its own and those
+        # of the forms around it
         self._macro_overlay = []
+
+        # for each expansion of the turn being compiled, the symbols it
+        # marked, each mapped to its gensym, by the expansion's mark.
+        # expansion_turn gives each turn its own and drops it
+        self.expansion_marked = {}
 
 
 
@@ -1006,38 +987,23 @@ class Compiler:
 
     @contextmanager
     def macro_overlay(self, name, syntax):
-        depth = len(self._macro_overlay)
-        self.scope_overlay(name, syntax)
-        try:
-            yield
-        finally:
-            # a scope_overlay made inside the extent goes with it
-            del self._macro_overlay[depth:]
-
-
-    def scope_overlay(self, name, syntax):
         """
-        Overlay the macro namespace with one definition until the
-        innermost open resolution scope, or the enclosing macro_overlay
-        extent, closes
+        Make one transformer visible while the body of the with
+        compiles, as let-syntax does
 
         :param name: the binding spelling, compile/NAME
         :param syntax: the Compiled object to resolve it to
         """
 
-        if self._macro_overlay:
-            dfns = dict(self._macro_overlay[-1])
-            dfns[str(name)] = syntax
-        else:
-            dfns = {str(name): syntax}
-        self._macro_overlay.append(dfns)
+        with self.macro_overlays(**{str(name): syntax}):
+            yield
 
 
     @contextmanager
     def macro_overlays(self, **dfns):
         """
-        Context manager that overlays the macro namespace with the given
-        definitions.
+        Make the given transformers visible while the body of the with
+        compiles
         """
 
         depth = len(self._macro_overlay)
@@ -1062,7 +1028,6 @@ class Compiler:
             scope a Code is built from
         """
 
-        overlay_depth = len(self._macro_overlay)
         self.scope_depth += 1
         if fragment is not None:
             if function:
@@ -1078,80 +1043,40 @@ class Compiler:
             if fragment is not None:
                 self.lexical_stack.pop()
             self.scope_depth -= 1
-            # a syntax the body defined is scoped to the body
-            del self._macro_overlay[overlay_depth:]
 
 
-    def _find_compiled(self, name):
-        name = str(name)
+    def origin_values(self, origin):
+        """
+        The lookup for the values of the module named origin, by the
+        rule an extern is linked by: the module being compiled under
+        its own name, this module's own builtins for the builtins, and
+        a loaded module for any other name
 
-        if self._macro_overlay:
-            dfns = self._macro_overlay[-1]
-            v = dfns.get(name)
-            if v and isinstance(v, Compiled):
-                return v
+        :param origin: a module's name
+        :return: a function of a name and a default, or None when no
+            Koskari module of that name is loaded
+        """
 
-        # compiled forms live in the builtins below the module's own
-        # values, so this is a resolution, not a read of the module
         ns = vars(self.module)
-        v = ns.resolve(name, None)
-        if v and isinstance(v, Compiled):
-            return v
-        return None
+        if origin == ns.name:
+            return ns.resolve
+        if origin == builtins_namespace().name:
+            return ns.builtins.get
+
+        there = getattr(sys.modules.get(origin), '__dict__', None)
+        return there.resolve if isinstance(there, ModuleNamespace) else None
 
 
-    def find_compiled(self, name):
+    def find_in(self, overlay, values, name):
         """
-        Resolve compile/<name> in the module namespace
+        Resolve one spelling as a syntax use where it was written: in
+        the transformers of the let-syntax forms open there, then in
+        the module
 
-        A head a template wrote names a transformer the same expansion
-        may have defined under the marked spelling, else the one bound
-        in the module that wrote the template, whatever the use site
-        binds under that name. A head the origin has no transformer
-        for is no transformer, and the form is a call
-
-        :param name: symbol or string for the compile-time object (e.g. if, begin)
-        :return: Compiled instance, or None
-        """
-
-        if not is_symbol(name):
-            return self._find_compiled_use(str(name))
-
-        *marked, base = candidates(name)
-        for cand in marked:
-            found = self._find_compiled_use(str(cand))
-            if found is not None:
-                return found
-
-        spelling = str(base)
-        origin = name.origin
-        if origin is None:
-            return self._find_compiled_use(spelling)
-
-        return self._find_compiled_in(origin, spelling)
-
-
-    def _find_compiled_in(self, ns, name):
-        """
-        Resolve one spelling as a syntax use of another module, past
-        any overlay of the one being compiled
-
-        :param ns: the module namespace that wrote the name
-        :param name: the spelling as written
-        :return: Compiled instance, or None
-        """
-
-        if name.startswith("compile/"):
-            return None
-
-        found = ns.resolve("compile/" + name, None)
-        return found if isinstance(found, Compiled) else None
-
-
-    def _find_compiled_use(self, name):
-        """
-        Resolve one spelling as a syntax use
-
+        :param overlay: the transformers of the open let-syntax forms,
+            by compile/NAME, or None to read the module alone
+        :param values: the module's lookup, a function of a name and
+            a default, or None for a module that is not loaded
         :param name: the spelling as written
         :return: Compiled instance, or None
         """
@@ -1161,7 +1086,90 @@ class Compiler:
         # never resolves as a syntax use
         if name.startswith("compile/"):
             return None
-        return self._find_compiled("compile/" + name)
+
+        name = "compile/" + name
+        if overlay:
+            found = overlay.get(name)
+            if isinstance(found, Compiled):
+                return found
+
+        # compiled forms live in the builtins below the module's own
+        # values, so this is a resolution, not a read of the module
+        found = values(name, None) if values else None
+        return found if isinstance(found, Compiled) else None
+
+
+    def marked_in(self, mark):
+        """
+        The symbols the expansion under mark has marked, each mapped
+        to its gensym and keyed by its base and the marks it had when
+        the expansion met it. The expansion fills it, and a special
+        that binds a name the expansion did not write adds to it. It
+        lasts for the turn the expansion is part of
+
+        :param mark: an expansion mark
+        :rtype: dict
+        """
+
+        return self.expansion_marked.setdefault(mark, {})
+
+
+    def marked_like(self, name, atom):
+        """
+        The gensym for another name in the expansion that marked a
+        gensym: the one that expansion made for the name under the
+        marks the gensym had before it, so a binder a special names
+        and the template's own references to it are one gensym. Made
+        from the gensym's own marks and origin, and recorded, when the
+        expansion did not write the name. Only the newest mark's
+        record is read, which belongs to the turn being compiled
+
+        :param name: the other name, a plain symbol
+        :param atom: a gensym
+        :rtype: gensym
+        """
+
+        marks = atom.marks
+        marked = self.marked_in(marks[-1])
+        key = (name, marks[:-1])
+        found = marked.get(key)
+        if found is None:
+            found = gensym(name, marks=marks, origin=atom.origin)
+            marked[key] = found
+        return found
+
+
+    def find_compiled(self, name):
+        """
+        Resolve compile/<name> for a head
+
+        A head a template wrote names a transformer the same expansion
+        may have defined under the marked spelling, else the one the
+        module that wrote it binds. What the use site binds under that
+        name is not consulted, and neither is a scope around the
+        macro's definition. A head with no transformer there is no
+        transformer, and the form is a call
+
+        :param name: symbol or string for the compile-time object (e.g. if, begin)
+        :return: Compiled instance, or None
+        """
+
+        here = self._macro_overlay[-1] if self._macro_overlay else None
+        values = vars(self.module).resolve
+        if not is_symbol(name):
+            return self.find_in(here, values, str(name))
+
+        *marked, base = candidates(name)
+        for cand in marked:
+            found = self.find_in(here, values, str(cand))
+            if found is not None:
+                return found
+
+        origin = name.origin
+        if origin is None:
+            return self.find_in(here, values, str(base))
+
+        return self.find_in(None, self.origin_values(origin), str(base))
 
 
     def request_variable(self, fragment, obj, position=None):
@@ -1329,10 +1337,26 @@ class Compiler:
         # body may have started this one from
         saved, self.lexical_stack = self.lexical_stack, []
         try:
-            with parameterize(**{ACTIVE_PRAGMA_PARAM: self.pragma}):
+            with self.expansion_turn(), \
+                 parameterize(**{ACTIVE_PRAGMA_PARAM: self.pragma}):
                 return self.full_compile(source_obj, position=position)
         finally:
             self.lexical_stack = saved
+
+
+    @contextmanager
+    def expansion_turn(self):
+        """
+        Give the expansions made inside an empty record of marked
+        symbols, and drop it on the way out. A compile turn runs in
+        one, and so does an expansion made outside any turn
+        """
+
+        marked, self.expansion_marked = self.expansion_marked, {}
+        try:
+            yield
+        finally:
+            self.expansion_marked = marked
 
 
     def compile_expr(self, fragment, source_obj, position=None):
@@ -1657,7 +1681,7 @@ class Compiler:
         """
         Complete a fragment into a Code object.
 
-        The Deferred constants the fragment holds complete first,
+        The Pending constants the fragment holds complete first,
         against this fragment's now final declarations, and their
         values take their place
 
@@ -1679,7 +1703,7 @@ class Compiler:
         if ancestors is None:
             ancestors = tuple(self.lexical_stack)
 
-        self.complete_deferred(fragment.instructions, fragment, ancestors)
+        self.complete_pending(fragment.instructions, fragment, ancestors)
 
         if fragment.marked:
             Resolver(fragment, ancestors, vars(self.module)).resolve(
@@ -1753,15 +1777,15 @@ class Compiler:
         return code
 
 
-    def complete_deferred(self, rows, fragment, ancestors, scope=None):
+    def complete_pending(self, rows, fragment, ancestors, scope=None):
         """
-        Complete the Deferred constants in rows, and in the asides
+        Complete the Pending constants in rows, and in the asides
         rows carry, in place. An inline scope or aside that held one
         carries its fragment where its NamespaceSpec goes; the spec
         takes that place when the scope's last row is passed, by
         which point every function constant in it is complete
 
-        A scope written around one that held a Deferred held it too,
+        A scope written around one that held a Pending held it too,
         so every scope open around a fragment still carries its own
 
         :param rows: instruction rows of the completing fragment
@@ -1779,7 +1803,7 @@ class Compiler:
         opened = []
 
         for i, (op, arg) in enumerate(rows):
-            if op is OpCode.CONST and isinstance(arg, Deferred):
+            if op is OpCode.CONST and isinstance(arg, Pending):
                 rows[i] = (op, arg.complete(self, fragment, ancestors))
 
             elif op == OpCode.PUSH_NS:
@@ -1809,12 +1833,12 @@ class Compiler:
                     # a fragment in Aside.nspec is the aside standing
                     # in for its NamespaceSpec, placed by close_scope
                     if isinstance(child, ByteCodeFragment):
-                        self.complete_deferred(
+                        self.complete_pending(
                             aside.instructions, fragment, ancestors, child)
                         aside.nspec = parent.finalize_scope(
                             child, aside.instructions)
                     else:
-                        self.complete_deferred(
+                        self.complete_pending(
                             aside.instructions, fragment, ancestors, parent)
 
 

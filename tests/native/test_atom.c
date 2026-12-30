@@ -381,12 +381,13 @@ static int test_gensym_no_name(void) {
 }
 
 
-static int test_gensym_new_interns(void) {
+static int test_gensym_new_is_distinct(void) {
     /*
-      Test that a base and marks name one gensym: a second request
-      for the same pair returns the interned instance.
+      Test that a gensym is in no table: a second request for the same
+      base and marks is another object, and the spelling still names a
+      plain symbol.
     */
-    PyObject *text = PyUnicode_FromString("c4_interned");
+    PyObject *text = PyUnicode_FromString("c4_distinct");
     TEST_ASSERT_NOT_NULL(text, "create name");
     PyObject *base = KosSymbol_FromString(text);
     TEST_ASSERT_NOT_NULL(base, "create base");
@@ -397,9 +398,17 @@ static int test_gensym_new_interns(void) {
     PyObject *g2 = KosGensym_New(base, marks);
     TEST_ASSERT_NOT_NULL(g1, "create first gensym");
     TEST_ASSERT_NOT_NULL(g2, "create second gensym");
-    TEST_ASSERT_SAME(g1, g2, "same base and marks are one gensym");
+    TEST_ASSERT_NOT_SAME(g1, g2, "same base and marks are two gensyms");
     TEST_ASSERT_SAME(KosGensym_BASE(g1), base, "base is kept");
-    TEST_ASSERT_EQ(Py_REFCNT(g1), 2, "two references held");
+    TEST_ASSERT_EQ(Py_REFCNT(g1), 1, "one reference held");
+
+    PyObject *spelled = PyUnicode_FromString("c4_distinct#1");
+    TEST_ASSERT_NOT_NULL(spelled, "create spelling");
+    PyObject *plain = KosSymbol_FromString(spelled);
+    TEST_ASSERT_NOT_NULL(plain, "the spelling names a symbol");
+    TEST_ASSERT(! KosGensym_Check(plain), "a plain one");
+    Py_DECREF(plain);
+    Py_DECREF(spelled);
 
     Py_DECREF(g2);
     Py_DECREF(g1);
@@ -412,10 +421,9 @@ static int test_gensym_new_interns(void) {
 
 static int test_gensym_origin(void) {
     /*
-      Test that a gensym holds its origin weakly: the namespace is
-      freed while the gensym lives, a second request with the same
-      origin is an intern hit, and the gensym is freed after its
-      origin.
+      Test that a gensym holds its origin, a module name, that a
+      gensym derived from it has the same one, and that an origin
+      given with a gensym base is refused.
     */
     PyObject *text = PyUnicode_FromString("c4_origin");
     TEST_ASSERT_NOT_NULL(text, "create name");
@@ -423,46 +431,82 @@ static int test_gensym_origin(void) {
     TEST_ASSERT_NOT_NULL(base, "create base");
     PyObject *marks = Py_BuildValue("(K)", 1ULL);
     TEST_ASSERT_NOT_NULL(marks, "create marks");
-    PyObject *builtins = PyDict_New();
-    TEST_ASSERT_NOT_NULL(builtins, "create builtins");
-    PyObject *origin = KosModuleNamespace_New(text, builtins);
+    PyObject *origin = PyUnicode_FromString("pizza");
     TEST_ASSERT_NOT_NULL(origin, "create origin");
-    PyObject *other = KosModuleNamespace_New(text, builtins);
+    PyObject *other = PyUnicode_FromString("tacos");
     TEST_ASSERT_NOT_NULL(other, "create another origin");
 
     PyObject *g1 = KosGensym_New(base, marks);
     TEST_ASSERT_NOT_NULL(g1, "create gensym with no origin");
     TEST_ASSERT_NULL(KosGensym_ORIGIN(g1), "no origin");
+    Py_DECREF(g1);
 
-    PyObject *g2 = KosGensym_NewWithOrigin(base, marks, origin);
-    TEST_ASSERT_SAME(g1, g2, "an intern hit adopts the origin");
-    TEST_ASSERT_EQ(Py_REFCNT(origin), 1, "the origin is held weakly");
+    g1 = KosGensym_NewWithOrigin(base, marks, origin);
+    TEST_ASSERT_NOT_NULL(g1, "create gensym with an origin");
+    TEST_ASSERT_SAME(KosGensym_ORIGIN(g1), origin, "the origin reads back");
 
-    PyObject *g3 = KosGensym_NewWithOrigin(base, marks, other);
-    TEST_ASSERT_NULL(g3, "another origin is refused");
-    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_ValueError),
-                "another origin raises ValueError");
+    PyObject *g2 = KosGensym_New(g1, marks);
+    TEST_ASSERT_NOT_NULL(g2, "derive from the gensym");
+    TEST_ASSERT_SAME(KosGensym_ORIGIN(g2), origin, "the origin is kept");
+    Py_DECREF(g2);
+
+    g2 = KosGensym_NewWithOrigin(g1, marks, other);
+    TEST_ASSERT_NULL(g2, "an origin with a gensym base is refused");
+    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_TypeError),
+                "and raises TypeError");
     PyErr_Clear();
 
-    PyObject *found = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(g1));
-    TEST_ASSERT_SAME(found, origin, "the origin reads back");
-    Py_DECREF(found);
-
-    Py_DECREF(origin);
-    found = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(g1));
-    TEST_ASSERT_NULL(found, "the origin is gone");
-    TEST_ASSERT(! PyErr_Occurred(), "a dead origin is no error");
-
-    Py_DECREF(g2);
     Py_DECREF(g1);
-
-    g1 = KosGensym_NewWithOrigin(base, marks, other);
-    TEST_ASSERT_NOT_NULL(g1, "create gensym with an origin");
-    Py_DECREF(g1);
-
     Py_DECREF(other);
-    Py_DECREF(builtins);
+    Py_DECREF(origin);
     Py_DECREF(marks);
+    Py_DECREF(base);
+    Py_DECREF(text);
+    return 0;
+}
+
+
+static int test_gensym_parent(void) {
+    /*
+      Test that a gensym holds the atom it was derived from: its base
+      under one mark, the gensym it extends under another, and that
+      the parent lives as long as the gensym does.
+    */
+    PyObject *text = PyUnicode_FromString("c4_parent");
+    TEST_ASSERT_NOT_NULL(text, "create name");
+    PyObject *base = KosSymbol_FromString(text);
+    TEST_ASSERT_NOT_NULL(base, "create base");
+    PyObject *one = Py_BuildValue("(K)", 1ULL);
+    TEST_ASSERT_NOT_NULL(one, "create one mark");
+    PyObject *two = Py_BuildValue("(KK)", 1ULL, 2ULL);
+    TEST_ASSERT_NOT_NULL(two, "create two marks");
+
+    PyObject *g1 = KosGensym_New(base, one);
+    TEST_ASSERT_NOT_NULL(g1, "create gensym under one mark");
+    TEST_ASSERT_SAME(KosGensym_PARENT(g1), base, "its parent is the base");
+
+    PyObject *g2 = KosGensym_New(g1, one);
+    TEST_ASSERT_NOT_NULL(g2, "derive a gensym from it");
+    TEST_ASSERT_SAME(KosGensym_PARENT(g2), g1, "its parent is that gensym");
+    TEST_ASSERT_EQ(PyTuple_GET_SIZE(KosGensym_MARKS(g2)), 2,
+                   "under both marks");
+
+    Py_ssize_t held = Py_REFCNT(g1);
+    Py_DECREF(g2);
+    TEST_ASSERT(Py_REFCNT(g1) == held - 1,
+                "a freed gensym releases its parent");
+    Py_DECREF(g1);
+
+    g2 = KosGensym_New(base, two);
+    TEST_ASSERT_NOT_NULL(g2, "create gensym under two marks");
+    TEST_ASSERT(KosGensym_Check(KosGensym_PARENT(g2)),
+                "its parent is a gensym");
+    TEST_ASSERT_SAME(KosGensym_PARENT(KosGensym_PARENT(g2)), base,
+                     "whose parent is the base");
+    Py_DECREF(g2);
+
+    Py_DECREF(two);
+    Py_DECREF(one);
     Py_DECREF(base);
     Py_DECREF(text);
     return 0;
@@ -471,9 +515,8 @@ static int test_gensym_origin(void) {
 
 static int test_gensym_new_errors(void) {
     /*
-      Test the rejected requests: a base that is not a symbol, empty
-      marks, and a spelling another atom already holds. Each returns
-      NULL with an exception and leaves no gensym interned.
+      Test the rejected requests: a base that is not a symbol, and
+      empty marks. Each returns NULL with an exception.
     */
     PyObject *text = PyUnicode_FromString("c4_errors");
     TEST_ASSERT_NOT_NULL(text, "create name");
@@ -499,21 +542,6 @@ static int test_gensym_new_errors(void) {
                 "empty marks raise ValueError");
     PyErr_Clear();
 
-    /* a plain symbol holding the derived spelling */
-    PyObject *spelled = PyUnicode_FromString("c4_errors#1");
-    TEST_ASSERT_NOT_NULL(spelled, "create spelling");
-    PyObject *holder = KosSymbol_FromString(spelled);
-    TEST_ASSERT_NOT_NULL(holder, "create holder");
-
-    g = KosGensym_New(base, one);
-    TEST_ASSERT_NULL(g, "held spelling is rejected");
-    TEST_ASSERT(PyErr_ExceptionMatches(PyExc_ValueError),
-                "held spelling raises ValueError");
-    PyErr_Clear();
-    TEST_ASSERT(! KosGensym_Check(holder), "holder is still a symbol");
-
-    Py_DECREF(holder);
-    Py_DECREF(spelled);
     Py_DECREF(none);
     Py_DECREF(one);
     Py_DECREF(base);
@@ -560,43 +588,10 @@ static int test_gensym_sixteen_digit_mark(void) {
 }
 
 
-static int test_gensym_fresh_skips_explicit(void) {
+static int test_gensym_rejected_candidate(void) {
     /*
-      Test that a fresh gensym never returns one built explicitly
-      under the mark the counter draws next.
-    */
-    PyObject *text = PyUnicode_FromString("c4_fresh");
-    TEST_ASSERT_NOT_NULL(text, "create name");
-    PyObject *base = KosSymbol_FromString(text);
-    TEST_ASSERT_NOT_NULL(base, "create base");
-
-    unsigned long long nxt = KosGensym_NextMark();
-    PyObject *marks = Py_BuildValue("(K)", nxt + 1);
-    TEST_ASSERT_NOT_NULL(marks, "create marks");
-    PyObject *held = KosGensym_New(base, marks);
-    TEST_ASSERT_NOT_NULL(held, "create explicit gensym");
-
-    PyObject *fresh = KosGensym_FromString(text, NULL);
-    TEST_ASSERT_NOT_NULL(fresh, "create fresh gensym");
-    TEST_ASSERT_NOT_SAME(fresh, held, "fresh is not the explicit one");
-    TEST_ASSERT_EQ(
-        PyLong_AsUnsignedLongLong(
-            PyTuple_GET_ITEM(KosGensym_MARKS(fresh), 0)),
-        nxt + 2, "fresh takes the following mark");
-
-    Py_DECREF(fresh);
-    Py_DECREF(held);
-    Py_DECREF(marks);
-    Py_DECREF(base);
-    Py_DECREF(text);
-    return 0;
-}
-
-
-static int test_gensym_rejected_candidate_released(void) {
-    /*
-      Test that a candidate the predicate rejects is released: its
-      spelling is free for a plain symbol afterwards.
+      Test that a candidate the predicate rejects is passed over, and
+      the first one it accepts is the result.
     */
     PyObject *ns = PyDict_New();
     TEST_ASSERT_NOT_NULL(ns, "create namespace");
@@ -620,12 +615,13 @@ static int test_gensym_rejected_candidate_released(void) {
     TEST_ASSERT_NOT_NULL(g, "create accepted gensym");
     TEST_ASSERT_EQ(PyList_GET_SIZE(seen), 2, "one candidate rejected");
 
-    PyObject *rejected = PyList_GET_ITEM(seen, 0);
-    PyObject *plain = KosSymbol_FromString(rejected);
-    TEST_ASSERT_NOT_NULL(plain, "rejected spelling is free");
-    TEST_ASSERT(! KosGensym_Check(plain), "a plain symbol holds it");
+    PyObject *accepted = PyObject_Str(g);
+    TEST_ASSERT_NOT_NULL(accepted, "spell the result");
+    TEST_ASSERT_EQ(
+        PyUnicode_Compare(accepted, PyList_GET_ITEM(seen, 1)), 0,
+        "the accepted candidate is the result");
+    Py_DECREF(accepted);
 
-    Py_DECREF(plain);
     Py_DECREF(g);
     Py_DECREF(text);
     Py_DECREF(ns);
@@ -722,12 +718,12 @@ int run_atom_tests(void) {
     /* Gensym tests */
     RUN_TEST(test_gensym_unique);
     RUN_TEST(test_gensym_no_name);
-    RUN_TEST(test_gensym_new_interns);
+    RUN_TEST(test_gensym_new_is_distinct);
     RUN_TEST(test_gensym_origin);
+    RUN_TEST(test_gensym_parent);
     RUN_TEST(test_gensym_new_errors);
     RUN_TEST(test_gensym_sixteen_digit_mark);
-    RUN_TEST(test_gensym_fresh_skips_explicit);
-    RUN_TEST(test_gensym_rejected_candidate_released);
+    RUN_TEST(test_gensym_rejected_candidate);
 
     /* Cross-type tests */
     RUN_TEST(test_symbol_keyword_distinct);

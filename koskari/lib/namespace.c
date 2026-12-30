@@ -374,43 +374,10 @@ static PyObject *nspec_get_closure_slots(PyObject *self, void *closure) {
 }
 
 
-/* extern_syms: the entries with each origin as its namespace, or None
-   once the module is gone, or the str of one given by name. */
+/* extern_syms: the entries as the spec holds them. */
 static PyObject *nspec_get_extern_syms(PyObject *self, void *closure) {
-
-  PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(self);
-  Py_ssize_t count = PyTuple_GET_SIZE(externs);
-  PyObject *result = PyTuple_New(count);
-
   (void) closure;
-
-  if (! result)
-    return NULL;
-
-  for (Py_ssize_t i = 0; i < count; i++) {
-    PyObject *entry = PyTuple_GET_ITEM(externs, i);
-    PyObject *origin = PyTuple_GET_ITEM(entry, 1);
-    PyObject *item;
-
-    if (PyUnicode_Check(origin)) {
-      item = Py_NewRef(entry);
-
-    } else {
-      PyObject *ns = KosModuleNamespace_FromWeak(origin);
-
-      item = PyTuple_Pack(4, PyTuple_GET_ITEM(entry, 0), ns ? ns : Py_None,
-                          PyTuple_GET_ITEM(entry, 2),
-                          PyTuple_GET_ITEM(entry, 3));
-      Py_XDECREF(ns);
-    }
-
-    if (! item) {
-      Py_DECREF(result);
-      return NULL;
-    }
-    PyTuple_SET_ITEM(result, i, item);
-  }
-  return result;
+  return Py_NewRef(KosNamespaceSpec_EXTERN_SYMS(self));
 }
 
 
@@ -504,8 +471,8 @@ static PyObject *nspec_interned(PyObject *sym) {
 
 
 /* The form a spec stores one extern entry in: a tuple with the sym
-   and name interned and a namespace origin held weakly. New reference,
-   or NULL with TypeError set for an entry of another shape. */
+   and name interned. New reference, or NULL with TypeError set for an
+   entry of another shape. */
 static PyObject *nspec_extern_entry(PyObject *given) {
 
   PyObject *entry, *sym, *origin, *name, *written, *out;
@@ -523,28 +490,16 @@ static PyObject *nspec_extern_entry(PyObject *given) {
   written = PyTuple_GET_ITEM(entry, 3);
 
   if (! PyUnicode_CheckExact(sym) || ! PyUnicode_CheckExact(name)
-      || ! PyBool_Check(written)
-      || ! (PyUnicode_CheckExact(origin)
-            || KosModuleNamespace_CheckExact(origin)))
+      || ! PyBool_Check(written) || ! PyUnicode_CheckExact(origin))
     goto refuse;
-
-  if (PyUnicode_CheckExact(origin))
-    origin = Py_NewRef(origin);
-  else
-    origin = PyWeakref_NewRef(origin, NULL);
-  if (! origin) {
-    Py_DECREF(entry);
-    return NULL;
-  }
 
   out = PyTuple_New(4);
   if (! out) {
-    Py_DECREF(origin);
     Py_DECREF(entry);
     return NULL;
   }
   PyTuple_SET_ITEM(out, 0, nspec_interned(sym));
-  PyTuple_SET_ITEM(out, 1, origin);
+  PyTuple_SET_ITEM(out, 1, Py_NewRef(origin));
   PyTuple_SET_ITEM(out, 2, nspec_interned(name));
   PyTuple_SET_ITEM(out, 3, Py_NewRef(written));
   Py_DECREF(entry);
@@ -552,8 +507,7 @@ static PyObject *nspec_extern_entry(PyObject *given) {
 
  refuse:
   PyErr_Format(PyExc_TypeError, "extern entry must be (sym str, origin"
-               " ModuleNamespace or str, name str, written bool), not %R",
-               given);
+               " str, name str, written bool), not %R", given);
   Py_DECREF(entry);
   return NULL;
 }
@@ -1060,25 +1014,16 @@ static PyObject *find_module_in_chain(PyObject *ns) {
 }
 
 
-/* The namespace of an extern entry's origin module. An origin given as
-   a namespace is held weakly, and NameError is set once it is gone. One
-   given as a str is the name of a loaded module: it is looked up, never
-   imported, and ImportError is set when no Koskari module of that name
-   is loaded. The entry is not changed, so a name is looked up again
-   each time. New reference, or NULL with the exception set. */
+/* The namespace of the loaded module an extern entry's origin names,
+   for an origin that is neither the site module's name nor the
+   builtins'. The module is looked up, never imported, and ImportError
+   is set when no Koskari module of that name is loaded. The entry is
+   not changed, so the name is looked up again each time. New
+   reference, or NULL with the exception set. */
 static PyObject *ns_extern_origin(PyObject *entry) {
 
   PyObject *sym = PyTuple_GET_ITEM(entry, 0);
   PyObject *origin = PyTuple_GET_ITEM(entry, 1);
-
-  if (! PyUnicode_Check(origin)) {
-    PyObject *ns = KosModuleNamespace_FromWeak(origin);
-
-    if (! ns)
-      PyErr_Format(PyExc_NameError,
-                   "the module of %R no longer exists", sym);
-    return ns;
-  }
 
   PyObject *module = PyImport_GetModule(origin);
   if (! module) {
@@ -1104,23 +1049,77 @@ static PyObject *ns_extern_origin(PyObject *entry) {
 }
 
 
+/* The ref of an extern entry whose origin is the builtins: one the
+   site module keeps for the entry, seeded with the builtin the module
+   was given. It is kept among the module's builtin refs under the
+   entry's sym, so it is not the ref the module's own code reads the
+   name by, and a definition in the module does not reach it. A name
+   the module's builtins do not hold gets an empty ref. Borrowed
+   reference, or NULL with an exception set. */
+static PyObject *ns_extern_builtin(PyObject *module_ns, PyObject *entry) {
+
+  PyObject *sym = PyTuple_GET_ITEM(entry, 0);
+  PyObject *name = PyTuple_GET_ITEM(entry, 2);
+
+  PyObject *brefs = KosModuleNamespace_BUILTIN_REFS(module_ns);
+  PyObject *ref = PyDict_GetItem(brefs, sym);
+  if (ref)
+    return ref;
+
+  PyObject *blt = KosModuleNamespace_BUILTINS(module_ns);
+  ref = KosRef_New(name, blt ? PyDict_GetItem(blt, name) : NULL);
+  if (! ref)
+    return NULL;
+  if (PyDict_SetItem(brefs, sym, ref) < 0) {
+    Py_DECREF(ref);
+    return NULL;
+  }
+  Py_DECREF(ref);
+  return ref;
+}
+
+
 /* Put the ref of each extern entry into the slots of self from first
-   on: the origin module's own ref, which the entry names and no parent
-   chain is searched for. A name some code writes is claimed as a
-   binding of the origin; one only read is borrowed, so a builtin the
-   origin sees stays a builtin there. No Koskari code runs and nothing
-   is imported. Returns 0, or -1 with an exception set. */
-static int ns_fill_externs(PyObject *self, PyObject *nspec, size_t first) {
+   on. module_ns is the site module, the one the code is linked in, or
+   NULL when the parent chain holds none. An origin is a module name.
+   One naming the site module is that module, loaded under the name
+   or not. One naming the builtins is the site module's own builtin
+   (ns_extern_builtin). Any other is the loaded module's own ref,
+   which the entry names and no parent chain is searched for. A name
+   some code writes is claimed as a binding of its module; one only
+   read is borrowed, so a builtin the origin sees stays a builtin
+   there. No Koskari code runs and nothing is imported. Returns 0, or
+   -1 with an exception set. */
+static int ns_fill_externs(
+    PyObject *self, PyObject *module_ns, PyObject *nspec, size_t first) {
 
   PyObject *externs = KosNamespaceSpec_EXTERN_SYMS(nspec);
   Py_ssize_t count = PyTuple_GET_SIZE(externs);
 
   for (Py_ssize_t i = 0; i < count; i++) {
     PyObject *entry = PyTuple_GET_ITEM(externs, i);
+    PyObject *origin = PyTuple_GET_ITEM(entry, 1);
     PyObject *name = PyTuple_GET_ITEM(entry, 2);
+    PyObject *origin_ns = NULL;
     PyObject *ref;
 
-    PyObject *origin_ns = ns_extern_origin(entry);
+    if (module_ns) {
+      if (PyUnicode_Compare(origin, KosNamespace_NAME(module_ns)) == 0) {
+        origin_ns = Py_NewRef(module_ns);
+      }
+      else if (PyUnicode_CompareWithASCIIString(
+                   origin, "koskari.builtins") == 0) {
+        ref = ns_extern_builtin(module_ns, entry);
+        if (! ref)
+          return -1;
+        Py_INCREF(ref);
+        KosNamespace_GET_FAST_VAL(self, first + (size_t) i) = ref;
+        continue;
+      }
+    }
+
+    if (! origin_ns)
+      origin_ns = ns_extern_origin(entry);
     if (! origin_ns)
       return -1;
 
@@ -1241,7 +1240,11 @@ static int ns_init_syms_from_nspec(
     }
   }
 
-  return ns_fill_externs(self, nspec, count);
+  if (PyTuple_GET_SIZE(KosNamespaceSpec_EXTERN_SYMS(nspec)) == 0)
+    return 0;
+
+  return ns_fill_externs(
+      self, find_module_in_chain(parent), nspec, count);
 }
 
 
@@ -3362,7 +3365,7 @@ PyObject *KosExpressionNamespace_New(PyObject *parent, PyObject *nspec) {
   KosNamespace_FAST_LOCALS(self) = 0;
   KosNamespace_FAST_NAMES(self) = names;
 
-  if (ns_fill_externs(self, nspec, 0) < 0)
+  if (ns_fill_externs(self, find_module_in_chain(parent), nspec, 0) < 0)
     Py_CLEAR(self);
   return self;
 }
@@ -3482,8 +3485,6 @@ static void mdl_ns_release_core(PyObject *self) {
 static void mdl_ns_dealloc(PyObject *self) {
   /* the dict base untracks again, which is a no-op once untracked */
   PyObject_GC_UnTrack(self);
-  if (((KosModuleNamespace *) self)->weakreflist)
-    PyObject_ClearWeakRefs(self);
   mdl_ns_release_core(self);
   PyDict_Type.tp_dealloc(self);
 }
@@ -3963,7 +3964,6 @@ PyTypeObject KosModuleNamespaceType = {
   .tp_repr = mdl_ns_repr,
   .tp_new = mdl_ns_new,
   .tp_init = mdl_ns_init,
-  .tp_weaklistoffset = offsetof(KosModuleNamespace, weakreflist),
   .tp_dealloc = mdl_ns_dealloc,
   .tp_traverse = mdl_ns_traverse,
   .tp_clear = mdl_ns_clear,
@@ -4030,27 +4030,6 @@ PyObject *KosModuleNamespace_New(PyObject *name, PyObject *builtins) {
 
   // SAYF("KosModuleNamespace_New -> %R", self);
   return self;
-}
-
-
-PyObject *KosModuleNamespace_FromWeak(PyObject *weak) {
-
-  if (! weak)
-    return NULL;
-
-  PyObject *ns = NULL;
-
-#if PY_VERSION_HEX >= 0x030D0000
-  if (PyWeakref_GetRef(weak, &ns) < 0)
-    PyErr_Clear();
-#else
-  ns = PyWeakref_GET_OBJECT(weak);
-  if (ns == Py_None)
-    ns = NULL;
-  Py_XINCREF(ns);
-#endif
-
-  return ns;
 }
 
 

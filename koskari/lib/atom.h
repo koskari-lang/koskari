@@ -39,26 +39,27 @@ typedef struct KosInternedAtom {
 
 /**
    A symbol scoped by expansion marks. The inherited name is the
-   derived spelling, base followed by one "#hex" group per mark, and
-   the gensym is interned under it beside the plain symbols, so the
-   symbol of that spelling is the gensym itself.
+   derived spelling, base followed by one "#hex" group per mark. A
+   gensym is in no table: it is unique by being an object, two made
+   from the same base and marks are distinct, and the symbol of its
+   spelling is a plain symbol.
 */
 typedef struct KosGensym {
   KosInternedAtom atom;
 
   PyObject *base;    /* the interned symbol it spells */
   PyObject *marks;   /* tuple of int, outermost expansion first */
-  PyObject *origin;  /* weak reference to the ModuleNamespace whose
-                        template wrote the symbol, or NULL. Weak: the
-                        namespace reaches gensyms through the quoted
-                        data in its code, and a gensym is not tracked
-                        by the collector */
+  PyObject *origin;  /* str, the name of the module whose template
+                        wrote the symbol, or NULL */
+  PyObject *parent;  /* the atom it was derived from: the gensym
+                        under its marks less the newest, or its base */
 } KosGensym;
 
 
 #define KosGensym_BASE(o) (((KosGensym *)(o))->base)
 #define KosGensym_MARKS(o) (((KosGensym *)(o))->marks)
 #define KosGensym_ORIGIN(o) (((KosGensym *)(o))->origin)
+#define KosGensym_PARENT(o) (((KosGensym *)(o))->parent)
 
 
 /* === keyword structure === */
@@ -129,20 +130,22 @@ PyObject *KosKeyword_FromString(PyObject *name);
 
 
 /**
-   The gensym spelling base under marks, a non-empty tuple of ints.
-   The interned instance when one exists with that base and those
-   marks. New reference, or NULL with an exception set: ValueError
-   when the derived spelling is already interned as a different atom.
+   A gensym over base under marks, a non-empty sequence of ints. base
+   is an exact symbol, or a gensym, which the result is derived from.
+   Every call makes a new object: a gensym is in no table, and two
+   made from the same base and marks are distinct. Under several marks
+   each older one is made too, as the parent of the next. New
+   reference, or NULL with an exception set.
 */
 PyObject *KosGensym_New(PyObject *base, PyObject *marks);
 
 
 /**
-   KosGensym_New with an origin, the ModuleNamespace whose template
-   wrote the symbol, or NULL for none. An interned gensym with no live
-   origin takes the one given; one with another live origin refuses
-   with ValueError. The origin is held weakly. New reference, or NULL
-   with an exception set.
+   KosGensym_New with an origin, the name of the module whose template
+   wrote the symbol, or NULL for none. A gensym base keeps the origin
+   it has, and an origin given with one is refused with TypeError; a
+   gensym base with no origin takes the one given. New
+   reference, or NULL with an exception set.
 */
 PyObject *KosGensym_NewWithOrigin(
     PyObject *base,

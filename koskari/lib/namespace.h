@@ -40,9 +40,8 @@ typedef struct KosNamespaceSpec {
   /* The names read from another module: a tuple of
      (sym, origin, name, written) entries, empty for most specs. The
      sym is the slot's name here, name is what the origin binds, and
-     written says some code stores through the slot. origin is a weak
-     reference to the ModuleNamespace; the origin of a spec no loader
-     has resolved is the module's name, a str. */
+     written says some code stores through the slot. origin is the
+     module's name, a str. */
   PyObject *extern_syms;
 
   /* Cached at construction time, shared across all calls via incref. */
@@ -979,8 +978,6 @@ typedef struct KosModuleNamespace {
                            // builtin, handed to functions and ref()
                            // callers; apart from BINDS until the module
                            // binds the name itself
-  PyObject *weakreflist;   // weak references; a gensym and an extern
-                           // entry hold their origin module by one
 } KosModuleNamespace;
 
 
@@ -989,11 +986,6 @@ PyObject *KosModuleNamespace_New(
     PyObject *builtins);
 
 
-/**
-   The module namespace a weak reference stands for. New reference, or
-   NULL with no exception set when weak is NULL or its referent is gone.
-*/
-PyObject *KosModuleNamespace_FromWeak(PyObject *weak);
 
 
 #define KosModuleNamespace_BUILTINS(mdl)        \

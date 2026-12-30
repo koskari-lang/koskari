@@ -99,7 +99,7 @@ the name moves outside the decoration so the decorated value is what
 gets bound. A `syntax` or `define-syntax` subject is hoisted the same
 way: the transformer is bound as an undecorated one is, and the
 decorators wrap the expression that builds it. A decorated `syntax`
-inside a body is refused, because a syntax there is not a binding:
+inside a body is refused:
 
 ```koskari
 (decorate [d1] (def foo [x] x))

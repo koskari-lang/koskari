@@ -78,7 +78,10 @@ let []:
     unless (instance? tf #(SyntaxTransform MacroTransform)):
       return form
 
-    var expanded (tf.handle_expand compiler form captures)
+    ;; the expansion's marked symbols are not kept once it returns
+    var expanded None
+    with [(compiler.expansion_turn)]:
+      set! expanded (tf.handle_expand compiler form captures)
 
     if (and (pair? expanded)
             (equal? (.length expanded) 2)
@@ -113,7 +116,8 @@ let []:
       unless (instance? tf #(SyntaxTransform MacroTransform)):
         return form
 
-      set! form (tf.handle_expand compiler form captures)
+      with [(compiler.expansion_turn)]:
+        set! form (tf.handle_expand compiler form captures)
 
 
 syntax macroexpand-1:

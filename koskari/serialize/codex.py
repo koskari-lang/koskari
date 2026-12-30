@@ -23,14 +23,13 @@ Canonical value and record codecs for .kio serialization
 
 import os
 import struct
-import sys
 from dataclasses import dataclass
 from enum import Enum, IntEnum
 
-from ..bootstrap import builtins_namespace
 from ..lib import (
     SOFTEN_LABEL_PREFIX, Code, FormalsSpec, FunctionSpec, ModuleNamespace,
-    NamespaceSpec, OpCode, OpStyle, bracket_nil, keyword, nil, symbol)
+    NamespaceSpec, OpCode, OpStyle, bracket_nil, gensym, keyword, nil,
+    symbol)
 from .constants import (
     BYTECODE_ABI_MAJOR, BYTECODE_ABI_MICRO, BYTECODE_ABI_MINOR,
     BYTECODE_ABI_PATCH, KIO_MAGIC)
@@ -137,6 +136,8 @@ class PoolKind(IntEnum):
     FROZENSET = 22
     SLICE = 23
     CODE = 24
+    ORIGIN_SYMBOL = 25
+    SYMBOL_KEYWORD = 26
 
 
 class CodeFlags(IntEnum):
@@ -726,74 +727,42 @@ def pool_key(obj):
     return (None, id(obj))
 
 
-class UnnamedOriginError(ValueError):
+def stored_origin(origin, home=None):
     """
-    Code reads a name from a module that no import finds again, so it
-    cannot be stored in a .kio
-    """
+    The form an extern entry's origin is stored in: None for the
+    module the code belongs to, so a file does not depend on the name
+    it is loaded under, and the module's name for any other
 
-
-def _module_ns(module):
-    """
-    The ModuleNamespace behind a module, or None for a module backed by
-    anything else
-    """
-
-    ns = getattr(module, '__dict__', None)
-    return ns if isinstance(ns, ModuleNamespace) else None
-
-
-def origin_name(origin, home=None):
-    """
-    The module name an extern entry's origin is stored under
-
-    :param origin: the entry's ModuleNamespace
+    :param origin: the entry's origin, a module name
     :param home: namespace of the module the code belongs to, or None
-    :return: a str an import resolves to origin, or None for home
-    :raises UnnamedOriginError: when no module of its name is loaded
-        with that very namespace
+    :return: a module name, or None for home
     """
 
-    if origin is not None and origin is home:
+    if home is not None and origin == home.name:
         return None
-
-    if isinstance(origin, ModuleNamespace):
-        if origin is builtins_namespace():
-            return origin.name
-        if _module_ns(sys.modules.get(origin.name)) is origin:
-            return origin.name
-
-    named = getattr(origin, 'name', origin)
-    raise UnnamedOriginError(
-        f"code reads names of module {named!r}, which is not an imported"
-        " module, so it cannot be stored in a .kio")
+    return origin
 
 
-def origin_namespace(name, home=None):
+def loaded_origin(stored, home=None):
     """
-    The origin an extern entry is given for the name origin_name
-    stored. The module being loaded and the builtins are given as
-    their namespaces, which exist already. Any other module stays a
-    name, found among the loaded modules when the code's references
-    are taken, so decoding imports nothing
+    The origin an extern entry is given for what stored_origin wrote.
+    It is a name, resolved when the code's references are taken, so
+    decoding imports nothing
 
-    :param name: a module name, or None for the module being loaded
+    :param stored: a module name, or None for the module being loaded
     :param home: namespace of the module being loaded, or None
-    :return: a ModuleNamespace, or the name
-    :raises ValueError: when name is None and home is too
+    :return: a module name
+    :raises ValueError: when stored is None and home is too
     """
 
-    if name is None:
-        if home is None:
-            raise ValueError(
-                ".kio code reads names of its own module, and is being"
-                " decoded for none")
-        return home
+    if stored is not None:
+        return stored
 
-    if name == 'koskari.builtins':
-        return builtins_namespace()
-
-    return name
+    if home is None:
+        raise ValueError(
+            ".kio code reads names of its own module, and is being"
+            " decoded for none")
+    return home.name
 
 
 class PoolBuilder(object):
@@ -826,7 +795,7 @@ class PoolBuilder(object):
         key = id(nspec)
         if key not in self._externs:
             entries = tuple(
-                (sym, origin_name(origin, self.home), name, written)
+                (sym, stored_origin(origin, self.home), name, written)
                 for sym, origin, name, written in nspec.extern_syms)
             self._externs[key] = (nspec, entries)
         return self._externs[key][1]
@@ -932,6 +901,10 @@ def intern_for_pool(pb, obj):
         intern_for_pool(pb, obj.start)
         intern_for_pool(pb, obj.stop)
         intern_for_pool(pb, obj.step)
+        return pb.add(obj)
+
+    if isinstance(obj, keyword) and type(obj.symbol) is gensym:
+        intern_for_pool(pb, obj.symbol)
         return pb.add(obj)
 
     return pb.add(obj)
@@ -1236,16 +1209,31 @@ def encode_pool_record_value(val, index_of, pb=None):
     if isinstance(val, bytes):
         return struct.pack('<B', PoolKind.BYTES) + struct.pack('<I', len(val)) + val
 
-    if isinstance(val, symbol):
+    if isinstance(val, gensym) and val.origin is not None:
         # a gensym reaches a constant only in quote-syntax data or a
         # transformer template, which is source for a later expansion
-        # that marks it afresh; sealed code reaches its bindings through
-        # spelled operands, so the constant is written as its base and
-        # no mark survives compilation
+        # that marks it afresh. One that names a module is written as
+        # its base and that origin, stored as an extern entry's is; no
+        # mark is written
+        origin = stored_origin(val.origin, pb.home if pb else None)
+        return (struct.pack('<BB', PoolKind.ORIGIN_SYMBOL, origin is None)
+                + _pack_string(str(val.base))
+                + (b'' if origin is None else _pack_string(origin)))
+
+    if isinstance(val, symbol):
+        # a gensym with no origin is written as its base; sealed code
+        # reaches its bindings through spelled operands, so no mark
+        # survives compilation
         return struct.pack('<B', PoolKind.SYMBOL) + _pack_string(
             str(val.base))
 
     if isinstance(val, keyword):
+        if type(val.symbol) is gensym:
+            # a keyword a template wrote is built on the gensym the
+            # template's references to the name are, and is written as
+            # that symbol's record so both load as one
+            return struct.pack(
+                '<BI', PoolKind.SYMBOL_KEYWORD, index_of(val.symbol))
         return struct.pack('<B', PoolKind.KEYWORD) + _pack_string(str(val))
 
     if isinstance(val, (tuple, frozenset)):
@@ -1350,9 +1338,32 @@ def decode_pool_record_at_kind(
         s, off = _unpack_string(buf, off)
         return symbol(s), off
 
+    if kind == PoolKind.ORIGIN_SYMBOL:
+        # a fresh gensym for each record: the mark is this process's
+        if off >= len(buf):
+            raise ValueError(
+                f".kio symbol at {off} overruns its section")
+        own = buf[off]
+        s, off = _unpack_string(buf, off + 1)
+        origin = None
+        if not own:
+            origin, off = _unpack_string(buf, off)
+        return gensym(
+            symbol(s), marks=gensym.next_mark(),
+            origin=loaded_origin(origin, home)), off
+
     if kind == PoolKind.KEYWORD:
         s, off = _unpack_string(buf, off)
         return keyword(s), off
+
+    if kind == PoolKind.SYMBOL_KEYWORD:
+        si = struct.unpack_from('<I', buf, off)[0]
+        off += 4
+        sym = prior[si]
+        if not isinstance(sym, symbol):
+            raise ValueError(
+                f".kio keyword at {off} names {sym!r}, not a symbol")
+        return keyword(sym), off
 
     if kind in (PoolKind.TUPLE, PoolKind.FROZENSET):
         arity = struct.unpack_from('<I', buf, off)[0]
@@ -1374,7 +1385,7 @@ def decode_pool_record_at_kind(
         ni, li, ci, gi, ei = struct.unpack_from('<IIIII', buf, off)
         off += 20
         externs = tuple(
-            (sym, origin_namespace(origin, home), name, written)
+            (sym, loaded_origin(origin, home), name, written)
             for sym, origin, name, written in prior[ei])
         return NamespaceSpec(
             prior[ni], prior[li], prior[ci], prior[gi], externs), off

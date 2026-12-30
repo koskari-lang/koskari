@@ -1221,7 +1221,7 @@ static int test_namespace_nested_deep(void) {
 static int test_namespace_extern_slots(void) {
     /*
       A slot filled from another module's ref: read, written, copied and
-      released, and refused once the module is gone.
+      released, and refused once the module is no longer loaded.
     */
     PyObject *builtins = PyDict_New();
     PyObject *origin_name = PyUnicode_FromString("origin");
@@ -1234,11 +1234,17 @@ static int test_namespace_extern_slots(void) {
     TEST_ASSERT_NOT_NULL(user, "create user");
     TEST_ASSERT_EQ(KosNamespace_Store(origin, x, val), 0, "store in origin");
 
+    PyObject *module = KosModule_New(origin);
+    TEST_ASSERT_NOT_NULL(module, "create origin module");
+    TEST_ASSERT_EQ(
+        PyDict_SetItem(PyImport_GetModuleDict(), origin_name, module), 0,
+        "load origin");
+
     PyObject *spec = PyObject_CallFunction(
-        (PyObject *) &KosNamespaceSpecType, "s(s)()()((sOsO)(sOsO))", "f",
+        (PyObject *) &KosNamespaceSpecType, "s(s)()()((sssO)(sssO))", "f",
         "local",
-        "origin.x", origin, "x", Py_True,
-        "origin.y", origin, "y", Py_False);
+        "origin.x", "origin", "x", Py_True,
+        "origin.y", "origin", "y", Py_False);
     TEST_ASSERT_NOT_NULL(spec, "create spec");
 
     PyObject *ns = KosNamespace_FromSpec(spec, user);
@@ -1264,11 +1270,16 @@ static int test_namespace_extern_slots(void) {
 
     Py_DECREF(copy);
     Py_DECREF(ns);
+    TEST_ASSERT_EQ(
+        PyDict_DelItem(PyImport_GetModuleDict(), origin_name), 0,
+        "unload origin");
+    Py_DECREF(module);
     Py_DECREF(origin);
 
     ns = KosNamespace_FromSpec(spec, user);
-    TEST_ASSERT_NULL(ns, "the origin is gone");
-    TEST_ASSERT_EQ(PyErr_ExceptionMatches(PyExc_NameError), 1, "NameError");
+    TEST_ASSERT_NULL(ns, "the origin is not loaded");
+    TEST_ASSERT_EQ(
+        PyErr_ExceptionMatches(PyExc_ImportError), 1, "ImportError");
     PyErr_Clear();
 
     Py_DECREF(spec);
@@ -1299,9 +1310,15 @@ static int test_expression_namespace(void) {
     TEST_ASSERT_NOT_NULL(user, "create user");
     TEST_ASSERT_EQ(KosNamespace_Store(origin, x, val), 0, "store in origin");
 
+    PyObject *module = KosModule_New(origin);
+    TEST_ASSERT_NOT_NULL(module, "create origin module");
+    TEST_ASSERT_EQ(
+        PyDict_SetItem(PyImport_GetModuleDict(), origin_name, module), 0,
+        "load origin");
+
     PyObject *spec = PyObject_CallFunction(
         (PyObject *) &KosNamespaceSpecType, "s()()()((OOOO))", "root",
-        sym, origin, x, Py_False);
+        sym, origin_name, x, Py_False);
     TEST_ASSERT_NOT_NULL(spec, "create spec");
 
     PyObject *ns = KosExpressionNamespace_New(user, spec);
@@ -1327,6 +1344,10 @@ static int test_expression_namespace(void) {
 
     Py_DECREF(ns);
     Py_DECREF(spec);
+    TEST_ASSERT_EQ(
+        PyDict_DelItem(PyImport_GetModuleDict(), origin_name), 0,
+        "unload origin");
+    Py_DECREF(module);
     Py_DECREF(user);
     Py_DECREF(origin);
     Py_DECREF(val);

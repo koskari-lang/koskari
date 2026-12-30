@@ -263,7 +263,7 @@ class TestClassInTemplate(unittest.IsolatedAsyncioTestCase):
     [(make-widget out)
      (begin
        (class Widget []
-         (var size 3))
+         (var -'size 3))
        (var out (Widget)))]))
 
 (make-widget made)
@@ -1517,8 +1517,9 @@ class TestTemplateKeywordData(unittest.IsolatedAsyncioTestCase):
 
 class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):
     """
-    A member a template defines in a class body is an attribute of the
-    class, named by its bare spelling
+    A name a template binds in a class body is the template's own, as
+    in any scope. A member meant as an attribute of the class is
+    written raw
     """
 
     SRC = """
@@ -1526,15 +1527,15 @@ class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):
   (syntax-rules []
     [(mk-greeter name)
      (class name []
-       (var greeting "hi")
-       (define [greet self] (#str self.greeting " there")))]))
+       (var -'greeting "hi")
+       (define [-'greet self] (#str self.greeting " there")))]))
 
 (mk-greeter Greeter)
 (var greeter (Greeter))
 (var said (greeter.greet))
 """
 
-    async def test_member_names_are_bare(self):
+    async def test_raw_members_are_attributes(self):
         ns = await load("mh_class_members", self.SRC)
         self.assertEqual(ns["said"], "hi there")
         names = [n for n in dir(ns["Greeter"]) if not n.startswith("_")]
@@ -1548,16 +1549,16 @@ class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):
   (syntax-rules []
     [(mk-binders name)
      (class name []
-       (import-from math pi)
-       (import math)
-       (with [cm (nullcontext 5)] None)
-       (define [get-pi self] self.pi))]))
+       (import-from math -'pi)
+       (import -'math)
+       (with [-'cm (nullcontext 5)] None)
+       (define [-'get-pi self] self.pi))]))
 
 (mk-binders Binders)
 (var got-pi ((Binders).get-pi))
 """
 
-    async def test_other_binders_are_bare(self):
+    async def test_other_raw_binders_are_attributes(self):
         import math
         ns = await load("mh_class_binders", self.BINDERS_SRC)
         cls = ns["Binders"]
@@ -1573,20 +1574,37 @@ class TestClassMembersInTemplate(unittest.IsolatedAsyncioTestCase):
   (syntax-rules []
     [(mk-shouter name)
      (class name []
-       (var greeting "hi")
-       (var shout (#str greeting "!")))]))
+       (var -'greeting "hi")
+       (var -'shout (#str -'greeting "!")))]))
 
 (mk-shouter Shouter)
 """
 
     async def test_member_read_in_the_class_body(self):
         """
-        A template reads a member it defined earlier in the same class
-        body
+        A template reads a raw member it defined earlier in the same
+        class body
         """
 
         ns = await load("mh_class_member_read", self.READ_SRC)
         self.assertEqual(ns["Shouter"].shout, "hi!")
+
+
+    PRIVATE_SRC = """
+(define-syntax mk-box
+  (syntax-rules []
+    [(mk-box name)
+     (class name []
+       (var slices 8)
+       (var -'counted (+ slices 1)))]))
+
+(mk-box Box)
+"""
+
+    async def test_unescaped_member_is_the_templates_own(self):
+        ns = await load("mh_class_member_private", self.PRIVATE_SRC)
+        self.assertEqual(ns["Box"].counted, 9)
+        self.assertFalse(hasattr(ns["Box"], "slices"))
 
 
     FREE_SRC = """

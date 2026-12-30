@@ -45,6 +45,10 @@ class _StubCompiler(object):
         return None
 
 
+    def marked_in(self, mark):
+        return {}
+
+
 class TestDefineSyntaxMatrix(unittest.TestCase):
 
 

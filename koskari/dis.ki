@@ -478,11 +478,8 @@ def _extern_notes [code]:
   var notes (dict)
   unless (None? nspec):
     for-each [[sym origin name written] nspec.extern_syms]:
-      var module (cond [(None? origin) "<gone>"]
-                       [(instance? origin str) origin]
-                       [else: origin.name])
       var suffix (if written " (written)" "")
-      set-item notes sym f" -> {module}.{name}{suffix}"
+      set-item notes sym f" -> {origin}.{name}{suffix}"
   return notes
 
 

@@ -47,6 +47,10 @@ class _StubCompiler(object):
         return None
 
 
+    def marked_in(self, mark):
+        return {}
+
+
 class TestBuildSyntax(unittest.TestCase):
 
     def test_build_syntax_first_matching_arm_wins(self):

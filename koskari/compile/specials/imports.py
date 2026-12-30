@@ -49,7 +49,6 @@ Opcode sequences produced
 
 from ...bootstrap import builtin
 from ...exceptions import SpecialError
-from ...hygiene import binding_atom
 from ...lib import OpCode, gensym, symbol
 from ...matcher import BODY, CALLEDBY, MATCH, VALUE
 from ...syntax import special
@@ -196,34 +195,36 @@ def _name_atoms(name_form):
     return root, leaf
 
 
-def _bind_spelling(bind, atom):
+def _bind_spelling(compiler, bind, atom):
     """
     The symbol an import binds: ``bind`` as computed from the dotted
-    module name, carrying the marks of the atom it came from, so a
-    template's import binds apart from the use site and the template's
-    own references reach it
+    module name, in the expansions the atom it came from went through,
+    so a template's import binds apart from the use site and is the
+    gensym the template's own references hold
 
+    :param compiler: the active compiler
     :param bind: the bare binding name, a str
     :param atom: the source atom the binding is named after
     :return: the symbol
     """
 
     if isinstance(atom, gensym):
-        return gensym(symbol(bind), marks=atom.marks, origin=atom.origin)
+        return compiler.marked_like(symbol(bind), atom)
     return symbol(bind)
 
 
-def _facet_name(prefix, bind):
+def _facet_name(compiler, prefix, bind):
     """
     The symbol a use binds under a facet prefix: the prefix spelled
     onto the binding's base, under the binding's marks
 
+    :param compiler: the active compiler
     :param prefix: the facet prefix, a str
     :param bind: the binding symbol
     :return: the symbol
     """
 
-    return _bind_spelling(prefix + str(bind.base), bind)
+    return _bind_spelling(compiler, prefix + str(bind.base), bind)
 
 
 def _leaf_name(dotted):
@@ -326,15 +327,16 @@ def special_import(compiler, called_by, module):
                 " member form",
                 arg, position=pos)
         leaf = _IMPORT_LEAF
-        bind = _bind_spelling(_leaf_name(dotted), _name_atoms(name_form)[1])
+        bind = _bind_spelling(
+            compiler, _leaf_name(dotted), _name_atoms(name_form)[1])
     else:
         if dotted is None:
             raise SpecialError(
                 "import requires a module name", arg, position=pos)
         leaf = _IMPORT_ROOT
-        bind = _bind_spelling(_root_name(dotted), _name_atoms(name_form)[0])
+        bind = _bind_spelling(
+            compiler, _root_name(dotted), _name_atoms(name_form)[0])
 
-    bind = binding_atom(compiler, bind)
     frag = compiler.fragment(called_by.datum)
     frag.declare_var(bind, position=pos)
     frag.instruction(
@@ -375,8 +377,7 @@ def special_import_from(compiler, called_by, module, members):
         # bare spelling, and the binding it goes into, which keeps the
         # template's marks so the import binds apart from the use site
         attrs.append(str(target.base))
-        binds.append(binding_atom(
-            compiler, bind if bind is not None else target))
+        binds.append(bind if bind is not None else target)
 
     frag = compiler.fragment(called_by.datum)
     for bind in binds:
@@ -480,7 +481,8 @@ def special_use(compiler, caps):
         frag.declare_var(bind, position=pos)
         if not str(bind.base).startswith(_USE_FACET_PREFIXES):
             for prefix in _USE_FACET_PREFIXES:
-                frag.declare_var(_facet_name(prefix, bind), position=pos)
+                frag.declare_var(
+                    _facet_name(compiler, prefix, bind), position=pos)
 
     stems = tuple(stems)
     binds = tuple(str(bind) for bind in binds)

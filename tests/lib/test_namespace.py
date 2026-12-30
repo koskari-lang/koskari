@@ -19,9 +19,8 @@ Unit tests for namespace types
 :license: GNU General Public License v3
 """
 
-import gc
+import sys
 import unittest
-import weakref
 from operator import itemgetter
 from types import ModuleType
 
@@ -1673,29 +1672,6 @@ class TestNamespaceConstructorSymbols(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(["a", "b", "x"], list(ns.refs.keys()))
 
 
-class TestModuleNamespaceWeakref(unittest.TestCase):
-
-
-    def test_weak_reference_dies_with_the_namespace(self):
-        ns = ModuleNamespace("m", {})
-        wr = weakref.ref(ns)
-        self.assertIs(wr(), ns)
-        del ns
-        gc.collect()
-        self.assertIsNone(wr())
-
-
-    def test_weak_reference_to_a_namespace_in_a_cycle(self):
-        gone = []
-        ns = ModuleNamespace("m", {})
-        ns["self"] = ns
-        wr = weakref.ref(ns, gone.append)
-        del ns
-        gc.collect()
-        self.assertIsNone(wr())
-        self.assertEqual(gone, [wr])
-
-
 class TestExternSyms(unittest.TestCase):
     """
     A slot that holds the ref of another module, under a name of its
@@ -1707,6 +1683,8 @@ class TestExternSyms(unittest.TestCase):
 
     def setUp(self):
         self.origin = ModuleNamespace("origin", {"len": len})
+        sys.modules["origin"] = Module(self.origin)
+        self.addCleanup(sys.modules.pop, "origin", None)
         self.user = ModuleNamespace("user", {})
 
 
@@ -1716,7 +1694,7 @@ class TestExternSyms(unittest.TestCase):
 
 
     def test_spec_members(self):
-        entry = (self.SYM, self.origin, "x", False)
+        entry = (self.SYM, "origin", "x", False)
         spec = NamespaceSpec("f", (), (), (), [list(entry)])
         self.assertEqual(spec.extern_syms, (entry,))
         self.assertIn(self.SYM, spec)
@@ -1727,11 +1705,12 @@ class TestExternSyms(unittest.TestCase):
 
 
     def test_malformed_entries_are_refused(self):
-        ns = self.origin
+        ns = "origin"
         for entry in (("a", ns, "x"),
                       (1, ns, "x", False),
                       ("a", {}, "x", False),
                       ("a", None, "x", False),
+                      ("a", self.origin, "x", False),
                       ("a", ns, None, False),
                       ("a", ns, "x", 1)):
             with self.assertRaises(TypeError):
@@ -1740,7 +1719,7 @@ class TestExternSyms(unittest.TestCase):
 
     def test_read_and_rebind(self):
         self.origin["x"] = 1
-        ns = self.namespace((self.SYM, self.origin, "x", False))
+        ns = self.namespace((self.SYM, "origin", "x", False))
         self.assertEqual(ns.deref(self.SYM), 1)
         self.origin["x"] = 2
         self.assertEqual(ns.deref(self.SYM), 2)
@@ -1749,20 +1728,20 @@ class TestExternSyms(unittest.TestCase):
 
     def test_write(self):
         self.origin["x"] = 1
-        ns = self.namespace((self.SYM, self.origin, "x", True))
+        ns = self.namespace((self.SYM, "origin", "x", True))
         ns.store(self.SYM, 5)
         self.assertEqual(self.origin["x"], 5)
 
 
     def test_name_bound_later(self):
-        ns = self.namespace((self.SYM, self.origin, "x", False))
+        ns = self.namespace((self.SYM, "origin", "x", False))
         self.assertNotIn("x", self.origin)
         self.origin["x"] = 3
         self.assertEqual(ns.deref(self.SYM), 3)
 
 
     def test_unbound_name_error_names_the_module(self):
-        ns = self.namespace((self.SYM, self.origin, "x", False))
+        ns = self.namespace((self.SYM, "origin", "x", False))
         with self.assertRaises(NameError) as caught:
             ns.deref(self.SYM)
         self.assertIn("origin.x", str(caught.exception))
@@ -1770,7 +1749,7 @@ class TestExternSyms(unittest.TestCase):
 
     def test_unbound_name_error_from_a_fast_slot(self):
         spec = NamespaceSpec(
-            "f", (), (), (), ((self.SYM, self.origin, "x", False),))
+            "f", (), (), (), ((self.SYM, "origin", "x", False),))
         code = Code(spec, [[OpCode.FAST, 0], [OpCode.RETURN, 1]], "f")
         fn = make_callable(code, self.user, FormalsSpec(()))
         with self.assertRaises(NameError) as caught:
@@ -1788,7 +1767,7 @@ class TestExternSyms(unittest.TestCase):
 
         self.origin["x"] = 10
         spec = NamespaceSpec(
-            "f", ("b",), (), (), ((self.SYM, self.origin, "x", False),))
+            "f", ("b",), (), (), ((self.SYM, "origin", "x", False),))
         code = Code(spec, [[OpCode.FAST, 1], [OpCode.RETURN, 1]], "f")
         self.assertEqual(
             FormalsSpec(("b",)).namespace_spec(code.namespace_spec)
@@ -1799,40 +1778,71 @@ class TestExternSyms(unittest.TestCase):
 
     def test_fast_index_past_the_externs_is_refused(self):
         spec = NamespaceSpec(
-            "f", (), (), (), ((self.SYM, self.origin, "x", False),))
+            "f", (), (), (), ((self.SYM, "origin", "x", False),))
         with self.assertRaises(ValueError):
             Code(spec, [[OpCode.FAST, 1], [OpCode.RETURN, 1]], "f")
 
 
     def test_builtin_read_leaves_the_origin_alone(self):
-        ns = self.namespace(("origin.len", self.origin, "len", False))
+        ns = self.namespace(("origin.len", "origin", "len", False))
         self.assertIs(ns.deref("origin.len"), len)
         self.assertEqual(self.origin.keys(), [])
         self.assertFalse(self.origin.bound("len"))
 
 
     def test_written_builtin_becomes_the_origins(self):
-        ns = self.namespace(("origin.len", self.origin, "len", True))
+        ns = self.namespace(("origin.len", "origin", "len", True))
         self.assertTrue(self.origin.bound("len"))
         ns.store("origin.len", 4)
         self.assertEqual(self.origin["len"], 4)
 
 
-    def test_named_origin_not_loaded(self):
+    def test_origin_not_loaded(self):
+        del sys.modules["origin"]
         with self.assertRaises(ImportError):
             self.namespace((self.SYM, "origin", "x", False))
 
 
-    def test_collected_origin(self):
-        spec = NamespaceSpec(
-            "f", (), (), (), ((self.SYM, self.origin, "x", False),))
-        self.origin = None
-        gc.collect()
-        self.assertEqual(
-            spec.extern_syms, ((self.SYM, None, "x", False),))
-        with self.assertRaises(NameError) as caught:
-            spec.get_namespace(self.user)
-        self.assertIn(self.SYM, str(caught.exception))
+    def test_own_name_origin_links_to_the_module(self):
+        """
+        An origin naming the module the code is linked in is that
+        module, loaded under the name or not
+        """
+
+        self.user["x"] = 4
+        ns = self.namespace(("user.x", "user", "x", False))
+        self.assertEqual(ns.deref("user.x"), 4)
+        self.user["x"] = 5
+        self.assertEqual(ns.deref("user.x"), 5)
+
+
+    def test_builtins_origin_reads_the_modules_builtin(self):
+        """
+        An origin naming the builtins is the builtin the module was
+        given, whatever the module binds under that name
+        """
+
+        sym = "koskari.builtins.len"
+        entry = (sym, "koskari.builtins", "len", False)
+        self.user = ModuleNamespace("user", {"len": len})
+        ns = self.namespace(entry)
+        self.assertIs(ns.deref(sym), len)
+        self.user["len"] = 5
+        self.assertIs(ns.deref(sym), len)
+        self.assertIs(self.namespace(entry).deref(sym), len)
+
+
+    def test_builtins_origin_declares_nothing(self):
+        held = ("koskari.builtins.len", "koskari.builtins", "len", False)
+        missing = (
+            "koskari.builtins.tacos", "koskari.builtins", "tacos", False)
+        self.user = ModuleNamespace("user", {"len": len})
+        ns = self.namespace(held, missing)
+        self.assertEqual(self.user.keys(), [])
+        self.assertFalse(self.user.bound("len"))
+        self.assertFalse(self.user.bound("tacos"))
+        with self.assertRaises(NameError):
+            ns.deref("koskari.builtins.tacos")
 
 
 # The end.

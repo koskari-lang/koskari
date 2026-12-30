@@ -56,4 +56,32 @@ class TestMacroexpandBracket(unittest.IsolatedAsyncioTestCase):
             "(cond [foo 100] [else: 200])")
 
 
+class TestMacroexpandMarks(unittest.IsolatedAsyncioTestCase):
+    """
+    An expansion made by macroexpand leaves nothing on the compiler
+    """
+
+    async def run_src(self, src_str):
+        import koskari.builtins as builtins
+        mod_ns = ModuleNamespace("test", vars(builtins))
+        compiler = Compiler("<unittest>", Module(mod_ns), filename=__file__)
+        mod_ns['__compiler__'] = compiler
+        source = default_reader.read(source_str(src_str, __file__))
+        expr = compiler.compile_expression(source).as_expression(mod_ns)
+        await expr()
+        return compiler
+
+
+    async def test_macroexpand_1_keeps_no_marked_symbols(self):
+        compiler = await self.run_src(
+            "(for-each [i (range 5)] (macroexpand-1 '(if foo 100 200)))")
+        self.assertEqual(compiler.expansion_marked, {})
+
+
+    async def test_macroexpand_keeps_no_marked_symbols(self):
+        compiler = await self.run_src(
+            "(for-each [i (range 5)] (macroexpand '(if foo 100 200)))")
+        self.assertEqual(compiler.expansion_marked, {})
+
+
 # The end.

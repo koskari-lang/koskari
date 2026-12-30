@@ -378,10 +378,10 @@ notes: "corrective: a:: on its own line, then the if block indented beneath it, 
 ---
 id: syntax-syntax-body-scope-invalid-001
 feature: macro/compile/syntax
-source: (begin (def f [n] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) n) (twice 5))
+source: (begin (def f [n] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) (twice n)) (f 5))
 verify:
-  read: (begin (def f [n] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) n) (twice 5))
-  invalid: "a syntax inside a function body applies to the rest of that body only; after the body closes twice is not defined, so (twice 5) compiles as a call to an unbound name and fails at eval with NameError: No such reference: twice"
+  read: (begin (def f [n] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) (twice n)) (f 5))
+  invalid: "a body is compiled whole, before the syntax form in it has run, so the forms of that body do not see the transformer: (twice n) compiles as a call to an unbound name and fails at eval with NameError: Empty reference: twice"
 references:
   - reference/macros/compile-syntax.md
 stability: evolving
@@ -391,7 +391,7 @@ tags:
   - surprising
   - metaprogramming
   - pitfall
-notes: "corrective: put the syntax at module top level, or write global syntax twice inside the body and call f before twice is used"
+notes: "corrective: put the syntax at module top level, or use let-syntax for a transformer of one inner form"
 ---
 id: syntax-syntax-match-rule-head-invalid-001
 feature: special/compile/syntax-match

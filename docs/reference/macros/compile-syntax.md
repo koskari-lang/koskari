@@ -6,31 +6,21 @@
 `(syntax NAME DOCSTRING TRANSFORMER)`, where **TRANSFORMER** is any of
 the kinds [`define-syntax`](compile-define-syntax.md) accepts.
 
-**Behaviour:** A `special-rules` compile special. Its scope depends on
-where the form appears:
+**Behaviour:** A `special-rules` compile special.
+`(syntax NAME ...)` is `(define-syntax NAME ...)`: the transformer is
+bound as `compile/NAME` in the module and applies to the forms compiled
+after the binding is made.
 
-- At module top level, `(syntax NAME ...)` is
-  `(define-syntax NAME ...)`: the transformer is bound as
-  `compile/NAME` in the module and applies to the top-level forms after
-  it.
-- Inside a body -- a function, a `let`, a class -- the transformer
-  applies to the rest of that body only, as
-  [`let-syntax`](compile-let-syntax.md) does for its explicit body.
-  Nothing is stored in any namespace, and the name is gone once the
-  body closes.
+A transformer is a module binding wherever the form appears. Inside a
+body -- a function, a `let`, a class -- the binding is made when the
+body runs. The body is compiled whole before that, so the forms of
+that body do not see the transformer: a use of NAME there is a call to
+whatever NAME is when the body runs. For a transformer of one inner
+form, use [`let-syntax`](compile-let-syntax.md).
 
-Inside a body, a later `syntax` with the same name shadows the earlier
-one for the forms after it. To bind a transformer at the module from
-inside a body, write `global syntax`; see
-[compile/global](compile-global.md). A body-scoped transformer has no
-module binding, so [`extend-syntax`](compile-extend-syntax.md) cannot
-add arms to it; it extends the module's transformer of that name.
-
-A transformer bound at the module resolves its template's free names in
-that module, wherever it is used. A body-scoped one is not yet
-lexically scoped: its template's free names are looked up where it is
-used, so a binding made between its definition and its use captures
-them. See
+A transformer resolves its template's free names in its module,
+wherever it is used and wherever it is defined. Its template does not
+close over a body's locals. See
 [Writing syntax for other modules](../../guide/writing-syntax.md).
 
 **Examples:**
@@ -46,21 +36,18 @@ syntax twice:
 twice 4      ;; 8
 ```
 
-Inside a function body:
+Inside a function body the transformer is bound once the body has run:
 
 ```koskari
-def scale [n]:
+def install []:
   syntax twice:
     syntax-rules []:
       case (twice x):
         * 2 x
-  twice (twice n)
 
-scale 5      ;; 20
+install
+twice 4      ;; 8
 ```
-
-After `scale` closes, `twice` is not defined at the module; a later
-`(twice 5)` outside the body is a call to an unbound name.
 
 ## Related
 

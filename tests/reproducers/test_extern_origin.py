@@ -24,12 +24,15 @@ used in
 """
 
 
+import importlib
+import sys
 from unittest import mock
 
 import pytest
 
 from koskari.hygiene import finalize_expansion
-from koskari.lib import gensym, symbol
+from koskari.lib import demand_call, gensym, symbol
+from koskari.serialize import compile_ki_file_to_kio
 from koskari.types import is_nil, is_pair, is_symbol
 
 from .externs_fixture import ModulesCase
@@ -81,8 +84,8 @@ class OriginCase(ModulesCase):
         atoms = [sym for sym in found[name] if type(sym) is gensym]
         self.assertTrue(atoms)
         for sym in atoms:
-            self.assertIs(
-                sym.origin, None if module is None else vars(module))
+            self.assertEqual(
+                sym.origin, None if module is None else module.__name__)
 
 
 class TestTemplateOrigin(OriginCase):
@@ -206,15 +209,20 @@ class TestLocalTransformers(OriginCase):
         self.assert_origin(found, "there", None)
 
 
-    def test_body_syntax(self):
-        mod, found = self.expansions("exo_l2", """
-        (define [f there]
-          (syntax here (syntax-rules [] [(here x) (+ x there)]))
-          (here 1))
-        (var result (f 4))
+    def test_macro_written_by_let_syntax_reads_its_module(self):
+        self.module("exo_l6_pizza", """
+        (var topping "pizza")
+        (let-syntax def-reader (syntax-rules []
+            [(def-reader name)
+             (define-syntax name (syntax-rules [] [(name) topping]))])
+          (def-reader read))
         """)
-        self.assertEqual(mod.result, 5)
-        self.assert_origin(found, "there", None)
+        tacos = self.module("exo_l6_tacos", """
+        (import-from exo_l6_pizza compile/read)
+        (var topping "tacos")
+        (var result (read))
+        """)
+        self.assertEqual(tacos.result, "pizza")
 
 
     def test_without_origin_leaves_the_original(self):
@@ -224,15 +232,15 @@ class TestLocalTransformers(OriginCase):
         (extend-syntax plain (bare-syntax plain 9))
         """)
         syn = getattr(mod, "compile/plain")
-        self.assertIs(syn.transforms[0].origin, vars(mod))
-        self.assertIs(syn.bare.origin, vars(mod))
+        self.assertEqual(syn.transforms[0].origin, mod.__name__)
+        self.assertEqual(syn.bare.origin, mod.__name__)
 
         local = syn.without_origin()
         self.assertIsNone(local.transforms[0].origin)
         self.assertIsNone(local.bare.origin)
         self.assertEqual(local.name, syn.name)
         self.assertEqual(local.__doc__, syn.__doc__)
-        self.assertIs(syn.transforms[0].origin, vars(mod))
+        self.assertEqual(syn.transforms[0].origin, mod.__name__)
 
 
     def test_python_transform_has_no_origin(self):
@@ -241,6 +249,153 @@ class TestLocalTransformers(OriginCase):
         syn = vars(builtins)["compile/let"]
         for transform in syn.transforms:
             self.assertIsNone(transform.origin)
+
+
+
+class TestTemplateImport(OriginCase):
+
+
+    def test_two_imports_under_one_root_bind_it_once(self):
+        self.module("exo_r5", """
+        (define-syntax two-imports
+          (syntax-rules []
+            [(two-imports)
+             (begin
+               (import xml.dom)
+               (import xml.sax)
+               (var seen xml))]))
+        """)
+        mod, found = self.expansions("exo_r6", """
+        (import-from exo_r5 compile/two-imports)
+        (two-imports)
+        """)
+        atoms = [sym for sym in found["seen"] if type(sym) is gensym]
+        self.assertEqual(vars(mod)[str(atoms[0])].__name__, "xml")
+
+
+
+class TestTemplateWrittenByATemplate(OriginCase):
+
+
+    PIZZA = """
+    (var slices 8)
+    (var total 100)
+
+    (define-syntax def-reader
+      (syntax-rules []
+        [(def-reader name)
+         (define-syntax name (syntax-rules [] [(name) slices]))]))
+
+    (define-syntax def-counter
+      (syntax-rules []
+        [(def-counter name start)
+         (begin
+           (var total start)
+           (define-syntax name
+             (syntax-rules [] [(name) total])))]))
+    """
+
+
+    def test_inner_template_free_name_reads_the_first_module(self):
+        self.module("exo_t3_pizza", self.PIZZA)
+        self.module("exo_t3_party", """
+        (import-from exo_t3_pizza compile/def-reader)
+        (var slices 2)
+        (def-reader read)
+        """)
+        tacos = self.module("exo_t3_tacos", """
+        (import-from exo_t3_party compile/read)
+        (var slices 1)
+        (var result (read))
+        """)
+        self.assertEqual(tacos.result, 8)
+
+
+
+    def compiled_party(self, name, src):
+        """
+        Write a module, compile it to a .kio beside its source, and
+        load it from that file
+        """
+
+        path = self.write(name, src)
+        compile_ki_file_to_kio(path, path[:-2] + "kio", mod_name=name)
+        sys.modules.pop(name, None)
+        importlib.invalidate_caches()
+        mod = importlib.import_module(name)
+        self.assertTrue(mod.__file__.endswith(".kio"), mod.__file__)
+
+
+    def test_free_name_from_a_compiled_module(self):
+        self.module("exo_t5_pizza", self.PIZZA)
+        self.compiled_party("exo_t5_party", """
+        (import-from exo_t5_pizza compile/def-reader)
+        (var slices 2)
+        (def-reader read)
+        """)
+        tacos = self.module("exo_t5_tacos", """
+        (import-from exo_t5_party compile/read)
+        (var slices 1)
+        (var result (read))
+        """)
+        self.assertEqual(tacos.result, 8)
+
+
+    def test_keyword_formal_from_a_compiled_module(self):
+        self.module("exo_t6_pizza", """
+        (define-syntax def-maker
+          (syntax-rules []
+            [(def-maker name)
+             (define-syntax name
+               (syntax-rules [] [(name) (lambda [slices: 8] slices)]))]))
+        """)
+        self.compiled_party("exo_t6_party", """
+        (import-from exo_t6_pizza compile/def-maker)
+        (def-maker slicer)
+        """)
+        tacos = self.module("exo_t6_tacos", """
+        (import-from exo_t6_party compile/slicer)
+        (var result ((slicer)))
+        """)
+        self.assertEqual(tacos.result, 8)
+
+
+    def test_pattern_variable_from_a_compiled_module(self):
+        self.module("exo_t7_pizza", """
+        (define-syntax def-adder
+          (syntax-rules []
+            [(def-adder name)
+             (define-syntax name (syntax-rules [] [(name x) (+ x 1)]))]))
+        """)
+        self.compiled_party("exo_t7_party", """
+        (import-from exo_t7_pizza compile/def-adder)
+        (def-adder add1)
+        """)
+        tacos = self.module("exo_t7_tacos", """
+        (import-from exo_t7_party compile/add1)
+        (var result (add1 5))
+        """)
+        self.assertEqual(tacos.result, 6)
+
+
+    def test_repeated_variable_from_a_compiled_module(self):
+        self.module("exo_t8_pizza", """
+        (define-syntax def-summer
+          (syntax-rules []
+            [(def-summer name)
+             (define-syntax name
+               (syntax-rules []
+                 [(name x (... ...)) (+ x (... ...) 0)]))]))
+        """)
+        self.compiled_party("exo_t8_party", """
+        (import-from exo_t8_pizza compile/def-summer)
+        (def-summer total)
+        """)
+        tacos = self.module("exo_t8_tacos", """
+        (import-from exo_t8_party compile/total)
+        (var result (total 1 2 3))
+        """)
+        self.assertEqual(tacos.result, 6)
 
 
 # The end.

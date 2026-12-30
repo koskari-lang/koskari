@@ -30,8 +30,8 @@ from koskari.hygiene import (
     candidates, equal_by_base, expand_template_with_hygiene, extern_atoms,
     finalize_expansion, mark_atom, mark_expansion)
 from koskari.lib import (
-    Datum, ModuleNamespace, bracket_cons, bracket_nil, bracket_pair, cons,
-    gensym, keyword, kos_repr, nil, pair, symbol)
+    Datum, bracket_cons, bracket_nil, bracket_pair, cons, gensym, keyword,
+    kos_repr, nil, pair, symbol)
 from koskari.types import build_proper, get_position, unpack
 
 
@@ -213,7 +213,8 @@ class TestExpandTemplate(unittest.TestCase):
         tail = symbol("tail")
         out = expand_template_with_hygiene(cons(a, tail), {a: 1}, 7)
         self.assertEqual(out.car, 1)
-        self.assertIs(out.cdr, gensym(tail, marks=(7,)))
+        self.assertIs(out.cdr.base, tail)
+        self.assertEqual(out.cdr.marks, (7,))
 
         out = expand_template_with_hygiene(cons(a, 2), {a: 1}, 7)
         self.assertEqual(out, cons(1, 2))
@@ -436,38 +437,41 @@ class TestAtomOrigin(unittest.TestCase):
 
 
     def test_first_mark_sets_the_origin(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         g = mark_atom(symbol("t"), 1, ns)
-        self.assertIs(g.origin, ns)
+        self.assertEqual(g.origin, ns)
         self.assertIsNone(mark_atom(symbol("u"), 1).origin)
         k = mark_atom(keyword("k"), 1, ns)
         self.assertIsNot(k, keyword("k"))
         self.assertIs(k.base, keyword("k"))
-        self.assertIs(k.symbol, mark_atom(symbol("k"), 1, ns))
+        self.assertIs(k.symbol.base, symbol("k"))
+        self.assertEqual(k.symbol.marks, (1,))
+        self.assertEqual(k.symbol.origin, ns)
 
 
     def test_later_mark_keeps_the_origin(self):
-        ns = ModuleNamespace("origin-a", {})
-        other = ModuleNamespace("origin-b", {})
+        ns = "origin-a"
+        other = "origin-b"
         g = mark_atom(mark_atom(symbol("t"), 1, ns), 2, other)
         self.assertEqual(g.marks, (1, 2))
-        self.assertIs(g.origin, ns)
+        self.assertEqual(g.origin, ns)
 
 
-    def test_later_mark_adds_no_origin(self):
-        other = ModuleNamespace("origin-b", {})
+    def test_later_mark_gives_an_origin_to_a_gensym_without_one(self):
+        other = "origin-b"
         g = mark_atom(gensym("t", marks=1), 2, other)
-        self.assertIsNone(g.origin)
+        self.assertEqual(g.origin, other)
+        self.assertIsNone(mark_atom(gensym("t", marks=1), 2).origin)
 
 
     def test_candidates_carry_the_origin(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         g = gensym("t", marks=(1, 2, 3), origin=ns)
         found = candidates(g)
         self.assertEqual(
             [str(c) for c in found], ["t#1#2#3", "t#1#2", "t#1", "t"])
         for cand in found[:-1]:
-            self.assertIs(cand.origin, ns)
+            self.assertEqual(cand.origin, ns)
         self.assertIsNone(found[-1].origin)
 
 

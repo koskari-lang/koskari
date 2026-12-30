@@ -255,10 +255,9 @@ class Syntax(Compiled):
     def without_origin(self):
         """
         A copy of this syntax whose arms record no origin on what they
-        write. A transformer defined inside a body, or by let-syntax,
-        is evaluated against the module namespace while the scope that
-        defines it compiles, and its templates name that scope's
-        bindings, not the module's
+        write. A transformer let-syntax makes is a rewriting rule for
+        one form, and the names its templates write mean what they
+        mean where they land in that form
 
         :rtype: Syntax
         """
@@ -283,7 +282,7 @@ class Transform(ABC):
     matcher: Any
 
 
-    # the namespace of the module that defined the arm, recorded on the
+    # the name of the module that defined the arm, recorded on the
     # symbols its expansions introduce; None for one built from Python
     origin = None
 
@@ -302,8 +301,7 @@ class Transform(ABC):
             pattern
         :param repeat_variables: the variables each anonymous repeat
             slot binds, when the pattern is a form and cannot say
-        :param origin: the namespace of the defining module, held for
-            as long as the arm lives, or None
+        :param origin: the name of the defining module, or None
         """
 
         if matcher is None:
@@ -402,9 +400,10 @@ class SyntaxTransform(Transform):
         bindings = _promote_repeat_frame_bindings(
             bindings, repeat_variables=self.repeat_variables)
 
+        mark = gensym.next_mark()
         subst = expand_template_with_hygiene(
-            self.template, bindings, gensym.next_mark(),
-            origin=self.origin)
+            self.template, bindings, mark,
+            origin=self.origin, marked=compiler.marked_in(mark))
 
         return _finalize_macro_output(compiler, subst)
 
@@ -713,7 +712,8 @@ def _finalize_macro_output(compiler, form, mark=None, origin=None):
     """
 
     form = apply_layout(form, vars(compiler.module))
-    return finalize_expansion(form, mark, origin)
+    marked = None if mark is None else compiler.marked_in(mark)
+    return finalize_expansion(form, mark, origin, marked)
 
 
 def _normalize_special_patterns(patterns):
@@ -1126,11 +1126,11 @@ def _wrap_special_handler(raw, repeat_variables):
 def _origin_of(ns):
     """
     The origin a builder records for a defining module's globals
-    namespace: the namespace itself, or None when the code runs over a
+    namespace: the module's name, or None when the code runs over a
     namespace that is no module's
     """
 
-    return ns if isinstance(ns, ModuleNamespace) else None
+    return ns.name if isinstance(ns, ModuleNamespace) else None
 
 
 @builtin('build-syntax')

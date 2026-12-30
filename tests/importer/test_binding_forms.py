@@ -275,7 +275,9 @@ class TestSyntax(BindingFormsCase):
             """)
 
 
-    async def test_body_syntax(self):
+    async def test_body_syntax_is_not_seen_by_its_body(self):
+        # the body is compiled whole, before the syntax form has run,
+        # so the use after it is a call of an unbound name
         ns = await self.load("""
         def f []:
           syntax thrice:
@@ -284,40 +286,37 @@ class TestSyntax(BindingFormsCase):
                 (+ x x x)
           thrice 5
         """)
-        self.assertEqual(15, demand_call(ns['f']))
-        self.assertNotIn('compile/thrice', ns)
+        with self.assertRaises(NameError) as caught:
+            demand_call(ns['f'])
+        self.assertIn("thrice", str(caught.exception))
 
 
-    async def test_body_syntax_ends_with_body(self):
+    async def test_let_body_syntax_is_not_seen_by_its_body(self):
         with self.assertRaises(NameError):
             await self.load("""
-            def f []:
-              syntax thrice:
-                syntax-rules []:
-                  case (thrice x):
-                    (+ x x x)
-              thrice 5
-            thrice 1
+            var result:
+              let []:
+                syntax thrice:
+                  syntax-rules []:
+                    case (thrice x):
+                      (+ x x x)
+                thrice 5
             """)
 
 
-    async def test_body_syntax_shadows_for_rest_of_body(self):
+    async def test_body_syntax_binds_the_module_when_run(self):
         ns = await self.load("""
-        syntax twice:
-          syntax-rules []:
-            case (twice x):
-              (+ x x)
         def f []:
-          var before (twice 3)
-          syntax twice:
+          syntax thrice:
             syntax-rules []:
-              case (twice x):
-                (* x 100)
-          #(before (twice 3))
-        var after (twice 3)
+              case (thrice x):
+                (+ x x x)
+          None
+        (f)
+        var result (thrice 5)
         """)
-        self.assertEqual((6, 300), demand_call(ns['f']))
-        self.assertEqual(6, ns['after'])
+        self.assertEqual(15, ns['result'])
+        self.assertIn('compile/thrice', ns)
 
 
     async def test_extend_syntax_from_body_extends_the_module(self):
@@ -339,27 +338,6 @@ class TestSyntax(BindingFormsCase):
         """)
         self.assertEqual(1, ns['narrow'])
         self.assertEqual(2, ns['wide'])
-
-
-    async def test_extend_syntax_of_body_syntax_fails_when_run(self):
-        # a body syntax is never bound as compile/NAME, so the extension
-        # reads an unbound name when the body runs, as any use before
-        # definition does
-        ns = await self.load("""
-        def f []:
-          syntax thrice:
-            syntax-rules []:
-              case (thrice x):
-                (+ x x x)
-          extend-syntax thrice:
-            syntax-rules []:
-              case (thrice x y):
-                (+ x y)
-          thrice 1
-        """)
-        with self.assertRaises(NameError) as caught:
-            demand_call(ns['f'])
-        self.assertIn("compile/thrice", str(caught.exception))
 
 
 class TestClass(BindingFormsCase):

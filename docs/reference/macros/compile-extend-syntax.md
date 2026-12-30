@@ -15,12 +15,6 @@ both match. That is the basis of open dispatch, a base
 `(config (tp name) ...)` plus per-type `extend-syntax config` cases
 keyed on a literal head.
 
-A [`syntax`](compile-syntax.md) written inside a body is scoped to that
-body and is never bound as `compile/NAME`, so an `extend-syntax` of it
-reads an unbound name when the body runs. Give a body-scoped
-transformer its arms in its own `syntax` form, or use
-[`let-syntax`](compile-let-syntax.md).
-
 The original docstring carries forward, and a docstring in the extension
 is appended to it. A transformer holds at most one bare form, so
 extending with `bare-syntax` replaces the existing bare arm.

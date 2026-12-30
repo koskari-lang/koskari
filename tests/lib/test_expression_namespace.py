@@ -25,14 +25,15 @@ module as code without externs does
 
 
 import gc
+import sys
 import unittest
 import weakref
 
 import pytest
 
 from koskari.lib import (
-    Code, Expression, ExpressionNamespace, FormalsSpec, ModuleNamespace,
-    NamespaceSpec)
+    Code, Expression, ExpressionNamespace, FormalsSpec, Module,
+    ModuleNamespace, NamespaceSpec)
 from tests.lib.opcode import build_code
 
 
@@ -48,6 +49,8 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.origin = ModuleNamespace("origin", {"len": len})
         self.origin["x"] = 1
+        sys.modules["origin"] = Module(self.origin)
+        self.addCleanup(sys.modules.pop, "origin", None)
         self.module = ModuleNamespace("user", {"len": len})
 
 
@@ -58,7 +61,7 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
         """
 
         spec = NamespaceSpec(
-            "root", (), (), (), ((SYM, self.origin, "x", written),))
+            "root", (), (), (), ((SYM, "origin", "x", written),))
         code = Code(spec, build_code(rows).soften(), "root")
         return Expression(code, self.module, inject_externs=True)
 
@@ -197,7 +200,7 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
         """
 
         spec = NamespaceSpec(
-            "root", (), (), (), ((SYM, self.origin, "x", False),))
+            "root", (), (), (), ((SYM, "origin", "x", False),))
         rows = [["VAR", SYM], ["RETURN", 1]]
         return Code(spec, build_code(rows).soften(), "root"), spec
 
@@ -244,13 +247,12 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
             ExpressionNamespace("x", self.module)
 
 
-    def test_collected_origin_refuses_the_expression(self):
+    def test_unloaded_origin_refuses_the_expression(self):
         spec = NamespaceSpec(
-            "root", (), (), (), ((SYM, self.origin, "x", False),))
+            "root", (), (), (), ((SYM, "origin", "x", False),))
         code = Code(spec, build_code([["RETURN", 0]]).soften(), "root")
-        self.origin = None
-        gc.collect()
-        with self.assertRaises(NameError):
+        del sys.modules["origin"]
+        with self.assertRaises(ImportError):
             Expression(code, self.module, inject_externs=True)
 
 
@@ -260,7 +262,7 @@ class TestExpressionNamespace(unittest.IsolatedAsyncioTestCase):
             ["CONST", inner.function_spec(FormalsSpec())],
             ["BUILD_FUNCTION", ((), (), 0, 0)],
             ["RETURN", 1]])()
-        gone = weakref.ref(self.module)
+        gone = weakref.ref(self.module["f"])
         self.module = None
         gc.collect()
         self.assertIsNone(gone())

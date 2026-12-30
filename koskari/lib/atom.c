@@ -15,12 +15,12 @@
 
 
 /**
-   Interned atom types: symbol, keyword, and gensym
+   Atom types: symbol, keyword, and gensym
 
    Symbols and keywords are interned string-like objects. Each unique
    name maps to exactly one instance in memory, allowing for fast
    identity comparisons. A gensym is a symbol scoped by expansion
-   marks, interned in the symbol table under its derived spelling.
+   marks. It is in no table, and is unique by being an object.
 
    :author: Christopher O'Brien <obriencj@gmail.com>
    :license: GNU General Public License v3
@@ -229,6 +229,9 @@ static PyObject *atom_deepcopy(PyObject *self, PyObject *memo) {
 
 
 PyObject *KosSymbol_FromString(PyObject *name) {
+  // a gensym is in no table, so it is not found by its spelling
+  if (name && KosGensym_Check(name))
+    return Py_NewRef(name);
   return atom_new(name, intern_syms, &KosSymbolType);
 }
 
@@ -533,118 +536,56 @@ static PyObject *gensym_build_name(PyObject *base, PyObject *marks) {
 
 
 /**
-   Settle the origin of an interned gensym a request with origin (or
-   NULL) found. A gensym with no live origin takes the one given, a
-   request with none leaves the gensym as it is, and two different live
-   origins are refused. Returns 0, or -1 with an exception set.
+   A gensym derived from parent under one more mark, an int. parent
+   is an exact symbol, the base of the result, or a gensym, whose
+   base, marks and origin the result extends. origin is the name of
+   the module that wrote a symbol parent, or NULL, and is unused under
+   a gensym parent that has an origin. The result is a new object
+   every time: a gensym is in no table, and its spelling is not
+   reserved. New reference, or NULL with an exception set.
 */
-static int gensym_adopt_origin(PyObject *found, PyObject *origin) {
+static PyObject *gensym_child(
+    PyObject *parent,
+    PyObject *mark,
+    PyObject *origin) {
 
-  if (! origin)
-    return 0;
+  PyObject *base = parent;
+  PyObject *marks = NULL;
 
-  PyObject *held = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(found));
-  if (held) {
-    int same = (held == origin);
-    if (! same)
-      PyErr_Format(PyExc_ValueError,
-                   "%R already has another origin, module %S",
-                   KosInternedAtom_NAME(found), KosNamespace_NAME(held));
-    Py_DECREF(held);
-    return same ? 0 : -1;
+  if (KosGensym_Check(parent)) {
+    base = KosGensym_BASE(parent);
+    if (KosGensym_ORIGIN(parent))
+      origin = KosGensym_ORIGIN(parent);
+    PyObject *one = PyTuple_Pack(1, mark);
+    if (! one)
+      return NULL;
+    marks = PySequence_Concat(KosGensym_MARKS(parent), one);
+    Py_DECREF(one);
   }
-
-  PyObject *weak = PyWeakref_NewRef(origin, NULL);
-  if (! weak)
-    return -1;
-  Py_XSETREF(KosGensym_ORIGIN(found), weak);
-  return 0;
-}
-
-
-/**
-   The gensym for base, an exact symbol, under marks, a coerced
-   tuple: the interned instance when it exists with that base and
-   those marks, else a new one interned under the derived spelling.
-   origin is the ModuleNamespace that wrote it, or NULL; see
-   gensym_adopt_origin for an interned instance.
-   When the spelling is held by any other atom, sets *taken and
-   returns NULL with no exception; when fresh is set, so does an
-   interned gensym with that base and those marks, since the caller
-   needs one no other code holds. New reference otherwise, or NULL
-   with an exception set.
-*/
-static PyObject *gensym_intern(
-    PyObject *base,
-    PyObject *marks,
-    PyObject *origin,
-    int fresh,
-    int *taken) {
-
-  *taken = 0;
+  else {
+    marks = PyTuple_Pack(1, mark);
+  }
+  if (! marks)
+    return NULL;
 
   PyObject *name = gensym_build_name(base, marks);
-  if (! name)
+  if (! name) {
+    Py_DECREF(marks);
     return NULL;
-
-  PyObject *found = PyDict_GetItem(intern_syms, name);
-  if (found) {
-    // the table holds no reference, and the compare and the adoption
-    // below can run a collection that drops the last one
-    Py_INCREF(found);
-    Py_DECREF(name);
-    if (! fresh && KosGensym_Check(found)
-        && KosGensym_BASE(found) == base) {
-      int same = PyObject_RichCompareBool(
-          KosGensym_MARKS(found), marks, Py_EQ);
-      if (same > 0 && gensym_adopt_origin(found, origin) < 0)
-        same = -1;
-      if (same > 0)
-        return found;
-      if (same < 0) {
-        Py_DECREF(found);
-        return NULL;
-      }
-    }
-    Py_DECREF(found);
-    *taken = 1;
-    return NULL;
-  }
-
-  PyObject *weak = NULL;
-  if (origin) {
-    weak = PyWeakref_NewRef(origin, NULL);
-    if (! weak) {
-      Py_DECREF(name);
-      return NULL;
-    }
   }
 
   KosGensym *g = PyObject_New(KosGensym, &KosGensymType);
   if (! g) {
-    Py_XDECREF(weak);
     Py_DECREF(name);
+    Py_DECREF(marks);
     return NULL;
   }
 
   KosInternedAtom_NAME(g) = name;
-  Py_INCREF(base);
-  g->base = base;
-  Py_INCREF(marks);
+  g->base = Py_NewRef(base);
   g->marks = marks;
-  g->origin = weak;
-
-  if (PyDict_SetItem(intern_syms, name, (PyObject *) g)) {
-    // the key was never set: a gensym with no name was never interned,
-    // and its dealloc leaves the table alone
-    Py_CLEAR(KosInternedAtom_NAME(g));
-    Py_DECREF(g);
-    return NULL;
-  }
-
-  // the intern is a borrowed ref, as for every atom: dealloc removes
-  // the entry when the last real reference drops
-  Py_DECREF(g);
+  g->origin = Py_XNewRef(origin);
+  g->parent = Py_NewRef(parent);
   return (PyObject *) g;
 }
 
@@ -659,15 +600,22 @@ PyObject *KosGensym_NewWithOrigin(
     PyObject *marks,
     PyObject *origin) {
 
-  if (! KosSymbol_CheckExact(base)) {
+  if (KosGensym_Check(base)) {
+    if (origin && KosGensym_ORIGIN(base)) {
+      PyErr_SetString(PyExc_TypeError,
+                      "a gensym keeps the origin it has");
+      return NULL;
+    }
+  }
+  else if (! KosSymbol_CheckExact(base)) {
     PyErr_Format(PyExc_TypeError,
                  "gensym base must be a symbol, not %R", base);
     return NULL;
   }
 
-  if (origin && ! KosModuleNamespace_CheckExact(origin)) {
+  if (origin && ! PyUnicode_CheckExact(origin)) {
     PyErr_Format(PyExc_TypeError,
-                 "gensym origin must be a ModuleNamespace, not %R", origin);
+                 "gensym origin must be a module name, not %R", origin);
     return NULL;
   }
 
@@ -675,15 +623,13 @@ PyObject *KosGensym_NewWithOrigin(
   if (! tup)
     return NULL;
 
-  int taken = 0;
-  PyObject *g = gensym_intern(base, tup, origin, 0, &taken);
-  if (taken) {
-    PyObject *name = gensym_build_name(base, tup);
-    if (name) {
-      PyErr_Format(PyExc_ValueError,
-                   "%R is already interned as another atom", name);
-      Py_DECREF(name);
-    }
+  // one gensym for each mark, each the parent of the next
+  PyObject *g = Py_NewRef(base);
+  Py_ssize_t count = PyTuple_GET_SIZE(tup);
+  for (Py_ssize_t i = 0; g && i < count; i++) {
+    PyObject *child = gensym_child(g, PyTuple_GET_ITEM(tup, i), origin);
+    Py_DECREF(g);
+    g = child;
   }
 
   Py_DECREF(tup);
@@ -691,79 +637,24 @@ PyObject *KosGensym_NewWithOrigin(
 }
 
 
-/**
-   The base, the marks and the origin a fresh gensym extends, from
-   name: a gensym, or a str or symbol whose interned atom is one,
-   contributes its own; any other spelling is the base under no marks,
-   with no origin. The out parameters are new references, the origin
-   NULL when there is none.
-*/
-static int gensym_prefix(
-    PyObject *name,
-    PyObject **out_base,
-    PyObject **out_marks,
-    PyObject **out_origin) {
-
-  *out_origin = NULL;
-
-  PyObject *atom = KosSymbol_FromString(name ? name : _str_gensym);
-  if (! atom)
-    return -1;
-
-  if (KosGensym_Check(atom)) {
-    *out_origin = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(atom));
-    *out_base = KosGensym_BASE(atom);
-    Py_INCREF(*out_base);
-    *out_marks = KosGensym_MARKS(atom);
-    Py_INCREF(*out_marks);
-    Py_DECREF(atom);
-    return 0;
-  }
-
-  *out_base = atom;
-  *out_marks = PyTuple_New(0);
-  if (! *out_marks) {
-    Py_DECREF(atom);
-    return -1;
-  }
-  return 0;
-}
-
-
 PyObject *KosGensym_FromString(
     PyObject *name,
     PyObject *predicate) {
 
-  PyObject *base = NULL;
-  PyObject *prefix = NULL;
-  PyObject *origin = NULL;
-  PyObject *result = NULL;
-
-  if (gensym_prefix(name, &base, &prefix, &origin))
+  // a gensym is extended; any other name is the base
+  PyObject *parent = KosSymbol_FromString(name ? name : _str_gensym);
+  if (! parent)
     return NULL;
+
+  PyObject *result = NULL;
 
   while (1) {
     PyObject *mark = PyLong_FromUnsignedLongLong(KosGensym_NextMark());
     if (! mark)
       break;
 
-    PyObject *one = PyTuple_Pack(1, mark);
+    PyObject *cand = gensym_child(parent, mark, NULL);
     Py_DECREF(mark);
-    if (! one)
-      break;
-
-    PyObject *marks = PySequence_Concat(prefix, one);
-    Py_DECREF(one);
-    if (! marks)
-      break;
-
-    // a spelling some other atom holds is skipped: the next mark is
-    // as good as this one
-    int taken = 0;
-    PyObject *cand = gensym_intern(base, marks, origin, 1, &taken);
-    Py_DECREF(marks);
-    if (taken)
-      continue;
     if (! cand)
       break;
 
@@ -772,9 +663,6 @@ PyObject *KosGensym_FromString(
       break;
     }
 
-    // every arm that does not hand back the candidate releases it:
-    // atoms are weakly interned, so holding one keeps its spelling
-    // reserved for the life of the process
     PyObject *maybe = PyObject_CallFunctionObjArgs(predicate, cand, NULL);
     if (! maybe) {
       Py_DECREF(cand);
@@ -796,20 +684,16 @@ PyObject *KosGensym_FromString(
     Py_DECREF(cand);
   }
 
-  Py_DECREF(base);
-  Py_DECREF(prefix);
-  Py_XDECREF(origin);
+  Py_DECREF(parent);
   return result;
 }
 
 
 static void gensym_dealloc(PyObject *self) {
-  // leave the intern table before any field drops, so nothing that
-  // runs during the drops can look the dying spelling up
-  atom_forget(self, intern_syms);
   Py_CLEAR(KosGensym_BASE(self));
   Py_CLEAR(KosGensym_MARKS(self));
   Py_CLEAR(KosGensym_ORIGIN(self));
+  Py_CLEAR(KosGensym_PARENT(self));
   Py_CLEAR(KosInternedAtom_NAME(self));
   Py_TYPE(self)->tp_free(self);
 }
@@ -893,10 +777,14 @@ static PyObject *gensym_get_marks(PyObject *self, void *closure) {
 
 static PyObject *gensym_get_origin(PyObject *self, void *closure) {
   (void) closure;
-  PyObject *origin = KosModuleNamespace_FromWeak(KosGensym_ORIGIN(self));
-  if (! origin)
-    Py_RETURN_NONE;
-  return origin;
+  PyObject *origin = KosGensym_ORIGIN(self);
+  return Py_NewRef(origin ? origin : Py_None);
+}
+
+
+static PyObject *gensym_get_parent(PyObject *self, void *closure) {
+  (void) closure;
+  return Py_NewRef(KosGensym_PARENT(self));
 }
 
 
@@ -907,8 +795,11 @@ static PyGetSetDef gensym_getset[] = {
     "Tuple of the expansions that introduced it, outermost first",
     NULL },
   { "origin", gensym_get_origin, NULL,
-    "The ModuleNamespace whose template wrote it, held weakly, or None"
-    " when it has none or the namespace is gone",
+    "The name of the module whose template wrote it, or None",
+    NULL },
+  { "parent", gensym_get_parent, NULL,
+    "The atom it was derived from: the gensym under its marks less\n"
+    "the newest, or its base",
     NULL },
   { NULL }
 };
@@ -957,7 +848,7 @@ PyTypeObject KosGensymType = {
   .tp_doc = "A symbol scoped by expansion marks: gensym(name=None, "
             "predicate=None) mints a fresh mark, gensym(base, marks=..., "
             "origin=None) spells base under the given marks, written by "
-            "a template of the module namespace origin",
+            "a template of the module named origin",
   .tp_methods = gensym_methods,
   .tp_getset = gensym_getset,
   .tp_new = gensym_new,

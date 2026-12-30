@@ -25,7 +25,8 @@ convenience syntax to runtime call forms of builder functions.
 from ...bootstrap import builtin
 from ...exceptions import SpecialError
 from ...hygiene import (
-    check_template_ellipses, extern_atoms, function_constant)
+    check_template_ellipses, extern_atoms, function_constant,
+    name_template_variables)
 from ...lib import FormalsSpec, OpCode, cons, keyword, nil, symbol
 from ...matcher import (
     BIND, BODY, CALLEDBY, LIST, MATCH, REPEAT, SYMBOL, VALUE,
@@ -238,6 +239,7 @@ def special_compile_syntax_rules(compiler, called_by, name, literals, rules):
             raw_rule)
         pattern = rules_rule_pattern(pattern_src, literals_expr, raw_rule)
         lowered = lower_rule(pattern, pattern_src)
+        template_expr = name_template_variables(template_expr, lowered[3])
         check_template_ellipses(template_expr, lowered[3])
         rows.append((
             pattern, pattern_src, lowered, quoted(template_expr)))
@@ -271,10 +273,12 @@ def special_compile_bare_syntax(compiler, called_by, name, slot, template):
     to attach it to an existing syntax.
     """
 
-    check_template_ellipses(template.datum, {symbol(str(slot.datum)): 0})
+    depths = {symbol(str(slot.datum)): 0}
+    template_expr = name_template_variables(template.datum, depths)
+    check_template_ellipses(template_expr, depths)
     frag = begin_build(compiler, called_by, str(name.datum))
     frag.instruction(OpCode.CONST, str(slot.datum))
-    frag.merge(compiler.full_compile(quoted(template.datum)))
+    frag.merge(compiler.full_compile(quoted(template_expr)))
     return end_build(frag, "build-bare-syntax", 4)
 
 
@@ -338,6 +342,7 @@ def special_compile_syntax_match(compiler, called_by, name, rules):
             raw_rule)
         pattern = match_rule_pattern(pattern_src, namesym)
         lowered = lower_rule(pattern, pattern_src)
+        template_expr = name_template_variables(template_expr, lowered[3])
         check_template_ellipses(template_expr, lowered[3])
         rows.append((
             pattern, pattern_src, lowered, quoted(template_expr)))

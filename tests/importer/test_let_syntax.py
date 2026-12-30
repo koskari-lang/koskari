@@ -216,12 +216,4 @@ class TestMalformedTransformer(BasicsCompileHelpers):
         self.refused("(let-syntax foo 5 1)", "foo")
 
 
-    async def test_body_syntax_without_transformer(self):
-        self.refused("(lambda [] (syntax foo) 1)", "foo")
-
-
-    async def test_body_syntax_docstring_only(self):
-        self.refused('(lambda [] (syntax foo "doc") 1)', "foo")
-
-
 # The end.

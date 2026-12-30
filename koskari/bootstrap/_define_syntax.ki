@@ -82,9 +82,7 @@ let []:
     ;;
     ;; A transformer is a module binding, so the extension is stored
     ;; there with define-global from any depth, and its arms exist once
-    ;; the form has run. A body syntax lives only in the compiler's
-    ;; overlay, so extending it fails on the read of compile/NAME when
-    ;; the body runs, as any other use before definition does.
+    ;; the form has run.
 
     (macro-rules extend-syntax
         [syntax-rules syntax-match
@@ -209,7 +207,8 @@ define-syntax let-syntax:
       var key (cond ((n.startswith "compile/") n)
                        (else: f"compile/{n}"))
 
-      ; the templates name bindings of this scope, not the module's
+      ; a rule for this one form: its templates' names mean what
+      ; they mean where they land in it
       var local (.without_origin (expr))
 
       with [(c.macro_overlay key local)]:
@@ -218,37 +217,16 @@ define-syntax let-syntax:
 
 define-syntax syntax:
   """
-  Define a syntax transformer. At module top level it is bound as
-  define-syntax binds it; inside a body it applies to the rest of
-  that body.
+  Define a syntax transformer, bound as define-syntax binds it. A
+  transformer is a module binding: inside a body it is bound when
+  the body runs, and the forms of that body do not see it.
   """
 
   special-rules []:
     case [c (syntax name part rest ...)]:
       var parts (list ({(yield part.datum)
                         (for-each [r rest] (yield r.datum))}))
-      if (== c.scope_depth 0):
-        (c.full_compile `(define-syntax ,name.datum ,@parts))
-
-      else:
-        ;; the transformer form is the last part, after any docstring
-        var form (cond (parts parts[-1]) (else: None))
-        (cond
-          [(not (pair? form))
-           (raise (CompilerError
-             f"the transformer of {name.datum} must be a form such as"-
-             f" (syntax-rules ...), not {form}"
-             None name.position c.filename))])
-        var src `(,(car form) ,name.datum ,@(cdr form))
-        var expr ((c.full_compile src).as_expression (vars c.module))
-
-        var n (str name.datum)
-        var key (cond ((n.startswith "compile/") n)
-                         (else: f"compile/{n}"))
-
-        ;; the templates name bindings of this scope, not the module's
-        (c.scope_overlay key (.without_origin (expr)))
-        (c.full_compile None)
+      (c.full_compile `(define-syntax ,name.datum ,@parts))
 
 
 syntax datum:

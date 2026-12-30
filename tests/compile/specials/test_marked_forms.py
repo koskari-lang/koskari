@@ -154,32 +154,34 @@ class TestMarkedForms(SpecialsTestCase):
 
 
     async def test_quote_syntax_keeps_marks(self):
-        form = build_proper(S("quote-syntax"), build_proper(M("t"), S("u")))
+        t = M("t")
+        form = build_proper(S("quote-syntax"), build_proper(t, S("u")))
         expr, module = self.compile_form(form)
         items = list(unpack(await expr()))
-        self.assertIs(items[0], M("t"))
+        self.assertIs(items[0], t)
         self.assertIs(items[1], S("u"))
-        form = build_proper(S("quote-syntax"), M("t"))
+        form = build_proper(S("quote-syntax"), t)
         expr, module = self.compile_form(form)
-        self.assertIs(await expr(), M("t"))
+        self.assertIs(await expr(), t)
 
 
     async def test_quasiquote_syntax_keeps_marks_and_reads_unquote(self):
+        a, z, t = M("a"), M("z"), M("t")
         form = build_proper(
             S("quasiquote-syntax"),
             build_proper(
-                M("a"),
+                a,
                 build_proper(S("unquote"), build_proper(S("add"), 1, 1)),
                 build_proper(S("unquote-splicing"), S("rest"))))
         expr, module = self.compile_form(
-            form, add=lambda a, b: a + b, rest=build_proper(M("z")))
+            form, add=lambda a, b: a + b, rest=build_proper(z))
         items = list(unpack(await expr()))
-        self.assertIs(items[0], M("a"))
+        self.assertIs(items[0], a)
         self.assertEqual(items[1], 2)
-        self.assertIs(items[2], M("z"))
-        form = build_proper(S("quasiquote-syntax"), M("t"))
+        self.assertIs(items[2], z)
+        form = build_proper(S("quasiquote-syntax"), t)
         expr, module = self.compile_form(form)
-        self.assertIs(await expr(), M("t"))
+        self.assertIs(await expr(), t)
 
 
     async def test_quasiquote_projects_a_dotted_tail(self):
@@ -188,9 +190,10 @@ class TestMarkedForms(SpecialsTestCase):
         result = await expr()
         self.assertIs(result.car, S("a"))
         self.assertIs(result.cdr, S("t"))
-        form = build_proper(S("quasiquote-syntax"), cons(S("a"), M("t")))
+        t = M("t")
+        form = build_proper(S("quasiquote-syntax"), cons(S("a"), t))
         expr, module = self.compile_form(form)
-        self.assertIs((await expr()).cdr, M("t"))
+        self.assertIs((await expr()).cdr, t)
 
 
     async def test_attribute_name_is_a_label(self):
@@ -321,7 +324,7 @@ class TestMarkResolutionStreams(TestMarkedForms):
             build_proper(S("define"), M("base"), 4),
             build_proper(S("define"), M("C"), build_proper(
                 S("build-class"), M("C"), build_proper(),
-                build_proper(S("define"), M("member"), M("base")))),
+                build_proper(S("define"), S("member"), M("base")))),
             build_proper(S("attr"), M("C"), S("member")))
         expr, module = self.compile_form(form)
         self.assertEqual(await expr(), 4)

@@ -280,8 +280,7 @@ class TestOtherModule(ExternsCase):
         spec = mod.read.code.namespace_spec
         self.assertEqual(
             spec.extern_syms,
-            (("ext_provider.value", vars(self.provider), "value",
-              False),))
+            (("ext_provider.value", "ext_provider", "value", False),))
         self.assertEqual(spec.closure_syms, ())
 
 
@@ -510,10 +509,13 @@ class TestSameModule(ExternsCase):
         self.assertEqual(mod.value, "let")
 
 
-    def test_unshadowed_name_is_an_ordinary_one(self):
-        spec = self.provider.plain.code.namespace_spec
-        self.assertEqual(spec.extern_syms, ())
-        self.assertEqual(spec.closure_syms, ("value",))
+    def test_unshadowed_name_is_read_through_its_module(self):
+        mod = self.provider
+        spec = mod.plain.code.namespace_spec
+        self.assertEqual(
+            spec.extern_syms,
+            (("ext_provider.value", "ext_provider", "value", False),))
+        self.assertEqual(demand_call(mod.plain), "provider")
 
 
 class TestSameModuleWrite(ExternsCase):
@@ -591,7 +593,7 @@ class TestCoreMacros(ExternsCase):
         from koskari.hygiene import mark_atom
         from koskari.lib import cons, nil, symbol
 
-        core = builtins_namespace()
+        core = builtins_namespace().name
         names = cons(
             mark_atom(symbol("len"), 92, core),
             mark_atom(symbol("abs"), 92, core),
@@ -607,7 +609,7 @@ class TestCoreMacros(ExternsCase):
         from koskari.hygiene import mark_atom
         from koskari.lib import cons, nil, symbol
 
-        atom = mark_atom(symbol(name), mark, builtins_namespace())
+        atom = mark_atom(symbol(name), mark, builtins_namespace().name)
         return cons(symbol("setq"), atom, 1, nil)
 
 

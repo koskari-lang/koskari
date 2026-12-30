@@ -20,7 +20,6 @@ Unit tests for the gensym type: a symbol scoped by expansion marks
 """
 
 
-import gc
 import unittest
 
 import pytest
@@ -84,8 +83,6 @@ class TestGensymType(unittest.TestCase):
     def test_rejects_non_symbol_base(self):
         with self.assertRaises(TypeError):
             gensym(keyword("tmp"), marks=1)
-        with self.assertRaises(TypeError):
-            gensym(gensym(symbol("tmp"), marks=1), marks=2)
 
 
     def test_rejects_empty_marks(self):
@@ -116,15 +113,24 @@ class TestGensymType(unittest.TestCase):
 class TestGensymIdentity(unittest.TestCase):
 
 
-    def test_one_object_per_base_and_marks(self):
+    def test_same_base_and_marks_are_distinct(self):
         a = gensym(symbol("t"), marks=(1,))
         b = gensym(symbol("t"), marks=(1,))
-        self.assertIs(a, b)
+        self.assertIsNot(a, b)
+        self.assertNotEqual(a, b)
+        self.assertEqual(str(a), str(b))
 
 
-    def test_symbol_of_the_spelling_is_the_gensym(self):
+    def test_symbol_of_the_spelling_is_a_plain_symbol(self):
         a = gensym(symbol("t"), marks=(1,))
-        self.assertIs(symbol("t#1"), a)
+        found = symbol("t#1")
+        self.assertIs(type(found), symbol)
+        self.assertIsNot(found, a)
+
+
+    def test_symbol_of_a_gensym_is_the_gensym(self):
+        a = gensym(symbol("t"), marks=(1,))
+        self.assertIs(symbol(a), a)
 
 
     def test_equality_is_identity(self):
@@ -146,39 +152,6 @@ class TestGensymIdentity(unittest.TestCase):
         self.assertEqual(d[a], 2)
         self.assertNotIn(a, (symbol("t"),))
         self.assertNotIn(symbol("t"), (a,))
-
-
-    def test_spelling_held_by_a_plain_symbol_raises(self):
-        held = symbol("held#7")
-        with self.assertRaises(ValueError):
-            gensym(symbol("held"), marks=7)
-        del held
-
-
-    def test_spelling_held_by_another_gensym_raises(self):
-        held = gensym(symbol("a#1"), marks=2)
-        self.assertEqual(str(held), "a#1#2")
-        with self.assertRaises(ValueError):
-            gensym(symbol("a"), marks=(1, 2))
-        del held
-
-
-    def test_fresh_skips_a_held_spelling(self):
-        nxt = gensym.next_mark()
-        held = symbol(f"skip#{nxt + 1:x}")
-        g = gensym("skip")
-        self.assertIsNot(g, held)
-        self.assertEqual(g.marks[0], nxt + 2)
-        del held
-
-
-    def test_fresh_skips_an_explicit_gensym(self):
-        nxt = gensym.next_mark()
-        held = gensym(symbol("q"), marks=(nxt + 1,))
-        g = gensym("q")
-        self.assertIsNot(g, held)
-        self.assertEqual(g.marks[0], nxt + 2)
-        del held
 
 
     def test_sixteen_digit_mark(self):
@@ -227,21 +200,10 @@ class TestGensymIdentity(unittest.TestCase):
         self.assertTrue(all(b >= 1 for b in bases))
 
 
-class TestGensymLifetime(unittest.TestCase):
+class TestGensymPredicate(unittest.TestCase):
 
 
-    def test_dealloc_leaves_the_base_interned(self):
-        base = symbol("keep")
-        g = gensym(base, marks=(9,))
-        self.assertIs(symbol("keep#9"), g)
-        del g
-        gc.collect()
-        self.assertIs(symbol("keep"), base)
-        fresh = symbol("keep#9")
-        self.assertIs(type(fresh), symbol)
-
-
-    def test_rejected_candidate_releases_its_spelling(self):
+    def test_rejected_candidate_is_passed_over(self):
         seen = []
 
         def predicate(sym):
@@ -251,18 +213,16 @@ class TestGensymLifetime(unittest.TestCase):
         g = gensym("cand", predicate)
         self.assertEqual(len(seen), 2)
         self.assertEqual(str(g), seen[1])
-        rejected = symbol(seen[0])
-        self.assertIs(type(rejected), symbol)
 
 
 class TestGensymOrigin(unittest.TestCase):
 
 
     def test_origin_reads_back(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         g = gensym(symbol("t"), marks=1, origin=ns)
-        self.assertIs(g.origin, ns)
-        self.assertIs(gensym("s", marks=(1, 2), origin=ns).origin, ns)
+        self.assertEqual(g.origin, ns)
+        self.assertEqual(gensym("s", marks=(1, 2), origin=ns).origin, ns)
 
 
     def test_origin_is_none_by_default(self):
@@ -280,81 +240,73 @@ class TestGensymOrigin(unittest.TestCase):
     def test_origin_is_read_only(self):
         g = gensym(symbol("t"), marks=1)
         with self.assertRaises(AttributeError):
-            g.origin = ModuleNamespace("origin-a", {})
+            g.origin = "origin-a"
 
 
     def test_origin_does_not_change_the_spelling(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         g = gensym(symbol("t"), marks=1, origin=ns)
         self.assertEqual(str(g), "t#1")
 
 
-    def test_origin_dies_with_the_namespace(self):
-        ns = ModuleNamespace("origin-a", {})
-        g = gensym(symbol("t"), marks=1, origin=ns)
-        # the namespace reaches the gensym, as quoted data does
-        ns["quoted"] = g
-        del ns
-        gc.collect()
-        self.assertIsNone(g.origin)
-
-
-    def test_intern_hit_with_the_same_origin(self):
-        ns = ModuleNamespace("origin-a", {})
-        g = gensym(symbol("t"), marks=1, origin=ns)
-        self.assertIs(gensym(symbol("t"), marks=1, origin=ns), g)
-
-
-    def test_intern_hit_without_an_origin_keeps_it(self):
-        ns = ModuleNamespace("origin-a", {})
-        g = gensym(symbol("t"), marks=1, origin=ns)
-        self.assertIs(gensym(symbol("t"), marks=1), g)
-        self.assertIs(g.origin, ns)
-
-
-    def test_intern_hit_with_another_origin_raises(self):
-        ns = ModuleNamespace("origin-a", {})
-        other = ModuleNamespace("origin-b", {})
-        g = gensym(symbol("t"), marks=1, origin=ns)
-        with self.assertRaisesRegex(ValueError, "origin-a"):
-            gensym(symbol("t"), marks=1, origin=other)
-        self.assertIs(g.origin, ns)
-
-
-    def test_intern_hit_adopts_an_origin(self):
-        ns = ModuleNamespace("origin-a", {})
-        g = gensym(symbol("t"), marks=1)
-        self.assertIs(gensym(symbol("t"), marks=1, origin=ns), g)
-        self.assertIs(g.origin, ns)
-
-
-    def test_intern_hit_replaces_a_dead_origin(self):
-        ns = ModuleNamespace("origin-a", {})
-        g = gensym(symbol("t"), marks=1, origin=ns)
-        del ns
-        gc.collect()
-        other = ModuleNamespace("origin-b", {})
-        self.assertIs(gensym(symbol("t"), marks=1, origin=other), g)
-        self.assertIs(g.origin, other)
-
-
     def test_origin_requires_marks(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         with self.assertRaises(TypeError):
             gensym("t", origin=ns)
 
 
-    def test_origin_is_a_module_namespace(self):
+    def test_origin_is_a_module_name(self):
         with self.assertRaises(TypeError):
-            gensym(symbol("t"), marks=1, origin="origin-a")
+            gensym(symbol("t"), marks=1, origin=ModuleNamespace("m", {}))
         with self.assertRaises(TypeError):
             gensym(symbol("t"), marks=1, origin={})
 
 
+    def test_parent_of_one_mark_is_the_base(self):
+        base = symbol("pizza")
+        g = gensym(base, marks=1)
+        self.assertIs(g.parent, base)
+
+
+    def test_parent_is_the_gensym_it_was_derived_from(self):
+        base = symbol("pizza")
+        older = gensym(base, marks=1)
+        g = gensym(older, marks=2)
+        self.assertIs(g.parent, older)
+        self.assertEqual(g.marks, (1, 2))
+
+
+    def test_several_marks_make_each_older_gensym(self):
+        base = symbol("pizza")
+        g = gensym(base, marks=(1, 2))
+        self.assertEqual(g.parent.marks, (1,))
+        self.assertIs(g.parent.parent, base)
+
+
+    def test_gensym_base_keeps_its_origin(self):
+        older = gensym(symbol("pizza"), marks=1, origin="origin-a")
+        self.assertEqual(gensym(older, marks=2).origin, "origin-a")
+        with self.assertRaises(TypeError):
+            gensym(older, marks=2, origin="origin-b")
+
+
+    def test_gensym_base_without_an_origin_takes_one(self):
+        older = gensym(symbol("pizza"), marks=1)
+        newer = gensym(older, marks=(2, 3), origin="origin-a")
+        self.assertEqual(newer.origin, "origin-a")
+        self.assertEqual(newer.parent.origin, "origin-a")
+        self.assertIsNone(older.origin)
+
+
+    def test_fresh_gensym_over_a_gensym_has_it_as_parent(self):
+        g = gensym(symbol("pizza"), marks=1)
+        self.assertIs(gensym(g).parent, g)
+
+
     def test_fresh_mark_on_a_gensym_keeps_the_origin(self):
-        ns = ModuleNamespace("origin-a", {})
+        ns = "origin-a"
         g = gensym(symbol("t"), marks=1, origin=ns)
-        self.assertIs(gensym(g).origin, ns)
+        self.assertEqual(gensym(g).origin, ns)
 
 
 class TestGensymPrinting(unittest.TestCase):

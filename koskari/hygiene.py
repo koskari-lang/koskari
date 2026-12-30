@@ -40,11 +40,10 @@ from koskari.types import (
 
 
 __all__ = (
-    "Deferred",
+    "Pending",
     "Extern",
     "HygieneFunctionSpec",
     "Resolver",
-    "binding_atom",
     "candidates",
     "check_template_ellipses",
     "declared_spellings",
@@ -55,34 +54,53 @@ __all__ = (
     "function_constant",
     "mark_atom",
     "mark_expansion",
+    "name_template_variables",
     "peel_datums",
 )
 
 
-def mark_atom(atom, mark, origin=None):
+def mark_atom(atom, mark, origin=None, marked=None):
     """
     The atom scoped by ``mark``: a symbol becomes a gensym over it, a
     gensym gains ``mark`` as its newest, a keyword becomes the keyword
     of its marked symbol, and anything else is returned unchanged
 
     A symbol takes ``origin`` with its first mark. A gensym keeps the
-    origin it has, None included, so the origin is that of the oldest
-    mark
+    origin it has, so the origin is that of the oldest mark a module's
+    transformer made. A gensym with none, as a let-syntax template
+    writes, takes ``origin``: a module's macro that transcribes it is
+    where the name was written into a module
 
     :param atom: a source atom
     :param mark: the expansion mark, an int
-    :param origin: the namespace of the module whose template wrote
-        the atom, or None
+    :param origin: the name of the module whose template wrote the
+        atom, or None
+    :param marked: the symbols one expansion has marked so far, each
+        mapped to its gensym and keyed by its base and its marks, so a
+        symbol met again is the same gensym
     """
 
-    if isinstance(atom, gensym):
-        return gensym(
-            atom.base, marks=atom.marks + (mark,), origin=atom.origin)
-    if is_symbol(atom):
-        return gensym(atom, marks=mark, origin=origin)
     if type(atom) is keyword:
-        return keyword(mark_atom(atom.symbol, mark, origin))
-    return atom
+        return keyword(mark_atom(atom.symbol, mark, origin, marked))
+    if not is_symbol(atom):
+        return atom
+
+    derived = isinstance(atom, gensym)
+    key = (atom.base, atom.marks if derived else ())
+
+    if marked is not None:
+        found = marked.get(key)
+        if found is not None:
+            return found
+
+    if derived and atom.origin is not None:
+        found = gensym(atom, marks=mark)
+    else:
+        found = gensym(atom, marks=mark, origin=origin)
+
+    if marked is not None:
+        marked[key] = found
+    return found
 
 
 # --- Template expansion
@@ -116,6 +134,57 @@ def _datumq_directive(template):
             f" {count}: {template}",
             template)
     return Datum(rest.car, get_position(rest))
+
+
+def name_template_variables(template, variables):
+    """
+    A rule's template with each reference to one of its pattern
+    variables written as the plain symbol of that variable's name. A
+    variable an outer template wrote is a gensym, and the matcher
+    carries it as its marked spelling; the template's reference is
+    given the same spelling as a plain symbol, which is what the
+    bindings are keyed by and what a .kio stores unchanged. Walks the
+    template as expand_template_with_hygiene does: a datumq directive
+    is raw. A cell that holds no reference is kept as it is, and a
+    rebuilt one keeps its position and delimiter style
+
+    :param template: the template form
+    :param variables: the plain symbols of the rule's variable names
+    :return: the template, or a copy naming its variables plainly
+    """
+
+    if type(template) is gensym:
+        plain = symbol(str(template))
+        return plain if plain in variables else template
+
+    if not is_pair(template) or is_nil(template):
+        return template
+
+    if _is_datumq_directive(template):
+        return template
+
+    cells = []
+    tail = template
+    while is_pair(tail) and not is_nil(tail):
+        cells.append(tail)
+        tail = tail.cdr
+
+    out = name_template_variables(tail, variables)
+    changed = out is not tail
+    for cell in reversed(cells):
+        car = name_template_variables(cell.car, variables)
+        if car is cell.car and not changed:
+            out = cell
+            continue
+        changed = True
+        if isinstance(cell, bracket_pair):
+            out = bracket_cons(car, out)
+        else:
+            out = cons(car, out)
+        pos = get_position(cell)
+        if pos:
+            out.set_position(pos)
+    return out
 
 
 def _collect_symbols(expr, out):
@@ -224,7 +293,7 @@ def _is_ellipsis_escape(template):
 
 def expand_template_with_hygiene(
         template, bindings, mark=None, literal_ellipsis=False,
-        origin=None):
+        origin=None, marked=None):
     """
     Substitute pattern bindings into a template and mark the symbols
     the template itself introduces
@@ -247,9 +316,14 @@ def expand_template_with_hygiene(
     :param mark: the expansion mark to box template atoms with, or None
         to substitute without marking
     :param literal_ellipsis: inside an escape: ellipses are elements
-    :param origin: the namespace of the module that wrote the template,
+    :param origin: the name of the module that wrote the template,
         recorded on each symbol it introduces, or None
+    :param marked: the symbols this expansion has marked so far; see
+        mark_atom
     """
+
+    if marked is None:
+        marked = {}
 
     if is_symbol(template):
         if template in bindings:
@@ -262,11 +336,11 @@ def expand_template_with_hygiene(
 
         if mark is None:
             return template
-        return mark_atom(template, mark, origin)
+        return mark_atom(template, mark, origin, marked)
 
     if not is_pair(template):
         if mark is not None and type(template) is keyword:
-            return mark_atom(template, mark, origin)
+            return mark_atom(template, mark, origin, marked)
         return template
 
     # (datumq X) emits X raw; a transcription consumes the directive,
@@ -277,7 +351,7 @@ def expand_template_with_hygiene(
     if not literal_ellipsis and _is_ellipsis_escape(template):
         return expand_template_with_hygiene(
             template.cdr.car, bindings, mark, literal_ellipsis=True,
-            origin=origin)
+            origin=origin, marked=marked)
 
     # the spine's elements, and a dotted template's terminator apart
     # from them so it stays the terminator
@@ -287,7 +361,7 @@ def expand_template_with_hygiene(
         items.append(cell.car)
         cell = cell.cdr
     tail = expand_template_with_hygiene(
-        cell, bindings, mark, literal_ellipsis, origin) \
+        cell, bindings, mark, literal_ellipsis, origin, marked) \
         if not is_nil(cell) else None
 
     out = []
@@ -299,7 +373,7 @@ def expand_template_with_hygiene(
                and i + 1 < len(items) and items[i + 1] is Ellipsis)
         if not rep:
             out.append(expand_template_with_hygiene(
-                elem, bindings, mark, literal_ellipsis, origin))
+                elem, bindings, mark, literal_ellipsis, origin, marked))
             i += 1
             continue
 
@@ -325,7 +399,7 @@ def expand_template_with_hygiene(
             sub = _slice_bindings(bindings, controlling, rep_i)
             out.append(
                 expand_template_with_hygiene(
-                    elem, sub, mark, origin=origin))
+                    elem, sub, mark, origin=origin, marked=marked))
         i += 2
 
     # preserve the template's delimiter style: a bracket-pair template
@@ -377,7 +451,8 @@ def check_template_ellipses(template, depths, depth=0, literal=False):
                 and rest.car is Ellipsis):
             syms = set()
             _collect_symbols(elem, syms)
-            if not any(depths.get(sym, 0) > depth for sym in syms):
+            if not any(depths.get(sym, 0) > depth
+                       for sym in syms):
                 raise CompilerError(
                     "template ellipsis follows no pattern variable"
                     " captured under an ellipsis; write a literal"
@@ -395,7 +470,7 @@ def check_template_ellipses(template, depths, depth=0, literal=False):
 # --- Expansion finalize
 
 
-def mark_expansion(form, mark, seen=None, origin=None):
+def mark_expansion(form, mark, seen=None, origin=None, marked=None):
     """
     A copy of a procedural expansion with every symbol outside a
     ``Datum`` scoped by ``mark``. A ``Datum`` is substituted material
@@ -407,8 +482,10 @@ def mark_expansion(form, mark, seen=None, origin=None):
     :param form: the handler's output
     :param mark: the expansion mark
     :param seen: ids of the cells enclosing this form on the walk
-    :param origin: the namespace of the module whose macro built the
+    :param origin: the name of the module whose macro built the
         form, recorded on each symbol first marked here, or None
+    :param marked: the symbols this expansion has marked so far; see
+        mark_atom
     :return: the marked copy
     :raises CompilerError: when the output is cyclic
     """
@@ -416,8 +493,11 @@ def mark_expansion(form, mark, seen=None, origin=None):
     if isinstance(form, Datum):
         return form
 
+    if marked is None:
+        marked = {}
+
     if not is_pair(form) or is_nil(form):
-        return mark_atom(form, mark, origin)
+        return mark_atom(form, mark, origin, marked)
 
     if seen is None:
         seen = set()
@@ -438,11 +518,11 @@ def mark_expansion(form, mark, seen=None, origin=None):
     if isinstance(tail, Datum):
         end = tail
     else:
-        end = mark_atom(tail, mark, origin)
+        end = mark_atom(tail, mark, origin, marked)
 
     out = end
     for cell in reversed(items):
-        car = mark_expansion(cell.car, mark, seen, origin)
+        car = mark_expansion(cell.car, mark, seen, origin, marked)
         if isinstance(cell, bracket_pair):
             out = bracket_cons(car, out)
         else:
@@ -517,7 +597,7 @@ def peel_datums(form):
     return form
 
 
-def finalize_expansion(form, mark=None, origin=None):
+def finalize_expansion(form, mark=None, origin=None, marked=None):
     """
     Finish one expansion for the compiler: mark a procedural arm's
     output when ``mark`` is given, then peel the ``Datum`` boxes
@@ -525,13 +605,14 @@ def finalize_expansion(form, mark=None, origin=None):
     :param form: the expansion output
     :param mark: the expansion mark for a procedural arm, or None when
         transcription marked the output already
-    :param origin: the namespace of the module whose macro built the
+    :param origin: the name of the module whose macro built the
         form, or None
+    :param marked: the symbols the expansion has marked; see mark_atom
     :return: the finished form
     """
 
     if mark is not None:
-        form = mark_expansion(form, mark, origin=origin)
+        form = mark_expansion(form, mark, origin=origin, marked=marked)
     return peel_datums(form)
 
 
@@ -600,27 +681,6 @@ def extern_atoms(pattern, names):
     return found
 
 
-def binding_atom(compiler, atom):
-    """
-    The atom a binder declares: in a class body, an attribute of the
-    class, a label named by its bare spelling; elsewhere the atom as
-    written, so a template's binder stays its own. The class body
-    records a gensym it declares bare, so a reference the same
-    template wrote finds the member
-
-    :param compiler: the compiler, whose innermost open scope decides
-    :param atom: the binder's symbol or gensym
-    """
-
-    scopes = compiler.lexical_stack
-    if scopes and scopes[-1].collector_scope:
-        base = atom.base
-        if base is not atom:
-            scopes[-1].member_atoms.add(atom)
-        return base
-    return atom
-
-
 # --- Resolution
 
 def candidates(atom):
@@ -636,22 +696,27 @@ def candidates(atom):
     base = atom.base
     if base is atom:
         return [atom]
-    marks = atom.marks
-    origin = atom.origin
-    out = [atom]
-    for n in range(len(marks) - 1, 0, -1):
-        out.append(gensym(base, marks=marks[:n], origin=origin))
+    out = []
+    while atom is not base:
+        out.append(atom)
+        atom = atom.parent
     out.append(base)
     return out
 
 
 def declared_spellings(fragment):
     """
-    The spellings a fragment declares or pulls from the module
+    The spellings a fragment declares or pulls from the module. A
+    named lambda's self name is among them: it becomes a local only
+    when the body's completion finds a reference to it, and is visible
+    in the body before that
     """
 
-    return {str(n) for n in fragment.declares} | {
-        str(n) for n in fragment._request_global}
+    names = {str(n) for n in fragment.declares}
+    names.update(str(n) for n in fragment._request_global)
+    if fragment.self_ref is not None:
+        names.add(str(fragment.self_ref))
+    return names
 
 
 class Extern:
@@ -660,7 +725,7 @@ class Extern:
     its NamespaceSpec, before the spec is built
 
     :param sym: the symbol the fragment reads it by
-    :param origin: the module's namespace
+    :param origin: the module's name
     :param name: the spelling the module binds it under
     """
 
@@ -690,19 +755,14 @@ class Resolver:
     A marked spelling bound in the module was defined by an earlier
     turn, as a macro-generating macro's expansion leaves behind
 
-    A named lambda's self name is declared only when its completion
-    finds a reference to it, so the self names of the fragment and of
-    the fragments enclosing it are visible by identity instead
-
-    :param fragment: the fragment being completed, its deferred
+    :param fragment: the fragment being completed, its pending
         constants complete
     :param ancestors: the fragments enclosing it, outermost first
     :param module_ns: the namespace of the module being compiled
     """
 
     __slots__ = (
-        "fragment", "declared", "module_ns", "self_refs", "shadows",
-        "externs", "member_atoms", "home_names")
+        "declared", "module_ns", "externs")
 
 
     def __init__(
@@ -711,47 +771,19 @@ class Resolver:
             ancestors,
             module_ns):
 
-        self.fragment = fragment
         self.declared = [declared_spellings(fragment)]
         self.declared.extend(
             declared_spellings(f) for f in reversed(ancestors))
         self.module_ns = module_ns
         self.externs = {}
 
-        # the template names resolved to this module's own bindings
-        self.home_names = set()
-
-        # the spellings that may name something other than the module's
-        # binding somewhere in the fragment. One choice holds for the
-        # whole fragment, so a scope captures a name under the spelling
-        # the scopes inside it read it by. What the module's own body
-        # declares is the module's binding
-        self.shadows = set(fragment.scope_spellings())
-        at_module = not ancestors and not fragment.function_scope
-        for spellings in self.declared[1 if at_module else 0:]:
-            self.shadows |= spellings
-
-        # a class body declares a template's binder under its bare
-        # spelling, so the marked reference finds no declaration; the
-        # gensyms so declared are the record that it means the member
-        self.member_atoms = fragment.member_atoms
-
-        self.self_refs = tuple(
-            f.self_ref for f in (fragment, *ancestors)
-            if f.self_ref is not None)
-
-        # a named function's own name hides the module's binding in
-        # its body, though no scope declares it
-        self.shadows.update(str(s) for s in self.self_refs)
-
 
     def choose(self, atom, scopes=()):
         """
-        The first marked candidate for atom that is the self name of
-        the fragment or an ancestor, or whose spelling is declared in
-        an inline scope, the fragment, an ancestor, or the module. When
-        none is, the base for a class member the same template
-        declared, else the binding of the base in the atom's origin
+        The first marked candidate for atom whose spelling is
+        declared in an inline scope, the fragment, an ancestor, or the
+        module. When none is, the binding of the base in the atom's
+        origin
 
         :param atom: a symbol or gensym
         :param scopes: spelling sets of the inline scopes open around
@@ -761,58 +793,29 @@ class Resolver:
 
         cands = candidates(atom)
         for cand in cands[:-1]:
-            if any(cand is s for s in self.self_refs):
-                return cand
             spelling = str(cand)
             if any(spelling in s for s in scopes or ()) \
                     or any(spelling in s for s in self.declared) \
                     or spelling in self.module_ns:
                 return cand
-        if self.is_member(cands, scopes):
-            return cands[-1]
         return self.choose_free(atom)
-
-
-    def is_member(self, cands, scopes):
-        """
-        Whether a reference means a class member: a class body in the
-        fragment declared one of its marked candidates bare, and an
-        open scope declares the base
-
-        :param cands: the reference's candidates, the base last
-        :param scopes: as for choose
-        """
-
-        members = self.member_atoms
-        if not any(cand in members for cand in cands[:-1]):
-            return False
-        if scopes is None:
-            return True
-        name = str(cands[-1])
-        return any(name in s for s in scopes)
 
 
     def choose_free(self, atom):
         """
         The symbol for a name no marked spelling of is declared: the
-        base when it has no origin, and when the origin is this module and
-        nothing in the fragment shadows its binding; else the sym of
-        an extern, whether or not the origin binds the name yet
+        base when it has no origin, else the sym of an extern to the
+        origin's binding of the base, whether or not the origin binds
+        the name yet. The module being compiled is an origin like any
+        other
 
         :param atom: a symbol or gensym
         """
 
-        base = atom.base
         origin = atom.origin
         if origin is None:
-            return base
-
-        name = str(base)
-        if origin is self.module_ns and name not in self.shadows:
-            self.home_names.add(base)
-            return base
-
-        return self.extern(origin, name)
+            return atom.base
+        return self.extern(origin, str(atom.base))
 
 
     def extern(self, origin, name):
@@ -820,26 +823,20 @@ class Resolver:
         The sym the fragment reads origin's name by, one for each
         name of each module
 
-        :param origin: a module namespace
+        :param origin: a module's name
         :param name: the spelling origin binds
         :rtype: symbol
         """
 
-        key = (id(origin), name)
+        key = (origin, name)
         found = self.externs.get(key)
         if found is None:
-            spelling = f"{origin.name}.{name}"
-            taken = {str(e.sym) for e in self.externs.values()}
-            sym, count = spelling, 1
-            while sym in taken:
-                count += 1
-                sym = f"{spelling}~{count}"
-            found = Extern(symbol(sym), origin, name)
+            found = Extern(symbol(f"{origin}.{name}"), origin, name)
             self.externs[key] = found
         return found.sym
 
 
-    def settle_externs(self, fragment):
+    def resolve_externs(self, fragment):
         """
         Give the fragment its externs, once its rows are rewritten. A
         row that writes a sym marks its extern written; the rows
@@ -855,12 +852,13 @@ class Resolver:
         if not by_sym:
             return
 
-        core = builtins_namespace()
+        core = builtins_namespace().name
+        home = getattr(self.module_ns, 'name', None)
         for name in fragment.written_vars():
             found = by_sym.get(name)
             if found is None:
                 continue
-            if found.origin is core and core is not self.module_ns:
+            if found.origin == core and home != core:
                 raise CompilerError(
                     "a template of the builtins cannot write the builtin"
                     f" {found.name!r}",
@@ -899,8 +897,6 @@ class Resolver:
         self.resolve_bucket(fragment._request_global, None,
                             positions=fragment.declare_positions)
 
-        self.claim_home_writes(fragment.requests_for_write)
-
         # a name resolved to the fragment's own declaration or global is
         # no request, as the intake of a written name already ensures
         declares = set(fragment.declares)
@@ -919,29 +915,9 @@ class Resolver:
                            scope.propagated_writes):
                 self.resolve_bucket(bucket, scopes,
                                     positions=scope.write_positions)
-            self.claim_home_writes(scope.requests_for_write)
 
         fragment.rewrite_vars(self.choose)
-        self.settle_externs(fragment)
-
-
-    def claim_home_writes(self, bucket):
-        """
-        Make each name of this module that a template writes in a
-        function a global of that function, as global var does: the
-        write is the module's binding, as it is from another module.
-        At module level a bare write is already the module's
-
-        :param bucket: a resolved bucket of written names
-        """
-
-        fragment = self.fragment
-        if not fragment.function_scope:
-            return
-        for name in bucket:
-            if name in self.home_names \
-                    and name not in fragment._request_global:
-                fragment._request_global.append(name)
+        self.resolve_externs(fragment)
 
 
     def resolve_bucket(self, bucket, scopes=(), positions=None):
@@ -974,9 +950,9 @@ class Resolver:
         bucket[:] = out
 
 
-# --- Deferred completion
+# --- Pending completion
 
-class Deferred:
+class Pending:
     """
     A constant awaiting completion, standing in for its final value in
     the enclosing fragment's CONST row until that fragment completes
@@ -1025,7 +1001,7 @@ class Deferred:
         raise NotImplementedError
 
 
-class HygieneFunctionSpec(Deferred):
+class HygieneFunctionSpec(Pending):
     """
     A function body whose marked names resolve against declarations
     that are final only when the enclosing fragment completes: a
@@ -1058,7 +1034,7 @@ def needs_outside_choice(body):
     """
     Whether a function body's names depend on declarations outside it:
     it references a marked name it does not declare or pull global
-    itself, or it holds a deferred function, whose requests reach it
+    itself, or it holds a pending function, whose requests reach it
     only when that completes
 
     :param body: the function body fragment
@@ -1070,14 +1046,14 @@ def needs_outside_choice(body):
             if name.base is not name and name not in own:
                 return True
 
-    return body.holds_deferred
+    return body.holds_pending
 
 
 def function_constant(compiler, parent, body, name, formals_spec):
     """
     The CONST value for a function body: its FunctionSpec, completed
     now, when no name in the body depends on declarations outside it
-    and its resolution does not defer it; otherwise a
+    and its resolution does not hold it pending; otherwise a
     HygieneFunctionSpec completing with the parent, which is marked in
     turn so its own completion waits for the declarations around it
 
@@ -1090,11 +1066,11 @@ def function_constant(compiler, parent, body, name, formals_spec):
 
     ancestors = tuple(compiler.lexical_stack)
     if not (body.marked and needs_outside_choice(body)) \
-       and not body.resolution.defers(body):
+       and not body.resolution.pends(body):
         code = compiler.complete_function(body, ancestors)
         return FunctionSpec(name, formals_spec, code)
     parent.marked = True
-    parent.holds_deferred = True
+    parent.holds_pending = True
     return HygieneFunctionSpec(body, ancestors, name, formals_spec)
 
 

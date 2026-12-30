@@ -44,9 +44,8 @@ mix freely in one module:
 | `global def NAME [FORMALS]: BODY` | `define-global [NAME FORMALS]: BODY` |
 | `global syntax NAME TRANSFORMER` | `define-syntax NAME TRANSFORMER` |
 
-`syntax` inside a body scopes the transformer to the rest of that body;
-`global syntax` and `define-syntax` bind it at the module once the form
-has run.
+`syntax`, `global syntax` and `define-syntax` bind the transformer at
+the module once the form has run, from a body as from top level.
 
 `define` takes Scheme's shape: a function's name goes inside the pair
 with its formals, as in Scheme's `(define (area w h) ...)`:

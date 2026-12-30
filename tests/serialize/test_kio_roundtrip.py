@@ -33,7 +33,7 @@ from koskari.serialize import (
     KioFile, KioMeta, compile_ki_source_to_kio, dump_kio, load_kio)
 from koskari.serialize.codex import (
     HEADER_SIZE, KIO_MAGIC, CodeFlags, KioHeader, PoolBuilder, PoolKind,
-    SectionTag, UnnamedOriginError, code_flags, encode_directory,
+    SectionTag, code_flags, encode_directory,
     encode_pool_record_value)
 
 from .. import make_callable
@@ -126,9 +126,9 @@ class TestKioRoundTrip(unittest.TestCase):
 
     def test_gensym_const_roundtrip(self):
         """
-        a template symbol is written as the SYMBOL record of its base;
-        no pool kind carries marks, and the record reads back as the
-        plain base symbol
+        a template symbol with no origin is written as the SYMBOL
+        record of its base; no pool kind carries marks, and the record
+        reads back as the plain base symbol
         """
         value = gensym(symbol("t"), marks=(1, 255))
         pb = PoolBuilder()
@@ -137,6 +137,44 @@ class TestKioRoundTrip(unittest.TestCase):
         self.assertEqual(record[0], PoolKind.SYMBOL)
         loaded = self._const_roundtrip(value)
         self.assertIs(loaded, symbol("t"))
+
+    def test_gensym_with_an_origin_roundtrip(self):
+        """
+        a template symbol with an origin reads back as a gensym of the
+        same base and origin; no mark is stored
+        """
+        value = gensym(symbol("slices"), marks=1, origin="pizza")
+        pb = PoolBuilder()
+        pb.add(value)
+        record = encode_pool_record_value(value, pb.index_of, pb)
+        self.assertEqual(record[0], PoolKind.ORIGIN_SYMBOL)
+        loaded = self._const_roundtrip(value)
+        self.assertIs(type(loaded), gensym)
+        self.assertIs(loaded.base, symbol("slices"))
+        self.assertEqual(loaded.origin, "pizza")
+
+    def test_gensyms_of_one_base_stay_distinct(self):
+        first = gensym(symbol("slices"), marks=1, origin="pizza")
+        second = gensym(symbol("slices"), marks=1, origin="pizza")
+        loaded = self._const_roundtrip((first, second, first))
+        self.assertIsNot(loaded[0], loaded[1])
+        self.assertIs(loaded[0], loaded[2])
+
+    def test_gensym_origin_of_its_own_module(self):
+        """
+        an origin naming the file's own module is the module the file
+        is loaded into
+        """
+        home = ModuleNamespace("no_such_module_kio", {})
+        value = gensym(symbol("slices"), marks=1, origin=home.name)
+        code = Code(NamespaceSpec(None, (), (), ()), build_code(
+            [['CONST', value], ['RETURN', 1]]).soften(), 'f')
+        buf = io.BytesIO()
+        KioFile.from_codes([code], home=home).write(buf)
+        other = ModuleNamespace("loaded", {})
+        code, = KioFile.read(io.BytesIO(buf.getvalue()), home=other).codes
+        loaded = demand_call(make_callable(code, other))
+        self.assertEqual(loaded.origin, "loaded")
 
     def test_slice_const_roundtrip(self):
         """slices round-trip by value, None bounds included"""
@@ -201,45 +239,33 @@ class TestKioRoundTrip(unittest.TestCase):
 
     def test_extern_roundtrip(self):
         """an extern entry is stored and read back by module name"""
-        import koskari.dis as registered
-        origin = vars(registered)
         buf = io.BytesIO()
-        dump_kio(buf, [self._extern_code(origin)])
+        dump_kio(buf, [self._extern_code("koskari.dis")])
         code, = load_kio(io.BytesIO(buf.getvalue())).codes
         self.assertEqual(
             code.namespace_spec.extern_syms,
             (("o.v", "koskari.dis", "v", True),))
 
     def test_extern_to_the_builtins_roundtrip(self):
-        origin = builtins_namespace()
-        self.assertEqual(origin.name, "koskari.builtins")
+        origin = builtins_namespace().name
+        self.assertEqual(origin, "koskari.builtins")
         buf = io.BytesIO()
         dump_kio(buf, [self._extern_code(origin)])
         code, = load_kio(io.BytesIO(buf.getvalue())).codes
-        self.assertIs(code.namespace_spec.extern_syms[0][1], origin)
-
-    def test_extern_to_an_unregistered_module_is_refused(self):
-        origin = ModuleNamespace("no_such_module_kio", {})
-        with self.assertRaises(UnnamedOriginError) as caught:
-            dump_kio(io.BytesIO(), [self._extern_code(origin)])
-        self.assertIn("no_such_module_kio", str(caught.exception))
-
-        # the name is taken by a module, but not by this one
-        origin = ModuleNamespace("koskari.dis", {})
-        with self.assertRaises(UnnamedOriginError):
-            dump_kio(io.BytesIO(), [self._extern_code(origin)])
+        self.assertEqual(code.namespace_spec.extern_syms[0][1], origin)
 
     def test_extern_to_its_own_module(self):
         """
         code reading its own module by an extern reads the module it
         is loaded into
         """
-        origin = ModuleNamespace("no_such_module_kio", {})
+        home = ModuleNamespace("no_such_module_kio", {})
         buf = io.BytesIO()
-        KioFile.from_codes([self._extern_code(origin)], home=origin).write(buf)
+        KioFile.from_codes(
+            [self._extern_code(home.name)], home=home).write(buf)
         other = ModuleNamespace("loaded", {})
         code, = KioFile.read(io.BytesIO(buf.getvalue()), home=other).codes
-        self.assertIs(code.namespace_spec.extern_syms[0][1], other)
+        self.assertEqual(code.namespace_spec.extern_syms[0][1], "loaded")
         with self.assertRaises(ValueError):
             load_kio(io.BytesIO(buf.getvalue()))
 

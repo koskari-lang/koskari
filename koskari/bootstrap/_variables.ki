@@ -441,17 +441,6 @@ syntax lazy:
           ;; [TARGET as: BIND] binds BIND
           set! bound (list (unpack form))[-1]
 
-      else:
-        var name (str form)
-        when (.startswith name "."):
-          ;; a relative name binds its leaf, under the name's marks
-          var leaf (symbol (.rsplit name "." 1)[-1])
-          set! bound:
-            if (is (type form) gensym):
-              (gensym leaf marks: form.marks origin: form.origin)
-            else:
-              leaf
-
       set! bound (datum bound)
       `(begin
          (var ,bound)
@@ -471,6 +460,28 @@ syntax lazy:
                (memoized (lambda [] (import-from ,module ,member) ,bound))))
 
       `(begin ,@binds)
+
+
+extend-syntax lazy:
+  """
+  A module named by a bare symbol is rewritten to the [MODULE as: BIND]
+  form. A relative name binds its leaf, and a template's relative name
+  binds the leaf as that template's expansion holds it.
+  """
+
+  special-match:
+    case [c (lazy import (SYMBOL module))]:
+      var form module.datum
+      var bound form
+      var name (str form.base)
+      when (.startswith name "."):
+        var leaf (symbol (.rsplit name "." 1)[-1])
+        set! bound:
+          if (is (type form) gensym):
+            (c.marked_like leaf form)
+          else:
+            leaf
+      `(lazy import [,form as: ,bound])
 
 
 syntax declare-exports:

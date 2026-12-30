@@ -204,7 +204,7 @@ notes: define-only
 ---
 id: syntax-syntax-match-anon-list-001
 feature: special/compile/syntax-match
-source: (begin (def f [] (syntax h (syntax-match [(h (LIST (SYMBOL k))) (quote k)])) (h (a))) (f))
+source: (let-syntax h (syntax-match [(h (LIST (SYMBOL k))) (quote k)]) (h (a)))
 verify:
   eval: "symbol:a"
 references:
@@ -1777,33 +1777,9 @@ notes: a string before the transformer is its docstring, as with define-syntax
 ---
 id: syntax-syntax-body-004
 feature: macro/compile/syntax
-source: (begin (def f [n] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) (twice n)) (f 5))
+source: (begin (def f [] (syntax twice (syntax-rules [] [(twice x) (* 2 x)])) None) (f) (attr (type compile/twice) __name__))
 verify:
-  eval: "10"
-references:
-  - reference/macros/compile-syntax.md
-  - reference/macros/compile-let-syntax.md
-stability: evolving
-tags:
-  - syntax
-  - macro
-  - metaprogramming
-notes: inside a function body syntax applies to the rest of that body, as let-syntax does for its body
----
-id: syntax-syntax-body-block-005
-feature: macro/compile/syntax
-source: |-
-  def scale [n]:
-    syntax twice:
-      syntax-rules []:
-        case (twice x):
-          * 2 x
-    twice (twice n)
-  
-  scale 5
-verify:
-  read: (begin (def scale [n] (syntax twice (syntax-rules [] ((twice x) (* 2 x)))) (twice (twice n))) (scale 5))
-  eval: "20"
+  eval: '"Syntax"'
 references:
   - reference/macros/compile-syntax.md
 stability: evolving
@@ -1811,23 +1787,7 @@ tags:
   - syntax
   - macro
   - metaprogramming
-  - surface:block
-notes: block form of a body-scoped syntax
----
-id: syntax-syntax-let-body-006
-feature: macro/compile/syntax
-source: (let [[k 3]] (syntax trip (syntax-rules [] [(trip x) (* 3 x)])) (trip k))
-verify:
-  eval: "9"
-references:
-  - reference/macros/compile-syntax.md
-stability: evolving
-tags:
-  - syntax
-  - macro
-  - metaprogramming
-  - local-binding
-notes: a let body scopes a syntax the same way a function body does
+notes: a transformer is a module binding. inside a function body syntax binds it as compile/twice when the body runs; the record reads the binding without invoking it
 ---
 id: reader-index-bracket-computed-key-006
 feature: reader/index-bracket

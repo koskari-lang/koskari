@@ -105,6 +105,8 @@ Minimal set:
 | `BYTES` | `bytes` |
 | `SYMBOL` | `symbol` (interned on load) |
 | `KEYWORD` | `keyword` (interned on load) |
+| `ORIGIN_SYMBOL` | a template `gensym` with an origin: its base and the origin's module name, none for the file's own module; a fresh gensym on load |
+| `SYMBOL_KEYWORD` | a `keyword` built on a `gensym`: the pool index of that symbol's record, so the keyword and the template's references to the name load as one |
 | `TUPLE` | tuple of allowed constants |
 | `BRACKET_NIL` | the bracket-nil singleton |
 | `ELLIPSIS` | `Ellipsis` |

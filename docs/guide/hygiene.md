@@ -401,8 +401,6 @@ there the compiler reads the base:
 - an attribute name, in `(attr obj name)` and in `(.method obj ...)`;
 - a member name in `import-from`, though the binding it goes into keeps
   the template's marks;
-- a member a `class` body defines, so a template can add a method under
-  the name a caller will call;
 - a keyword at a call site, as a clause tag, or as a value;
 - a function parameter's name as callers pass it and as the function's
   signature shows it, though the variable it binds keeps the template's
@@ -411,6 +409,22 @@ there the compiler reads the base:
   lower to them, since a parameter is addressed by its spelling;
 - the operator in an inplace assignment;
 - quoted data, as above.
+
+A name a template binds in a `class` body is the template's own, as
+in any other scope, so it is not an attribute a caller can name. A
+member the class is meant to expose is written raw:
+
+```koskari
+syntax greeter:
+  syntax-rules []:
+    case (greeter name):
+      class name []:
+        var -'greeting "hi"
+
+greeter Greeter
+Greeter.greeting
+;; => "hi"
+```
 
 `global` in a template binds the module under the scoped
 spelling, so each expansion gets its own global and the caller's

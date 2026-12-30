@@ -225,12 +225,13 @@ caller's and wants `-'`.
 
 ## Limits
 
-- A macro local to a scope, made with
-  [`let-syntax`](../reference/macros/compile-let-syntax.md) or a
-  `syntax` form inside a body, is not yet lexically scoped. Its
-  template's free names are looked up where the macro is used, so a
-  binding made between the macro's definition and its use captures
-  them. A name the template binds is still private to the expansion.
+- [`let-syntax`](../reference/macros/compile-let-syntax.md) makes a
+  rewriting rule for one form, not a macro of the module. The names
+  its template uses but does not bind are read where the rule is
+  used, so a binding of the same name inside that form is the one the
+  template reads. A name the template binds is still private to the
+  expansion. A `syntax` form inside a body is a macro of the module,
+  bound when the body runs.
 - A template in one module that defines a macro for use in another
   loses the bindings of the expansion that wrote it; the inner template
   resolves in the outer macro's module.
