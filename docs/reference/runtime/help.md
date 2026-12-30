@@ -13,7 +13,8 @@ objects.
 **`ns`**. For a simple name such as **`var`**, lookup tries **`var`**,
 **`compile/var`**, **`layout/var`**, and **`match/var`**. Names that
 already start with **`compile/`**, **`layout/`**, or **`match/`** are looked up
-directly.
+directly. A call that passes no **`ns`**, such as **`(call help "print")`**,
+looks in the builtins.
 
 Registered help handlers format **`Syntax`**, layout handlers, and other types;
 objects without a handler fall back to generic documentation when available.

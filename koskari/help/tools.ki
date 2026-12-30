@@ -330,8 +330,13 @@ def kos_help_text [name namespace: None heading: None]:
 
 def kos_help [element namespace: None]:
   """
-  Display help for name in namespace via the system pager
+  Display help for element via the system pager, a name being looked
+  up in namespace, or in the builtins when namespace is None
   """
+
+  when (None? namespace):
+    import-from .. builtins
+    set! namespace (vars builtins)
 
   var units:
     if (instance? element #(list tuple)):

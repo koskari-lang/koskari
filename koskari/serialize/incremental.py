@@ -183,8 +183,8 @@ def module_build(ki_path, mod_name, source_filename):
         init_module(mod, ki_path, spec=None)
         yield mod, display
     finally:
-        if search is not None and sys.path and sys.path[0] == search:
-            del sys.path[0]
+        if search is not None and search in sys.path:
+            sys.path.remove(search)
 
 
 def compile_ki_file_to_kio(

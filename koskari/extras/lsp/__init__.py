@@ -21,7 +21,10 @@ LSP server for Koskari source. Requires koskari[lsp] (pygls).
 try:
     from .server import create_server, main
 
-except ImportError:
+except ModuleNotFoundError as exc:
+    if exc.name not in ('pygls', 'lsprotocol'):
+        raise
+
     raise ImportError(
         "koskari.extras.lsp requires koskari[lsp]. "
         "Install with: pip install koskari[lsp]") from None

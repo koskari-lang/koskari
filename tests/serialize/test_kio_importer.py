@@ -207,6 +207,26 @@ class TestKioImporterParity(unittest.TestCase):
             os.path.join(pkg, 'rel.kio')).codes))
 
 
+    def test_kio_build_takes_its_path_entry_back_from_any_position(self):
+        """
+        The directory the build puts on sys.path is gone afterward when
+        the module body has put an entry of its own ahead of it, and the
+        body's entry stays
+        """
+
+        root = os.path.join(self._tmpdir, 'pizza')
+        os.mkdir(root)
+        beer = os.path.join(self._tmpdir, 'beer')
+        ki_path = os.path.join(root, 'tacos.ki')
+        with open(ki_path, 'w', encoding='utf-8') as fh:
+            fh.write("(import sys)\n"
+                     f'(sys.path.insert 0 "{beer}")\n')
+
+        before = list(sys.path)
+        compile_ki_file_to_kio(ki_path, os.path.join(root, 'tacos.kio'))
+        self.assertEqual([beer] + before, sys.path)
+
+
     def test_kio_holds_plain_code_names(self):
         """
         A function a macro template names (the lambda each expands to) is

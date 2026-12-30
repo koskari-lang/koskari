@@ -21,6 +21,7 @@ Tests for kos_help and Syntax help integration
 
 import re
 import unittest
+from unittest import mock
 
 import pytest
 
@@ -87,6 +88,23 @@ class TestHelpBinding(unittest.TestCase):
         text = kos_repr(kos_help_binding)
         self.assertIn('(help name)', text)
         self.assertNotIn(' at 0x', text)
+
+
+class TestHelpCall(unittest.IsolatedAsyncioTestCase):
+    """
+    The help builtin called as a function. The call runs a plain Koskari
+    definition, so Python callers have to await it.
+    """
+
+
+    async def test_call_without_namespace_looks_in_the_builtins(self):
+        from koskari.builtins import help as kos_help_binding
+
+        with mock.patch('pydoc.pager') as pager:
+            await kos_help_binding('print')
+
+        text = _plain_help(pager.call_args[0][0])
+        self.assertIn('print(*args', text)
 
 
 class TestKosHelp(unittest.IsolatedAsyncioTestCase):

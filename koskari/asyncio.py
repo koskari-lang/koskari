@@ -315,7 +315,10 @@ class ProcessResult:
 
         try:
             from yaml import safe_load
-        except ImportError:
+        except ModuleNotFoundError as exc:
+            if exc.name != 'yaml':
+                raise
+
             raise ImportError(
                 "ProcessResult.yaml requires the PyYAML package") from None
 
