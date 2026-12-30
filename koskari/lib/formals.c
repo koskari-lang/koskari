@@ -1593,11 +1593,13 @@ int koskari_formals_init(PyObject *mod) {
       PyType_Ready(&KosFormalsSpecType))
     return -1;
 
-  PyDict_SetItemString(dict, "Formals",
-                       (PyObject *) &KosFormalsType);
+  if (PyDict_SetItemString(dict, "Formals",
+                           (PyObject *) &KosFormalsType))
+    return -1;
 
-  PyDict_SetItemString(dict, "FormalsSpec",
-                       (PyObject *) &KosFormalsSpecType);
+  if (PyDict_SetItemString(dict, "FormalsSpec",
+                           (PyObject *) &KosFormalsSpecType))
+    return -1;
 
   return 0;
 }

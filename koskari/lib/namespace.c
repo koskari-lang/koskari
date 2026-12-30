@@ -3880,23 +3880,29 @@ int koskari_namespace_init(PyObject *mod) {
   if (! mdl_mirrored_names)
     return -1;
 
-  PyDict_SetItemString(dict, "Namespace",
-                       (PyObject *) &KosNamespaceType);
+  if (PyDict_SetItemString(dict, "Namespace",
+                           (PyObject *) &KosNamespaceType))
+    return -1;
 
-  PyDict_SetItemString(dict, "NamespaceSpec",
-                       (PyObject *) &KosNamespaceSpecType);
+  if (PyDict_SetItemString(dict, "NamespaceSpec",
+                           (PyObject *) &KosNamespaceSpecType))
+    return -1;
 
-  PyDict_SetItemString(dict, "CollectorNamespace",
-                       (PyObject *) &KosCollectorNamespaceType);
+  if (PyDict_SetItemString(dict, "CollectorNamespace",
+                           (PyObject *) &KosCollectorNamespaceType))
+    return -1;
 
-  PyDict_SetItemString(dict, "ModuleNamespace",
-                       (PyObject *) &KosModuleNamespaceType);
+  if (PyDict_SetItemString(dict, "ModuleNamespace",
+                           (PyObject *) &KosModuleNamespaceType))
+    return -1;
 
-  PyDict_SetItemString(dict, "Module",
-                       (PyObject *) &KosModuleType);
+  if (PyDict_SetItemString(dict, "Module",
+                           (PyObject *) &KosModuleType))
+    return -1;
 
-  PyDict_SetItemString(dict, "NamespaceRefs",
-                       (PyObject *) &KosNamespaceRefsType);
+  if (PyDict_SetItemString(dict, "NamespaceRefs",
+                           (PyObject *) &KosNamespaceRefsType))
+    return -1;
 
   if (PyModule_AddIntConstant(mod, "NAMESPACE_FAST_SLOT_MAX",
                               KosNamespace_FAST_SLOT_MAX))

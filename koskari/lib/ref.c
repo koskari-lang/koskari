@@ -1908,22 +1908,30 @@ int koskari_ref_init(PyObject *mod) {
   STR_CONST(_str_clear, "clear");
   STR_CONST(_str_empty, "empty");
 
-  PyDict_SetItemString(dict, "Ref",
-                       (PyObject *) &KosRefType);
-  PyDict_SetItemString(dict, "AttributeRef",
-                       (PyObject *) &KosAttributeRefType);
-  PyDict_SetItemString(dict, "ItemRef",
-                       (PyObject *) &KosItemRefType);
-  PyDict_SetItemString(dict, "DynamicRef",
-                       (PyObject *) &KosDynamicRefType);
-  PyDict_SetItemString(dict, "ConstantRef",
-                       (PyObject *) &KosConstantRefType);
-  PyDict_SetItemString(dict, "MemoizedRef",
-                       (PyObject *) &KosMemoizedRefType);
-  PyDict_SetItemString(dict, "WeakRef",
-                       (PyObject *) &KosWeakRefType);
-  PyDict_SetItemString(dict, "ParamRef",
-                       (PyObject *) &KosParamRefType);
+  if (PyDict_SetItemString(dict, "Ref",
+                           (PyObject *) &KosRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "AttributeRef",
+                           (PyObject *) &KosAttributeRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "ItemRef",
+                           (PyObject *) &KosItemRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "DynamicRef",
+                           (PyObject *) &KosDynamicRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "ConstantRef",
+                           (PyObject *) &KosConstantRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "MemoizedRef",
+                           (PyObject *) &KosMemoizedRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "WeakRef",
+                           (PyObject *) &KosWeakRefType))
+    return -1;
+  if (PyDict_SetItemString(dict, "ParamRef",
+                           (PyObject *) &KosParamRefType))
+    return -1;
 
   for (PyMethodDef *mdef = ref_mod_methods; mdef->ml_name; mdef++) {
     PyObject *func = PyCFunction_New(mdef, mod);
