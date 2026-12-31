@@ -3008,7 +3008,16 @@ static PyObject *mdl_ns_borrow_ref(PyObject *self, PyObject *name) {
    holder of that ref sees the module's value. */
 static PyObject *mdl_ns_claim_binding(PyObject *self, PyObject *name) {
 
-  PyObject *res = mdl_ns_borrow_ref(self, name);
+  /* A name the module binds already has nothing to move: a name enters
+     BINDS only where its builtin ref is absent or is deleted in the
+     same step, and BINDS never drops a name, so mdl_ns_borrow_ref
+     would answer with this ref and the builtin refs hold none for it.
+     Every store after a name's first returns here. */
+  PyObject *res = PyDict_GetItem(KosNamespace_BINDS(self), name);
+  if (res)
+    return res;
+
+  res = mdl_ns_borrow_ref(self, name);
   if (! res)
     return NULL;
 

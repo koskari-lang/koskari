@@ -1150,6 +1150,10 @@ static PyObject *kwsource_leftovers(KwSource *ks) {
    formal i at slot i, kwd formal i at kwd_base + i, kwd_only formal i
    at kwd_only_base + i, starstar at starstar_slot. By-ref formals bind
    a Ref by name on either path.
+
+   The fast store is the evaluator's unchecked one, as in formals_bind:
+   every slot here is below the formal count, which the namespace's
+   layout covers.
 */
 static inline int apply_formals_kwargs_phase(
     PyObject *namespace,
@@ -1175,7 +1179,7 @@ static inline int apply_formals_kwargs_phase(
   PyObject *val = NULL;
 
 #define FORMALS_KW_STORE(slot, name, val)                           \
-  (fast ? KosNamespace_FastStore(namespace, (slot), (val))          \
+  (fast ? kos_ns_fast_store(namespace, (size_t) (slot), (val))      \
         : KosNamespace_Store(namespace, (name), (val)))
 
   if (pos) {
@@ -1291,6 +1295,12 @@ static inline int apply_formals_kwargs_phase(
    star slot is fixed by the layout. Without it every store goes by
    name, which any namespace binding the formal names can satisfy.
 
+   The fast stores are the evaluator's unchecked ones. The namespace is
+   a copy of the function's template, a plain namespace whose spec
+   KosFormals_NamespaceSpec laid out from these same formals with one
+   leading local slot per formal, so every slot index used here is
+   below its slot count and no type or bounds test can fail.
+
    Positionals fill pos, then pos_only, then kwd; whatever remains
    slurps into star or is an error. The keyword phase then fills what
    the positionals did not reach from the keywords and defaults.
@@ -1339,7 +1349,7 @@ static inline int formals_bind(
   Py_ssize_t l = nargs;
 
 #define FORMALS_STORE(name, val)                                    \
-  (fast ? KosNamespace_FastStore(namespace, i, (val))               \
+  (fast ? kos_ns_fast_store(namespace, (size_t) i, (val))           \
         : KosNamespace_Store(namespace, (name), (val)))
 
   /* Positional phase. The by-ref test is hoisted out of each inner loop
@@ -1417,7 +1427,7 @@ static inline int formals_bind(
       PyTuple_SET_ITEM(sl, k, a);
     }
     int stored = fast
-        ? KosNamespace_FastStore(namespace, star_slot, sl)
+        ? kos_ns_fast_store(namespace, (size_t) star_slot, sl)
         : KosNamespace_Store(namespace, star, sl);
     Py_DECREF(sl);
     if (stored)
