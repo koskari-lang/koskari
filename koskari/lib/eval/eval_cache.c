@@ -447,8 +447,21 @@ static int method_slot_hit(
        can run a key's __eq__, and one that re-runs this site with a
        receiver of another type refills the slot: the slot's descr is
        held and its mode read before the probe, and the answer is made
-       from those, never from the slot as the probe left it. */
-    int shadowed;
+       from those, never from the slot as the probe left it.
+
+       The probe is skipped for a receiver that can hold no instance
+       attribute, and the error test is made only after a probe that
+       found nothing. Both save calls on every hit: a builtin or a
+       __slots__ receiver makes none here. A type whose tp_dictoffset
+       is 0 and which has no managed dict gives its instances no dict:
+       that is the test _PyObject_GetDictPtr makes, which the probe
+       would call only to get NULL back, with no error set. Both facts
+       are read from tp on each hit, so nothing here goes stale; the
+       skip is unsound only on a Python that finds an instance dict by
+       some third means. Live inline values are read in place, which
+       runs no code and sets no error. */
+    int shadowed = 0;
+    int probe_dict = tp->tp_dictoffset != 0;
     Py_INCREF(descr);
 
 #if PY_MINOR_VERSION >= 11
@@ -462,17 +475,26 @@ static int method_slot_hit(
       uint32_t ix = method_values_index(slot, tp, name);
       shadowed = (ix != KOS_VALUE_ABSENT && ix < cap
                   && values[ix] != NULL);
-    } else {
-      shadowed = instance_attr_peek(obj, name) != NULL;
+      probe_dict = 0;
+    } else if (kos_type_has_managed_dict(tp)) {
+      probe_dict = 1;
     }
-#else
-    shadowed = instance_attr_peek(obj, name) != NULL;
 #endif
 
-    if (shadowed || PyErr_Occurred()) {
-      Py_DECREF(descr);
-      return PyErr_Occurred() ? -1 : KOS_CACHE_HIT_FALL;
+    if (probe_dict) {
+      PyObject *found = instance_attr_peek(obj, name);
+      if (! found && PyErr_Occurred()) {
+        Py_DECREF(descr);
+        return -1;
+      }
+      shadowed = found != NULL;
     }
+
+    if (shadowed) {
+      Py_DECREF(descr);
+      return KOS_CACHE_HIT_FALL;
+    }
+
     /* The mode recorded the classification at resolution: a method
        descriptor is returned unbound with the receiver sent, a plain
        class attribute as is (cached DIRECT never holds a __get__
