@@ -211,10 +211,11 @@ static PyObject *defer_vectorcall(
   if (! self)
     return NULL;
 
+  /* fn is borrowed from the argument vector, as the arguments handed
+     on are: the caller of a vectorcall holds every entry until the
+     call returns, and fn is not read after its own call */
   fn = args[0];
-  Py_INCREF(fn);
   result = PyObject_Vectorcall(fn, args + 1, (size_t) (nargs - 1), kwnames);
-  Py_DECREF(fn);
 
   if (defer_normalize_result(self, result) < 0) {
     Py_DECREF(self);

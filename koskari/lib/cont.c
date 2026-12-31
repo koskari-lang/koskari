@@ -160,10 +160,12 @@ static int continuation_raise_apply(
 
 
 /**
-   call_call_continuation: callable and resume_val are borrowed (we
-   INCREF resume_val; we own that ref only).  On the invoke path the
-   transfer goal takes its own references to callable and resume_val
-   (kos_xfer_goal_new); handler releases callable and args.
+   call_call_continuation: callable and resume_val are borrowed, and
+   no reference to resume_val is taken here: the one caller,
+   kos_vinstall_continuation, owns it from before the call until after
+   the return.  On the invoke path the transfer goal takes its own
+   references to callable and resume_val (kos_xfer_goal_init);
+   handler releases callable and args.
 */
 static KosOpResult call_call_continuation(
     KosContext *ctx,
@@ -174,13 +176,10 @@ static KosOpResult call_call_continuation(
       ? KosPyDelimitedContinuation_CAPTURED((KosPyDelimitedContinuation *) callable)
       : KosPyContinuation_CAPTURED((KosPyContinuation *) callable);
 
-  Py_INCREF(resume_val);
-
   /* Defensive: wrappers are only created with non-NULL k at capture time. */
   if (! k) {
     PyErr_SetString(PyExc_RuntimeError,
                     "continuation has no captured state");
-    Py_DECREF(resume_val);
     return EVAL_RAISE();
   }
 
@@ -202,7 +201,6 @@ static KosOpResult call_call_continuation(
       else
         PyErr_SetString(PyExc_RuntimeError,
                         "continuation target context is no longer alive");
-      Py_DECREF(resume_val);
       return EVAL_RAISE();
     }
   }
@@ -215,16 +213,11 @@ static KosOpResult call_call_continuation(
 
   if (KosPyDelimitedContinuation_Check(callable)
       || KosContinuation_TOKEN_REF(k)
-          == (PyObject *) KosContext_Token(ctx)) {
-    KosOpResult r = kos_call_continuation(ctx, k, resume_val, callable);
-
-    Py_DECREF(resume_val);
-    return r;
-  }
+          == (PyObject *) KosContext_Token(ctx))
+    return kos_call_continuation(ctx, k, resume_val, callable);
 
   (void) continuation_raise_apply(
       KosContinuation_TOKEN_REF(k), callable, resume_val);
-  Py_DECREF(resume_val);
   return EVAL_RAISE();
 }
 
@@ -242,7 +235,9 @@ static KosOpResult kos_vinstall_continuation(
 
   (void) tail_call;
 
-  /* the arguments pack as return's do; the resume takes its own ref */
+  /* the arguments pack as return's do; the resume takes its own ref,
+     and this one is held across the call for call_call_continuation,
+     which borrows it */
   resume_val = KosValues_PackVector(args, nargs, kwnames);
   if (! resume_val)
     return EVAL_RAISE();
