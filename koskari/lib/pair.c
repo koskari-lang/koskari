@@ -2062,8 +2062,9 @@ KosPair _KosBracketNil = {
 
 
 /**
-  Build a proper chain of type's cells over count borrowed items,
-  ended by nil. No count is nil itself.
+  Build a chain of type's cells over count borrowed items, the last
+  of them the tail. A single item is a cell ended by nil, and no count
+  is nil itself.
 */
 static PyObject *pair_cons_from_ptr(
     PyTypeObject *type,
@@ -2076,29 +2077,25 @@ static PyObject *pair_cons_from_ptr(
     return nil;
   }
 
-  PyObject *result = pair_alloc(type, ptr[0], nil);
-  if (! result)
-    return NULL;
-
   if (count == 1)
-    return result;
+    return pair_alloc(type, ptr[0], nil);
 
+  /* built from the tail forward, the head cell last, so every cell is
+     allocated holding its final tail and none is stored into again.
+     No cell is reachable by the caller before the return, so the
+     order of allocation does not show in the result. */
   PyObject *work = ptr[count - 1];
   Py_INCREF(work);
 
-  for (Py_ssize_t i = count - 2; i >= 1; i--) {
+  for (Py_ssize_t i = count - 2; i >= 0; i--) {
     PyObject *tmp = pair_alloc(type, ptr[i], work);
     Py_DECREF(work);
-    if (! tmp) {
-      Py_DECREF(result);
+    if (! tmp)
       return NULL;
-    }
     work = tmp;
   }
 
-  KosPair_SETCDR(result, work);
-  Py_DECREF(work);
-  return result;
+  return work;
 }
 
 
