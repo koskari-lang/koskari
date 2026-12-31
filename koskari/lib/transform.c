@@ -218,13 +218,12 @@ KosIterStepResult kos_transform_stage(
   kos_transform_staged(ctx, t);
   /* the frame carries the kind and the record from here; an abort
      below tears it down through the kind's clear */
-  if (value) {
-    if (KosContext_StackPushRef(ctx, value) < 0) {
-      Py_DECREF(value);
-      return kos_transform_step_abort(ctx, t, pre_top);
-    }
-    Py_DECREF(value);
-  }
+  /* value is this function's own reference, so the frame's stack takes
+     it as it is; a push that fails has released it (KosStack_PUSH),
+     before the abort as the release here was */
+  if (value && KosContext_StackPUSH(ctx, value) < 0)
+    return kos_transform_step_abort(ctx, t, pre_top);
+
   return KOS_ITER_INSTALLED_VALUE;
 }
 

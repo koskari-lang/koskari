@@ -101,13 +101,17 @@ static KOS_NOINLINE KOS_PRESERVE_NONE KosOpResult pairwise_resume_deliver(
     RESUME_HOP(&pairwise_resume_fetch_kind, ctx, p, NULL);
   }
 
-  row = PyTuple_Pack(2, p->held, element);
+  row = PyTuple_New(2);
   if (! row) {
     Py_DECREF(element);
     return EVAL_RAISE();
   }
 
-  Py_DECREF(p->held);
+  /* the row takes the reference p->held had to the previous element,
+     and a new one to element, whose own p->held takes: nothing is
+     released, and no code runs between the three stores */
+  PyTuple_SET_ITEM(row, 0, p->held);
+  PyTuple_SET_ITEM(row, 1, Py_NewRef(element));
   p->held = element;  /* steals */
 
   RESULT_FRAME_RETURN(ctx, row, &t->cached_frame);
@@ -138,9 +142,10 @@ static KosIterStepResult pairwise_step_body(
                           pre_top, out, p->held);
     }
 
-    /* The fetch runs the source's __next__, which may step this
-       pairwise again; an inner step that exhausts the source clears
-       p->held, so this step pairs from its own reference to it. */
+    /* The fetch runs the source's __next__, which is arbitrary code.
+       A step of this pairwise from inside it is refused as busy, but
+       this step still pairs from its own reference to the previous
+       element and does not rest it on p->held alone. */
     PyObject *held = p->held;
     Py_INCREF(held);
 
@@ -163,13 +168,18 @@ static KosIterStepResult pairwise_step_body(
         return kos_transform_step_abort(ctx, t, pre_top);
     }
 
-    row = PyTuple_Pack(2, held, element);
-    Py_DECREF(held);
+    row = PyTuple_New(2);
     if (! row) {
+      Py_DECREF(held);
       Py_DECREF(element);
       return KOS_ITER_ERROR;
     }
 
+    /* the row takes this step's own reference to the previous element,
+       held across the fetch above, and a new one to element; p->held
+       still releases the one it had, after the row holds its own */
+    PyTuple_SET_ITEM(row, 0, held);
+    PyTuple_SET_ITEM(row, 1, Py_NewRef(element));
     Py_XSETREF(p->held, element);  /* steals */
 
     *out = row;
