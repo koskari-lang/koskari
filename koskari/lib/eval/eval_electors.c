@@ -1271,8 +1271,8 @@ KOS_OBJECT_COMPARE_ELECTOR(FLOAT, float)
 
 
 /* The classification of a compare site: two operands on the stack
-   under a richcompare selector, the int body for two exact ints, the
-   float body for two exact floats, else NULL. */
+   under a richcompare selector, the int body for two exact ints a
+   long long holds, the float body for two exact floats, else NULL. */
 static inline KosThreadFn kos_elector_compare_classify(
     KosContext *ctx,
     KosCompare sel,
@@ -1282,12 +1282,14 @@ static inline KosThreadFn kos_elector_compare_classify(
 
   KosSegment *s = *KosContext_BLOCK(ctx);
   PyObject *const *args;
+  long long a, b;
 
   if (sel > KOS_COMPARE_GE || count != 2 || ! s || s->len < 2)
     return NULL;
   args = kos_stack_tail_ptr_fast(s, 2);
+  /* a wide int stays generic, as in kos_elector_num_body */
   if (PyLong_CheckExact(args[0]) && PyLong_CheckExact(args[1]))
-    return int_body;
+    return kos_as_ll2(args[0], args[1], &a, &b) ? int_body : NULL;
   if (PyFloat_CheckExact(args[0]) && PyFloat_CheckExact(args[1]))
     return float_body;
   return NULL;
@@ -1567,9 +1569,9 @@ KOS_ELECTOR(fast_attr_inplace_elect) {
 
 
 /* The body a site elects for two borrowed operands: the operator's
-   entry in the family's int table when both are exact ints, in its
-   float table when both are exact floats, the family's str body for
-   + on two exact strs, else NULL. */
+   entry in the family's int table when both are exact ints a long
+   long holds, in its float table when both are exact floats, the
+   family's str body for + on two exact strs, else NULL. */
 static inline KosThreadFn kos_elector_num_body(
     KosOperand op,
     PyObject *l,
@@ -1578,10 +1580,17 @@ static inline KosThreadFn kos_elector_num_body(
     const KosThreadFn *float_table,
     KosThreadFn str_add) {
 
+  long long a, b;
+
   if (op >= KOS_OPERAND_COUNT || ! l || ! r)
     return NULL;
+  /* an int body reads both operands as long longs and declines to the
+     generic body when either is wider, on every execution and without
+     counting. A site classified on such a pair stays generic, which
+     computes the same result and classifies again every 256
+     executions. */
   if (PyLong_CheckExact(l) && PyLong_CheckExact(r))
-    return int_table[op];
+    return kos_as_ll2(l, r, &a, &b) ? int_table[op] : NULL;
   if (PyFloat_CheckExact(l) && PyFloat_CheckExact(r))
     return float_table[op];
   if (op == KOS_OPERAND_ADD
@@ -1592,8 +1601,9 @@ static inline KosThreadFn kos_elector_num_body(
 
 
 /* The body a stack site of more than two operands elects: the
-   operator's fold body of the kind every operand is, the str join
-   for + over exact strs, else NULL. */
+   operator's fold body of the kind every operand is, ints being
+   those a long long holds, the str join for + over exact strs, else
+   NULL. */
 static inline KosThreadFn kos_elector_fold_body(
     KosOperand op,
     PyObject *const *args,
@@ -1601,6 +1611,7 @@ static inline KosThreadFn kos_elector_fold_body(
 
   const KosThreadFn *table = NULL;
   PyTypeObject *tp = Py_TYPE(args[0]);
+  long long v;
 
   if (op >= KOS_OPERAND_COUNT)
     return NULL;
@@ -1612,6 +1623,11 @@ static inline KosThreadFn kos_elector_fold_body(
     return NULL;
   for (size_t i = 1; i < count; i++) {
     if (Py_TYPE(args[i]) != tp)
+      return NULL;
+  }
+  /* a wide int stays generic, as in kos_elector_num_body */
+  for (size_t i = 0; tp == &PyLong_Type && i < count; i++) {
+    if (! kos_long_as_ll(args[i], &v))
       return NULL;
   }
   return table ? table[op] : el_pair_str_join;

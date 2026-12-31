@@ -254,8 +254,9 @@ product of arm and flags word, as the body variants are today.
 
 The electing function has the elector contract and runs the family's
 classification once: an exact-int pair at a binary site (the peeked
-slot value and the operand, for the fast-slot families) elects the
-operator's int body; anything else elects the generic body, which is
+slot value and the operand, for the fast-slot families), both within
+a long long, elects the operator's int body; anything else, a wider
+int included, elects the generic body, which is
 the former handler out of line. An empty slot and an ungated site
 take the same tail call, so populating a slot never changes what a
 body receives. A body's guard miss tail-calls the shared miss
