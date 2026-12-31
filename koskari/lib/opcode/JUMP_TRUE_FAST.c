@@ -35,9 +35,15 @@ KOS_OP_HANDLER(JUMP_TRUE_FAST) {
   if (val == Py_False || val == Py_None)
     RESULT_NEXT(ctx);
 
-  val = kos_ns_fast_deref(ns, (size_t) KosExtra_IMM(row, 0));
-  if (unlikely(! val))
-    RESULT_RAISE();
+  /* A peek hit is the value the general deref would return, so it is
+     held as it stands; only a miss decodes the slot again. */
+  if (likely(val)) {
+    Py_INCREF(val);
+  } else {
+    val = kos_ns_fast_deref(ns, (size_t) KosExtra_IMM(row, 0));
+    if (unlikely(! val))
+      RESULT_RAISE();
+  }
 
   int res = kos_object_truth(val);
   Py_DECREF(val);

@@ -157,6 +157,38 @@ class TestJumpOpcodes(CevalTest):
         self.assertEqual(result, 42)
 
 
+    async def test_jump_and_truth_error_propagates(self):
+        class Broken:
+            def __bool__(self):
+                raise ValueError("no truth")
+
+        code, ns = build_expr([
+            ["CONST", Broken()],
+            ["JUMP_AND", "end"],
+            ["CONST", 5],
+            ["LABEL", "end"],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(ValueError):
+            await make_callable(code, ns)()
+
+
+    async def test_jump_or_truth_error_propagates(self):
+        class Broken:
+            def __bool__(self):
+                raise ValueError("no truth")
+
+        code, ns = build_expr([
+            ["CONST", Broken()],
+            ["JUMP_OR", "end"],
+            ["CONST", 5],
+            ["LABEL", "end"],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(ValueError):
+            await make_callable(code, ns)()
+
+
 class TestJumpFeederTwins(CevalTest):
     """
     JUMP_FALSE_VAR, JUMP_TRUE_VAR and their FAST twins read the tested

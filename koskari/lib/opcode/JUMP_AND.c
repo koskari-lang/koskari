@@ -20,29 +20,25 @@
 */
 KOS_OP_HANDLER(JUMP_AND) {
   KOS_SYNC_PC(ctx, insn);
-  PyObject *val = KosContext_StackPopRef(ctx);
-  if (unlikely(! val))
+
+  /* TOS is tested where it sits and stays there on the jump. The
+     stack holds the reference across the test, as across SWITCH_EQ's
+     compare: code the test runs cannot reach this frame's operands.
+     The drop finds the slot by length. */
+  PyObject *const *top = KosContext_StackTailPtr(ctx, 1);
+  if (unlikely(! top))
     RESULT_RAISE();
 
-  int res = kos_object_not(val);
+  int res = kos_object_not(*top);
   if (unlikely(res < 0)) {
-    Py_DECREF(val);
+    KosContext_StackDropNoErr(ctx, 1);
     RESULT_RAISE();
   }
 
-  if (res) {
-    if (unlikely(KosContext_StackPushRef(ctx, val) < 0)) {
-      Py_DECREF(val);
-      RESULT_RAISE();
-    }
-
-    Py_DECREF(val);
+  if (res)
     RESULT_JUMP_AT(ctx, KosOp_TARGET(insn));
 
-  } else {
-    Py_DECREF(val);
-  }
-
+  KosContext_StackDropNoErr(ctx, 1);
   RESULT_NEXT(ctx);
 }
 
