@@ -33,7 +33,7 @@ KOS_OP_HANDLER(CDR) {
     RESULT_RAISE();
 
   for (int i = 0; i < opa; i++) {
-    if (! KosPair_Check(cur) || KosNilP(cur)) {
+    if (! KosPair_IsCell(cur)) {
       const char *got = KosNilP(cur)
           ? "nil"
           : Py_TYPE(cur)->tp_name;

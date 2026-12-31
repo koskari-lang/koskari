@@ -204,7 +204,7 @@ static PyObject *step_seq_slice(
 static PyObject *step_cell_position(PyObject *cell) {
   PyObject *pos = Py_None;
 
-  if (cell && KosPair_Check(cell) && ! KosNilP(cell) && KosPair_POSITION(cell))
+  if (KosPair_IsCell(cell) && KosPair_POSITION(cell))
     pos = KosPair_POSITION(cell);
   Py_INCREF(pos);
   return pos;

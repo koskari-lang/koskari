@@ -88,11 +88,18 @@ extern KosPair _KosBracketNil;
 #define KosBracketPair_CheckExact(obj)                  \
   ((obj) && ((obj)->ob_type == &KosBracketPairType))
 
-/* True for a spine cell to walk along a list: any pair (including a
-   bracket-pair subclass) that is not an empty-list terminator (nil or
-   bracket-nil). */
-#define KosPair_IsCell(obj)                     \
-  (KosPair_Check(obj) && ! KosNilP(obj))
+/* True for a spine cell to walk along a list: a pair or a bracket
+   pair, and not an empty-list terminator (nil or bracket-nil).
+
+   The test is two type compares. Each nil type has one instance, its
+   singleton: the type's constructor returns it and nothing else
+   allocates one. So of the four pair types the two cell types hold
+   every pair that is not a terminator, and neither holds a
+   terminator. A new cell type, or a second object of a nil type, must
+   be accounted for here. */
+#define KosPair_IsCell(obj)                                     \
+  ((obj) && (Py_TYPE(obj) == &KosPairType                       \
+             || Py_TYPE(obj) == &KosBracketPairType))
 
 
 /* === accessor macros === */

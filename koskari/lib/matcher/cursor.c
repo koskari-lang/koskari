@@ -78,7 +78,7 @@ static PyObject *core_element(
 
   switch (kind) {
   case KOS_MATCH_SPINE:
-    if (! KosPair_Check(seq) || KosNilP(seq))
+    if (! KosPair_IsCell(seq))
       return core_changed();
     return step_box_cell(seq);
 
@@ -105,7 +105,7 @@ static PyObject *core_spine_walk(PyObject *start, Py_ssize_t n) {
   PyObject *cell = start;
 
   for (Py_ssize_t i = 0; i < n; i++) {
-    if (! KosPair_Check(cell) || KosNilP(cell))
+    if (! KosPair_IsCell(cell))
       return core_changed();
     cell = KosPair_CDR(cell);
   }
@@ -128,7 +128,7 @@ static PyObject *core_spine_boxes(PyObject *start, Py_ssize_t n) {
 
   Py_INCREF(cell);
   for (Py_ssize_t i = 0; i < n; i++) {
-    if (! KosPair_Check(cell) || KosNilP(cell)) {
+    if (! KosPair_IsCell(cell)) {
       Py_DECREF(cell);
       Py_DECREF(t);
       return core_changed();
@@ -171,12 +171,12 @@ int KosMatchCursor_Descend(PyObject *value, PyObject **out_cursor) {
     PyObject *slow = peeled;
     PyObject *fast = peeled;
 
-    while (KosPair_Check(fast) && ! KosNilP(fast)) {
+    while (KosPair_IsCell(fast)) {
       count++;
       fast = KosPair_CDR(fast);
       if (count & 1) {
         slow = KosPair_CDR(slow);
-      } else if (fast == slow && KosPair_Check(fast) && ! KosNilP(fast)) {
+      } else if (fast == slow && KosPair_IsCell(fast)) {
         PyErr_SetString(PyExc_ValueError, "looping spine in match subject");
         return -1;
       }
@@ -227,7 +227,7 @@ int KosMatchCursor_Next(
     return 0;
 
   if (c->kind == KOS_MATCH_SPINE) {
-    if (! KosPair_Check(seq) || KosNilP(seq))
+    if (! KosPair_IsCell(seq))
       return 0;
     elem = step_box_cell(seq);
     if (! elem)

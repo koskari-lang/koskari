@@ -114,6 +114,39 @@ class TestCarOpcode(CevalTest):
         self.assertIn("nil", msg)
 
 
+    async def test_car_over_a_bracket_pair(self):
+        """
+        CAR walks bracket-pair cells as it walks pair cells
+        """
+
+        cell = bracket_pair("pizza", bracket_pair("beer", bracket_nil))
+        code, ns = build_expr([
+            ["CONST", cell],
+            ["CDR", 1],
+            ["CAR", 1],
+            ["RETURN", 1],
+        ])
+        result = await make_callable(code, ns)()
+        self.assertEqual(result, "beer")
+
+
+    async def test_car_on_bracket_nil_reports_nil(self):
+        """
+        CAR on bracket-nil reports got nil at index 0
+        """
+
+        code, ns = build_expr([
+            ["CONST", bracket_nil],
+            ["CAR", 1],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(TypeError) as cm:
+            await make_callable(code, ns)()
+        msg = str(cm.exception)
+        self.assertIn("CAR at index 0 of 1", msg)
+        self.assertIn("got nil", msg)
+
+
     async def test_car_second_step_type_error_reports_index_one(self):
         """
         CAR 2 fails on the second application with index 1 and the bad type.
@@ -217,6 +250,39 @@ class TestCdrOpcode(CevalTest):
         msg = str(cm.exception)
         self.assertIn("CDR at index 1 of 2", msg)
         self.assertIn("nil", msg)
+
+
+    async def test_cdr_over_a_bracket_pair(self):
+        """
+        CDR walks bracket-pair cells as it walks pair cells
+        """
+
+        cell = bracket_pair("pizza", bracket_pair("beer", bracket_nil))
+        code, ns = build_expr([
+            ["CONST", cell],
+            ["CDR", 1],
+            ["CDR", 1],
+            ["RETURN", 1],
+        ])
+        result = await make_callable(code, ns)()
+        self.assertIs(result, bracket_nil)
+
+
+    async def test_cdr_on_bracket_nil_reports_nil(self):
+        """
+        CDR on bracket-nil reports got nil at index 0
+        """
+
+        code, ns = build_expr([
+            ["CONST", bracket_nil],
+            ["CDR", 1],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(TypeError) as cm:
+            await make_callable(code, ns)()
+        msg = str(cm.exception)
+        self.assertIn("CDR at index 0 of 1", msg)
+        self.assertIn("got nil", msg)
 
 
 class TestProperOpcode(CevalTest):

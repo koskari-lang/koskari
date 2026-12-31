@@ -2182,7 +2182,7 @@ static void pair_cycle_cursor_step(PyObject **cursor, PyObject *head) {
 
 
 int KosPair_MakeRecursive(PyObject *pair) {
-  if (KosNilP(pair) || ! KosPair_Check(pair))
+  if (! KosPair_IsCell(pair))
     return -1;
 
   PyObject *const cdr = KosPair_CDR(pair);
@@ -2219,7 +2219,7 @@ int KosPair_MakeRecursive(PyObject *pair) {
 
 
 int KosPair_BreakRecursive(PyObject *pair) {
-  if (KosNilP(pair) || ! KosPair_Check(pair))
+  if (! KosPair_IsCell(pair))
     return -1;
 
   PyObject *current = pair;
@@ -2231,7 +2231,7 @@ int KosPair_BreakRecursive(PyObject *pair) {
       KosPair_SETCDR(current, KosNil);
       return 0;
     }
-    if (KosNilP(cdr) || ! KosPair_Check(cdr))
+    if (! KosPair_IsCell(cdr))
       return -1;
     current = cdr;
 

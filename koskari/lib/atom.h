@@ -75,11 +75,13 @@ extern PyTypeObject KosGensymType;
 #define KosSymbol_CheckExact(obj)               \
   ((obj) && ((obj)->ob_type == &KosSymbolType))
 
-#define KosKeyword_Check(obj)                                   \
-  ((obj) && PyType_IsSubtype((obj)->ob_type, &KosKeywordType))
-
 #define KosKeyword_CheckExact(obj)              \
   ((obj) && ((obj)->ob_type == &KosKeywordType))
+
+/* keyword is not a base type and has no subtype, so the check is the
+   exact one. BASETYPE on keyword, or a type derived from it, must
+   change this. */
+#define KosKeyword_Check(obj) KosKeyword_CheckExact(obj)
 
 /* gensym is not a base type, so the check is one pointer compare */
 #define KosGensym_Check(obj)                                    \
