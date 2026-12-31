@@ -960,8 +960,9 @@ int kos_dyn_teardown_extents_to_frame(KosContext *ctx, KosDynFrame *frame) {
 
 /**
    Empty a frame for the tail call that reuses it: its operands, its
-   resume and its function reference are released, and its pcs and
-   flags cleared. Its namespace and code stay on it. Releasing either
+   resume and its function reference are released, and its pcs
+   cleared. Of its flags the demand marks and the parent-is-frame
+   record stay. Its namespace and code stay on it. Releasing either
    can run a finalizer that reads the context, so the install that
    follows (KosContext_SetFrameCodeAndNamespace) writes the callee's
    over them and releases them after.
@@ -975,7 +976,14 @@ void kos_dynframe_reset_for_tail(KosDynFrame *frame) {
   KosDynFrame_PC(frame) = NULL;
   KosDynFrame_ACTING_PC(frame) = NULL;
   kos_dynframe_clear_resume(frame);
-  KosDynFrame_FLAGS(frame) &= KOS_FRAME_DEMAND_ANY;  /* it stays where it is */
+  /* The frame keeps its place on the chain, so the demand marks and
+     the parent-is-frame record that kos_return_deliver tests stay.
+     Neither the teardown before this nor the install after it writes
+     the frame's parent. A reset that moved the frame would have to
+     call kos_dynframe_note_parent. The other flags describe the
+     resume and cache slot cleared here, or are the trace's. */
+  KosDynFrame_FLAGS(frame) &=
+      (KOS_FRAME_DEMAND_ANY | KOS_FRAME_PARENT_IS_FRAME);
   KosDynFrame_CACHE_SLOT(frame) = NULL;
   /* the frame is being repurposed for a different function */
   Py_CLEAR(KosDynFrame_FN(frame));
