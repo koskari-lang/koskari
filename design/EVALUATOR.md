@@ -558,13 +558,16 @@ drop or duplicate, or a namespace slot read or store, skips the sync,
 and every raise it makes goes through `RESULT_RAISE_AT`, which syncs
 first; a Python callback it runs that re-enters Koskari does so on its
 own context and never reads this one's pc. As applied: the no-sync set
-is FAST, CONST, FAST_STORE, POP, DUP, JUMP, JUMP_FALSE, JUMP_TRUE,
-NOOP, LABEL, POSITION, MATCH_FITS, MATCH_LOAD, MATCH_MIN, the elector
-dispatch handlers (a cache-slot read and a tail call into the elected
-body), the matcher handlers that tail-call their body in
-`eval_match.c`, and the elected int, float and comparison bodies in
-`eval_electors.c`; every other handler, elector body and matcher body
-syncs. The rule admits more: any handler whose helpers reach none
+is FAST, FAST2, FAST3, FAST4, CONST, CONST2, CONST3, CONST4,
+FAST_STORE, POP, DUP, JUMP, JUMP_FALSE, JUMP_TRUE, NOOP, LABEL,
+POSITION, MATCH_FITS, MATCH_LOAD, MATCH_MIN, the elector dispatch
+handlers (a cache-slot read and a tail call into the elected body),
+the matcher handlers that tail-call their body in `eval_match.c`, and
+the elected int, float and comparison bodies in `eval_electors.c`, the
+attribute in-place ones among them. CHECK_COMPARE_FAST and FAST_ATTR
+sync below their borrowed arm, ahead of the owned path, as the elected
+send bodies sync below their guard. Every other handler, elector body
+and matcher body syncs at its head. The rule admits more: any handler whose helpers reach none
 of the readers can be moved to the no-sync set once its raise sites,
 including a helper result relayed through `RESULT_RELAY`, sync on the
 error path. The cooperation

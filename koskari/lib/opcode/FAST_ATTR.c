@@ -19,7 +19,6 @@
 */
 
 KOS_OP_HANDLER(FAST_ATTR) {
-  KOS_SYNC_PC(ctx, insn);
   const KosExtra *row = KosOp_ROW(insn);
   PyObject *ns = CURRENT_NS();
   KOS_OP_REQUIRE_NS(ns);
@@ -34,7 +33,11 @@ KOS_OP_HANDLER(FAST_ATTR) {
      lookups and no user code, so nothing between the peek and the read
      can rebind the slot. A peek the slot cannot answer (empty, or a ref
      kind with its own deref), a GENERIC or unset location, and a
-     materialized instance all take the owned path below. */
+     materialized instance all take the owned path below.
+
+     The hit runs without the pc fields stored: the resolve and the
+     load take no ctx, and the push is all ctx is handed to, its
+     failure raising through RESULT_STEAL, which stores them first. */
   if (slot) {
     PyObject *obj = kos_ns_fast_peek(ns, idx);
     if (obj) {
@@ -57,7 +60,9 @@ KOS_OP_HANDLER(FAST_ATTR) {
   /* Owned path: the deref raises for an empty slot and runs a ref's own
      deref; getattr may run anything (AttributeError, __getattr__, a
      materialized dict, a shadowed class attribute), so the receiver is
-     held across it. */
+     held across it. The pc fields are stored here, ahead of all of it,
+     for its plain RESULT_RAISE exits. */
+  KOS_SYNC_PC(ctx, insn);
   PyObject *obj = kos_ns_fast_deref(ns, idx);
   if (! obj)
     RESULT_RAISE();

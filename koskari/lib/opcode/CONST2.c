@@ -20,14 +20,16 @@
   finalize, so the handler only pushes.
 */
 KOS_OP_HANDLER(CONST2) {
-  KOS_SYNC_PC(ctx, insn);
+  /* No KOS_SYNC_PC: like CONST, the handler hands ctx to nothing but
+     the stack push, so nothing reads the pc fields while it runs; the
+     one raise stores them first (RESULT_RAISE_AT). */
   const KosExtra *row = KosOp_ROW(insn);
 
   /* the row's four fields are the pool objects, one pointer each,
      so the row is the vector */
   if (unlikely(kos_stack_push_ref_n_fast(
                    KosContext_BLOCK(ctx), KosExtra_OBJS(row), 2) < 0))
-    RESULT_RAISE();
+    RESULT_RAISE_AT(ctx, insn);
   RESULT_NEXT(ctx);
 }
 

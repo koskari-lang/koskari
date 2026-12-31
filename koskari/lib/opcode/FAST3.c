@@ -22,32 +22,34 @@
   failed value included by the push itself.
 */
 KOS_OP_HANDLER(FAST3) {
-  KOS_SYNC_PC(ctx, insn);
+  /* No KOS_SYNC_PC: like FAST, the handler hands ctx to nothing but
+     the slot reads and the stack push, so nothing reads the pc fields
+     while it runs; each raise stores them first (RESULT_RAISE_AT). */
   const KosExtra *row = KosOp_ROW(insn);
   PyObject *ns = CURRENT_NS();
   KOS_OP_REQUIRE_NS(ns);
 
   PyObject *a = kos_ns_fast_deref(ns, (size_t) KosExtra_IMM(row, 0));
   if (unlikely(! a))
-    RESULT_RAISE();
+    RESULT_RAISE_AT(ctx, insn);
 
   PyObject *b = kos_ns_fast_deref(ns, (size_t) KosExtra_IMM(row, 1));
   if (unlikely(! b)) {
     Py_DECREF(a);
-    RESULT_RAISE();
+    RESULT_RAISE_AT(ctx, insn);
   }
 
   PyObject *c = kos_ns_fast_deref(ns, (size_t) KosExtra_IMM(row, 2));
   if (unlikely(! c)) {
     Py_DECREF(a);
     Py_DECREF(b);
-    RESULT_RAISE();
+    RESULT_RAISE_AT(ctx, insn);
   }
 
   PyObject *vals[3] = { a, b, c };
   if (unlikely(kos_stack_push_steal_n_fast(
                    KosContext_BLOCK(ctx), vals, 3) < 0))
-    RESULT_RAISE();
+    RESULT_RAISE_AT(ctx, insn);
   RESULT_NEXT(ctx);
 }
 

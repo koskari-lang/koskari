@@ -22,7 +22,6 @@
   comparison, negated under a set negate bit, fails.
 */
 KOS_OP_HANDLER(CHECK_COMPARE_FAST) {
-  KOS_SYNC_PC(ctx, insn);
   const KosExtra *row = KosOp_ROW(insn);
   uint16_t src = KosExtra_IMM(row, 0);
   int negate = KosCmpSrc_NEGATE(src);
@@ -36,7 +35,12 @@ KOS_OP_HANDLER(CHECK_COMPARE_FAST) {
      that could rebind a slot, so the borrow is sound. A slot the peek
      cannot answer (empty, or a ref kind needing the general deref)
      and any other operand shape take the owned path below, which
-     raises for an empty slot. */
+     raises for an empty slot.
+
+     These arms run without the pc fields stored: they hand ctx to
+     nothing, call nothing that can raise or run code, and leave by a
+     thread to the next record or the target, neither of which is
+     fetched through ctx->pc. The owned path stores them first. */
   KosCompare sel = (KosCompare) KosCmpSrc_SEL(src);
   if (likely(sel <= KOS_COMPARE_IS_NOT)) {
     PyObject *x = KosCmpSrc_X_CONST(src)
@@ -67,6 +71,11 @@ KOS_OP_HANDLER(CHECK_COMPARE_FAST) {
       }
     }
   }
+
+  /* The owned path: a ref's own deref and the richcompare can run
+     anything, and its raises are plain RESULT_RAISE, so the pc fields
+     are stored here, ahead of all of it. */
+  KOS_SYNC_PC(ctx, insn);
 
   PyObject *ops[2];
 

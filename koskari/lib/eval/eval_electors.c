@@ -1421,7 +1421,9 @@ KOS_ELECTOR(fast_attr_inplace_generic) {
    slot, the operand peeked from the stack, the field slot's guard
    re-checked against the receiver's type, and the direct location's
    address taken with the accumulator borrowed from it. Any of those
-   failing is a miss. */
+   failing is a miss. The head hands ctx to nothing but the stack
+   peek, so a body may run it without the pc fields stored: its one
+   raise stores them first (RESULT_RAISE_AT). */
 #define KOS_ATTR_ELECTOR_HEAD(rhs, addr, acc)                           \
   do {                                                                  \
     KosCacheSlot *kos_ah_field_ = KosOp_SLOT(insn);                     \
@@ -1432,7 +1434,7 @@ KOS_ELECTOR(fast_attr_inplace_generic) {
                                    (size_t) KosExtra_IMM(row, 1));      \
     (rhs) = kos_stack_peek_top(ctx);                                    \
     if (unlikely(! (rhs)))                                              \
-      RESULT_RAISE();                                                   \
+      RESULT_RAISE_AT(ctx, insn);                                       \
     if (unlikely(! kos_ah_obj_ || kos_ah_field_->kind != KOS_CACHE_FIELD \
                  || ! field_guard_ok(Py_TYPE(kos_ah_obj_), kos_ah_field_))) \
       TAILCALL(el_miss, ctx, insn, value);                              \
@@ -1447,10 +1449,18 @@ KOS_ELECTOR(fast_attr_inplace_generic) {
 /* One body per operator and kind for an attribute site: the head,
    the kind's guard on the accumulator and the operand, the extraction
    declining to the family's generic body, the accumulator offered as
-   the result's home, the store. */
+   the result's home, the store.
+
+   No KOS_SYNC_PC, as in the pair and slot bodies above: the body
+   hands ctx to nothing but the stack peek and drop, the arithmetic
+   takes C values, and the only references it releases are exact ints
+   or floats, whose dealloc runs no code, so nothing reads the pc
+   fields while it runs. A stack underrun and an allocation failure
+   raise through RESULT_RAISE_AT, which stores them first; a miss and
+   a decline tail into el_miss and the generic body, which store them
+   at their heads. */
 #define KOS_ATTR_ELECTOR(FAMILY, KIND, kind, NAME, OPERAND)             \
   KOS_ELECTOR(FAMILY##_##kind##_##NAME) {                               \
-    KOS_SYNC_PC(ctx, insn);                                             \
     const KosExtra *row = KosOp_ROW(insn);                              \
     PyObject *rhs, *acc, *out;                                          \
     PyObject **addr;                                                    \
