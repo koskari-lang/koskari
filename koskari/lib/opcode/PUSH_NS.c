@@ -32,14 +32,15 @@ KOS_OP_HANDLER(PUSH_NS) {
   PyObject *new_ns = NULL;
   int opa = 0;
 
+  /* The spec and the names are borrowed from the row: the pool owns
+     them for the life of the code, and the frame holds the code while
+     this instruction runs. */
   nspec = KosExtra_OBJ(row, 0);
-  Py_INCREF(nspec);
   names = KosExtra_OBJ(row, 1);
 
   if (unlikely(! KosNamespaceSpec_CheckExact(nspec))) {
     PyErr_Format(PyExc_RuntimeError,
                  "PUSH_NS spec must be a NamespaceSpec, not %R", nspec);
-    Py_DECREF(nspec);
     RESULT_RAISE();
   }
 
@@ -51,7 +52,6 @@ KOS_OP_HANDLER(PUSH_NS) {
     if (unlikely(! PyTuple_CheckExact(names))) {
       PyErr_Format(PyExc_RuntimeError,
                    "PUSH_NS names must be tuple or None, not %R", names);
-      Py_DECREF(nspec);
       RESULT_RAISE();
     }
     opa = (int) PyTuple_GET_SIZE(names);
@@ -60,7 +60,6 @@ KOS_OP_HANDLER(PUSH_NS) {
   if (opa > 0) {
     args = KosContext_StackTailPtr(ctx, (size_t) opa);
     if (unlikely(! args)) {
-      Py_DECREF(nspec);
       PyErr_SetString(PyExc_RuntimeError, "PUSH_NS stack underrun");
       RESULT_RAISE();
     }
@@ -70,7 +69,6 @@ KOS_OP_HANDLER(PUSH_NS) {
      KosNamespace and nothing else: no other mapping ever stands in for
      one, so the parent is passed as it is. */
   new_ns = KosNamespace_FromSpec(nspec, parent);
-  Py_DECREF(nspec);
   if (unlikely(! new_ns)) {
     RESULT_RAISE();
   }
