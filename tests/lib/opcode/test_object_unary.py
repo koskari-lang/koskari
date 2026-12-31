@@ -109,6 +109,54 @@ class TestObjectUnaryOpcodes(CevalTest):
         self.assertEqual(await make_callable(code, ns)(), False)
 
 
+    async def test_object_not_of_int_and_none(self):
+        for value, expected in ((0, True), (7, False), (None, True)):
+            code, ns = build_expr([
+                ["CONST", value],
+                ["OBJECT_NOT", 0],
+                ["RETURN", 1],
+            ])
+            self.assertIs(await make_callable(code, ns)(), expected)
+
+
+    async def test_object_truth_of_int_and_none(self):
+        for value, expected in ((0, False), (7, True), (None, False)):
+            code, ns = build_expr([
+                ["CONST", value],
+                ["OBJECT_TRUTH", 0],
+                ["RETURN", 1],
+            ])
+            self.assertIs(await make_callable(code, ns)(), expected)
+
+
+    async def test_object_not_propagates_the_bool_error(self):
+        class Tacos:
+            def __bool__(self):
+                raise ValueError("no tacos today")
+
+        code, ns = build_expr([
+            ["CONST", Tacos()],
+            ["OBJECT_NOT", 0],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(ValueError):
+            await make_callable(code, ns)()
+
+
+    async def test_object_truth_propagates_the_bool_error(self):
+        class Tacos:
+            def __bool__(self):
+                raise ValueError("no tacos today")
+
+        code, ns = build_expr([
+            ["CONST", Tacos()],
+            ["OBJECT_TRUTH", 0],
+            ["RETURN", 1],
+        ])
+        with self.assertRaises(ValueError):
+            await make_callable(code, ns)()
+
+
     async def test_object_type(self):
         code, ns = build_expr([
             ["CONST", 42],

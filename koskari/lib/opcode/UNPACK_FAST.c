@@ -39,17 +39,20 @@ KOS_OP_HANDLER(UNPACK_FAST) {
     KOS_UNPACK_REFUSED(ctx, insn, 2);
 
   /* own both items before either store: the first store releases the
-     slot's old value, and its finalizer may change the list */
+     slot's old value, and its finalizer may change the list. Each
+     store takes over its reference, on failure too, so only a failed
+     first store leaves an item to release here. */
   PyObject *val0 = PySequence_Fast_GET_ITEM(seq, 0);
   PyObject *val1 = PySequence_Fast_GET_ITEM(seq, 1);
   Py_INCREF(val0);
   Py_INCREF(val1);
   Py_DECREF(seq);
 
-  int res = kos_ns_fast_store(ns, idx0, val0) || kos_ns_fast_store(ns, idx1, val1);
-  Py_DECREF(val0);
-  Py_DECREF(val1);
-  if (unlikely(res))
+  if (unlikely(kos_ns_fast_store_steal(ns, idx0, val0) < 0)) {
+    Py_DECREF(val1);
+    RESULT_RAISE();
+  }
+  if (unlikely(kos_ns_fast_store_steal(ns, idx1, val1) < 0))
     RESULT_RAISE();
 
   RESULT_NEXT(ctx);

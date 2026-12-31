@@ -15,7 +15,8 @@
 
 
 /**
-  OBJECT_TRUTH: pop TOS, call PyObject_IsTrue, push Py_True/Py_False.
+  OBJECT_TRUTH: pop TOS, test it as PyObject_IsTrue does, push
+  Py_True/Py_False.
 */
 KOS_OP_HANDLER(OBJECT_TRUTH) {
   KOS_SYNC_PC(ctx, insn);
@@ -25,7 +26,9 @@ KOS_OP_HANDLER(OBJECT_TRUTH) {
   if (unlikely(! val))
     RESULT_RAISE();
 
-  int r = PyObject_IsTrue(val);
+  /* PyObject_IsTrue with the bools, None and an exact int answered
+     inline, as the JUMP family tests; same result and error */
+  int r = kos_object_truth(val);
   Py_DECREF(val);
 
   if (unlikely(r < 0))

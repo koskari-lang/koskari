@@ -15,7 +15,8 @@
 
 
 /**
-  OBJECT_NOT: pop TOS, call PyObject_Not, push Py_True/Py_False.
+  OBJECT_NOT: pop TOS, test it as PyObject_Not does, push
+  Py_True/Py_False.
 */
 KOS_OP_HANDLER(OBJECT_NOT) {
   KOS_SYNC_PC(ctx, insn);
@@ -25,7 +26,9 @@ KOS_OP_HANDLER(OBJECT_NOT) {
   if (unlikely(! val))
     RESULT_RAISE();
 
-  int r = PyObject_Not(val);
+  /* PyObject_Not with the bools, None and an exact int answered
+     inline, as the JUMP family tests; same result and error */
+  int r = kos_object_not(val);
   Py_DECREF(val);
 
   if (unlikely(r < 0))
