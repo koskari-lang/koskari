@@ -116,6 +116,7 @@ int KosNamespaceSpec_CopyClosureSlots(PyObject *nspec, PyObject *from);
 
 extern PyTypeObject KosNamespaceType;
 extern PyTypeObject KosModuleNamespaceType;
+extern PyTypeObject KosCollectorNamespaceType;
 
 
 /* Fast slots a FAST-style operand can address: the immediates are 16
@@ -468,10 +469,21 @@ int KosNamespace_FastBind(
   (((KosNamespace *) ns)->fast[(i)])
 
 /* Every namespace kind: the function and collector kinds derive from
-   KosNamespaceType, the module kind derives from dict. */
-#define KosNamespace_Check(obj)                                         \
-  ((obj) && (PyType_IsSubtype((obj)->ob_type, &KosNamespaceType)       \
-             || (obj)->ob_type == &KosModuleNamespaceType))
+   KosNamespaceType, the module kind derives from dict.
+
+   The test is three type compares and no call to PyType_IsSubtype.
+   The family is closed: all three types are static and none is
+   BASETYPE, so no subclass of any of them can exist and an object is a
+   namespace only when its type is one of the three. The test runs for
+   every name a VAR opcode reads or stores, for every scope a let
+   enters and for every function built, so it stays free of a call
+   into libpython. The plain kind is tested first, as the most common.
+   A new namespace type, or BASETYPE on one of these, must be added
+   here. */
+#define KosNamespace_Check(obj)                                 \
+  ((obj) && ((obj)->ob_type == &KosNamespaceType               \
+             || (obj)->ob_type == &KosModuleNamespaceType      \
+             || (obj)->ob_type == &KosCollectorNamespaceType))
 
 #define KosNamespace_CheckExact(obj)                    \
   ((obj) && ((obj)->ob_type == &KosNamespaceType))
