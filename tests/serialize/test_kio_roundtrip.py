@@ -165,14 +165,16 @@ class TestKioRoundTrip(unittest.TestCase):
         an origin naming the file's own module is the module the file
         is loaded into
         """
-        home = ModuleNamespace("no_such_module_kio", {})
-        value = gensym(symbol("slices"), marks=1, origin=home.name)
+        value = gensym(
+            symbol("slices"), marks=1, origin="no_such_module_kio")
         code = Code(NamespaceSpec(None, (), (), ()), build_code(
             [['CONST', value], ['RETURN', 1]]).soften(), 'f')
         buf = io.BytesIO()
-        KioFile.from_codes([code], home=home).write(buf)
+        KioFile.from_codes(
+            [code], module_name="no_such_module_kio").write(buf)
         other = ModuleNamespace("loaded", {})
-        code, = KioFile.read(io.BytesIO(buf.getvalue()), home=other).codes
+        code, = KioFile.read(
+            io.BytesIO(buf.getvalue()), module_name="loaded").codes
         loaded = demand_call(make_callable(code, other))
         self.assertEqual(loaded.origin, "loaded")
 
@@ -259,12 +261,12 @@ class TestKioRoundTrip(unittest.TestCase):
         code reading its own module by an extern reads the module it
         is loaded into
         """
-        home = ModuleNamespace("no_such_module_kio", {})
         buf = io.BytesIO()
         KioFile.from_codes(
-            [self._extern_code(home.name)], home=home).write(buf)
-        other = ModuleNamespace("loaded", {})
-        code, = KioFile.read(io.BytesIO(buf.getvalue()), home=other).codes
+            [self._extern_code("no_such_module_kio")],
+            module_name="no_such_module_kio").write(buf)
+        code, = KioFile.read(
+            io.BytesIO(buf.getvalue()), module_name="loaded").codes
         self.assertEqual(code.namespace_spec.extern_syms[0][1], "loaded")
         with self.assertRaises(ValueError):
             load_kio(io.BytesIO(buf.getvalue()))

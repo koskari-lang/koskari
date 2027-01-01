@@ -233,7 +233,7 @@ def compile_ki_file_to_kio(
     # this file apart from one left behind by an older copy of the .ki
     KioFile.from_codes(
         bodies, meta=KioMeta.for_source(ki_path),
-        home=vars(mod)).write(kio_dest)
+        module_name=mod.__name__).write(kio_dest)
 
 
 async def compile_ki_file_to_kio_async(
@@ -262,7 +262,7 @@ async def compile_ki_file_to_kio_async(
     # this file apart from one left behind by an older copy of the .ki
     KioFile.from_codes(
         bodies, meta=KioMeta.for_source(ki_path),
-        home=vars(mod)).write(kio_dest)
+        module_name=mod.__name__).write(kio_dest)
 
 
 def compile_ki_source_to_kio(
@@ -293,7 +293,7 @@ def compile_ki_source_to_kio(
     source_stream = source_str(source_text, display)
     bodies = compile_top_level_to_codes(mod, display, source_stream)
 
-    KioFile.from_codes(bodies, home=vars(mod)).write(kio_dest)
+    KioFile.from_codes(bodies, module_name=mod.__name__).write(kio_dest)
 
 
 # The end.

@@ -944,10 +944,7 @@ def _strip_byref_sym(sym):
     symbol rather than expanding to ``(ref x)``
     """
 
-    s = str(sym)
-    if s[:1] == '&':
-        return symbol(s[1:]), True
-    return sym, False
+    return strip_byref(sym)
 
 
 def _gather_one_positional_frame(fr: dict, source):

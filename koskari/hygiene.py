@@ -787,8 +787,7 @@ class Resolver:
 
         :param atom: a symbol or gensym
         :param scopes: spelling sets of the inline scopes open around
-            the reference, innermost first; None for a request that
-            has left the scopes it was made in
+            the reference, innermost first
         """
 
         cands = candidates(atom)
@@ -853,12 +852,12 @@ class Resolver:
             return
 
         core = builtins_namespace().name
-        home = getattr(self.module_ns, 'name', None)
+        module_name = getattr(self.module_ns, 'name', None)
         for name in fragment.written_vars():
             found = by_sym.get(name)
             if found is None:
                 continue
-            if found.origin == core and home != core:
+            if found.origin == core and module_name != core:
                 raise CompilerError(
                     "a template of the builtins cannot write the builtin"
                     f" {found.name!r}",
@@ -890,11 +889,11 @@ class Resolver:
         :param fragment: the fragment being completed
         """
 
-        self.resolve_bucket(fragment.requests, None,
+        self.resolve_bucket(fragment.requests,
                             positions=fragment.request_positions)
-        self.resolve_bucket(fragment.requests_for_write, None,
+        self.resolve_bucket(fragment.requests_for_write,
                             positions=fragment.write_positions)
-        self.resolve_bucket(fragment._request_global, None,
+        self.resolve_bucket(fragment._request_global,
                             positions=fragment.declare_positions)
 
         # a name resolved to the fragment's own declaration or global is

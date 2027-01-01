@@ -31,7 +31,7 @@ from unittest import mock
 import pytest
 
 from koskari.hygiene import finalize_expansion
-from koskari.lib import demand_call, gensym, symbol
+from koskari.lib import gensym, symbol
 from koskari.serialize import compile_ki_file_to_kio
 from koskari.types import is_nil, is_pair, is_symbol
 

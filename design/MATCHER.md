@@ -636,11 +636,11 @@ from koskari.types import strip_mark, strip_marks
 | `analyse(tables, arm=False)` | The tables' `Analysis`; raises on a pattern the core refuses |
 | `build_matcher(tables, analysis, ns)` | The tables as a `Function` over `ns` |
 | `pattern_slot_names(pat)` | Slot names in declaration order |
-| `expand_template_with_hygiene(tpl, bindings, mark)` | Transcribe and scope |
-| `mark_expansion(form, mark)` | Scope a procedural arm's output |
-| `finalize_expansion(form, mark=None)` | Scope when given, then peel `Datum` |
+| `expand_template_with_hygiene(tpl, bindings, mark, origin=None, marked=None)` | Transcribe and scope |
+| `mark_expansion(form, mark, origin=None, marked=None)` | Scope a procedural arm's output |
+| `finalize_expansion(form, mark=None, origin=None, marked=None)` | Scope when given, then peel `Datum` |
 | `strip_mark(atom)` / `strip_marks(form)` | The atom or form projected to bases |
-| `Resolver(fragment, ancestors, module_names).resolve(fragment)` | Resolve scoped references at completion |
+| `Resolver(fragment, ancestors, module_ns).resolve(fragment)` | Resolve scoped references at completion |
 | `function_constant(compiler, parent, body, name, formals_spec)` | A body's FunctionSpec now, or a HygieneFunctionSpec when marked |
 | `equal_by_base(left, right)` | Forms equal with every gensym read as its base |
 | `parse_case_pattern(content)` | Lower one match/case clause delimiter |

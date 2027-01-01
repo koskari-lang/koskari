@@ -615,9 +615,6 @@ PyObject *KosCollectorNamespace_NewFull(
 /* === ExpressionNamespace === */
 
 
-extern PyTypeObject KosExpressionNamespaceType;
-
-
 /**
    The namespace top-level code with extern entries runs in: a
    KosNamespace whose slots are the refs of those entries and nothing
@@ -984,8 +981,6 @@ typedef struct KosModuleNamespace {
 PyObject *KosModuleNamespace_New(
     PyObject *name,
     PyObject *builtins);
-
-
 
 
 #define KosModuleNamespace_BUILTINS(mdl)        \

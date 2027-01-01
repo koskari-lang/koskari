@@ -216,19 +216,15 @@ VAR_WRITE_OPS = frozenset((
 
 def walk_streams(rows):
     """
-    rows and the rows of every aside they carry, at any depth, each as
-    a pair with the aside's own NamespaceSpec, or None
+    rows and the rows of every aside they carry, at any depth
 
     :param rows: the compiler's own emission
-    :return: generator of (rows, NamespaceSpec or None)
+    :return: generator of rows
     """
 
-    yield rows, None
+    yield rows
     for aside in find_asides(rows):
-        for inner, nspec in walk_streams(aside.instructions):
-            if inner is aside.instructions:
-                nspec = aside.nspec
-            yield inner, nspec
+        yield from walk_streams(aside.instructions)
 
 
 class ByteCodeFragment:
@@ -477,7 +473,7 @@ class ByteCodeFragment:
         """
 
         names = set()
-        for rows, _nspec in walk_streams(self.instructions):
+        for rows in walk_streams(self.instructions):
             for op, arg in rows:
                 if op not in VAR_WRITE_OPS:
                     continue
@@ -875,7 +871,6 @@ class Compiler:
         # marked, each mapped to its gensym, by the expansion's mark.
         # expansion_turn gives each turn its own and drops it
         self.expansion_marked = {}
-
 
 
     @classmethod

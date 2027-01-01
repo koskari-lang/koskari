@@ -285,7 +285,8 @@ def kio_codes(module):
     build_module_pragma(module)
     allocator = CodeAllocator()
     kio = KioFile.read(
-        getattr(module, '__file__', '<unknown>'), allocator, vars(module))
+        getattr(module, '__file__', '<unknown>'), allocator,
+        module.__name__)
     allocator.seal()
     return kio.codes
 

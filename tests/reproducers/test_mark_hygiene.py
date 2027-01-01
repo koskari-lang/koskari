@@ -144,6 +144,29 @@ class TestByRefKeywordFormalInTemplate(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ns["fill"].formals.by_refs, ("out",))
 
 
+class TestByRefKeywordOnlyFormalInTemplate(unittest.IsolatedAsyncioTestCase):
+    """
+    A keyword-only by-ref formal a macro writes as the symbol &out is
+    passed by its plain name
+    """
+
+    SRC = """
+(define-syntax mk-store
+  (macro-rules []
+    [(mk-store) `(lambda [*: rest ,(symbol "&out")] (set! out 5))]))
+
+(var store (mk-store))
+(var mine 0)
+(store out: &mine)
+"""
+
+    async def test_caller_name_is_bare(self):
+        ns = await load("mh_byref_kwonly", self.SRC)
+        self.assertEqual(ns["mine"], 5)
+        self.assertEqual(ns["store"].formals.kwd_only, ("out",))
+        self.assertEqual(ns["store"].formals.by_refs, ("out",))
+
+
 class TestTemplateFormalNames(unittest.IsolatedAsyncioTestCase):
     """
     A function a template writes is called and described by the plain

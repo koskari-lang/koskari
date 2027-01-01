@@ -27,9 +27,8 @@ from dataclasses import dataclass
 from enum import Enum, IntEnum
 
 from ..lib import (
-    SOFTEN_LABEL_PREFIX, Code, FormalsSpec, FunctionSpec, ModuleNamespace,
-    NamespaceSpec, OpCode, OpStyle, bracket_nil, gensym, keyword, nil,
-    symbol)
+    SOFTEN_LABEL_PREFIX, Code, FormalsSpec, FunctionSpec, NamespaceSpec,
+    OpCode, OpStyle, bracket_nil, gensym, keyword, nil, symbol)
 from .constants import (
     BYTECODE_ABI_MAJOR, BYTECODE_ABI_MICRO, BYTECODE_ABI_MINOR,
     BYTECODE_ABI_PATCH, KIO_MAGIC)
@@ -432,7 +431,7 @@ class KioFile(object):
     meta: KioMeta
     codes: list
     pool: list = None
-    home: ModuleNamespace = None
+    module_name: str = None
 
 
     @classmethod
@@ -442,11 +441,11 @@ class KioFile(object):
             soft_meta=None,
             header=None,
             meta=None,
-            home=None):
+            module_name=None):
         """
         A .kio of the given codes
 
-        :param home: namespace of the module the codes were compiled
+        :param module_name: name of the module the codes were compiled
             in, whose own names they may read by module; None when they
             read none
         """
@@ -457,7 +456,7 @@ class KioFile(object):
             meta.soft_meta = soft_meta
         if header is None:
             header = KioHeader.default()
-        return cls(header, meta, list(codes), None, home)
+        return cls(header, meta, list(codes), None, module_name)
 
 
     @classmethod
@@ -526,7 +525,7 @@ class KioFile(object):
 
 
     @classmethod
-    def from_bytes(cls, data, allocator=None, home=None):
+    def from_bytes(cls, data, allocator=None, module_name=None):
         """
         Decode a .kio image. Function code recorded as placed in an arena
         is placed into ``allocator`` when one is given; bodies and all
@@ -535,7 +534,7 @@ class KioFile(object):
 
         :param data: the .kio bytes
         :param allocator: CodeAllocator, or None
-        :param home: namespace of the module being loaded, or None
+        :param module_name: name of the module being loaded, or None
         :return: KioFile
         :raises ValueError: see validate
         """
@@ -548,7 +547,8 @@ class KioFile(object):
 
         try:
             pool, pool_end = decode_pool_records(
-                view[pool_off:pool_off + pool_len], 0, allocator, home)
+                view[pool_off:pool_off + pool_len], 0, allocator,
+                module_name)
             code_records, code_end = decode_codep_bodies(
                 view[code_off:code_off + code_len], 0)
 
@@ -582,12 +582,13 @@ class KioFile(object):
         meta, _off = KioMeta.from_buffer(
             data, sec[SectionTag.META][0], sec[SectionTag.META][1])
 
-        return cls(header, meta, codes, pool, home)
+        return cls(header, meta, codes, pool, module_name)
 
 
     @classmethod
-    def read(cls, source, allocator=None, home=None):
-        return cls.from_bytes(binary_read_all(source), allocator, home)
+    def read(cls, source, allocator=None, module_name=None):
+        return cls.from_bytes(
+            binary_read_all(source), allocator, module_name)
 
 
     @classmethod
@@ -611,7 +612,7 @@ class KioFile(object):
     def build_pool_and_code_records(self):
         softened = [(code, code.soften()) for code in self.codes]
 
-        pb = PoolBuilder(self.home)
+        pb = PoolBuilder(self.module_name)
         for code, instr in softened:
             intern_for_pool(pb, code.name)
             intern_for_pool(pb, code.filename)
@@ -727,42 +728,43 @@ def pool_key(obj):
     return (None, id(obj))
 
 
-def stored_origin(origin, home=None):
+def stored_origin(origin, module_name=None):
     """
     The form an extern entry's origin is stored in: None for the
     module the code belongs to, so a file does not depend on the name
     it is loaded under, and the module's name for any other
 
     :param origin: the entry's origin, a module name
-    :param home: namespace of the module the code belongs to, or None
-    :return: a module name, or None for home
+    :param module_name: name of the module the code belongs to, or
+        None
+    :return: a module name, or None for the code's own module
     """
 
-    if home is not None and origin == home.name:
+    if module_name is not None and origin == module_name:
         return None
     return origin
 
 
-def loaded_origin(stored, home=None):
+def loaded_origin(stored, module_name=None):
     """
     The origin an extern entry is given for what stored_origin wrote.
     It is a name, resolved when the code's references are taken, so
     decoding imports nothing
 
     :param stored: a module name, or None for the module being loaded
-    :param home: namespace of the module being loaded, or None
+    :param module_name: name of the module being loaded, or None
     :return: a module name
-    :raises ValueError: when stored is None and home is too
+    :raises ValueError: when stored is None and module_name is too
     """
 
     if stored is not None:
         return stored
 
-    if home is None:
+    if module_name is None:
         raise ValueError(
             ".kio code reads names of its own module, and is being"
             " decoded for none")
-    return home.name
+    return module_name
 
 
 class PoolBuilder(object):
@@ -770,13 +772,13 @@ class PoolBuilder(object):
     Pool builder for serialization, deduplicating by pool_key
 
     :ivar values: list of values in pool order
-    :ivar home: namespace of the module the code belongs to, or None
+    :ivar module_name: name of the module the code belongs to, or None
     :ivar _index: pool_key(obj) -> pool index
     """
 
-    def __init__(self, home=None):
+    def __init__(self, module_name=None):
         self.values = []
-        self.home = home
+        self.module_name = module_name
         self._index = {}
         self._softened = {}
         self._externs = {}
@@ -795,7 +797,8 @@ class PoolBuilder(object):
         key = id(nspec)
         if key not in self._externs:
             entries = tuple(
-                (sym, stored_origin(origin, self.home), name, written)
+                (sym, stored_origin(origin, self.module_name), name,
+                 written)
                 for sym, origin, name, written in nspec.extern_syms)
             self._externs[key] = (nspec, entries)
         return self._externs[key][1]
@@ -1215,7 +1218,8 @@ def encode_pool_record_value(val, index_of, pb=None):
         # that marks it afresh. One that names a module is written as
         # its base and that origin, stored as an extern entry's is; no
         # mark is written
-        origin = stored_origin(val.origin, pb.home if pb else None)
+        origin = stored_origin(
+            val.origin, pb.module_name if pb else None)
         return (struct.pack('<BB', PoolKind.ORIGIN_SYMBOL, origin is None)
                 + _pack_string(str(val.base))
                 + (b'' if origin is None else _pack_string(origin)))
@@ -1270,7 +1274,7 @@ def decode_pool_record_at_kind(
         off,
         prior,
         allocator=None,
-        home=None):
+        module_name=None):
     """
     Decode one pool record body after the kind byte into a final value
 
@@ -1284,7 +1288,7 @@ def decode_pool_record_at_kind(
     :param prior: decoded values for lower pool indices
     :param allocator: CodeAllocator a FUNCTION_SPEC record placed in
         an arena is placed into, or None for the heap
-    :param home: namespace of the module being loaded, or None
+    :param module_name: name of the module being loaded, or None
     :return: pair of decoded value and new offset
     """
 
@@ -1350,7 +1354,7 @@ def decode_pool_record_at_kind(
             origin, off = _unpack_string(buf, off)
         return gensym(
             symbol(s), marks=gensym.next_mark(),
-            origin=loaded_origin(origin, home)), off
+            origin=loaded_origin(origin, module_name)), off
 
     if kind == PoolKind.KEYWORD:
         s, off = _unpack_string(buf, off)
@@ -1385,7 +1389,7 @@ def decode_pool_record_at_kind(
         ni, li, ci, gi, ei = struct.unpack_from('<IIIII', buf, off)
         off += 20
         externs = tuple(
-            (sym, loaded_origin(origin, home), name, written)
+            (sym, loaded_origin(origin, module_name), name, written)
             for sym, origin, name, written in prior[ei])
         return NamespaceSpec(
             prior[ni], prior[li], prior[ci], prior[gi], externs), off
@@ -1440,7 +1444,7 @@ def decode_pool_record_at_kind(
     raise ValueError(f'unknown pool kind {kind}')
 
 
-def decode_pool_records(buf, off, allocator=None, home=None):
+def decode_pool_records(buf, off, allocator=None, module_name=None):
     """
     Decode full pool section
 
@@ -1449,7 +1453,7 @@ def decode_pool_records(buf, off, allocator=None, home=None):
     code recorded as placed in an arena is placed into ``allocator``
     when one is given. A record that reads names of another module
     keeps that module's name; one that reads names of its own module
-    takes ``home``, the namespace being loaded.
+    takes ``module_name``, the name of the module being loaded.
     """
 
     count = struct.unpack_from('<I', buf, off)[0]
@@ -1459,7 +1463,7 @@ def decode_pool_records(buf, off, allocator=None, home=None):
         kind = buf[off]
         off += 1
         val, off = decode_pool_record_at_kind(
-            kind, buf, off, out, allocator, home)
+            kind, buf, off, out, allocator, module_name)
         out.append(val)
 
     return out, off

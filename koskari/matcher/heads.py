@@ -293,7 +293,7 @@ def lower_named_capture(name_sym, args):
     while i < n:
         elem = strip_mark(items[i])
         if is_keyword(elem):
-            if strip_mark(elem) in (KW_DCOLON, KW_TYPE):
+            if elem in (KW_DCOLON, KW_TYPE):
                 if i + 1 >= n:
                     raise ValueError(
                         f"({name} ...) constraint marker missing payload")
@@ -304,7 +304,7 @@ def lower_named_capture(name_sym, args):
                     constraints.append(parse_matcher(payload))
                 i += 2
                 continue
-            if strip_mark(elem) is KW_VAL:
+            if elem is KW_VAL:
                 if i + 1 >= n:
                     raise ValueError(
                         f"({name} ...) val: marker missing payload")

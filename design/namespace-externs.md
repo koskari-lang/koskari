@@ -400,7 +400,7 @@ its origin written as the name it is, or None when it names the
 module the file belongs to, so a file does not depend on the name it
 is loaded under. On decode the codex gives:
 
-- `None`: the name of `home`, the module being loaded.
+- `None`: `module_name`, the name of the module being loaded.
 - any other name, `koskari.builtins` among them: the name.
 
 The codex imports nothing. A name is looked up when the Refs are taken;
