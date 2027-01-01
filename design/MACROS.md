@@ -106,6 +106,76 @@ through the base; a procedural arm's output is marked after layout (see
 [LAYOUTS.md](LAYOUTS.md#layoutquote-layoutquasiquote-and-their-syntax-forms)).
 
 
+## When a macro exists
+
+Syntax is a runtime object that is used at compile time. This means a
+syntax must have completed its own compilation and evaluation in order
+for it to exist, prior to it being available for future compile-time
+turns.
+
+Every rule below follows from that, given two facts about a module.
+
+1. A top-level form is compiled whole, every function body in it
+   included, then evaluated. The next top-level form is compiled after
+   that.
+2. A transformer is a runtime value. It is a macro only while a module
+   holds it under `compile/NAME` at the moment a form is compiled.
+
+**Where it lives.** In a module namespace, as `compile/NAME`. The
+compiler reads module bindings (`Compiler.find_compiled`). A local
+named `compile/NAME` is never a macro: a local has no value while code
+compiles.
+
+**A definition applies to later forms, never to its own.**
+`define-syntax`, `syntax`, `global syntax`, `extend-syntax` and a
+decorated `syntax` all compile to code that binds the module when it
+runs. A form that both defines a macro and uses it, at any depth,
+compiles the use as a call.
+
+**A definition inside a body.** It runs when the body runs. The
+transformer is created there, so a procedural arm, which is a function,
+closes over the body's locals. A template closes over nothing: its
+names are module names (see
+[namespace-externs.md](namespace-externs.md)). Binding the module is
+what takes the transformer out of the body. The body was compiled
+before it ran, so it does not see the macro on any call; forms compiled
+after the body has run do. The compiler records nothing for the
+definition.
+
+**The one compile-time transformer.** `let-syntax` builds its
+transformer while compiling and holds it in `Compiler.macro_overlay`
+for its one inner form, which it compiles by a nested compile. Nothing
+is bound in the module. No other form holds a transformer on the
+compiler.
+
+**Finding a head.**
+
+| The head was written by | Looked up in |
+|---|---|
+| the use site | the `let-syntax` overlay, then the module being compiled, then its builtins |
+| a template | the module that wrote the template, then its builtins |
+
+A template's head never reads the use site's module or overlay, so a
+user imports the macro it writes and none of the macros that one
+expands to. With no macro found, the form is a call.
+
+**Expansion.** It happens when the using form is compiled. A
+procedural arm's body runs then, once for each use. Code already
+compiled keeps its expansion when the macro is rebound.
+
+| Source, as top-level forms | Result |
+|---|---|
+| `(define-syntax twice …)` then `(twice 4)` | 8 |
+| `(begin (define-syntax twice …) (twice 4))` | NameError: `twice` |
+| `(var compile/thrice compile/twice)` then `(thrice 4)` | 8 |
+| `(def f [] (var compile/loc compile/twice) (loc 4))` then `(f)` | NameError: `loc` |
+| `(def f [] (syntax twice …) (twice 4))` then `(f)` | NameError: `twice` |
+| `(def f [] (syntax twice …) None)`, `(f)`, then `(twice 4)` | 8 |
+| `(def f [k] (global syntax scaled (macro-rules [] [(scaled x) `` `(* ,k ,x) ``])))`, `(f 5)`, `(scaled 3)` | 15 |
+| then `(def g [] (scaled 3))`, `(f 100)`, `(g)` | 15 |
+| `(let-syntax twice … (twice 4))`, then `compile/twice` in the module | 8, absent |
+
+
 ## koskari/bootstrap/_define_syntax.ki
 
 ### compile/define-syntax (macro)
@@ -155,10 +225,11 @@ arm.
 
 **Symbol:** `compile/let-syntax` (surface: `let-syntax`)
 
-**Syntax:** **`(let-syntax NAME (syntax-rules literals rule …) body …)`**
+**Syntax:** **`(let-syntax NAME TRANSFORMER body …)`**, the same transformer
+kinds as `define-syntax`.
 
 **Behaviour:** **`special-rules`** compile special (not a source rewrite macro). At
-expand time it builds the same **`(syntax-rules NAME literals rule …)`** form
+expand time it builds the transformer form
 **`define-syntax`** would compile, runs **`full_compile`** on that spec and evaluates
 the resulting expression to obtain a **`Syntax`** transformer. The body is compiled
 inside **`Compiler.macro_overlay`**, which pushes the transformer onto a stack consulted
@@ -168,7 +239,9 @@ syntax through the same probe as a global one. Nested **`let-syntax`** shadows
 outer bindings. The overlay is discarded when the body compile finishes; nothing is
 stored in the module namespace.
 
-**Note:** Current bootstrap arm is **`syntax-rules`** only (unary binding).
+**Note:** One binding per form. The transformer has no origin, so the names
+and heads its template writes mean what they mean in the body. This is the
+only form that holds a transformer on the compiler while code compiles.
 
 **Tests:** `tests/importer/test_let_syntax.py`
 
@@ -180,11 +253,10 @@ stored in the module namespace.
 **Syntax:** **`(syntax NAME [DOCSTR] TRANSFORMER)`**, the same transformer
 kinds as `define-syntax`.
 
-**Behaviour:** **`special-rules`** compile special. At module top level
-(`scope_depth` 0) it compiles **`(define-syntax NAME …)`**, binding
-**`compile/NAME`** at the module. Inside a body it builds the transformer as
-**`let-syntax`** does and installs it with **`Compiler.scope_overlay`**, which
-covers the rest of the enclosing body; nothing is bound in a namespace.
+**Behaviour:** **`special-rules`** compile special. It compiles
+**`(define-syntax NAME …)`** at any depth, binding **`compile/NAME`** at the
+module when the form runs. Inside a body the compiler records nothing for it:
+the forms of that body do not see the transformer.
 
 
 ### compile/def

@@ -1817,9 +1817,8 @@ and **`compile/special-match`** (below).
 
 **Typical surface form:** **`(define-syntax NAME (syntax-rules (LIT ...) ((PATTERN) TEMPLATE) ...))`**
 — the macro expands that to **`(global compile/NAME (syntax-rules NAME …))`**,
-the spec carrying **`NAME`** as its first argument. **`syntax`** is the same at
-module top level and a body-scoped compiler overlay inside a body (see
-[MACROS.md](MACROS.md) § compile/syntax). Block syntax via the default
+the spec carrying **`NAME`** as its first argument. **`syntax`** is the same form at
+any depth (see [MACROS.md](MACROS.md) § compile/syntax). Block syntax via the default
 block layout and `layout/syntax-rules` produces the same shape; see
 [LAYOUTS.md](LAYOUTS.md).
 

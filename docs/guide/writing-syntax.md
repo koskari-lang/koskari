@@ -234,7 +234,10 @@ caller's and wants `-'`.
   bound when the body runs.
 - A template in one module that defines a macro for use in another
   loses the bindings of the expansion that wrote it; the inner template
-  resolves in the outer macro's module.
+  resolves in the outer macro's module. A binding the defined macro is
+  meant to share is written raw at the binder and in the inner
+  template, or named by the caller. See
+  [Data and source](hygiene.md#data-and-source).
 - A name that both modules bind, `__name__` or `__file__`, is the
   macro module's in a template. Write `-'__name__` for the user's.
 

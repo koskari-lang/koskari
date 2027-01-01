@@ -99,11 +99,6 @@ Types are defined in the native extension `koskari.lib`; the Python module `kosk
   and the lowercase hex of each mark, `tmp#1a`, and `symbol("tmp#1a")` is
   a plain symbol. Equality is identity
 - `.parent`: the atom it was derived from, a gensym or its base
-- `.resolve()`: takes the interned symbol of the spelling and holds it
-  for the gensym's life; a later call returns the same symbol. A plain
-  symbol of the spelling may exist already. A second gensym of the
-  spelling is refused with ValueError while the first lives
-- `.resolved`: that symbol, or None before `resolve`
 - `.base`: the symbol without its marks; `.marks`: the tuple of marks,
   outermost first
 - `gensym.next_mark()`: the process counter the expander draws marks from,

@@ -76,8 +76,8 @@ with examples, see [Guide](../guide/index.md).
 
 **gensym**
 : A symbol scoped by marks: the symbol a macro template wrote, `base`, under
-  the marks of the expansions that introduced it, `marks`, interned under the
-  derived spelling `tmp#1a`. `symbol?` is true for it and equality is
+  the marks of the expansions that introduced it, `marks`, spelled
+  `tmp#1a`. It is not interned. `symbol?` is true for it and equality is
   identity. `(gensym "t")` in a procedural macro mints one under a fresh mark;
   `(gensym.next_mark)` returns the next mark, drawn from the counter the
   expander uses. See
@@ -108,8 +108,8 @@ with examples, see [Guide](../guide/index.md).
 **mark**
 : What hygiene puts on a symbol a macro template introduced: the
   expansion that wrote it. The compiler binds and resolves a marked name
-  under its own spelling, `tmp#1a`, and a marked name nothing bound falls
-  back to the plain name. `quote` and `quasiquote` strip marks;
+  under its own spelling, `tmp#1a`, and a marked name nothing bound is
+  the plain name in the module that defined the macro. `quote` and `quasiquote` strip marks;
   `quote-syntax` (`#'`) and `quasiquote-syntax` (`` #` ``) keep them.
   See [Hygiene](../guide/hygiene.md),
   [compile/quote-syntax](specials/compile-quote-syntax.md), and

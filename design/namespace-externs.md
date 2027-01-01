@@ -88,12 +88,10 @@ decides once the declarations around the reference are final:
    yet.
 3. Origin is None: the bare name at the use site.
 
-A template's free name is a closure over the macro's module: the
-scope the template was written in, though it is not on the use site's
-lexical chain. Every resolution pragma reads and writes a closure the
-same way, with no declaration at the write, so step 2 holds for a
-read and for a write under all three, and the use site's pragma is
-not consulted. A template that wants a temporary declares it. Nothing
+A template's free name is a reference to a binding of the macro's
+module, which is not on the use site's lexical chain. Step 2 holds
+for a read and for a write alike, under every resolution pragma, and
+the use site's pragma is not consulted. A template that wants a temporary declares it. Nothing
 checks that the module declares the name: an unbound read fails at
 the read, and a write creates the binding there.
 
@@ -191,9 +189,10 @@ Macros are module bindings spelled `compile/<name>`. A head a
 template writes is a gensym like any other template symbol, and
 `find_compiled` resolves one with an origin in this order:
 
-1. The marked candidate spellings where the form is compiled, the
-   macro frames open there included. This finds a macro the same
-   expansion defined.
+1. The marked candidate spellings where the form is compiled: the
+   `let-syntax` overlay open there, then the module. This finds a
+   macro an earlier expansion in that module defined under a marked
+   name.
 2. `compile/<base>` in the origin module's namespace. The lookup
    passes through the module to its builtins, where the core forms
    live. A scope around the macro's definition is not read.
@@ -250,9 +249,9 @@ A Code names its externs and holds no Ref. An extern's Ref is the
 origin module's own Ref for the name: taking it means finding the
 module and asking it for the Ref. No Ref records a module.
 
-A macro expansion is a function body inlined into its caller, and
-the extern entries are that body's closure cells, hoisted into the
-caller's spec. Within a base fragment there is one extern per origin
+A macro expansion is code written into its caller, and the extern
+entries are its references to module bindings, listed in the caller's
+spec. Within a base fragment there is one extern per origin
 and name, so every expansion that reads the same binding shares one
 slot.
 
@@ -629,10 +628,6 @@ Closure capture by a template:
   builtins do not bind is a binder, a quoted label or an import the
   template makes. The audit was a scan of the 218 `syntax-rules`
   arms and a reading of the 11 procedural macros.
-- A template in a scope that names an enclosing local reads the
-  module's binding of that name if there is one, without complaint. A
-  check needs the transformer to remember the locals visible at its
-  definition.
 - Heads the caller writes. A DSL's sub-form heads that its users write
   are imported one by one; a scoped way to bring a set of them in is
   undecided.

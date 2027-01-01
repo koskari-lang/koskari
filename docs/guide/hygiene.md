@@ -86,12 +86,12 @@ in hex, `tmp#b23376a7`, and which remembers both parts. Material the
 caller supplied, the pieces the pattern captured, is spliced in as it was
 written and is never marked.
 
-A gensym is a symbol. `symbol?` answers true for it, it sits in a pair
-like any symbol, and it is interned under its spelling so two mentions of
-`tmp#b23376a7` are one object. It is a different object from the plain
-`tmp`, and equality is identity, so nothing that compares symbols confuses
-the two. Here the mark is chosen so the spelling is fixed; a template's
-mark comes from the process counter.
+A gensym is a symbol. `symbol?` answers true for it and it sits in a
+pair like any symbol. It is not interned: each is its own object,
+different from the plain `tmp` and from the plain symbol that shares
+its spelling. Equality is identity, so nothing that compares symbols
+confuses them. Here the mark is chosen so the spelling is fixed; a
+template's mark comes from the process counter.
 
 ```koskari
 >>> var g (gensym (symbol "tmp") marks: #(26))
@@ -104,7 +104,7 @@ tmp
 >>> (== g g.base)
 False
 >>> (is (symbol (str g)) g)
-True
+False
 ```
 
 `base` is the symbol the template wrote. Every plain symbol and keyword
@@ -209,6 +209,17 @@ below, finds `secret#outer`. This works because `syntax` quotes
 patterns and templates with `quote-syntax`, spelled `#'`, which keeps
 marks; a plain `quote` would have projected `secret#outer` to `secret`
 and the inner template would have found the module's `secret`.
+
+The binder is private to the expansion, under a marked name no other
+module can import. `get-secret` reaches it from code compiled in the
+module where `mk-getter` was used, where that marked name is declared.
+Used from another module, its `secret` is the plain `secret` of the
+module that defined `mk-getter`. A macro-defining macro whose macro is
+meant for other modules gives the shared binding a real name: it writes
+the name raw at the binder and in the inner template, `(var -'secret
+val)` and `[(name) -'secret]`, or takes the name from its caller. The
+generated macro then reads a plain name of its own module, as any
+template does.
 
 A procedural inner macro has to say so itself, because its output is
 built by a backtick in a body the compiler cannot tell from any other
@@ -368,7 +379,9 @@ binder written as a gensym, in `var`, `def`, `let`, a lambda's formals,
 A reference written as a gensym is resolved when the enclosing function
 body or module is complete and every declaration in it is known. The
 compiler tries the candidate spellings longest first: the full spelling,
-then the spelling with the newest mark removed, down to the plain name.
+then the spelling with the newest mark removed, down to the spelling
+with one mark. The plain name is not a candidate, so a binding at the
+use site under the written name is never the one found.
 The first candidate that something visible declares wins: the inline
 scopes open around the reference, the function body, the bodies that
 enclose it, and finally the module. That is why the inner template of a
@@ -384,7 +397,7 @@ to no macro, and resolves as the plain name where it is used.
 
 Declarations in a sibling scope do not count. A template that writes
 `(let [[tmp 1]] tmp)` and then `tmp` again outside the `let` resolves
-the second `tmp` to the caller's binding, as written source would.
+the second `tmp` as a free name: the `tmp` of the macro's module.
 
 A head in call position is looked up in the module that defined the
 macro. A macro or special the same expansion defined under a scoped
@@ -482,8 +495,8 @@ scoped spellings a module ended up with, look at its namespace:
 Each `(counter)` was its own expansion with its own mark. A `.kio` file
 holds compiled code, whose names are plain spellings such as
 `hits#50e3cb5e`. A template the file carries, in a macro it defines or a
-`#'` form, is stored with plain symbols and marked afresh when it
-expands. Marks are drawn from a base chosen at random once per process,
+`#'` form, is stored by its written names, each with the module that
+wrote it, and marked afresh when it expands. Marks are drawn from a base chosen at random once per process,
 so a scoped spelling compiled into a file is not minted again for a
 different name by the process that loads it.
 

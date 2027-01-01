@@ -187,11 +187,8 @@ Ref: [language/values-pack.md](language/values-pack.md).
 ### Namespace externs: what is left
 
 A template's free name resolves in the macro's module, built. Left:
-a marked module-level binding of a macro-generating macro is not
-reachable from another module, and its inner template loses its
-origin in a `.kio`; forms the Python specials and the layout handlers
-write are unmarked, so a module's own macro named `cond` or `begin`
-captures them.
+forms the Python specials and the layout handlers write are unmarked,
+so a module's own macro named `cond` or `begin` captures them.
 
 Ref: [namespace-externs.md](namespace-externs.md), Open.
 

@@ -53,11 +53,83 @@ syntax def-lister:
         (... (syntax-rules [] [(name args ...) (#list args ...)])))
 ```
 
-And a macro and its first use must be in separate compilation units,
-because the macro is registered when its defining form finishes
-compiling.
+And a macro and its first use must be in separate top-level forms; see
+[When a macro exists](#when-a-macro-exists).
 [Macros](../tutorials/from-python/macros-and-dsls.md) works both rules
 through an example.
+
+## When a macro exists
+
+Syntax is a runtime object that is used at compile time. This means a
+syntax must have completed its own compilation and evaluation in order
+for it to exist, prior to it being available for future compile-time
+turns.
+
+A module is compiled one top-level form at a time. A form is compiled
+whole, every function body in it included, and then run; the next form
+is compiled after that. A macro is a transformer the module holds,
+under the name `compile/NAME`, when a form is compiled.
+
+So a definition applies to the forms after it and never to its own
+form:
+
+```koskari
+(syntax twice (syntax-rules [] [(twice x) (* 2 x)]))
+(twice 4)
+;; => 8
+
+(begin
+  (syntax thrice (syntax-rules [] [(thrice x) (* 3 x)]))
+  (thrice 4))
+;; NameError: thrice
+```
+
+The second form was compiled before `thrice` existed, so `(thrice 4)`
+in it is a call to an unbound name.
+
+The same holds inside a function. A `syntax` there runs when the
+function runs: the transformer is made then and bound in the module.
+The function's own body was compiled earlier and cannot use it, on the
+first call or any later one. Forms compiled after the call can:
+
+```koskari
+(def install [k]
+  (syntax scaled (macro-rules [] [(scaled x) `(* ,k ,x)]))
+  None)
+
+(install 5)
+(scaled 3)
+;; => 15
+```
+
+The rule of a `macro-rules` is a function made inside `install`, so it
+closes over `k`. A `syntax-rules` template closes over nothing; the
+names it writes belong to the module, as [Hygiene](hygiene.md)
+explains.
+
+An expansion is fixed when the form that uses the macro is compiled.
+Binding the macro again changes later forms only:
+
+```koskari
+(def report [] (scaled 3))
+(install 100)
+(report)
+;; => 15
+(scaled 3)
+;; => 300
+```
+
+The body of a `macro-rules` rule runs during that compilation, once for
+each use, and not when the expanded code runs.
+
+A transformer is a value like any other, and only a module binding
+makes it a macro. A local variable named `compile/scaled` is never
+consulted, because a local has no value while code is being compiled.
+
+[`let-syntax`](../reference/macros/compile-let-syntax.md) is the one
+form that makes a macro for code in its own form. It builds the
+transformer while compiling, applies it to its body, and binds nothing
+in the module.
 
 ## Templates and procedures
 
