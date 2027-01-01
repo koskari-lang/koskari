@@ -846,8 +846,8 @@ static PyFrameObject *trace_frame_take(
    the most recent entry already shows (traceback_ends_with_frame).
    The value's __traceback__ is kept equal to the extended traceback.
 
-   Called with the triple fetched and no error set; a failure to build
-   the entry leaves the triple as it was.
+   Called with the exception in hand (kos_raised_take) and no error
+   set; a failure to build the entry leaves the exception as it was.
 
    The technique is the one Cython's __Pyx_AddTraceback uses for its
    own frames; the code is Koskari's.
@@ -864,15 +864,20 @@ static void trace_frame(
   uint32_t pc;
   PyFrameObject *pyframe;
   PyTracebackObject *made;
+  PyObject *tb;
 
   if (! code)
     return;
   filename = KosCode_FILENAME(code);
   if (! filename || ! PyUnicode_Check(filename))
     return;
-  if (traceback_ends_with_frame(*exc_tb, frame))
+
+  /* not held past these two tests: the entry is built next, which
+     can run a finalizer, and kos_raised_extend reads it again */
+  tb = kos_raised_traceback(*exc_val, *exc_tb);
+  if (tb && ! PyTraceBack_Check(tb))
     return;
-  if (*exc_tb && ! PyTraceBack_Check(*exc_tb))
+  if (traceback_ends_with_frame(tb, frame))
     return;
 
   pc = kos_insn_pc(KosDynFrame_ACTING_PC(frame));
@@ -890,22 +895,16 @@ static void trace_frame(
     return;
   }
 
-  /* The triple's reference to the traceback so far and the frame
-     object's both move into the entry. Instruction 0 has no location
-     in the shared code object's table, which is what sends the
-     traceback tooling to tb_lineno. */
-  made->tb_next = (PyTracebackObject *) *exc_tb;
+  /* The frame object's reference moves into the entry, and so does
+     the one to the traceback so far (kos_raised_extend), which also
+     makes the entry the value's __traceback__. Instruction 0 has no
+     location in the shared code object's table, which is what sends
+     the traceback tooling to tb_lineno. */
   made->tb_frame = pyframe;
   made->tb_lasti = 0;
   made->tb_lineno = (int) line;
+  kos_raised_extend(*exc_val, exc_tb, made);
   PyObject_GC_Track(made);
-  *exc_tb = (PyObject *) made;
-
-  /* The value's __traceback__, which a handler and coro.c's
-     PyErr_SetObject read, follows the triple's. */
-  if (*exc_val && PyExceptionInstance_Check(*exc_val)
-      && PyException_SetTraceback(*exc_val, *exc_tb) < 0)
-    PyErr_Clear();
 }
 
 
@@ -923,13 +922,20 @@ void kos_eval_note_crossed_frame(KosContext *ctx) {
     return;
 
   KosContext_FlushLiveRegsToFrame(ctx);
-  PyErr_Fetch(&typ, &val, &tb);
-  PyErr_NormalizeException(&typ, &val, &tb);
+
+  /* An entry is built with no error set: its lookups and allocations
+     report through the error indicator and clear what they find
+     there. So the exception is taken out and put back, which on 3.12
+     and later is one exchange each way: the thread state holds the
+     instance alone, normalized, and the entry goes onto it in place,
+     with no triple to fetch, normalize and restore around it. */
+  kos_raised_take(&typ, &val, &tb);
+  kos_raised_normalize(&typ, &val, &tb);
 
   if (val && PyExceptionInstance_Check(val))
     trace_frame(KosContext_FRAME(ctx), 1, &val, &tb);
 
-  PyErr_Restore(typ, val, tb);
+  kos_raised_put(typ, val, tb);
 }
 
 
@@ -953,10 +959,8 @@ static void inject_eval_frame_traceback(
     return;
   }
 
-  #if PY_MINOR_VERSION < 12
   // I cannot tell you how long this took to debug...
-  PyErr_NormalizeException(exc_type, exc_val, exc_tb);
-  #endif
+  kos_raised_normalize(exc_type, exc_val, exc_tb);
 
   if (! PyExceptionInstance_Check(*exc_val))
     return;
@@ -994,10 +998,10 @@ void kos_eval_prepare_boundary_raise(KosContext *ctx) {
   PyObject *typ = NULL, *val = NULL, *tb = NULL;
 
   KosContext_FlushLiveRegsToFrame(ctx);
-  PyErr_Fetch(&typ, &val, &tb);
+  kos_raised_take(&typ, &val, &tb);
   if (typ != PyExc_GeneratorExit)
     inject_eval_frame_traceback(ctx, &typ, &val, &tb);
-  PyErr_Restore(typ, val, tb);
+  kos_raised_put(typ, val, tb);
   kos_eval_mark_context_dead(ctx);
   ctx->terminal = 1;
 }

@@ -459,4 +459,79 @@ static inline PyFrameObject *kos_trace_frame_new(
 }
 
 
+/* === Raised exception in hand === */
+
+
+/* Take the raised exception out of the thread state, to add
+   traceback entries to it with no error set. On this version the
+   thread state keeps one object, always an instance, which carries
+   its traceback as __traceback__, so taking it is one exchange and
+   there is no triple to fetch: val is the owned reference, typ is
+   its type, borrowed, and tb is not used. All NULL when nothing was
+   raised. */
+static inline void kos_raised_take(
+    PyObject **typ,
+    PyObject **val,
+    PyObject **tb) {
+
+  PyObject *exc = PyErr_GetRaisedException();
+
+  *typ = exc ? (PyObject *) Py_TYPE(exc) : NULL;
+  *val = exc;
+  *tb = NULL;
+}
+
+
+/* The value in hand is an instance of its type already */
+static inline void kos_raised_normalize(
+    PyObject **typ,
+    PyObject **val,
+    PyObject **tb) {
+
+  (void) typ;
+  (void) val;
+  (void) tb;
+}
+
+
+/* The traceback in hand: the instance's __traceback__, read from the
+   instance on every call, since building an entry can run a
+   finalizer that assigns it. Borrowed, or NULL. */
+static inline PyObject *kos_raised_traceback(PyObject *val, PyObject *tb) {
+  (void) tb;
+  return ((PyBaseExceptionObject *) val)->traceback;
+}
+
+
+/* Put made, an entry complete but for its tb_next, ahead of the
+   traceback in hand. The instance's reference to its traceback so
+   far moves into the entry and the instance takes made's, so no
+   count changes and nothing is released; this is what
+   PyException_SetTraceback and PyErr_Restore come to for an entry
+   whose tb_next is the old __traceback__. */
+static inline void kos_raised_extend(
+    PyObject *val,
+    PyObject **tb,
+    PyTracebackObject *made) {
+
+  PyBaseExceptionObject *exc = (PyBaseExceptionObject *) val;
+
+  (void) tb;
+  made->tb_next = (PyTracebackObject *) exc->traceback;
+  exc->traceback = (PyObject *) made;
+}
+
+
+/* Raise the exception in hand again. Steals val. */
+static inline void kos_raised_put(
+    PyObject *typ,
+    PyObject *val,
+    PyObject *tb) {
+
+  (void) typ;
+  (void) tb;
+  PyErr_SetRaisedException(val);
+}
+
+
 // The end.

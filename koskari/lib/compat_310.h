@@ -353,4 +353,66 @@ static inline PyFrameObject *kos_trace_frame_new(
 }
 
 
+/* === Raised exception in hand === */
+
+
+/* Take the raised exception out of the thread state, to add
+   traceback entries to it with no error set. On this version the
+   thread state keeps the type, the value and the traceback apart,
+   and the value may be no instance yet: the triple is PyErr_Fetch's,
+   owned until kos_raised_put. All NULL when nothing was raised. */
+static inline void kos_raised_take(
+    PyObject **typ,
+    PyObject **val,
+    PyObject **tb) {
+
+  PyErr_Fetch(typ, val, tb);
+}
+
+
+/* Make the value in hand an instance of the type in hand */
+static inline void kos_raised_normalize(
+    PyObject **typ,
+    PyObject **val,
+    PyObject **tb) {
+
+  PyErr_NormalizeException(typ, val, tb);
+}
+
+
+/* The traceback in hand, which on this version is the triple's and
+   not the value's __traceback__. Borrowed, or NULL. */
+static inline PyObject *kos_raised_traceback(PyObject *val, PyObject *tb) {
+  (void) val;
+  return tb;
+}
+
+
+/* Put made, an entry complete but for its tb_next, ahead of the
+   traceback in hand. The triple's reference to the traceback so far
+   moves into the entry and the triple takes made's. val, an
+   instance, has its __traceback__ set to match, which a handler and
+   coro.c's PyErr_SetObject read. */
+static inline void kos_raised_extend(
+    PyObject *val,
+    PyObject **tb,
+    PyTracebackObject *made) {
+
+  made->tb_next = (PyTracebackObject *) *tb;
+  *tb = (PyObject *) made;
+  if (PyException_SetTraceback(val, *tb) < 0)
+    PyErr_Clear();
+}
+
+
+/* Raise the exception in hand again. Steals the triple. */
+static inline void kos_raised_put(
+    PyObject *typ,
+    PyObject *val,
+    PyObject *tb) {
+
+  PyErr_Restore(typ, val, tb);
+}
+
+
 // The end.
