@@ -593,8 +593,11 @@ static PyCodeObject *trace_code(KosCode *code, PyObject *filename) {
    CPython adds one for each Python frame a raise leaves: the code
    object's shared Python code object (trace_code), a Python frame
    object over it whose globals carry the frame's trace data as
-   __koskari_trace__, and PyTraceBack_Here, with the line the frame
-   was executing stored on the new entry. Each entry goes in ahead of
+   __koskari_trace__, and a traceback object for it at the line the
+   frame was executing. The traceback object is built here, as
+   PyTraceBack_Here builds one, because that function reads the line
+   from the code object's location table on every entry, and the
+   shared code object's table names none. Each entry goes in ahead of
    the ones before, so with frames added innermost first the printed
    order is the outermost frame first. A frame with no file (the
    code-less root of a demand drive) adds nothing, nor does the frame
@@ -610,7 +613,6 @@ static PyCodeObject *trace_code(KosCode *code, PyObject *filename) {
 static void trace_frame(
     KosDynFrame *frame,
     int crossed,
-    PyObject **exc_type,
     PyObject **exc_val,
     PyObject **exc_tb) {
 
@@ -623,7 +625,7 @@ static void trace_frame(
   PyObject *globals;
   PyCodeObject *pycode;
   PyFrameObject *pyframe;
-  int added;
+  PyTracebackObject *made;
 
   if (! code)
     return;
@@ -631,6 +633,8 @@ static void trace_frame(
   if (! filename || ! PyUnicode_Check(filename))
     return;
   if (traceback_ends_with_frame(*exc_tb, frame))
+    return;
+  if (*exc_tb && ! PyTraceBack_Check(*exc_tb))
     return;
 
   pycode = trace_code(code, filename);
@@ -668,29 +672,27 @@ static void trace_frame(
     return;
   }
 
-  /* PyTraceBack_Here extends the raised exception. On failure it sets
-     its own error in the exception's place, as CPython does for a
-     Python frame. */
-  PyErr_Restore(*exc_type, *exc_val, *exc_tb);
-  added = ! PyTraceBack_Here(pyframe);
-  Py_DECREF(pyframe);
-  PyErr_Fetch(exc_type, exc_val, exc_tb);
-
-  /* The shared code object names no line, so the entry carries the
-     one the frame was executing. Instruction 0 has no location in
-     the code object's table, which is what sends the traceback
-     tooling to tb_lineno. */
-  if (added && *exc_tb && PyTraceBack_Check(*exc_tb)) {
-    PyTracebackObject *head = (PyTracebackObject *) *exc_tb;
-
-    head->tb_lineno = (int) line;
-    head->tb_lasti = 0;
+  made = PyObject_GC_New(PyTracebackObject, &PyTraceBack_Type);
+  if (! made) {
+    PyErr_Clear();
+    Py_DECREF(pyframe);
+    return;
   }
 
-  /* Before 3.12 PyTraceBack_Here extends only the thread state's
-     traceback. The value's __traceback__, which a handler and coro.c's
-     PyErr_SetObject read, is set here on every version. */
-  if (*exc_tb && *exc_val && PyExceptionInstance_Check(*exc_val)
+  /* The triple's reference to the traceback so far and the frame
+     object's both move into the entry. Instruction 0 has no location
+     in the shared code object's table, which is what sends the
+     traceback tooling to tb_lineno. */
+  made->tb_next = (PyTracebackObject *) *exc_tb;
+  made->tb_frame = pyframe;
+  made->tb_lasti = 0;
+  made->tb_lineno = (int) line;
+  PyObject_GC_Track(made);
+  *exc_tb = (PyObject *) made;
+
+  /* The value's __traceback__, which a handler and coro.c's
+     PyErr_SetObject read, follows the triple's. */
+  if (*exc_val && PyExceptionInstance_Check(*exc_val)
       && PyException_SetTraceback(*exc_val, *exc_tb) < 0)
     PyErr_Clear();
 }
@@ -714,7 +716,7 @@ void kos_eval_note_crossed_frame(KosContext *ctx) {
   PyErr_NormalizeException(&typ, &val, &tb);
 
   if (val && PyExceptionInstance_Check(val))
-    trace_frame(KosContext_FRAME(ctx), 1, &typ, &val, &tb);
+    trace_frame(KosContext_FRAME(ctx), 1, &val, &tb);
 
   PyErr_Restore(typ, val, tb);
 }
@@ -751,7 +753,7 @@ static void inject_eval_frame_traceback(
   for (KosDynNode *node = KosContext_DYN_TOP(ctx); node;
        node = KosDynNode_PARENT(node)) {
     if (KosDynNode_IS_FRAME(node))
-      trace_frame((KosDynFrame *) node, 0, exc_type, exc_val, exc_tb);
+      trace_frame((KosDynFrame *) node, 0, exc_val, exc_tb);
   }
 }
 
