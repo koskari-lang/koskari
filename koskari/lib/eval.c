@@ -467,7 +467,17 @@ static KosEvalMode revive_yield(
    Store the values of a frame's trace data that differ from one
    traceback entry to the next: line, col, pc, crossed and frame (the
    node id). name and filename belong to the code object and are
-   stored once (frame_trace_entry). 0, or -1 with an error set.
+   stored once (frame_trace_entry).
+
+   A pooled frame object's trace data is rewritten for every entry it
+   serves, and a function is mostly crossed at the same few call
+   sites, so the pc is often the one already stored. The line and col
+   follow from the pc within one code object, which a pool never
+   leaves, so an equal pc skips all three stores and their ints. The
+   pc is stored after the line and col, so a stored pc vouches for
+   both.
+
+   0, or -1 with an error set.
 */
 static int frame_trace_entry_store(
     PyObject *entry,
@@ -477,26 +487,44 @@ static int frame_trace_entry_store(
     uint32_t pc,
     int crossed) {
 
-  PyObject *line_o = PyLong_FromUnsignedLong((unsigned long) line);
-  PyObject *col_o = PyLong_FromUnsignedLong((unsigned long) col);
-  PyObject *pc_o = PyLong_FromUnsignedLong((unsigned long) pc);
-  PyObject *id_o = PyLong_FromUnsignedLong(
-      (unsigned long) kos_dynnode_id((KosDynNode *) frame));
+  PyObject *had = PyDict_GetItemWithError(entry, str_rec_pc);
+  PyObject *line_o = NULL, *col_o = NULL, *pc_o = NULL;
+  PyObject *id_o;
   int res = -1;
 
-  if (line_o && col_o && pc_o && id_o
-      && PyDict_SetItem(entry, str_rec_line, line_o) == 0
-      && PyDict_SetItem(entry, str_rec_col, col_o) == 0
-      && PyDict_SetItem(entry, str_rec_pc, pc_o) == 0
+  if (! had && PyErr_Occurred())
+    return -1;
+
+  if (! had || ! PyLong_CheckExact(had)
+      || PyLong_AsUnsignedLong(had) != (unsigned long) pc) {
+
+    /* a value that is no unsigned long compares unequal */
+    if (PyErr_Occurred())
+      PyErr_Clear();
+
+    line_o = PyLong_FromUnsignedLong((unsigned long) line);
+    col_o = PyLong_FromUnsignedLong((unsigned long) col);
+    pc_o = PyLong_FromUnsignedLong((unsigned long) pc);
+    if (! line_o || ! col_o || ! pc_o
+        || PyDict_SetItem(entry, str_rec_line, line_o) < 0
+        || PyDict_SetItem(entry, str_rec_col, col_o) < 0
+        || PyDict_SetItem(entry, str_rec_pc, pc_o) < 0)
+      goto done;
+  }
+
+  id_o = PyLong_FromUnsignedLong(
+      (unsigned long) kos_dynnode_id((KosDynNode *) frame));
+  if (id_o
       && PyDict_SetItem(entry, str_rec_crossed,
                         crossed ? Py_True : Py_False) == 0
       && PyDict_SetItem(entry, str_rec_frame, id_o) == 0)
     res = 0;
+  Py_XDECREF(id_o);
 
+ done:
   Py_XDECREF(line_o);
   Py_XDECREF(col_o);
   Py_XDECREF(pc_o);
-  Py_XDECREF(id_o);
   return res;
 }
 
