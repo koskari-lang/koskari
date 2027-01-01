@@ -405,4 +405,51 @@ class TestChainedExceptionFormatting(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, text.count("in outer"), text)
 
 
+KEPT_SRC = """
+(def tacos [n] (raise (ValueError n)))
+(def beer [n] (+ 1 (tacos n)))
+(def pizza [n] (try (beer n) ([ValueError as: e] e)))
+"""
+
+
+class TestStoredTracebackIsStable(unittest.IsolatedAsyncioTestCase):
+    """
+    A stored exception's traceback is unchanged by later raises
+    through the same functions
+    """
+
+    async def test_later_raises_leave_a_stored_traceback_alone(self):
+        mod = new_module("tb_kept")
+        vars(mod)["__file__"] = "<tb_kept>"
+        await load_module_source_async(mod, KEPT_SRC, layout=False)
+        pizza = vars(mod)["pizza"]
+
+        def view(exc):
+            return [
+                (dict(frame.f_globals["__koskari_trace__"]), line)
+                for frame, line in traceback.walk_tb(exc.__traceback__)
+                if "__koskari_trace__" in frame.f_globals]
+
+        def frames(exc):
+            return [
+                frame for frame, _
+                in traceback.walk_tb(exc.__traceback__)]
+
+        first = await pizza(1)
+        before = view(first)
+        held = frames(first)
+        self.assertEqual(
+            [entry["name"] for entry, _ in before],
+            ["pizza", "beer", "tacos"])
+
+        for n in range(2, 200):
+            await pizza(n)
+        later = await pizza(200)
+
+        self.assertEqual(view(first), before)
+        self.assertEqual(frames(first), held)
+        self.assertFalse(
+            set(map(id, held)) & set(map(id, frames(later))))
+
+
 # The end.

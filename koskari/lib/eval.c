@@ -107,13 +107,22 @@ static PyObject *str_rec_pc = NULL;
 static PyObject *str_rec_crossed = NULL;
 static PyObject *str_rec_frame = NULL;
 
-/* A synthesized Python frame object's globals (see trace_frame) */
+/* A synthesized Python frame object's globals (see
+   trace_frame_take) */
 static PyObject *str_koskari_trace = NULL;
 static PyObject *str_koskari_native = NULL;
 
 /* The key a code object's extras holds its traceback code object
    under (see trace_code) */
 static PyObject *str_trace_code = NULL;
+
+/* The key a code object's extras holds its pooled frame objects
+   under (see trace_frame_take) */
+static PyObject *str_trace_frames = NULL;
+
+/* The most frame objects one code object keeps for its traceback
+   entries */
+#define KOS_TRACE_FRAME_POOL 64
 
 
 /*
@@ -455,6 +464,44 @@ static KosEvalMode revive_yield(
 
 
 /**
+   Store the values of a frame's trace data that differ from one
+   traceback entry to the next: line, col, pc, crossed and frame (the
+   node id). name and filename belong to the code object and are
+   stored once (frame_trace_entry). 0, or -1 with an error set.
+*/
+static int frame_trace_entry_store(
+    PyObject *entry,
+    KosDynFrame *frame,
+    uint16_t line,
+    uint16_t col,
+    uint32_t pc,
+    int crossed) {
+
+  PyObject *line_o = PyLong_FromUnsignedLong((unsigned long) line);
+  PyObject *col_o = PyLong_FromUnsignedLong((unsigned long) col);
+  PyObject *pc_o = PyLong_FromUnsignedLong((unsigned long) pc);
+  PyObject *id_o = PyLong_FromUnsignedLong(
+      (unsigned long) kos_dynnode_id((KosDynNode *) frame));
+  int res = -1;
+
+  if (line_o && col_o && pc_o && id_o
+      && PyDict_SetItem(entry, str_rec_line, line_o) == 0
+      && PyDict_SetItem(entry, str_rec_col, col_o) == 0
+      && PyDict_SetItem(entry, str_rec_pc, pc_o) == 0
+      && PyDict_SetItem(entry, str_rec_crossed,
+                        crossed ? Py_True : Py_False) == 0
+      && PyDict_SetItem(entry, str_rec_frame, id_o) == 0)
+    res = 0;
+
+  Py_XDECREF(line_o);
+  Py_XDECREF(col_o);
+  Py_XDECREF(pc_o);
+  Py_XDECREF(id_o);
+  return res;
+}
+
+
+/**
    The trace data for one frame, carried by its synthesized Python
    frame object as __koskari_trace__: name, filename, line, col, pc,
    crossed and frame (the node id). crossed marks a frame the raise
@@ -471,32 +518,16 @@ static PyObject *frame_trace_entry(
     int crossed) {
 
   PyObject *entry = PyDict_NewPresized(7);
-  PyObject *line_o = NULL, *col_o = NULL, *pc_o = NULL, *id_o = NULL;
 
   if (! entry)
     return NULL;
 
-  line_o = PyLong_FromUnsignedLong((unsigned long) line);
-  col_o = PyLong_FromUnsignedLong((unsigned long) col);
-  pc_o = PyLong_FromUnsignedLong((unsigned long) pc);
-  id_o = PyLong_FromUnsignedLong(
-      (unsigned long) kos_dynnode_id((KosDynNode *) frame));
-
-  if (! line_o || ! col_o || ! pc_o || ! id_o
-      || PyDict_SetItem(entry, str_rec_name, name) < 0
+  if (PyDict_SetItem(entry, str_rec_name, name) < 0
       || PyDict_SetItem(entry, str_rec_filename, filename) < 0
-      || PyDict_SetItem(entry, str_rec_line, line_o) < 0
-      || PyDict_SetItem(entry, str_rec_col, col_o) < 0
-      || PyDict_SetItem(entry, str_rec_pc, pc_o) < 0
-      || PyDict_SetItem(entry, str_rec_crossed,
-                        crossed ? Py_True : Py_False) < 0
-      || PyDict_SetItem(entry, str_rec_frame, id_o) < 0)
+      || frame_trace_entry_store(entry, frame, line, col, pc,
+                                 crossed) < 0)
     Py_CLEAR(entry);
 
-  Py_XDECREF(line_o);
-  Py_XDECREF(col_o);
-  Py_XDECREF(pc_o);
-  Py_XDECREF(id_o);
   return entry;
 }
 
@@ -589,11 +620,194 @@ static PyCodeObject *trace_code(KosCode *code, PyObject *filename) {
 
 
 /**
+   The trace data of a pooled frame object that nothing else holds,
+   or NULL when the frame object is held or is not as the pool made
+   it. The pool's reference is then the only one to the frame object;
+   the frame object's own two are the only ones to its globals, which
+   serve as its locals; and the globals hold the trace data alone
+   beside __name__. A traceback, a handler's variable, a debugger or
+   an assignment into the frame object's namespace each break one of
+   these. Borrowed, with no error set.
+*/
+static PyObject *pooled_frame_entry(PyObject *item) {
+
+  PyObject *globals;
+  PyObject *entry = NULL;
+
+  if (! PyFrame_Check(item) || Py_REFCNT(item) != 1)
+    return NULL;
+
+  /* the frame object's two references and this one */
+  globals = PyFrame_GetGlobals((PyFrameObject *) item);
+  if (globals && PyDict_CheckExact(globals) && Py_REFCNT(globals) == 3
+      && PyDict_GET_SIZE(globals) == 2)
+    entry = PyDict_GetItemWithError(globals, str_koskari_trace);
+  Py_XDECREF(globals);
+
+  if (entry && PyDict_CheckExact(entry) && Py_REFCNT(entry) == 1
+      && PyDict_GET_SIZE(entry) == 7)
+    return entry;
+
+  if (PyErr_Occurred())
+    PyErr_Clear();
+  return NULL;
+}
+
+
+/**
+   Move the pool's front frame object to its back. The front is the
+   least recently issued, so a frame object issued or found held goes
+   behind every other.
+*/
+static void trace_pool_rotate(PyObject *pool) {
+
+  PyObject **items = ((PyListObject *) pool)->ob_item;
+  Py_ssize_t count = PyList_GET_SIZE(pool);
+  PyObject *front = items[0];
+
+  memmove(items, items + 1, (size_t) (count - 1) * sizeof(PyObject *));
+  items[count - 1] = front;
+}
+
+
+/**
+   Keep a newly built frame object in code's pool, whose front, if
+   any, was found held. Below the cap the held front moves to the back
+   and the new frame object follows it; at the cap the held front
+   leaves the pool, to live and die with its holder. A failure leaves
+   the frame object unpooled and no error set.
+*/
+static void trace_pool_keep(
+    PyObject *extras,
+    PyObject *pool,
+    PyFrameObject *pyframe) {
+
+  if (! pool) {
+    pool = PyList_New(0);
+    if (! pool || PyDict_SetItem(extras, str_trace_frames, pool) < 0) {
+      PyErr_Clear();
+      Py_XDECREF(pool);
+      return;
+    }
+
+    /* extras holds it */
+    Py_DECREF(pool);
+  }
+
+  if (PyList_GET_SIZE(pool) >= KOS_TRACE_FRAME_POOL) {
+    Py_ssize_t last = PyList_GET_SIZE(pool) - 1;
+    PyObject *held;
+
+    /* the list is complete before the held frame object is released,
+       which may run a finalizer */
+    trace_pool_rotate(pool);
+    held = PyList_GET_ITEM(pool, last);
+    PyList_SET_ITEM(pool, last, Py_NewRef((PyObject *) pyframe));
+    Py_DECREF(held);
+    return;
+  }
+
+  if (PyList_GET_SIZE(pool))
+    trace_pool_rotate(pool);
+  if (PyList_Append(pool, (PyObject *) pyframe) < 0)
+    PyErr_Clear();
+}
+
+
+/**
+   The Python frame object for a traceback entry of frame, its
+   globals carrying the frame's trace data as __koskari_trace__.
+   Building one, with its globals and trace data, is most of an
+   entry's cost, and a raise adds an entry for every frame it
+   crosses, so code keeps the ones it has built in its extras, in the
+   order issued. The least recently issued is taken again when
+   nothing else holds it (pooled_frame_entry), with the trace data
+   rewritten in place; otherwise a new one is built and joins the
+   pool. A frame object whose traceback died is back to the pool's
+   one reference, so a release is never reported to the pool. New
+   reference, or NULL with no error set.
+*/
+static PyFrameObject *trace_frame_take(
+    KosDynFrame *frame,
+    KosCode *code,
+    PyObject *filename,
+    uint16_t line,
+    uint16_t col,
+    uint32_t pc,
+    int crossed) {
+
+  PyObject *extras = KosCode_EXTRAS(code);
+  PyObject *pool;
+  PyObject *name, *entry, *globals;
+  PyCodeObject *pycode;
+  PyFrameObject *pyframe;
+
+  if (! extras || ! PyDict_Check(extras))
+    return NULL;
+
+  pool = PyDict_GetItemWithError(extras, str_trace_frames);
+  if (pool && ! PyList_CheckExact(pool))
+    pool = NULL;
+
+  if (pool && PyList_GET_SIZE(pool)) {
+    PyObject *front = PyList_GET_ITEM(pool, 0);
+
+    entry = pooled_frame_entry(front);
+    if (entry) {
+      /* held from here on, so a raise from a finalizer that an
+         allocation below runs finds it taken */
+      Py_INCREF(front);
+      trace_pool_rotate(pool);
+      if (frame_trace_entry_store(entry, frame, line, col, pc,
+                                  crossed) < 0) {
+        PyErr_Clear();
+        Py_DECREF(front);
+        return NULL;
+      }
+      return (PyFrameObject *) front;
+    }
+  }
+  if (PyErr_Occurred())
+    PyErr_Clear();
+
+  pycode = trace_code(code, filename);
+  if (! pycode)
+    return NULL;
+
+  name = KosCode_NAME(code);
+  if (! name || ! PyUnicode_Check(name))
+    name = Py_None;
+  entry = frame_trace_entry(frame, name, filename, line, col, pc,
+                            crossed);
+  globals = entry ? PyDict_New() : NULL;
+  if (! globals
+      || PyDict_SetItem(globals, str_name, str_koskari_native) < 0
+      || PyDict_SetItem(globals, str_koskari_trace, entry) < 0) {
+    Py_XDECREF(globals);
+    Py_XDECREF(entry);
+    PyErr_Clear();
+    return NULL;
+  }
+  Py_DECREF(entry);
+
+  pyframe = kos_trace_frame_new(PyThreadState_Get(), pycode, globals);
+  Py_DECREF(globals);
+  if (! pyframe) {
+    PyErr_Clear();
+    return NULL;
+  }
+
+  trace_pool_keep(extras, pool, pyframe);
+  return pyframe;
+}
+
+
+/**
    Add a traceback entry for frame to the exception in hand, as
-   CPython adds one for each Python frame a raise leaves: the code
-   object's shared Python code object (trace_code), a Python frame
-   object over it whose globals carry the frame's trace data as
-   __koskari_trace__, and a traceback object for it at the line the
+   CPython adds one for each Python frame a raise leaves: a Python
+   frame object over the code object's shared Python code object,
+   whose globals carry the frame's trace data as __koskari_trace__
+   (trace_frame_take), and a traceback object for it at the line the
    frame was executing. The traceback object is built here, as
    PyTraceBack_Here builds one, because that function reads the line
    from the code object's location table on every entry, and the
@@ -617,13 +831,9 @@ static void trace_frame(
     PyObject **exc_tb) {
 
   KosCode *code = KosDynFrame_CODE(frame);
-  PyObject *name;
   PyObject *filename;
   uint16_t line = 0, col = 0;
   uint32_t pc;
-  PyObject *entry;
-  PyObject *globals;
-  PyCodeObject *pycode;
   PyFrameObject *pyframe;
   PyTracebackObject *made;
 
@@ -637,40 +847,13 @@ static void trace_frame(
   if (*exc_tb && ! PyTraceBack_Check(*exc_tb))
     return;
 
-  pycode = trace_code(code, filename);
-  if (! pycode)
-    return;
-
-  name = KosCode_NAME(code);
-  if (name && ! PyUnicode_Check(name))
-    name = NULL;
   pc = kos_insn_pc(KosDynFrame_ACTING_PC(frame));
   kos_loc_lookup((PyObject *) code, pc, &line, &col);
 
-  entry = frame_trace_entry(frame, name ? name : Py_None, filename,
-                            line, col, pc, crossed);
-  if (! entry) {
-    PyErr_Clear();
+  pyframe = trace_frame_take(frame, code, filename, line, col, pc,
+                             crossed);
+  if (! pyframe)
     return;
-  }
-
-  globals = PyDict_New();
-  if (! globals
-      || PyDict_SetItem(globals, str_name, str_koskari_native) < 0
-      || PyDict_SetItem(globals, str_koskari_trace, entry) < 0) {
-    Py_XDECREF(globals);
-    Py_DECREF(entry);
-    PyErr_Clear();
-    return;
-  }
-  Py_DECREF(entry);
-
-  pyframe = PyFrame_New(PyThreadState_Get(), pycode, globals, NULL);
-  Py_DECREF(globals);
-  if (! pyframe) {
-    PyErr_Clear();
-    return;
-  }
 
   made = PyObject_GC_New(PyTracebackObject, &PyTraceBack_Type);
   if (! made) {
@@ -5009,6 +5192,7 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_koskari_trace, "__koskari_trace__");
   STR_CONST(str_koskari_native, "koskari.native");
   STR_CONST(str_trace_code, "trace_code");
+  STR_CONST(str_trace_frames, "trace_frames");
 
   if (PyType_Ready(&KosIterPendingCaptureType) < 0)
     return -1;
@@ -5096,6 +5280,7 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_koskari_trace);
   Py_CLEAR(str_koskari_native);
   Py_CLEAR(str_trace_code);
+  Py_CLEAR(str_trace_frames);
 
   /* Release the exception classes: each static owns its reference */
   Py_CLEAR(KoskariContinuationDead);

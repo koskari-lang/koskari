@@ -484,4 +484,21 @@ static inline PyCodeObject *kos_trace_code_new(
 }
 
 
+/* PyFrame_New is declared by frameobject.h, which Python.h does not
+   include */
+#include <frameobject.h>
+
+/* The Python frame object of a traceback entry. globals serves as
+   the locals too, so f_locals is f_globals, as on 3.9 and 3.10. A
+   frame object built here has no back frame. New reference, or NULL
+   with an error set. */
+static inline PyFrameObject *kos_trace_frame_new(
+    PyThreadState *tstate,
+    PyCodeObject *code,
+    PyObject *globals) {
+
+  return PyFrame_New(tstate, code, globals, globals);
+}
+
+
 // The end.

@@ -432,4 +432,22 @@ static inline PyCodeObject *kos_trace_code_new(
 }
 
 
+/* The Python frame object of a traceback entry. PyFrame_New on this
+   version links the new frame to the thread's running Python frame,
+   and a pooled frame object would keep that frame alive, so the link
+   is dropped. globals serves as the locals too. New reference, or
+   NULL with an error set. */
+static inline PyFrameObject *kos_trace_frame_new(
+    PyThreadState *tstate,
+    PyCodeObject *code,
+    PyObject *globals) {
+
+  PyFrameObject *frame = PyFrame_New(tstate, code, globals, globals);
+
+  if (frame)
+    Py_CLEAR(frame->f_back);
+  return frame;
+}
+
+
 // The end.
