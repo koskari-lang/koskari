@@ -415,4 +415,21 @@ static inline void kos_raise_stop_instance(PyObject *exc) {
 #define KOS_UNRAISABLE_FINALIZING(obj) PyErr_WriteUnraisable((obj))
 
 
+/* === Traceback code object === */
+
+
+/* The Python code object that every traceback entry of one Koskari
+   code object shares. Its line table gives one line, and the
+   traceback tooling of this version prints an entry's tb_lineno, so
+   the table is left as PyCode_NewEmpty makes it. New reference, or
+   NULL with an error set. */
+static inline PyCodeObject *kos_trace_code_new(
+    const char *filename,
+    const char *name,
+    int line) {
+
+  return PyCode_NewEmpty(filename, name, line);
+}
+
+
 // The end.

@@ -422,4 +422,53 @@ static inline void kos_raise_stop_instance(PyObject *exc) {
       "Exception ignored while finalizing generator %R", (obj))
 
 
+/* === Traceback code object === */
+
+
+/* The Python code object that every traceback entry of one Koskari
+   code object shares. The traceback tooling of this version takes an
+   entry's line from the code object's location table and falls back
+   to tb_lineno only where the table gives none, so the table of
+   PyCode_NewEmpty is replaced by one with no location: a row of kind
+   15 covers up to eight code units. New reference, or NULL with an
+   error set.
+   https://github.com/python/cpython/blob/v3.12.0/Objects/locations.md */
+static inline PyCodeObject *kos_trace_code_new(
+    const char *filename,
+    const char *name,
+    int line) {
+
+  PyCodeObject *empty = PyCode_NewEmpty(filename, name, line);
+  PyObject *table, *args = NULL, *kwargs = NULL, *replace = NULL;
+  PyObject *res = NULL;
+  char rows[8];
+  Py_ssize_t units, n = 0;
+
+  if (! empty)
+    return NULL;
+
+  for (units = Py_SIZE(empty); units > 0 && n < 8; units -= 8) {
+    Py_ssize_t span = units > 8 ? 8 : units;
+
+    rows[n++] = (char) (0x80 | (15 << 3) | (span - 1));
+  }
+
+  table = PyBytes_FromStringAndSize(rows, n);
+  if (table) {
+    args = PyTuple_New(0);
+    kwargs = Py_BuildValue("{s:O}", "co_linetable", table);
+    replace = PyObject_GetAttrString((PyObject *) empty, "replace");
+  }
+  if (args && kwargs && replace)
+    res = PyObject_Call(replace, args, kwargs);
+
+  Py_XDECREF(replace);
+  Py_XDECREF(kwargs);
+  Py_XDECREF(args);
+  Py_XDECREF(table);
+  Py_DECREF(empty);
+  return (PyCodeObject *) res;
+}
+
+
 // The end.

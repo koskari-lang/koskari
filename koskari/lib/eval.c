@@ -111,6 +111,10 @@ static PyObject *str_rec_frame = NULL;
 static PyObject *str_koskari_trace = NULL;
 static PyObject *str_koskari_native = NULL;
 
+/* The key a code object's extras holds its traceback code object
+   under (see trace_code) */
+static PyObject *str_trace_code = NULL;
+
 
 /*
   Sentinel fromlist for the import opcodes (see kos_import_module).
@@ -540,17 +544,62 @@ static int traceback_ends_with_frame(PyObject *tb, KosDynFrame *frame) {
 
 
 /**
+   The Python code object that code's traceback entries share: an
+   empty one naming the file and the function, built on the first
+   entry and kept in code's extras. Building one costs more than the
+   rest of an entry together, and a raise adds an entry for every
+   frame it crosses. The code object names no line of its own; each
+   entry carries its line (see trace_frame). Borrowed, or NULL with no
+   error set.
+*/
+static PyCodeObject *trace_code(KosCode *code, PyObject *filename) {
+
+  PyObject *extras = KosCode_EXTRAS(code);
+  PyObject *name = KosCode_NAME(code);
+  PyObject *found;
+  PyCodeObject *made;
+  const char *filename_s, *name_s;
+  uint16_t line = 0, col = 0;
+
+  if (! extras || ! PyDict_Check(extras))
+    return NULL;
+
+  found = PyDict_GetItemWithError(extras, str_trace_code);
+  if (found && PyCode_Check(found))
+    return (PyCodeObject *) found;
+
+  filename_s = PyUnicode_AsUTF8(filename);
+  name_s = (name && PyUnicode_Check(name))
+      ? PyUnicode_AsUTF8(name) : "<module>";
+  kos_loc_lookup((PyObject *) code, 0, &line, &col);
+
+  made = (filename_s && name_s)
+      ? kos_trace_code_new(filename_s, name_s, (int) line) : NULL;
+  if (! made
+      || PyDict_SetItem(extras, str_trace_code, (PyObject *) made) < 0) {
+    PyErr_Clear();
+    Py_XDECREF(made);
+    return NULL;
+  }
+
+  /* extras holds it */
+  Py_DECREF(made);
+  return made;
+}
+
+
+/**
    Add a traceback entry for frame to the exception in hand, as
-   CPython adds one for each Python frame a raise leaves: an empty code
-   object naming the file, the function and the line the frame was
-   executing, a Python frame object over it whose globals carry the
-   frame's trace data as __koskari_trace__, and PyTraceBack_Here. Each
-   entry goes in ahead of the ones before, so with frames added
-   innermost first the printed order is the outermost frame first. A
-   frame with no file (the code-less root of a demand drive) adds
-   nothing, nor does the frame the most recent entry already shows
-   (traceback_ends_with_frame). The value's __traceback__ is kept
-   equal to the extended traceback.
+   CPython adds one for each Python frame a raise leaves: the code
+   object's shared Python code object (trace_code), a Python frame
+   object over it whose globals carry the frame's trace data as
+   __koskari_trace__, and PyTraceBack_Here, with the line the frame
+   was executing stored on the new entry. Each entry goes in ahead of
+   the ones before, so with frames added innermost first the printed
+   order is the outermost frame first. A frame with no file (the
+   code-less root of a demand drive) adds nothing, nor does the frame
+   the most recent entry already shows (traceback_ends_with_frame).
+   The value's __traceback__ is kept equal to the extended traceback.
 
    Called with the triple fetched and no error set; a failure to build
    the entry leaves the triple as it was.
@@ -568,14 +617,13 @@ static void trace_frame(
   KosCode *code = KosDynFrame_CODE(frame);
   PyObject *name;
   PyObject *filename;
-  const char *filename_s;
-  const char *name_s;
   uint16_t line = 0, col = 0;
   uint32_t pc;
   PyObject *entry;
   PyObject *globals;
   PyCodeObject *pycode;
   PyFrameObject *pyframe;
+  int added;
 
   if (! code)
     return;
@@ -585,18 +633,15 @@ static void trace_frame(
   if (traceback_ends_with_frame(*exc_tb, frame))
     return;
 
+  pycode = trace_code(code, filename);
+  if (! pycode)
+    return;
+
   name = KosCode_NAME(code);
   if (name && ! PyUnicode_Check(name))
     name = NULL;
   pc = kos_insn_pc(KosDynFrame_ACTING_PC(frame));
   kos_loc_lookup((PyObject *) code, pc, &line, &col);
-
-  filename_s = PyUnicode_AsUTF8(filename);
-  name_s = name ? PyUnicode_AsUTF8(name) : "<module>";
-  if (! filename_s || ! name_s) {
-    PyErr_Clear();
-    return;
-  }
 
   entry = frame_trace_entry(frame, name ? name : Py_None, filename,
                             line, col, pc, crossed);
@@ -616,11 +661,7 @@ static void trace_frame(
   }
   Py_DECREF(entry);
 
-  pycode = PyCode_NewEmpty(filename_s, name_s, (int) line);
-  pyframe = pycode
-      ? PyFrame_New(PyThreadState_Get(), pycode, globals, NULL)
-      : NULL;
-  Py_XDECREF(pycode);
+  pyframe = PyFrame_New(PyThreadState_Get(), pycode, globals, NULL);
   Py_DECREF(globals);
   if (! pyframe) {
     PyErr_Clear();
@@ -631,9 +672,20 @@ static void trace_frame(
      its own error in the exception's place, as CPython does for a
      Python frame. */
   PyErr_Restore(*exc_type, *exc_val, *exc_tb);
-  (void) PyTraceBack_Here(pyframe);
+  added = ! PyTraceBack_Here(pyframe);
   Py_DECREF(pyframe);
   PyErr_Fetch(exc_type, exc_val, exc_tb);
+
+  /* The shared code object names no line, so the entry carries the
+     one the frame was executing. Instruction 0 has no location in
+     the code object's table, which is what sends the traceback
+     tooling to tb_lineno. */
+  if (added && *exc_tb && PyTraceBack_Check(*exc_tb)) {
+    PyTracebackObject *head = (PyTracebackObject *) *exc_tb;
+
+    head->tb_lineno = (int) line;
+    head->tb_lasti = 0;
+  }
 
   /* Before 3.12 PyTraceBack_Here extends only the thread state's
      traceback. The value's __traceback__, which a handler and coro.c's
@@ -4954,6 +5006,7 @@ int koskari_eval_init(PyObject *mod) {
   STR_CONST(str_rec_frame, "frame");
   STR_CONST(str_koskari_trace, "__koskari_trace__");
   STR_CONST(str_koskari_native, "koskari.native");
+  STR_CONST(str_trace_code, "trace_code");
 
   if (PyType_Ready(&KosIterPendingCaptureType) < 0)
     return -1;
@@ -5040,6 +5093,7 @@ int koskari_eval_clear(PyObject *mod) {
   Py_CLEAR(str_rec_frame);
   Py_CLEAR(str_koskari_trace);
   Py_CLEAR(str_koskari_native);
+  Py_CLEAR(str_trace_code);
 
   /* Release the exception classes: each static owns its reference */
   Py_CLEAR(KoskariContinuationDead);
